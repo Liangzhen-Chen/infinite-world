@@ -36,7 +36,7 @@ impl Profile {
             && b.opening_factors.iter().all(|(k,&v)|v==self.factor(b,None,k,scale))
     }
 
-    fn readings(&self,b:&Body,anchor:Option<&[i64]>)->&[i64]{
+    pub(crate) fn readings(&self,b:&Body,anchor:Option<&[i64]>)->&[i64]{
         let index=self.axes.iter().fold(0,|index,a|{
             let level=anchor.map_or(b.needs[a.index].severity,|values|values[a.index]);
             let stage=if level<=0{0}else{a.floors.iter().rposition(|&x|x<=level).map_or(0,|i|i+1)};
@@ -46,9 +46,13 @@ impl Profile {
     }
 
     pub(crate) fn factor(&self,b:&Body,anchor:Option<&[i64]>,name:&str,scale:i64)->Option<i64>{
+        if self.skills.get(name)?.is_empty(){return Some(scale);}
+        self.factor_at(self.readings(b,anchor),name,scale)
+    }
+
+    pub(crate) fn factor_at(&self,values:&[i64],name:&str,scale:i64)->Option<i64>{
         let terms=self.skills.get(name)?;
         if terms.is_empty(){return Some(scale);}
-        let values=self.readings(b,anchor);
         Some(terms.iter().map(|&(i,w)|ratio(values[i],w,scale)).sum::<i64>().max(self.floor))
     }
 }

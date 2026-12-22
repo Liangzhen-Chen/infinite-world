@@ -83,6 +83,8 @@ pub struct Geography{
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
     pub town:Vec<Option<Site>>,
+    pub(crate) town_index:Vec<Option<usize>>,
+    pub(crate) town_count:usize,
     pub equipped:Vec<bool>,
     pub tools:Vec<Vec<String>>,
     pub chain:Vec<Vec<Site>>,
@@ -117,11 +119,15 @@ impl Geography{
             adjacent.push(access);
             nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
         }
-        let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let town:Vec<_>=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let towns:std::collections::BTreeSet<_>=town.iter().flatten().copied().collect();
+        let town_count=towns.len();
+        let mut town_index=vec![None;names.len()];
+        for (i,site) in towns.into_iter().enumerate(){town_index[site.0]=Some(i);}
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
         let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,town_index,town_count,equipped,tools,chain}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{

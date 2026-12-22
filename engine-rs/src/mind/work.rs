@@ -444,7 +444,7 @@ impl<'a> Belief<'a>{
     pub(super) fn replenish(&self)->Option<Plan>{
         let v=&self.view;
         for &(key,l) in &v.lots{
-            if l.instance.is_none()||l.place.is_some()||l.holding.as_deref()!=self.parameters.stow["carryKind"].as_str(){continue;}
+            if l.instance.is_none()||l.place.is_some()||l.holding.as_deref()!=Some(self.parameters.carry_kind.as_str()){continue;}
             if self.usage.rules.get(&l.resource).is_some_and(|r|r.days)&&
                 !v.lots.iter().any(|(_,p)|p.resource==l.resource&&p.holding!=l.holding&&p.place.is_none()){
                 return Some(Plan::Start(Action::Stow{direction:Direction::Wear,owner:v.id.into(),key:key.clone(),qty:1,to:None},self.minutes()));

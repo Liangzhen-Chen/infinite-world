@@ -25,7 +25,7 @@ impl Game{
             };
             self.ledger.verify(c,starting)?;
             let mut instances=BTreeSet::new();
-            let carry=c.parameters.stow["carryKind"].as_str().ok_or("missing carry kind")?;
+            let carry=c.parameters.carry_kind.as_str();
             let mut edges=BTreeSet::new();
             for i in self.actors.ids(){
                 for edge in &self.actors[i].body.holdings{

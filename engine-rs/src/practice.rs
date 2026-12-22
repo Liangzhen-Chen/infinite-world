@@ -46,6 +46,20 @@ impl Body{
     }
 
     pub fn score(&self,c:&County,name:&str,minute:i64,anchor:Option<&[i64]>)->(i64,Option<i64>){
+        self.score_with_factor(c,name,minute,c.parameters.motion[&self.species].factor(self,anchor,name,c.scale))
+    }
+
+    pub(crate) fn score_with_factor(&self,c:&County,name:&str,minute:i64,factor:Option<i64>)->(i64,Option<i64>){
+        let rule=&c.learning.skills[name];
+        let base=rule.transfer.iter().fold(self.rusted(c,name,minute),|best,(other,fraction)|
+            best.max(ratio(self.rusted(c,other,minute),*fraction,c.scale)));
+        let [lo,hi]=c.learning.bounds;
+        let quantize=|x:i64|x.clamp(lo,hi)/c.learning.quantum*c.learning.quantum;
+        (quantize(base),factor.map(|k|quantize(ratio(base,k,c.scale))))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn score_reference(&self,c:&County,name:&str,minute:i64,anchor:Option<&[i64]>)->(i64,Option<i64>){
         let rule=&c.learning.skills[name];
         let base=rule.transfer.iter().fold(self.rusted(c,name,minute),|best,(other,fraction)|
             best.max(ratio(self.rusted(c,other,minute),*fraction,c.scale)));

@@ -39,3 +39,6 @@ mod cash_sale;
 
 #[cfg(test)]
 mod samples;
+
+#[cfg(test)]
+mod structural_perf;

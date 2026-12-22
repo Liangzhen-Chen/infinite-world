@@ -380,8 +380,26 @@ impl Belief<'_>{
 impl Game{
     fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
+        let profile=&c.parameters.motion[&a.body.species];
+        let readings=profile.readings(&a.body,a.anchor.as_ref().map(|(_,levels)|levels.as_slice()));
+        let mut skills:Vec<(&str,Option<i64>)>=Vec::new();
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
-            let skill=a.score(c,&r.skill,self.minute).1?;
+            let skill=if let Some((_,value))=skills.iter().find(|(name,_)|*name==r.skill){*value}else{
+                let value=a.body.score_with_factor(c,&r.skill,self.minute,profile.factor_at(readings,&r.skill,c.scale)).1;
+                skills.push((&r.skill,value));
+                value
+            }?;
+            c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
+            r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
+                .then_some((name.as_str(),r,skill))
+        }).collect()
+    }
+
+    #[cfg(test)]
+    fn available_crafts_reference<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
+        let a=&self.actors()[id];
+        c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
+            let skill=a.body.score_reference(c,&r.skill,self.minute,a.anchor.as_ref().map(|(_,v)|v.as_slice())).1?;
             c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
             r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
                 .then_some((name.as_str(),r,skill))
@@ -498,7 +516,7 @@ impl Game{
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
-            (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
+            (!l.loose&&l.holding.as_deref()!=Some(c.parameters.carry_kind.as_str())||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
@@ -927,6 +945,39 @@ impl Game{
                 }
             }
             return Ok(());
+        }
+    }
+}
+
+#[cfg(test)]
+mod structural_perf_tests{
+    use super::*;
+
+    #[test]
+    fn structural_crafts_match_uncached_skills_after_changes(){
+        for seed in [0,1]{
+            let (c,mut g,_)=crate::structural_perf::opened(seed);
+            let people:Vec<_>=g.actors().ids().map(|i|g.actors().name(i).to_owned()).collect();
+            let compare=|g:&Game|{
+                for id in &people{
+                    let rows=|v:Vec<(&str,&crate::data::Recipe,i64)>|v.into_iter().map(|(name,_,skill)|(name.to_owned(),skill)).collect::<Vec<_>>();
+                    assert_eq!(rows(g.available_crafts(&c,id)),rows(g.available_crafts_reference(&c,id)),"{seed} {id}");
+                }
+            };
+            compare(&g);
+            // Both inputs are public and may change without a cache invalidation callback.
+            let mut saved=serde_json::to_value(&g).unwrap();
+            for a in saved["actors"].as_object_mut().unwrap().values_mut(){
+                for record in a["body"]["skills"].as_object_mut().unwrap().values_mut(){
+                    record["stored"]=serde_json::json!(record["stored"].as_i64().unwrap()+c.learning.quantum);
+                }
+                let levels:Vec<_>=a["body"]["needs"].as_array().unwrap().iter().map(|n|n["severity"].clone()).collect();
+                a["anchor"]=serde_json::json!([g.minute,levels]);
+            }
+            g=serde_json::from_value(saved).unwrap();
+            compare(&g);
+            g.minute+=c.day;
+            compare(&g);
         }
     }
 }

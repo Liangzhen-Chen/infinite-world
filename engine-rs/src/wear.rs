@@ -125,7 +125,7 @@ impl Game{
                     lot.qty=1;
                     lot.loose=false;
                     lot.instance=Some(inst);
-                    lot.holding=Some(c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?.into());
+                    lot.holding=Some(c.parameters.carry_kind.clone());
                     lot.wear=Some((left,self.minute/c.day));
                     lot.key=format!("{}{}",c.usage.prefix,lot.instance.as_ref().unwrap());
                     let dest=format!("{}/{}/{}",lot.purpose,lot.resource,lot.key);

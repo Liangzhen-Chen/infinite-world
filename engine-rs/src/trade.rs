@@ -221,6 +221,7 @@ pub struct Word{
 
 // 在挂牌和读档时由已核实的品名解析。金额、数量、交付能力仍按此刻实况判。
 #[derive(Clone,Copy,PartialEq)]
+#[cfg_attr(test,derive(Debug))]
 pub struct GoodsPair{
     pub give:Good,pub want:Good,pub gives_money:bool,pub wants_money:bool,
 }
@@ -272,6 +273,7 @@ pub struct Offer{
 }
 
 // 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
+#[cfg_attr(test,derive(Debug,PartialEq))]
 pub struct Quote<'a>{
     pub goods:GoodsPair,
     pub seq:u64,
@@ -344,6 +346,21 @@ impl Game {
         self.face_to_face(Some(c),self.actors().id(id),self.actors().id(peer))
     }
     fn face_to_face(&self,c:Option<&County>,id:Person,peer:Person)->Result<(),Refusal>{
+        self.face_with_ability(c,id,peer,None)
+    }
+    fn face_with_ability(&self,c:Option<&County>,id:Person,peer:Person,able:Option<bool>)->Result<(),Refusal>{
+        let me=&self.actors()[id];
+        let other=&self.actors()[peer];
+        if id==peer{return Err("why_not_same_place");}
+        if !other.visible_at(me.site()){return Err("why_maker_away");}
+        if me.busy(){return Err("E-ACT-BUSY");}
+        if other.busy(){return Err("why_maker_busy");}
+        if me.lost||other.lost||c.is_some_and(|c|!able.unwrap_or_else(||me.able(c))||!other.able(c)){return Err("why_maker_unable");}
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn face_to_face_reference(&self,c:Option<&County>,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors()[id];
         let other=&self.actors()[peer];
         if id==peer{return Err("why_not_same_place");}
@@ -360,9 +377,87 @@ impl Game {
     }
     #[cfg(test)]
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
-        self.project_quotes(None,id,site)
+        let rows=self.project_quotes(None,id,site);
+        assert_eq!(rows,self.project_quotes_reference(None,id,site),"public quote projection");
+        rows
     }
     fn project_quotes<'a>(&'a self,terms:Option<(&County,&[(&String,&crate::ledger::Lot)])>,id:&str,site:&str)->Vec<Quote<'a>>{
+        let empty=BTreeSet::new();
+        let local=self.book().place.get(site).unwrap_or(&empty);
+        let me=self.actors().id(id);
+        let mine=self.book().own.get(&me).unwrap_or(&empty);
+        if local.is_empty()&&mine.is_empty(){return Vec::new();}
+        let talks=&self.book().talk;
+        let incoming=talks.get(&me);
+        let waiting=incoming.is_some()&&self.waiting(id).is_some();
+        let mut rows=Vec::with_capacity(local.len().max(mine.len()));
+        // 一次感知只清点自己的随身散货一次。最大余额批不够时，别的批也不够。
+        // 与 pay_from 同余额取最小账户键。成交仍由交易入口重新核算。
+        // 付款按眼前持有的货种索引，避免为每个旁观者清空全世界的物品表。
+        // 同时留存最大原批次，供不可交出的整件给出准确拒因。
+        let mut payment=BTreeMap::<Good,[Option<(&String,&crate::ledger::Lot)>;2]>::new();
+        let mut prepared=false;
+        // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
+        let here=mine.is_subset(local);
+        let able=terms.map(|(c,_)|self.actors()[me].able(c));
+        let mut last_maker=None;
+        let mut append=|o:&'a Offer|{
+            if !o.visible(id,site,self.minute){return;}
+            let maker=o.publisher.expect("indexed offer");
+            if last_maker.as_ref().is_some_and(|&(previous,_,_,_,_)|previous!=maker){last_maker=None;}
+            let (_,busy,absent,face,other_talk)=*last_maker.get_or_insert_with(||{
+                let busy=self.actors()[maker].busy();
+                let absent=(maker!=me&&!self.actors()[maker].visible_at(site)).then_some("why_maker_away");
+                let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{
+                    self.face_with_ability(terms.map(|t|t.0),me,maker,able)
+                };
+                let other_talk=self.other_talk(incoming,id,&o.maker)||self.other_talk(talks.get(&maker),&o.maker,id);
+                (maker,busy,absent,face,other_talk)
+            });
+            let answerable=!waiting&&!busy&&face.is_ok()&&!other_talk;
+            let mut reason=absent.or(busy.then_some("why_maker_busy"));
+            let mut cannot=None;
+            if let Some((c,_lots))=terms.filter(|_|!busy&&absent.is_none()){
+                reason=self.maker_side(c,o).err();
+                if maker!=me&&reason.is_none(){
+                    cannot=face.and_then(|_|{
+                        let goods=o.goods();
+                        if !prepared{
+                            for &(key,l) in _lots{
+                                let Some(g)=l.good else{continue};
+                                if l.owner!=id||l.place.is_some()||!l.spendable||l.qty<=0{continue;}
+                                let free=self.can_pay(c,id,key,l);
+                                let best=&mut payment.entry(g).or_default()[usize::from(!free)];
+                                if best.is_none_or(|(k,b)|l.qty>b.qty||l.qty==b.qty&&key<k){*best=Some((key,l));}
+                            }
+                            prepared=true;
+                        }
+                        let [available,held]=payment.get(&goods.want).copied().unwrap_or_default();
+                        #[cfg(test)]
+                        assert_eq!(available.map(|x|x.0),
+                            Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
+                        let (k,lot)=available.filter(|(_,l)|l.qty>=o.want_qty.into())
+                            .or_else(||held.filter(|(_,l)|l.qty>=o.want_qty.into()))
+                            .ok_or("why_not_enough")?;
+                        self.side_lot(c,id,k,lot,o.want_qty,goods.give,o.qty,false)
+                    }).err();
+                }
+            }
+            let word=o.words.iter().find(|w|w.speaker==me);
+            rows.push(Quote{goods:o.goods(),reason,cannot,seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
+                qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
+                    self.offers().get(key).filter(|r|r.maker==id).map_or(o.start,|r|r.start)
+                }else{word.map_or(self.minute,|w|w.began)},
+                replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
+                expires:o.expires,hear:o.hear,busy:reason.is_some(),answerable});
+        };
+        if here{for k in local{append(&self.offers()[k]);}}
+        else{for k in local.union(mine){append(&self.offers()[k]);}}
+        rows
+    }
+
+    #[cfg(test)]
+    fn project_quotes_reference<'a>(&'a self,terms:Option<(&County,&[(&String,&crate::ledger::Lot)])>,id:&str,site:&str)->Vec<Quote<'a>>{
         let empty=BTreeSet::new();
         let local=self.book().place.get(site).unwrap_or(&empty);
         let me=self.actors().id(id);
@@ -386,7 +481,7 @@ impl Game {
             let busy=self.actors()[maker].busy();
             let absent=(maker!=me&&!self.actors()[maker].visible_at(site)).then_some("why_maker_away");
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
-            let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
+            let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face_reference(terms.map(|t|t.0),me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
                 !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
             let mut reason=absent.or(busy.then_some("why_maker_busy"));
@@ -413,7 +508,7 @@ impl Game {
                         let (k,lot)=available.filter(|(_,l)|l.qty>=o.want_qty.into())
                             .or_else(||held.filter(|(_,l)|l.qty>=o.want_qty.into()))
                             .ok_or("why_not_enough")?;
-                        self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
+                        self.side_lot_reference(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
                     }).err();
                 }
             }
@@ -434,9 +529,37 @@ impl Game {
     fn side(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(missing)?;
-        self.side_lot(c,who,key,lot,qty,take,n,maker)
+        self.side_lot(c,who,key,lot,qty,c.products.id[take],n,maker)
     }
-    fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+    fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:Good,n:i64,maker:bool)->Result<(),Refusal>{
+        #[cfg(test)]
+        let expected=self.side_lot_reference(c,who,key,lot,qty,c.products.name(take),n,maker);
+        let result=(||{
+        let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
+        if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
+        if lot.qty<qty.into(){return Err(missing);}
+        self.give_lot(c,who,key,lot,qty).map_err(|why|match (maker,why){
+            (true,"why_held_piece")=>"why_maker_held_piece",
+            (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
+            _=>why,
+        })?;
+        if c.products.vessel[take.0]{
+            let take=c.products.name(take);
+            let need=if maker{"why_maker_no_container"}else{"why_no_container"};
+            let capacity=self.ledger().room(c,who,take,None).map_err(|_|need)?;
+            if capacity<n.into(){return Err(need);}
+            if capacity-qty as i128*crate::ledger::Ledger::capacity(c,lot,take).map_err(|_|need)?<n.into(){
+                return Err(if maker{"why_maker_container_given_away"}else{"why_container_given_away"});
+            }
+        }
+        Ok(())
+        })();
+        #[cfg(test)]
+        assert_eq!(result,expected,"indexed side lot");
+        result
+    }
+    #[cfg(test)]
+    fn side_lot_reference(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
         if lot.qty<qty.into(){return Err(missing);}
@@ -483,7 +606,7 @@ impl Game {
             }
         }
         let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
-        let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
+        let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,o.goods().want,o.want_qty,true);
         if let Some(&slot)=c.agent_names.get(&o.maker).filter(|_|lot.loose){
             o.checked.set(Some((slot,self.ledger().version(slot),result)));
         }
@@ -501,7 +624,10 @@ impl Game {
     }
 
     pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str,lots:&[(&String,&crate::ledger::Lot)])->Vec<Quote<'a>>{
-        self.project_quotes(Some((c,lots)),id,site)
+        let rows=self.project_quotes(Some((c,lots)),id,site);
+        #[cfg(test)]
+        assert_eq!(rows,self.project_quotes_reference(Some((c,lots)),id,site),"quote projection");
+        rows
     }
 
     pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
@@ -515,7 +641,7 @@ impl Game {
         if !lot.loose{
             let instance=lot.instance.as_ref().ok_or("why_held_piece")?;
             let actor=&self.actors()[owner];
-            let carry=c.parameters.stow["carryKind"].as_str().ok_or(INVALID)?;
+            let carry=c.parameters.carry_kind.as_str();
             let mut edges=actor.body.holdings.iter().filter(|e|e["subject"]==*instance);
             if lot.qty!=1||lot.holding.as_deref()!=Some(carry)||actor.activity().is_some()
                 ||edges.next().is_none_or(|e|e["kind"]!=carry)||edges.next().is_some(){return Err("why_held_piece");}
@@ -800,4 +926,47 @@ impl Game {
 
 fn deadline(now:i64,minutes:i64)->Result<i64,Refusal>{
     now.checked_add(minutes).filter(|v|*v>now&&*v<=MAX_SAFE).ok_or(INVALID)
+}
+
+#[cfg(test)]
+mod structural_perf_tests{
+    use super::*;
+
+    #[test]
+    fn structural_quotes_preserve_per_offer_payment_and_maker_switches(){
+        for seed in [0,1]{
+            let (c,mut g,_)=crate::structural_perf::opened(seed);
+            let [a,b,x,y]=Game::trade_sample(false);
+            for (id,good) in [(&a,&x),(&b,&y)]{
+                let v=g.local_goods(&c,id);
+                let (key,lot)=v.lots.iter().find(|(_,l)|l.resource==*good&&l.place.is_some()&&l.qty>=2).unwrap();
+                let action=crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner:lot.owner.clone(),key:(*key).clone(),qty:2,to:None};
+                let end=g.minute+c.parameters.stow_minutes;
+                g.begin(&c,id,action,end).unwrap();
+                g.advance(&c,end,Some(id)).unwrap();
+            }
+            for (id,give,want,cost) in [(&a,&x,&y,1),(&a,&x,&y,3),(&b,&y,&x,1),(&a,&x,&y,2)]{
+                let (key,_)=g.ledger().held(id).find(|(_,l)|l.resource==*give&&l.place.is_none()&&l.qty>=1).unwrap();
+                let s=Selection{targets:crate::body::Table::from([("want".into(),want.clone())]),
+                    numbers:crate::body::Table::from([("qty".into(),1),("wantQty".into(),cost),("minutes".into(),c.parameters.expiry)]),
+                    lot:Some((id.clone(),key.clone()))};
+                g.trade(&c,id,"offer.post",&s).unwrap();
+            }
+            let check=|g:&Game|{
+                for id in [&a,&b,&c.avatar]{
+                    let v=g.local_goods(&c,id);
+                    let rows=g.visible_terms(&c,id,v.site,&v.lots);
+                    assert_eq!(rows,g.project_quotes_reference(Some((&c,&v.lots)),id,v.site));
+                    assert_eq!(g.quotes(id,v.site),g.project_quotes_reference(None,id,v.site));
+                }
+            };
+            check(&g);
+            let v=g.local_goods(&c,&b);
+            let rows=g.visible_terms(&c,&b,v.site,&v.lots);
+            assert!(rows.iter().any(|q|!q.mine&&q.want_qty==1&&q.cannot.is_none()));
+            assert!(rows.iter().any(|q|!q.mine&&q.want_qty==3&&q.cannot==Some("why_not_enough")));
+            g.begin(&c,&b,crate::game::Action::Sleep,g.minute+c.parameters.tick).unwrap();
+            check(&g);
+        }
+    }
 }
