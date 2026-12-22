@@ -119,7 +119,10 @@ impl Event {
             Self::Stop=>simple("stop"),
             Self::Failed(recipe)=>json!({"type":"failed","actor":id,"recipe":recipe}),
             Self::Goods(kind,item,n)=>json!({"type":kind,"actor":id,"item":item,"itemQuantity":quantity(item,*n)}),
-            Self::Exchange{peer,give,qty,want,count,deal}=>exchange(id,peer.as_deref(),give,*qty,want,*count,*deal),
+            Self::Exchange{peer,give,qty,want,count,deal}=>{
+                if *deal&&id!=observer{exchange(observer,Some(id),want,*count,give,*qty,true)}
+                else{exchange(id,peer.as_deref(),give,*qty,want,*count,*deal)}
+            }
             Self::Agreement{action,item,issuer,..}=>{
                 let mut row=json!({"type":action,"actor":id,"item":item});
                 if matches!(action,Change::AcceptAgreement){row["counterparty"]=json!(issuer);}
@@ -145,14 +148,17 @@ impl Game {
     }
 
     pub(crate) fn remember_exchange(&mut self,c:&County,o:&Offer,taker:Option<&str>) {
-        if self.seats.contains(&o.maker){
-            self.remember(c,&o.maker,Event::Exchange{peer:taker.or(o.party.as_deref()).map(str::to_owned),
-                give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty,deal:taker.is_some()});
+        // 挂单和还价只记发布人。成交两腿共用一条事实，按阅读者方向投影。
+        let mut audience=BTreeMap::new();
+        for who in std::iter::once(o.maker.as_str()).chain(taker){
+            if !self.seats.contains(who){continue;}
+            let at=self.actors.get_mut(who).unwrap().recall.serial.stamp(self.minute);
+            audience.insert(who.to_owned(),at.sequence);
         }
-        if let Some(id)=taker.filter(|id|self.seats.contains(*id)){
-            self.remember(c,id,Event::Exchange{peer:Some(o.maker.clone()),
-                give:o.want.clone(),qty:o.want_qty,want:o.give.clone(),count:o.qty,deal:true});
-        }
+        if audience.is_empty(){return;}
+        let event=Event::Exchange{peer:taker.or(o.party.as_deref()).map(str::to_owned),give:o.give.clone(),qty:o.qty,
+            want:o.want.clone(),count:o.want_qty,deal:taker.is_some()};
+        self.post_fact(c,&o.maker,Some(o.place.clone()),event,audience);
     }
 
     // 私下还价只在交谈调度器真正送抵时入账，不进入公示报价。
@@ -248,6 +254,7 @@ impl Game {
                 let who=self.actors.id(id);
                 let entitled=match &event{
                     Some(Event::Heard{..})=>id!=actor&&audience.len()==1,
+                    Some(Event::Exchange{deal:true,peer:Some(taker),..})=>id==actor||id==taker,
                     Some(Event::Agreement{issuer,..})=>id==actor||id==issuer,
                     None=>id==actor||matches!(row["code"].as_str(),Some("notice_firing"|"notice_heating"))&&
                         self.actors[actor].family.contains(&who),
@@ -339,7 +346,10 @@ impl Game {
             let event=if let Some(detail)=detail{
                 let peer=match &detail{
                     Event::Heard{..}=>{source="heard";Some(other)},
-                    Event::Exchange{peer,..}=>peer.as_deref(),
+                    Event::Exchange{peer,..}=>{
+                        source="self";
+                        if other==id{peer.as_deref()}else{Some(other)}
+                    }
                     Event::Agreement{issuer,witnessed,..}=>{
                         if other!=id&&!*witnessed{source="self";}
                         Some(if other==id{issuer}else{other})
@@ -347,7 +357,7 @@ impl Game {
                     _=>None,
                 };
                 let mut event=detail.shown(other,e["place"].as_str(),id);
-                if other!=id&&source=="self"{event.as_object_mut().unwrap().remove("location");}
+                if other!=id&&source=="self"&&matches!(detail,Event::Agreement{..}){event.as_object_mut().unwrap().remove("location");}
                 if let Some(peer)=peer.filter(|p|*p!=id){
                     interactions.insert(peer.to_owned(),(at,event.clone()));
                 }

@@ -99,6 +99,25 @@ fn private_reply_waits_for_hearing_and_never_becomes_a_public_price(){
     let bytes=s.encode(&s.game,0).unwrap();
     s.game=s.restore(&bytes).unwrap();
     assert_eq!(memory(&mut s,listener),rows);
+    let mut accept=crate::view::Selection::default();
+    let key=s.game.talks(listener).find(|o|o.maker==speaker).unwrap().id.clone();
+    accept.targets.insert("offer".into(),key);
+    s.game.trade(&s.data,listener,"offer.accept",&accept).unwrap();
+    let shared=s.game.events.iter().filter(|e|e["fact"]["Exchange"]["deal"]==true).collect::<Vec<_>>();
+    assert_eq!(shared.len(),1);
+    assert_eq!(shared[0]["audience"].as_object().unwrap().len(),2);
+    let bytes=s.encode(&s.game,0).unwrap();
+    for (who,peer,pay,receive) in [(speaker,listener,coin,raw),(listener,speaker,raw,coin)]{
+        let rows=memory(&mut s,who);
+        let deal=rows.iter().find(|v|v["event"]["type"]=="trade").unwrap();
+        assert_eq!(deal["source"],"self");
+        assert_eq!(deal["event"]["actor"],who);
+        assert_eq!(deal["event"]["counterparty"],peer);
+        assert_eq!(deal["event"]["item"],pay);
+        assert_eq!(deal["event"]["wanted"],receive);
+        s.game=s.restore(&bytes).unwrap();
+        assert_eq!(memory(&mut s,who),rows);
+    }
 }
 
 #[test]
