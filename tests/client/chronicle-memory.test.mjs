@@ -19,6 +19,7 @@ const labels = Object.freeze({
   place_pearl: '藏露坡',
   item_echo: '回音栗',
   item_lamp: '引星灯',
+  recipe_frost: '霜炙法',
   action_plant: '下种',
   reason_fog: '雾挡住了去路',
   weather_mist: '薄雾',
@@ -34,7 +35,7 @@ function readable(text) {
 
 const details = {
   actor: 'person_lan', counterparty: 'person_yao', item: 'item_echo', wanted: 'item_lamp',
-  place: 'place_ink', action: 'action_plant', reason: 'reason_fog', weather: 'weather_mist',
+  place: 'place_ink', action: 'action_plant', recipe: 'recipe_frost', reason: 'reason_fog', weather: 'weather_mist',
 };
 
 const sentences = {
@@ -44,6 +45,7 @@ const sentences = {
   farm: '阿澜在照墨渡干了农活，做的是下种。',
   chopWood: '阿澜打柴时得到了回音栗。',
   craft: '阿澜做出了回音栗。',
+  process: '阿澜按“霜炙法”这道工序做出了回音栗。',
   eat: '阿澜吃了回音栗。',
   drink: '阿澜喝了回音栗。',
   hunger: '阿澜感到饿了。',
@@ -96,7 +98,7 @@ test('正式词条覆盖全部事件类型，实体从外部只读词典带入',
 
 test('未知类型、缺字段、非字符串和脏标签留下结构化告警', () => {
   const unknown = formatChronicle({ type: 'event_future', actor: 'person_lan' }, labels);
-  assert.equal(unknown.text, '刚才发生了一件事，细节暂时不清楚。');
+  assert.equal(unknown.text, '发生了一件事，细节没有记下。');
   assert.deepEqual(unknown.warnings, [{ code: 'unknown-event', type: 'event_future' }]);
   assert.equal(formatChronicle(undefined, labels).text, unknown.text);
   assert.deepEqual(formatChronicle({ type: 'toString' }, labels).warnings[0].code, 'unknown-event');
@@ -178,9 +180,12 @@ test('乱序追加与重传不改写远处物价，近期事件按天筛选，�
     { ...quote, id: 'remote-price', source: 'world', at: following, place: 'place_ink', amount: 99 },
     { ...quote, id: 'no-time', at: at(3, Number.NaN, 4), place: 'place_ink', amount: 99 },
     { id: 'not-my-contract', kind: 'agreement', at: following, agreement: { ...terms, issuer: 'person_mo' } },
+    { id: 'bad-status', kind: 'agreement', at: following, agreement: { ...terms, status: 'open' } },
   ] }, labels);
   assert.equal(invalid.added, 0);
-  assert.deepEqual(invalid.warnings.map(warning => warning.code), ['not-firsthand', 'invalid-fact', 'not-party']);
+  assert.deepEqual(invalid.warnings.map(warning => warning.code), [
+    'not-firsthand', 'invalid-fact', 'not-party', 'inconsistent-agreement',
+  ]);
   assert.deepEqual(book.view({ nowMinute: 366 }), view);
 });
 

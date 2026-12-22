@@ -1,5 +1,5 @@
 {
-  "unknownEvent": "刚才发生了一件事，细节暂时不清楚。",
+  "unknownEvent": "发生了一件事，细节没有记下。",
   "events": {
     "move": {
       "detail": "{actor}走到了{place}。",
@@ -24,6 +24,10 @@
     "craft": {
       "detail": "{actor}做出了{item}。",
       "plain": "有人做成了一件东西。"
+    },
+    "process": {
+      "detail": "{actor}按“{recipe}”这道工序做出了{item}。",
+      "plain": "有人加工出了东西。"
     },
     "eat": {
       "detail": "{actor}吃了{item}。",
@@ -169,7 +173,6 @@
       "breached": "这项约定已经违约。",
       "cancelled": "这项约定已经作废。"
     },
-    "unknownUnit": "单位不明",
-    "unknownIdentity": "尚未辨明的身份"
+    "unknownUnit": "单位不明"
   }
 }

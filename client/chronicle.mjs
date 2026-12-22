@@ -13,6 +13,7 @@ const events = new Map([
   ['farm', ['work', 'actor', 'action', 'place']],
   ['chopWood', ['work', 'actor', 'item']],
   ['craft', ['work', 'actor', 'item']],
+  ['process', ['work', 'actor', 'recipe', 'item']],
   ['eat', ['work', 'actor', 'item']],
   ['drink', ['work', 'actor', 'item']],
   ['hunger', ['work', 'actor']],
@@ -71,7 +72,7 @@ export function fillCopy(template, values) {
 
 /**
  * 014B supplies a normalized, already perceived fact. Its fields are dictionary keys,
- * with actor/counterparty, place, item/wanted, action, reason and weather used by type.
+ * with actor/counterparty, place, item/wanted, action, recipe, reason and weather used by type.
  * @param {ChronicleEvent} event @param {Dictionary} labels
  * @param {typeof zh} [copy] @returns {{text: string, category: EventCategory, warnings: ChronicleWarning[]}}
  */

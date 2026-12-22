@@ -19,10 +19,11 @@ import { displayLabel, fillCopy, formatChronicle, isDisplayText } from './chroni
 const filters = /** @type {const} */ (['all', 'trade', 'work', 'sights']);
 const categories = new Set(['travel', 'trade', 'work', 'sights']);
 const groups = /** @type {const} */ (['ongoing', 'fulfilled', 'closed']);
-const agreementStatus = new Map(/** @type {const} */ ([
+/** @type {ReadonlyMap<string, AgreementGroup>} */
+const agreementStatus = new Map([
   ['open', 'ongoing'], ['active', 'ongoing'], ['fulfilled', 'fulfilled'],
   ['breached', 'closed'], ['cancelled', 'closed'],
-]));
+]);
 const kinds = new Set(['event', 'encounter', 'visit', 'price', 'agreement']);
 
 /** @param {unknown} value @returns {value is string} */
@@ -164,7 +165,10 @@ export class MemoryBook {
       const person = name(fact.person, 'person', words.unknownPerson);
       const place = name(fact.place, 'place', words.unknownPlace);
       const identity = displayLabel(labels, fact.identity) ?? null;
-      if (fact.identity != null && identity === null) name(fact.identity, 'identity', words.unknownIdentity);
+      if (fact.identity != null && identity === null) {
+        warnings.push(key(fact.identity) ? { code: 'missing-label', id, field: 'identity', label: fact.identity }
+          : { code: 'invalid-field', id, field: 'identity' });
+      }
       let interaction = null;
       if (fact.interaction != null) {
         const result = formatChronicle(/** @type {import('./chronicle.mjs').ChronicleEvent} */ (fact.interaction), labels, copy);
@@ -196,9 +200,13 @@ export class MemoryBook {
       warnings.push({ code: 'not-party', id, type: kind });
       return;
     }
-    const status = agreementStatus.get(/** @type {'open'|'active'|'fulfilled'|'breached'|'cancelled'} */ (terms.status));
+    const status = agreementStatus.get(terms.status);
     if (!status) {
       warnings.push({ code: 'unknown-agreement-status', id, field: 'status', label: terms.status });
+      return;
+    }
+    if (terms.status === 'open' && terms.counterparty != null) {
+      warnings.push({ code: 'inconsistent-agreement', id, field: 'counterparty' });
       return;
     }
 
@@ -219,6 +227,9 @@ export class MemoryBook {
         amount: amount(terms.reward.qty, terms.reward.unit, 'reward.qty'),
         item: name(terms.reward.resource, 'reward.resource', words.unknownItem),
       });
+    }
+    if (typeof terms.reward?.locked !== 'boolean') {
+      warnings.push({ code: terms.reward?.locked == null ? 'missing-field' : 'invalid-field', id, field: 'reward.locked' });
     }
     const limit = terms.status === 'open' ? terms.expiresAtMinute : terms.deadlineMinute;
     const outcome = words.agreementOutcomes[terms.status];
