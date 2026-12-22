@@ -101,6 +101,7 @@ struct Belief<'a>{
     free:Vec<crate::index::Good>,
     routes_ready:bool,
     can_gather:bool,
+    known_liquid:Vec<(Site,crate::index::Good,i128,i64)>,
     harvest:Vec<(Draw<'a>,i64,&'a str,i64)>,
 }
 
@@ -752,7 +753,7 @@ impl Game{
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
-            routes_ready:false,can_gather:false,harvest})
+            routes_ready:false,can_gather:false,known_liquid:vec![],harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -803,6 +804,13 @@ impl Game{
                 let row=c.geo.source(tap).1;
                 let seen=if here.is_some(){None}else{belief.recall.draw(tap,&c.parameters,v.minute)};
                 let known=here.is_some()||remembered||seen.is_some();
+                if row.vessel&&!belief.recall.cash_orders.is_empty(){
+                    if let Some(amount)=seen.filter(|&q|q>0){
+                        if let Some(method)=c.parameters.methods.values().find(|m|m.kinds.contains(&row.kind)){
+                            belief.known_liquid.push((site,c.products.tap_good[tap.0],amount,method.rate));
+                        }
+                    }
+                }
                 // canGather 只问本聚落有没有本人知道的散装取用点，不要求记得有货或已算通路线。
                 if known&&!row.vessel&&belief.town.is_some()&&c.geo.town[site.0]==belief.town{
                     belief.can_gather=true;

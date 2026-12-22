@@ -1000,6 +1000,7 @@ impl<'a> Belief<'a>{
                 if path.contains(&g){return false;}
                 let name=self.products.name(g);
                 if self.carried(name)>=required{return true;}
+                if self.products.vessel[g.0]&&self.heap(g){return true;}
                 if self.view.lots.iter().any(|(_,l)|l.place.is_some()&&l.good==Some(g)){
                     return self.surplus_of(g)>=required&&self.pickups(name,required-self.carried(name),Pickup::FullBatch).is_some();
                 }
@@ -1052,6 +1053,10 @@ impl<'a> Belief<'a>{
                 if raw>0{next.raw.insert(g,used+raw);}
                 let missing=qty-take-raw;
                 if missing==0{return Some((next,mass));}
+                if self.products.vessel[g.0]&&self.heap(g){
+                    next.raw.insert(g,used+raw+missing);
+                    return Some((next,mass));
+                }
                 // 每层须对应另一种可制造的产物，递归绝不超出本人掌握的工序数。
                 if !self.products.made[g.0]||path.len()>=self.craft.len(){return None;}
                 path.push(g);
@@ -1077,6 +1082,25 @@ impl<'a> Belief<'a>{
         Some(plan)
     }
 
+    // 只为整批材料估算已知的一趟取用。远处必须有未失效的余量报告，到场按真实取用上限复核。
+    fn liquid_trip(&self,g:Good,count:i128)->Option<(Plan,i64)>{
+        let name=self.products.name(g);
+        if count<=0||self.spare(name)<count||self.unslowed(name,count)<count{return None;}
+        if let Some(&(mut d,_,_,limit))=self.harvest.iter().find(|(_,_,product,_)|*product==name){
+            if i128::from(limit)<count{return None;}
+            d.asked=i64::try_from(count).ok()?;
+            let dt=ceiling(count.checked_mul(self.items[name].mass.into())?,self.parameters.methods[d.method].rate);
+            return Some((Plan::Start(d.into(),dt),dt));
+        }
+        let mass=count.checked_mul(self.items[name].mass.into())?;
+        self.trips.iter().filter(|t|t.town==self.town&&!t.hidden&&t.products.contains(&name)).filter_map(|t|{
+            let rate=self.known_liquid.iter().find(|&&(site,k,have,_)|site==t.site&&g==k&&have>=count)?.3;
+            let draw=ceiling(mass,rate);
+            if draw>self.parameters.work_limit{return None;}
+            Some((Self::go(t),t.minutes.checked_mul(2)?.checked_add(draw)?))
+        }).min_by_key(|p|p.1)
+    }
+
     fn upstream(&self,g:Good,recipe:(&'a str,&'a Recipe,i64),run:&Production,currency:&str,back:i64)->Option<(Plan,i64,i128)>{
         let mut path=vec![g];
         if !self.provisioned(recipe.1,run.batches,&mut path){return None;}
@@ -1091,6 +1115,28 @@ impl<'a> Belief<'a>{
             let Some((p,q))=self.reference(item,currency)else{self.trace_input(g,k,"upstream_price");return None;};
             if p<=0||q<=0{return None;}
             cost=cost.checked_add(n.checked_mul(p)?.checked_add(q-1)?/q)?;
+            if self.products.vessel[k.0]{
+                let usable=self.carried(item).min((self.surplus_of(k)-self.pledged(k)).max(0));
+                if usable<n{
+                    let missing=n-usable;
+                    // 装运所需量须同时覆盖家庭自留的净缺口，不能把同一份液体同时算作自用和原料。
+                    let reserve=self.shortage(k).map_or(0,|p|p.0);
+                    let fetch=missing.checked_add(reserve)?;
+                    let (step,dt)=self.liquid_trip(k,fetch)?;
+                    let work=self.recall.deals.iter().rev().filter(|d|d.sold&&d.currency==currency&&self.recent(d))
+                        .find_map(|d|self.craft.iter().find_map(|(_,r,skill)|{
+                            let out=r.outputs.iter().find(|x|x.resource==d.item)?;
+                            let time=self.parameters.craft_minutes(self.scale,r,*skill,1).ok()?;
+                            liquid_cost(dt,d.amount,out.qty,d.pieces,time)
+                        }))?;
+                    cost=cost.checked_add(work)?;
+                    minutes=minutes.checked_add(dt)?;
+                    load=load.checked_add(fetch.checked_mul(i128::from(self.products.mass[k.0]))?)?;
+                    if usable>0{delta.push((k,-usable));}
+                    first.get_or_insert(step);
+                    continue;
+                }
+            }
             delta.push((k,-n));
             let short=n-self.carried(item);
             if short>0{
@@ -1182,7 +1228,7 @@ impl<'a> Belief<'a>{
                             let &k=self.products.physical.get(it)?;
                             let item=self.products.name(k);
                             if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){
-                                missing_input|=self.products.made[k.0];
+                                missing_input|=self.products.made[k.0]||self.products.vessel[k.0];
                                 self.trace_input(g,k,"not_spare");return None;
                             }
                             let Some((price,units))=self.reference(item,currency)else{self.trace_input(g,k,"input_price");return None;};
@@ -1650,4 +1696,43 @@ fn spot_barter_consumes_only_surplus_and_compares_real_value(){
     assert!(!barter_share(5,2,2,1));
     assert!(!barter_value(100,1,100,2,1,1));
     assert!(barter_value(200,1,100,2,1,1));
+}
+
+fn liquid_cost(dt:i64,price:i64,yield_count:i64,sold:i64,minutes:i64)->Option<i128>{
+    if [dt,price,yield_count,sold,minutes].iter().any(|&n|n<=0){return None;}
+    let value=i128::from(dt).checked_mul(price.into())?.checked_mul(yield_count.into())?;
+    Some((value-1)/(i128::from(sold)*i128::from(minutes))+1)
+}
+
+#[test]
+fn liquid_gathering_values_work_only_with_known_sales_and_time(){
+    assert_eq!(liquid_cost(10,5,2,1,50),Some(2));
+    assert_eq!(liquid_cost(11,5,2,1,50),Some(3));
+    assert_eq!(liquid_cost(10,0,2,1,50),None);
+    assert_eq!(liquid_cost(10,5,2,1,0),None);
+}
+
+#[test]
+fn liquid_batch_requires_real_room_and_a_known_draw(){
+    let mut d=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,g,name,point,landing)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        c.sources.iter().find_map(|(site,rows)|{
+            let row=rows.iter().find(|r|r.vessel&&b.spare(&r.product)>0&&b.unslowed(&r.product,1)>0)?;
+            let a=&game.actors()[id];
+            let (_,cell)=c.walk(a.site(),a.pos(),site,game.minute,b.view.speed).ok()?;
+            Some((id,c.products.id[&row.product],&row.product,site,cell))
+        })
+    }).unwrap();
+    game.land(&c,id,point.into(),landing,None);
+    let mut b=game.projected(&c,id).unwrap();
+    assert!(b.liquid_trip(g,b.spare(name)+1).is_none());
+    let (Plan::Start(Action::Work{asked,..},dt),_)=b.liquid_trip(g,1).unwrap()else{panic!()};
+    assert_eq!(asked,1);
+    assert!(dt>0);
+    b.harvest.clear();
+    assert!(b.liquid_trip(g,1).is_none());
 }
