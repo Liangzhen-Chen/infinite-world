@@ -10,6 +10,8 @@ mod review;
 #[cfg(test)]
 mod fault;
 #[cfg(test)]
+mod hardening;
+#[cfg(test)]
 mod listings;
 use std::{fs, io::Write, path::PathBuf};
 
@@ -30,6 +32,8 @@ pub struct Session {
     limit: u64,
     root: PathBuf,
     controls:std::collections::BTreeSet<String>,
+    // 仅记本会话写成或完整核验过的原文件摘要，不从磁盘旁证信任槽内容。
+    verified:std::collections::BTreeMap<i64,String>,
     metrics:bool,
     // 会话外的故障记录绝不进入存档。仅记录最后可信的请求边界。
     fault:Option<(i64,usize)>,
@@ -41,7 +45,7 @@ impl Session {
         let slots = rule(&d.rules, "host", "saveSlotCount")?.as_i64().ok_or(SLOT)?;
         let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
         if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
-        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,verified:Default::default(),fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
     }
 
     // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
@@ -54,6 +58,7 @@ impl Session {
             .collect::<Result<std::collections::BTreeSet<_>,_>>()?;
         if seats.len()!=ids.len(){return Err(bad);}
         self.game.resident_start(&self.data,seats.clone()).map_err(|_|bad)?;
+        self.verified.clear();
         self.controls=seats;
         Ok(())
     }
@@ -62,7 +67,7 @@ impl Session {
         let kernel: Table = self.d.rules["kernelConstants"]["rows"].as_array().unwrap().iter()
             .map(|row| (row["key"].as_str().unwrap().to_owned(), row["value"].clone())).collect();
         let opening:Vec<_>=self.d.initial.opening.iter().filter_map(|row|row["act"].as_str()).collect();
-        json!({"wire":self.d.wire,"kernelConstants":kernel,"maxBodyBytes":self.limit,"opening":opening})
+        json!({"wire":self.d.wire,"kernelConstants":kernel,"maxBodyBytes":self.limit,"opening":opening,"saveSlotCount":self.slots})
     }
 
     pub fn dispatch(&mut self, method: &str, params: Value) -> Rpc {
@@ -174,6 +179,7 @@ impl Session {
     }
 
     fn encode(&self, game: &Game, slot: i64) -> Result<String, &'static str> {
+        if game.panicked{return Err(FAULT);}
         let shard = serde_json::to_string(game).map_err(|_| CORRUPT)?;
         let hash = digest(&shard);
         let manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
@@ -211,6 +217,18 @@ impl Session {
         v.as_i64().filter(|n| (0..self.slots).contains(n)).ok_or(SLOT)
     }
 
+    fn slot_bytes(&self,path:&std::path::Path)->Result<String,&'static str>{
+        let meta=fs::symlink_metadata(path).map_err(|_|NO_SAVE)?;
+        if !meta.is_file()||meta.len()>self.limit{return Err(CORRUPT);}
+        fs::read_to_string(path).map_err(|_|CORRUPT)
+    }
+
+    fn verify_slot(&self,bytes:&str,slot:i64)->Result<Game,&'static str>{
+        let restored=self.restore(bytes)?;
+        if serde_json::from_str::<Value>(&bytes).map_err(|_|CORRUPT)?["manifest"]["slot"]!=slot{return Err(CORRUPT);}
+        Ok(restored)
+    }
+
     fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {
         let op = if route == "menu" {
             if body.as_object().is_none_or(|o| o.len() != 3) || body.get("saveSlot").is_none() { return Err(FORMAT); }
@@ -218,6 +236,7 @@ impl Session {
         } else { route };
         let slot = self.slot(&body[if route == "menu" { "saveSlot" } else { "slot" }])?;
         let path = self.root.join(format!("{slot}.json"));
+        let mut previous=false;
         let clock = match op {
             "save" | "save_import" => {
                 let loaded = if op == "save_import" {
@@ -233,14 +252,14 @@ impl Session {
                 let bytes = self.encode(source, slot)?;
                 const WRITE:&str="E-SAVE-WRITE-FAIL";
                 fs::create_dir_all(&self.root).map_err(|_| WRITE)?;
-                let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-                let mut file = fs::File::create_new(&tmp).map_err(|_| WRITE)?;
-                let write = file.write_all(bytes.as_bytes()).and_then(|_| file.sync_all());
-                drop(file);
-                if write.and_then(|_| fs::rename(&tmp, path)).is_err() {
-                    let _ = fs::remove_file(tmp);
-                    return Err(WRITE);
+                if let Ok(old)=self.slot_bytes(&path){
+                    // 常规覆盖只比完整文件摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
+                    if self.verified.get(&slot).is_some_and(|v|*v==digest(&old))||self.verify_slot(&old,slot).is_ok(){
+                        replace_file(&path.with_extension("prev"),&old).map_err(|_|WRITE)?;
+                    }
                 }
+                replace_file(&path,&bytes).map_err(|_|WRITE)?;
+                self.verified.insert(slot,digest(&bytes));
                 let minute=source.minute;
                 // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
                 if self.fault.is_some(){
@@ -249,19 +268,48 @@ impl Session {
                 minute
             }
             "load" | "save_export" => {
-                let meta = fs::symlink_metadata(&path).map_err(|_| NO_SAVE)?;
-                if !meta.is_file() || meta.len() > self.limit { return Err(CORRUPT); }
-                let bytes = fs::read_to_string(path).map_err(|_| CORRUPT)?;
-                let restored = self.restore(&bytes)?;
-                if serde_json::from_str::<Value>(&bytes).map_err(|_|CORRUPT)?["manifest"]["slot"]!=slot{return Err(CORRUPT);}
+                let read=|path:&std::path::Path|{
+                    let bytes=self.slot_bytes(path)?;
+                    let game=self.verify_slot(&bytes,slot)?;
+                    Ok((bytes,game))
+                };
+                let (bytes,restored)=match read(&path){
+                    Err(CORRUPT) if op=="load"=>{
+                        previous=true;
+                        read(&path.with_extension("prev")).map_err(|_|CORRUPT)?
+                    }
+                    other=>other?,
+                };
+                if !previous{self.verified.insert(slot,digest(&bytes));}
                 if op == "save_export" { return Ok(json!({"bytes":bytes})); }
                 self.game = restored;
                 self.game.minute
             }
             _ => return Err(FORMAT),
         };
-        Ok(json!({"result":"ok","save":{"slot":slot,"clockMinute":clock}}))
+        let mut save=json!({"slot":slot,"clockMinute":clock});
+        if previous{save["previous"]=json!(true);}
+        Ok(json!({"result":"ok","save":save}))
     }
+}
+
+fn replace_file(path:&std::path::Path,text:&str)->std::io::Result<()>{
+    use std::sync::atomic::{AtomicU64,Ordering};
+    static NEXT:AtomicU64=AtomicU64::new(0);
+    let (tmp,mut file)=loop{
+        let seq=NEXT.fetch_add(1,Ordering::Relaxed);
+        let tmp=path.with_extension(format!("{}.{seq}.tmp",std::process::id()));
+        match fs::File::create_new(&tmp){
+            Ok(f)=>break (tmp,f),
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
+            Err(e)=>return Err(e),
+        }
+    };
+    let write=file.write_all(text.as_bytes()).and_then(|_|file.sync_all());
+    drop(file);
+    let result=write.and_then(|_|fs::rename(&tmp,path));
+    if result.is_err(){let _=fs::remove_file(tmp);}
+    result
 }
 
 type Table = serde_json::Map<String, Value>;

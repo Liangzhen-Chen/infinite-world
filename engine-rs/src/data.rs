@@ -229,6 +229,8 @@ pub struct County {
     pub recipes: Table<Recipe>,
     pub phases: Table<Value>,
     pub environment: Value,
+    #[serde(skip)]
+    pub(crate) weather:crate::environment::Weather,
     pub reshape: Value,
     pub parameters: Parameters,
     pub usage:crate::wear::Usage,
@@ -265,12 +267,21 @@ impl County {
         county["growth"]["people"].as_array_mut().ok_or("growth profiles")?.extend(visiting);
         let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
+        c.weather=crate::environment::Weather::compile(&mut c.environment)?;
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
         c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
+        let mut profiles=std::collections::BTreeSet::new();
         if c.growth.people.len()!=c.residents.len()+c.visitors.len(){return Err("growth profile coverage".into());}
         for (index,p) in c.growth.people.iter().enumerate(){
             let b=&mut c.residents.get_mut(&p.id).or_else(||c.visitors.get_mut(&p.id)).ok_or("unknown growth subject")?.body;
             if b.profile.replace(index).is_some(){return Err("duplicate growth subject".into());}
+        }
+        c.growth.people.append(&mut c.growth.avatars);
+        for (id,b) in c.residents.iter().chain(c.visitors.iter()).map(|(id,r)|(id,&r.body))
+            .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|(&t.subject,&t.body)))){
+            let index=b.profile.ok_or("missing growth profile")?;
+            let p=c.growth.people.get(index).filter(|p|&p.id==id).ok_or("growth subject mismatch")?;
+            if !profiles.insert(index){continue;}
             let mut derived=b.clone();
             c.growth.apply(&mut derived,c.at,None,c.scale);
             if derived.mass!=b.mass||derived.capacity!=b.capacity||derived.stomach!=b.stomach||derived.needs!=b.needs{
@@ -278,6 +289,7 @@ impl County {
                     p.id,derived.mass,b.mass,derived.capacity,b.capacity,derived.stomach,b.stomach,derived.needs,b.needs).into());
             }
         }
+        if profiles.len()!=c.growth.people.len(){return Err("growth profile coverage".into());}
         for (name,item) in &c.items{
             if item.volume_parts.len()!=item.volumes.len()||item.volume_parts.values().flatten().any(|[w,d]|*w<0||*d<=0)
                 ||item.portion_volumes(1).any(|(key,n)|item.volumes.get(key).copied().map(i128::from)!=Some(n)){

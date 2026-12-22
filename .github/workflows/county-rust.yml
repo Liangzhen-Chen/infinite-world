@@ -252,7 +252,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.compare_release
     runs-on: ubuntu-latest
     env:
-      BASE_SHA: c5c82f110162d895c50aba402c55b3eee83d24f8
+      BASE_SHA: 9eae41953a06574e856db8623724a870b7c18a5c
       IF_ENGINE: rust
     steps:
       - uses: actions/checkout@v4

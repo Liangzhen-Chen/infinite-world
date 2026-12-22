@@ -61,6 +61,9 @@ async function exercise(fault){
     };
     const button=name=>page.locator('.recovery').getByRole('button',{name,exact:true});
     const upload=async buffer=>{
+      const slots=page.locator('.recovery select');
+      assert.equal(await slots.locator('option[value="0"]').count(),1);
+      await slots.selectOption('1');
       const reply=page.waitForResponse(r=>r.url().endsWith('/save_import'));
       const dialog=page.waitForEvent('filechooser');
       await button('导入备份存档').click();

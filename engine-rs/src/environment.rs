@@ -1,5 +1,27 @@
 use crate::{body::{curve, ratio, UNIT}, data::{County}};
 use serde_json::{json, Value};
+use crate::body::Table;
+use std::cell::RefCell;
+
+#[derive(Default)]
+pub(crate) struct Weather{
+    curves:Table<Table<Vec<[i64;2]>>>,
+    // 同一气候格的不同起始相位各留最近一天。换档倒回日期也按种子重新推算。
+    last:RefCell<Table<std::collections::BTreeMap<(i128,i128),(i64,Value)>>>,
+}
+impl Weather{
+    pub(crate) fn compile(env:&mut Value)->Result<Self,Box<dyn std::error::Error>>{
+        let mut weather=Self::default();
+        for (key,row) in env["climate"].as_object_mut().ok_or("climate")?{
+            let curves:Table<Vec<[i64;2]>>=serde_json::from_value(row["curves"].take())?;
+            if curves.values().any(|v|v.is_empty()||v.windows(2).any(|p|p[0][0]>=p[1][0])){
+                return Err("invalid climate curve".into());
+            }
+            weather.curves.insert(key.clone(),curves);
+        }
+        Ok(weather)
+    }
+}
 
 
 fn number(v: &Value) -> i64 { v.as_i64().expect("integer rule") }
@@ -27,13 +49,16 @@ fn inside(row: &Value, phase: (i128,i128)) -> bool {
     !below("phaseFrom") && below("phaseTo")
 }
 
-fn lookup(table: &Value, x: i64) -> i64 {
-    let offset = x - number(&table["domainMin"]);
-    let step = number(&table["step"]);
-    let i = (offset / step) as usize;
-    let start = number(&table["values"][i]);
-    if offset % step == 0 { return start; }
-    start + ratio(number(&table["values"][i+1]) - start, offset % step, step)
+fn lookup(table:&Value,x:i64)->Option<i64>{
+    let values=table["values"].as_array()?;
+    let step=table["step"].as_i64().filter(|&n|n>0)?;
+    let offset=x.saturating_sub(table["domainMin"].as_i64()?).max(0);
+    let i=(offset/step) as usize;
+    if i>=values.len().checked_sub(1)?{return values.last()?.as_i64();}
+    let start=values[i].as_i64()?;
+    if offset%step==0{return Some(start);}
+    let difference=values[i+1].as_i64()?.checked_sub(start)?;
+    start.checked_add(ratio(difference,offset%step,step))
 }
 
 impl County {
@@ -60,27 +85,33 @@ impl County {
         let full = number(&env["turn"]);
         let a = &t["atan"];
         let input = number(&a["inScale"]);
-        let half_pi = lookup(a,input) * 2;
+        let half_pi = lookup(a,input)? * 2;
         let trig = |k: &str, n: i64, d: i64| lookup(&t[k], ratio(n.rem_euclid(d), 4*half_pi, d));
         let year = &self.parameters.year;
-        let decl = ratio(number(&env["tilt"]),trig("sin",day * number(&year["den"]),number(&year["num"])),UNIT);
-        let x = (trig("sin",lat,full) as i128 * trig("sin",decl,full) as i128 * UNIT as i128 /
-            (trig("cos",lat,full) as i128 * trig("cos",decl,full) as i128)) as i64;
-        if x.abs() >= UNIT { return Some(if x > 0 {self.day} else {0}) }
+        let decl = ratio(number(&env["tilt"]),trig("sin",day.rem_euclid(number(&year["num"])) * number(&year["den"]),number(&year["num"]))?,UNIT);
+        let numerator=trig("sin",lat,full)? as i128*trig("sin",decl,full)? as i128;
+        let denominator=trig("cos",lat,full)? as i128*trig("cos",decl,full)? as i128;
+        let x=i64::try_from(numerator.checked_mul(i128::from(UNIT))?.checked_div(denominator)?).ok()?;
+        if x.unsigned_abs() >= UNIT as u64 { return Some(if x > 0 {self.day} else {0}) }
         let root = ((UNIT - ratio(x,x,UNIT)) * UNIT).isqrt();
         if root == 0 {return Some(if x > 0 {self.day} else {0})}
         let value = ratio(x,input,root);
         let angle = if value >= number(&a["domainMin"]) && value <= number(&a["domainMax"]) {
-            lookup(a,value)
-        } else { value.signum()*half_pi - lookup(a,ratio(input,input,value)) };
+            lookup(a,value)?
+        } else { value.signum()*half_pi - lookup(a,ratio(input,input,value))? };
         Some(ratio(self.day, half_pi + angle, 2 * half_pi))
     }
 
     fn weather(&self, site: &str, cell: &str, day: i64) -> Option<Value> {
+        let phase=self.phase(site,0)?;
+        if let Some((_,value))=self.weather.last.borrow().get(cell).and_then(|v|v.get(&phase)).filter(|(date,_)|*date==day){
+            return Some(value.clone());
+        }
+        let curves=self.weather.curves.get(cell)?;
         let e = &self.environment;
         let local = &e["climate"][cell];
         let rows = e["weather"].as_object()?;
-        let first = day - day % number(&e["anchorDays"]);
+        let first = day - day.rem_euclid(number(&e["anchorDays"]));
         let mut previous = "";
         for k in first..=day {
             let (n,d) = self.phase(site,k)?;
@@ -90,8 +121,8 @@ impl County {
             for (key, row) in rows {
                 let common = local["common"][key].as_i64().unwrap_or(0);
                 if common == 0 {continue;}
-                let points: Vec<[i64;2]> = serde_json::from_value(local["curves"][key].clone()).ok()?;
-                let mut w = common * curve(&points, phase) * number(&e["weightScale"]) / self.scale;
+                let points=curves.get(key)?;
+                let mut w = common * curve(points, phase) * number(&e["weightScale"]) / self.scale;
                 if k > first { w *= if key == previous { number(&row["persistence"]) } else { number(&e["persistBase"]) }; }
                 total += u128::try_from(w).ok()?;
                 weights.push((total,key));
@@ -121,40 +152,43 @@ impl County {
         let (u, range) = self.draw("weather",cell,day*self.day,"weather_windDir");
         let offset = (2*spread as i128*u as i128/range as i128) as i64 - spread;
         let wind = (fixed(&local["wind"],self.scale)+offset).rem_euclid(number(&e["turn"]));
-        Some(json!({"state":previous,"cloud":r["cloud"],"humidity":r["humidity"],
+        let value=json!({"state":previous,"cloud":r["cloud"],"humidity":r["humidity"],
           "precipMm":if r["precipPhaseFrom"]=="none" {Some(0.0)} else {qty(&r["precipMm"],"weather_precip")},
-          "windMps":qty(&r["windMps"],"weather_windSpeed"),"windDirDeg":wind as f64/self.scale as f64}))
+          "windMps":qty(&r["windMps"],"weather_windSpeed"),"windDirDeg":wind as f64/self.scale as f64});
+        self.weather.last.borrow_mut().entry(cell.to_owned()).or_default().insert(phase,(day,value.clone()));
+        Some(value)
     }
 
     fn date(&self,now:&mut Value,calendar:Option<&str>,minute:i64)->Option<&'static str>{
         let Some(id)=calendar else{return Some("calendar_from")};
         let rule=&self.environment["calendars"][id];
         if rule["dayStart"]!="midnight"{return Some("day_start");}
-        let elapsed=minute-number(&rule["epochMinute"]);
+        let elapsed=i128::from(minute)-i128::from(number(&rule["epochMinute"]));
         let cycle=rule["cycle"].as_array().unwrap();
         let length=number(&rule["length"]);
-        let mut rest=(elapsed/self.day)%length;
-        let first_year=(elapsed/self.day/length)*cycle.len() as i64+1;
+        let date=elapsed.div_euclid(self.day.into());
+        let mut rest=date.rem_euclid(length.into()) as i64;
+        let first_year=date.div_euclid(length.into())*cycle.len() as i128+1;
         for (index,months) in cycle.iter().enumerate(){
             for m in months.as_array().unwrap(){
                 let days=number(&m["days"]);
                 if rest>=days{rest-=days;continue;}
-                now["calendar"]=json!({"id":id,"year":first_year+index as i64,"month":m["month"],
+                now["calendar"]=json!({"id":id,"year":first_year+index as i128,"month":m["month"],
                     "day":rest+1,"leap":m["leap"],"weekOfMonth":1+rest/number(&rule["weekDays"])});
                 let parts=&rule["dayParts"];
                 let (Some(count),Some(offset))=(parts["count"].as_i64().filter(|n|*n>0),parts["offsetMinutes"].as_i64())
                     else{return Some("day_parts")};
-                now["dayPart"]=json!((elapsed-offset).rem_euclid(self.day)*count/self.day);
+                now["dayPart"]=json!((elapsed-i128::from(offset)).rem_euclid(self.day.into())*i128::from(count)/i128::from(self.day));
                 return None;
             }
         }
-        unreachable!("invalid calendar cycle")
+        Some("day_start")
     }
 
     pub fn now(&self, place: &str, pos:&crate::data::Cell, calendar:Option<&str>, minute: i64, load: (i64,i64)) -> Value {
         let p = &self.places[place];
-        let day = minute / self.day;
-        let mut now = json!({"minute":minute,"day":day,"minuteOfDay":minute%self.day,"gaps":[] ,
+        let day = minute.div_euclid(self.day);
+        let mut now = json!({"minute":minute,"day":day,"minuteOfDay":minute.rem_euclid(self.day),"gaps":[] ,
             "calendar":null,"dayPart":null,"loadRatio":load.0 as f64/self.scale as f64,"speedFactor":load.1 as f64/self.scale as f64});
         let mut gaps=Vec::new();
         if let Some(gap)=self.date(&mut now,calendar,minute){gaps.push(gap);}

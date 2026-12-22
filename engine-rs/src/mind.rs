@@ -25,6 +25,7 @@ struct Belief<'a>{
     usage:&'a crate::wear::Usage,
     nutrition:&'a [(String,Vec<i64>)],
     payer:bool,
+    supply_contract:bool,
     focus:bool,
     flow:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
@@ -397,8 +398,11 @@ impl Game{
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
+        // 同一份感知只筛一次本人可见的条款。交易或签约后与报价一起重新投影。
+        let agreements:Vec<_>=self.known_agreements(id).collect();
+        let supply=agreements.iter().any(|r|r.issuer!=id&&r.deliver.source.is_none());
         let order_active=a.recall.orders.iter().any(|&(g,_,t)|t.fresh(&c.parameters,self.minute)&&work::current(&c.products,&v,c.day,hours.1,g,t));
-        let orders=a.recall.job.is_some()||order_active;
+        let orders=supply||a.recall.job.is_some()||order_active;
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
@@ -461,8 +465,6 @@ impl Game{
         drop(equipment);
         let _draws=Phase::Draws.start();
         let food=c.products.nourishing.get(&v.body.species);
-        // 同一份感知只筛一次本人可见的条款。交易或签约后与报价一起重新投影。
-        let agreements:Vec<_>=self.known_agreements(id).collect();
         let assigned=agreements.iter().any(|r|r.counterparty.as_deref()==Some(id));
         for s in &v.here{
             let row=s.row;
@@ -497,7 +499,7 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -513,7 +515,10 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||belief.order_active;
+        let delivery=belief.agreements.iter().find(|r|r.deliver.source.is_none()&&r.counterparty.as_deref()==Some(id))
+            .map(|r|r.place.as_str());
+        let commerce=delivery.is_some()||belief.supply_contract||
+            belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||belief.order_active;
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
         let journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
@@ -533,7 +538,7 @@ impl Game{
         belief.trips.reserve(v.known.len());
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
-            let shop_site=commerce&&(Some(site)==belief.recall.market||
+            let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
                 belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
@@ -638,7 +643,7 @@ impl Game{
                     continue;
                 }
             }
-            if belief.agreements.iter().any(|r|r.status=="active"){
+            if belief.supply_contract||belief.agreements.iter().any(|r|r.status=="active"){
                 self.routes(c,id,&mut belief);
             }
             if let Some(step)=self.agreement_step(c,id,&belief){

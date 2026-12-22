@@ -1,6 +1,8 @@
 use super::*;
 #[cfg(test)]
 mod evidence;
+#[cfg(test)]
+mod quotes;
 use crate::ledger::{Lot,Source};
 use serde::Deserialize;
 
@@ -40,6 +42,8 @@ impl Agreement {
     pub(crate) fn share_due(&self)->Option<i64>{
         self.reward.account.is_none().then(||self.deliver.qty-self.reward.qty)
     }
+    // remaining 只记指定来源尚未完成的采集。交割时只扣给对方的净额。
+    pub(crate) fn transfer_qty(&self)->i64{self.share_due().unwrap_or(self.deliver.qty)}
     fn due(&self)->i64{self.deadline_minute.unwrap_or(self.expires_at_minute)}
     pub fn shown(&self)->Value{
         let mut v=json!(self);
@@ -68,6 +72,12 @@ impl Partition {
 impl Game{
     pub(super) fn restore_agreements(&mut self){
         self.obligations.expiry=self.obligations.live.values().map(Agreement::due).min();
+    }
+    // 只看本人刚过期的委托。下一次开集、现场新见闻或重新走完一趟的时间才可能改变供求。
+    pub(crate) fn previously_unfilled(&self,id:&str,place:&str,point:&str,good:&str,since:i64)->bool{
+        self.obligations.history.iter().rev().take_while(|r|r.closed_at_minute.is_some_and(|m|m>since))
+            .any(|r|r.issuer==id&&r.place==place&&r.status=="cancelled"&&r.closed_at_minute==Some(r.expires_at_minute)&&
+                r.deliver.source.as_deref()==Some(point)&&r.deliver.resource==good)
     }
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
@@ -138,13 +148,32 @@ impl Game{
     }
     pub(crate) fn has_assignment(&self,id:&str)->bool{self.obligations.has_assignment(id)}
 
+    pub(crate) fn delivery_ready(&self,c:&County,id:&str,r:&Agreement)->Result<(),Refusal>{
+        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.due()<=self.minute{return Err(REFUSED);}
+        if r.remaining!=0{return Err("why_delivery_collect");}
+        let worker=&self.actors[id];
+        if worker.away()||worker.busy()||!worker.able(c){return Err(REFUSED);}
+        if worker.site()!=&r.place{return Err("why_delivery_return");}
+        let maker=&self.actors[&r.issuer];
+        // 缺席只说明现场看不到人。不得透露异地活动、去向、病情或预计醒来的时刻。
+        if !maker.visible_at(&r.place){return Err("why_delivery_absent");}
+        if maker.activity().as_ref().is_some_and(|a|matches!(a.action,Action::Sleep)){return Err("why_delivery_asleep");}
+        if maker.away()||maker.busy(){return Err("why_delivery_busy");}
+        if !maker.able(c){return Err("why_delivery_unavailable");}
+        Ok(())
+    }
+    pub(crate) fn delivery_lot(&self,c:&County,id:&str,key:&str,r:&Agreement)->Result<(),Refusal>{
+        self.handover(c,id,key,r.transfer_qty())?;
+        if self.ledger.goods()[id][key].resource!=r.deliver.resource{return Err(REFUSED);}
+        Ok(())
+    }
+
     // 收货人回到现场、睡醒或做完手头的事，已经等在当地的承约人才能看见。
-    pub(super) fn notify_delivery(&mut self,id:&str){
+    pub(super) fn notify_delivery(&mut self,c:&County,id:&str){
         if self.obligations.live.is_empty(){return;}
         let waiting:Vec<_>=self.obligations.receiving(id).filter_map(|r|{
-            if r.place!=*self.actors[id].site()||r.remaining!=0{return None;}
             let who=r.counterparty.as_deref()?;
-            (self.actors[who].site()==&r.place).then(||who.to_owned())
+            self.delivery_ready(c,who,r).is_ok().then(||who.to_owned())
         }).collect();
         for peer in waiting{self.wake(&peer,self.minute+1);}
     }
@@ -158,12 +187,11 @@ impl Game{
     fn fulfill(&mut self,c:&County,id:&str,s:&Selection,r:&Agreement)->Result<(),Refusal>{
         let maker=&r.issuer;
         let (owner,key)=s.lot.as_ref().ok_or(REFUSED)?;
-        if owner!=id||r.counterparty.as_deref()!=Some(id)||self.actors[id].site!=r.place||
-            self.actors[maker].site!=r.place||self.actors[maker].away()||!self.actors[maker].able(c){return Err(REFUSED);}
-        self.handover(c,id,key,r.deliver.qty)?;
+        if owner!=id{return Err(REFUSED);}
+        self.delivery_ready(c,id,r)?;
+        self.delivery_lot(c,id,key,r)?;
         let good=&r.deliver.resource;
-        if self.ledger.goods()[id][key].resource!=*good{return Err(REFUSED);}
-        let mut n=r.deliver.qty;
+        let n=r.transfer_qty();
         let mut legs=Vec::new();
         let mut partition=None;
         if let Some((payment,change))=self.release_reward(r,id){
@@ -172,7 +200,6 @@ impl Game{
             legs.push(payment);
             partition=Some(change);
         }else{
-            n=r.share_due().ok_or(REFUSED)?;
             if !self.can_receive_share(c,maker,good,n){return Err("why_maker_too_heavy");}
         }
         legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:good.clone(),qty:n.into(),to:Some((maker.clone(),None))});
@@ -206,7 +233,7 @@ impl Game{
     }
     pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
         if !self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
-        if self.actors[id].away(){return Err(REFUSED);}
+        if self.actors[id].away()||self.actors[id].busy(){return Err(REFUSED);}
         let row=if op=="obligation.post"{self.post_terms(c,id,s)?}else{
             let mut r=self.obligations.live.get(s.targets.get("id").ok_or(REFUSED)?).filter(|r|self.minute<r.due()).cloned().ok_or(REFUSED)?;
             match op{

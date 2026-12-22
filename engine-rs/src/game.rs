@@ -175,6 +175,10 @@ impl Actor {
         self.activity.as_ref().is_some_and(|a|!matches!(a.action,Action::Wait))
     }
 
+    pub(crate) fn visible_at(&self,site:&str)->bool{
+        self.site==site&&!self.lost&&!self.outside()&&self.on_road().is_none()
+    }
+
     pub fn away(&self) -> bool {
         self.lost || self.outside() || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
     }
@@ -247,6 +251,8 @@ pub struct Game {
     pub checkpoint: Option<String>,
     pub stopped:bool,
     #[serde(skip)]
+    pub(crate) watch_seat:Option<String>,
+    #[serde(skip)]
     occupants: Table<BTreeSet<String>>,
     #[serde(skip)]
     due: BTreeMap<i64,Vec<Person>>,
@@ -262,7 +268,7 @@ impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),checked_inputs:BTreeMap::new(),stopped:false,panicked:false,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),checked_inputs:BTreeMap::new(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -277,6 +283,7 @@ impl Game {
         self.inputs.push_back(entry);
         self.halt=None;
         self.stopped=false;
+        self.watch_seat=None;
     }
 
     pub(crate) fn notice(&mut self,c:&County,id:&str,code:&str,name:&str,n:i128){
@@ -383,9 +390,9 @@ impl Game {
 
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
-        let result=self.finish_activity(c,id,Settlement(activity),interrupted)?;
-        self.notify_delivery(id);
-        Ok(result)
+        let result=self.finish_activity(c,id,Settlement(activity),interrupted);
+        self.notify_delivery(c,id);
+        result
     }
 
     pub(crate) fn release(&mut self,c:&County,id:&str,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
@@ -398,6 +405,7 @@ impl Game {
             Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
             Ok(_)=>None,
             Err(cause)=>{
+                if cause=="Panic"{self.panicked=true;return Err(cause);}
                 self.event(c,id,"interrupt",cause);
                 self.take_activity(id);
                 None
@@ -943,7 +951,10 @@ impl Game {
         };
         r["stateSeq"]=json!(seq);
         r["advancedMinutes"]=json!(self.minute-before);
-        if self.stopped{r["stoppedByWatch"]=json!(true);}
+        if self.stopped{
+            r["stoppedByWatch"]=json!(true);
+            if let Some(peer)=&self.watch_seat{r["watchSeat"]=json!(peer);}
+        }
         r
     }
 }

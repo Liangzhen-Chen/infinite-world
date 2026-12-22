@@ -46,6 +46,8 @@ const server = createServer((req, raw) => {
   const path = inner.split('?')[0];
   // 交给路由的请求：url 去掉挂载前缀（与 express Router 挂在前缀上时一致）；请求体不预解析，由插件读流。
   req.url = inner;
+  // 进程失联后首次打开恢复页也需要配置，不能依赖一次成功的快照。
+  raw.setHeader('Save-Slot-Count', rust.saveSlotCount);
   const res = wrapRes(raw);
   const post = req.method === 'POST' ? posts.get(path) : undefined;
   const get = req.method === 'GET' ? gets.find((g) => (typeof g.path === 'string' ? g.path === path : g.path.test(path))) : undefined;
@@ -55,7 +57,13 @@ const server = createServer((req, raw) => {
 });
 
 const port = process.env.PORT === undefined ? HOST.port : Number(process.env.PORT);
-server.once('close', () => rust.close());
+function shutdown() {
+  server.close();
+  server.closeAllConnections();
+  rust.close();
+}
+process.once('SIGINT', shutdown);
+process.once('SIGTERM', shutdown);
 server.once('error', () => rust.close());
 server.listen(port, HOST.bind, () => {
   const addr = server.address();

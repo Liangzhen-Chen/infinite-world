@@ -8,7 +8,7 @@
 import { desktop } from './desktop.mjs';
 import { loadLabels } from './labels.mjs';
 
-/** @typedef {{wireBody: string | null, bytes: Uint8Array}} RawReply */
+/** @typedef {{wireBody: string | null, bytes: Uint8Array, saveSlotCount?: number}} RawReply */
 /** @typedef {{post: (route: string, body: unknown) => Promise<RawReply>, getJson: (path: string) => Promise<any>, decode: (bytes: Uint8Array) => string}} Net */
 /** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void, viewport?: Window}} Dom */
 /** @typedef {{download: (name: string, bytes: Uint8Array) => void, pick: () => Promise<string | null>}} Files */
@@ -166,8 +166,12 @@ export async function mount(caps) {
   };
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
-  // 一次只做一件事（SLIM-1A 防连点）：一次操作从发请求到整页重画完才算完，其间再点任何按钮即忽略（返回 null，同未发出）。
+  // 从发请求到整页重画期间锁住重复操作。只有在途停步可等到本次刷新后再核对目标。
   let inFlight = false;
+  /** @type {(() => void) | undefined} */
+  let pendingStop;
+  /** @type {string | undefined} */
+  let travellingTo;
   /** @template T @param {() => Promise<T>} work @returns {Promise<T | null>} */
   const exclusive = async (work) => {
     if (inFlight) return null;
@@ -176,6 +180,9 @@ export async function mount(caps) {
       return await work();
     } finally {
       inFlight = false;
+      const stop = pendingStop;
+      pendingStop = undefined;
+      stop?.();
     }
   };
   const send = async (route, body) => {
@@ -229,7 +236,7 @@ export async function mount(caps) {
   /** 一条回复的显示节点：操作、结果、原因（错误码的 hint）、用时与单位、存档槽。 @param {Record<string, any>} r */
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
-    if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
+    if (!r.save?.previous && typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
     // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.advancedMinutes > 0) {
@@ -247,6 +254,16 @@ export async function mount(caps) {
     // 只在大于 0 时才说的事实（layout.positiveOnly，如做坏的批数）：是 0 就是没有这回事，不显示。
     for (const k of layout.positiveOnly) if (isCount(facts[k]) && !fewer(0, facts[k])) quiet.add(k);
     out.push(...factNodes(facts, quiet));
+    if (r.stoppedByWatch && r.watchSeat) {
+      const peer = named('span', layout.notices.peer);
+      peer.textContent = peer.textContent.replace('{0}', () => labels.labelOf(r.watchSeat).text);
+      out.unshift(peer);
+    }
+    if (r.save?.previous) {
+      const warning = named('strong', layout.notices.previous);
+      warning.append(' ', num('span', r.save.clockMinute), ' ', named('span', layout.timeUnit));
+      out.unshift(warning);
+    }
     if (r.save) {
       const slot = el('span');
       slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot));
@@ -262,7 +279,7 @@ export async function mount(caps) {
     stage?.receipt(op,reply);
     // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
     if (log.length > logBlock?.keep) log.pop();
-    feedback.dataset.result = String(reply.result);
+    feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
     feedback.replaceChildren(...outcome(log[0]));
     renderLog();
   };
@@ -662,11 +679,16 @@ export async function mount(caps) {
       }
       bodies[block.block].replaceChildren(...buttons);
     },
-    save(block) {
-      if (bodies[block.block].childElementCount > 0) return;
+    save(block, view) {
+      const panel = bodies[block.block];
+      const valid = Number.isSafeInteger(view.saveSlotCount) && view.saveSlotCount > 0;
+      // 槽配置错误不占用请求状态，其他菜单动作仍可正常结束。
+      if (!valid) notice.replaceChildren(named('span', layout.notices.slots));
+      if (valid && panel.dataset.count === String(view.saveSlotCount)) return;
+      panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });
       const select = el('select', { code: block.slotToken });
-      for (const n of block.slots) {
+      for (let n = 0; n < view.saveSlotCount; n++) {
         const opt = el('option', { value: n });
         opt.value = String(n);
         opt.textContent = String(n);
@@ -685,7 +707,12 @@ export async function mount(caps) {
       const saveOp = (op) => () => exclusive(async () => {
         const raw = await send('menu', { payload: 'act', save: op, saveSlot: slot() });
         if (raw === null) return;
-        record(enumCode('save', op), json(raw));
+        const reply = json(raw);
+        record(enumCode('save', op), reply);
+        if (!recovery.hidden && reply.result !== RESULT_OK) {
+          if (reply.code) recovery.querySelector('p')?.replaceChildren(named('span', reply.code, HINT));
+          return;
+        }
         await refresh();
       });
       const doExport = () => exclusive(async () => {
@@ -701,13 +728,23 @@ export async function mount(caps) {
         const bytes = await files.pick();
         if (bytes === null) return;
         await exclusive(async () => {
-          const raw = await send('import', { slot: slot(), bytes });
+          const target = slot();
+          const raw = await send('import', { slot: target, bytes });
           if (raw === null) return;
           const result = json(raw);
           record(block.buttons.import, result);
-          if (!recovery.hidden && result.result !== RESULT_OK) {
-            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
-            return;
+          if (!recovery.hidden) {
+            let restored = result;
+            if (result.result === RESULT_OK) {
+              const load = await send('menu', { payload: 'act', save: 'load', saveSlot: target });
+              if (!load) return;
+              restored = json(load);
+              record(enumCode('save', 'load'), restored);
+            }
+            if (restored.result !== RESULT_OK) {
+              if (restored.code) recovery.querySelector('p')?.replaceChildren(named('span', restored.code, HINT));
+              return;
+            }
           }
           await refresh();
         });
@@ -719,11 +756,16 @@ export async function mount(caps) {
         const restart = button(layout.recovery.restart, async () => {
           await exclusive(() => refresh(true));
         });
-        recovery.replaceChildren(message, button(layout.recovery.import, doImport), restart, label, button(b.load, saveOp('load')));
+        if (valid) recovery.replaceChildren(message, button(layout.recovery.import, doImport), restart, label, button(b.load, saveOp('load')));
+        else recovery.replaceChildren(message, named('p', layout.notices.slots), restart);
         recovery.hidden = false;
         restart.scrollIntoView?.({block:'center'});
       };
-      bodies[block.block].replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
+      if (!valid) {
+        panel.replaceChildren(named('p', layout.notices.slots));
+        return;
+      }
+      panel.replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
     },
     /**
      * 「此刻做不了」（服务端 unavailable：与此时此地有关、写者此刻拒了的动作，带写者的原拒因）：只读、灰显，没有可点的东西。
@@ -771,31 +813,41 @@ export async function mount(caps) {
     const raw = await send('menu', { payload: 'ui', command: 'view', ...(restart ? {panel:'restart'} : stage?.panel()) });
     if (raw === null) return null;
     const view = json(raw);
+    travellingTo = view.spatial?.county?.travel?.to;
+    for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
       return null;
     }
     if (!recovery.hidden) {
       const block = layout.blocks.find((/** @type {any} */ b) => b.kind === 'save');
-      bodies[block.block].prepend(recovery.querySelector('label'));
+      const slot = recovery.querySelector('label');
+      if (slot && !bodies[block.block].querySelector('select') && bodies[block.block].dataset.count) bodies[block.block].prepend(slot);
       recovery.hidden = true;
       recovery.replaceChildren();
       intents.clear();
     }
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
-    for (const b of layout.blocks) draw[b.kind](b, view);
+    for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
       stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
-        perform: (a,params) => exclusive(async () => {
-          const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
-          if(!raw)return null;
-          const reply=json(raw);
-          record(a.act,reply);
-          const next=await refresh();
-          if(reply.code===STALE)setNotice('stale');
-          return next && reply.result===RESULT_OK && !reply.stoppedByWatch ? next : null;
-        })
+        perform: async (a,params) => {
+          if(params.stop&&inFlight){
+            if(pendingStop)return null;
+            await new Promise(resolve=>{pendingStop=()=>resolve(undefined);});
+            if(travellingTo!==params.targets.place)return null;
+          }
+          return exclusive(async () => {
+            const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
+            if(!raw)return null;
+            const reply=json(raw);
+            record(a.act,reply);
+            const next=await refresh();
+            if(reply.code===STALE)setNotice('stale');
+            return { view: next, reply };
+          });
+        }
       });
       for(const mod of caps.modules??[])stage.register(mod.key,mod.open,mod.render);
     }
@@ -803,6 +855,5 @@ export async function mount(caps) {
     return view;
   };
 
-  for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, null);
   await exclusive(refresh);
 }

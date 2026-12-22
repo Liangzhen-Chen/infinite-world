@@ -32,7 +32,7 @@
 .opening #uitok_blk_save span {color:var(--gold)}
 .inworld header {display:none}
 .inworld .feedback {position:relative}
-.inworld .feedback[data-result="rejected"],.inworld .feedback[data-result="error"] {position:fixed;z-index:10;bottom:0;right:0;box-shadow:0 -6px 20px #20160d24;pointer-events:none}
+.inworld .feedback[data-result="previous"],.inworld .feedback[data-result="rejected"],.inworld .feedback[data-result="error"] {position:fixed;z-index:10;bottom:0;right:0;box-shadow:0 -6px 20px #20160d24;pointer-events:none}
 .desktop {--rail:340px;display:grid;height:100dvh;min-height:570px;grid-template-columns:minmax(0,1fr) 9px clamp(250px,var(--rail),60vw);grid-template-rows:86px minmax(0,1fr) 56px;overflow:hidden;background:var(--pine);font-variant-numeric:tabular-nums}
 .vitals,.dock {grid-column:1/-1;display:flex;align-items:center;justify-content:space-around;background:linear-gradient(115deg,#132928,#23403b 58%,#192f2f);color:var(--ivory);box-shadow:inset 0 -2px #b59259,inset 0 -5px #101f20;z-index:2}
 .vitals {padding:0 1.6vw;column-gap:1.9vw;position:relative}

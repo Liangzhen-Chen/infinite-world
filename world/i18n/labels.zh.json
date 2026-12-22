@@ -47,6 +47,27 @@
  "uitok_gross": {
   "label": "交付总件数"
  },
+ "why_delivery_busy": {
+  "label": "收货人正忙。等对方停下手里的事，再在交接点交货。"
+ },
+ "why_delivery_asleep": {
+  "label": "收货人正在睡觉。请留意交货期限，等对方醒来再交。"
+ },
+ "why_delivery_absent": {
+  "label": "交接点没见到收货人。请在这里等对方回来，留意交货期限。"
+ },
+ "why_delivery_return": {
+  "label": "还没到约好的地方。请带货回交接点。"
+ },
+ "why_delivery_collect": {
+  "label": "还没采够约定的数量。请先去约定的取用点采齐。"
+ },
+ "why_delivery_goods": {
+  "label": "手上没有足量的可交货物。请按约备齐后再交。"
+ },
+ "why_delivery_unavailable": {
+  "label": "收货人现在无法接货。请稍后再试，留意交货期限。"
+ },
  "why_obligation": {
   "label": "请核对约定的双方、地点、期限、交付量及报酬"
  },
@@ -321,7 +342,7 @@
   "label": "点门牌或街名走过去。"
  },
  "atlas_unreachable": {
-  "label": "这里走不通。"
+  "label": "从这里没有通往所选位置的步行路线。请改点同一聚落的街道，去外地请用县图。"
  },
  "atlas_continuing": {
   "label": "赶路中"
@@ -6321,14 +6342,23 @@
  "uitok_notice_envelope_dropped": {
   "label": "有内容被丢弃"
  },
+ "uitok_notice_previous": {
+  "label": "最新存档损坏，已退回上一份。恢复时刻为世界时间"
+ },
+ "uitok_notice_slots": {
+  "label": "没能读取存档槽数，存读档暂不可用。请检查宿主连接后刷新。"
+ },
+ "atlas_peerStop": {
+  "label": "已为队友 {0} 停下。请切换到该人物的席位，查看身体提醒和还价消息。"
+ },
  "uitok_notice_interrupted": {
-  "label": "现场有变，已停下"
+  "label": "身体状况或现场有变化，已停下。请查看身体提醒和还价消息。"
  },
  "uitok_notice_offline": {
   "label": "连不上"
  },
  "uitok_notice_stale": {
-  "label": "画面可能已过期"
+  "label": "刚才的画面已经过期，请看清当前位置后再操作。"
  },
  "uitok_notice_waiting": {
   "label": "等待中"
