@@ -12,6 +12,23 @@ pub(crate) fn order()->Value{
 }
 
 fn select(c:&County)->Option<Value>{
+    select_with_buyer(c,|_|true)
+}
+
+// 闭市才验货的座席没有自治补给。只用开局负重、路程和身体投影预判，绝不试跑挑成交者。
+pub(crate) fn market_order(c:&County,g:&crate::game::Game)->Value{
+    select_with_buyer(c,|id|{
+        let Some(place)=&c.residents[id].market else{return false};
+        let a=&g.actors()[id];
+        let speed=g.ledger().speed(c,id,&a.body);
+        let Ok((dt,_))=c.walk(a.site(),a.pos(),place,g.minute,speed)else{return false};
+        let market=&c.parameters.market;
+        let start=market.hours(g.minute+dt.max(1),c.day).0;
+        market.hours(start,c.day).1.is_some_and(|close|!a.body_at(c,close).fatal())
+    }).expect("no funded shared production order with a buyer able to wait until close")
+}
+
+fn select_with_buyer(c:&County,eligible:impl Fn(&str)->bool)->Option<Value>{
     let money=|id:&str|c.inventory.iter().find(|l|l.owner==id&&l.qty>0&&l.loose&&l.spendable&&l.place.is_none()&&
         c.items.get(&l.resource).is_some_and(|it|it.medium&&it.trade));
     let p=&c.parameters;
@@ -19,7 +36,7 @@ fn select(c:&County)->Option<Value>{
         let home=&r.place;
         if money(seller).is_none(){continue;}
         let Some((buyer,other))=c.residents.iter().rev().find(|(id,b)|*id!=seller&&b.place==*home&&money(id).is_some()&&
-            b.body.household.iter().any(|h|r.body.household.contains(h))) else{continue};
+            b.body.household.iter().any(|h|r.body.household.contains(h))&&eligible(id)) else{continue};
         let pay=money(buyer)?;
         let house=r.body.household.iter().find(|h|other.body.household.contains(h))?;
         for (name,recipe) in &c.recipes{
