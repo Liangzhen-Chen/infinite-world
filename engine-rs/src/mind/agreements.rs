@@ -1,6 +1,8 @@
 use super::*;
 use crate::memory::Order;
 
+fn back_before_due(cost:i64,remaining:i64)->bool{cost<remaining}
+
 pub(super) enum Step{
     Commit(&'static str,Selection),
     Go(Action,i64),
@@ -116,7 +118,7 @@ impl Belief<'_>{
     }
 
     // 去交割地途中或等人期间，只绕行本人已知、能直接摄入且来得及回场的补给点。
-    fn meeting_break(&self,c:&County,place:&str,due:i64)->Option<Step>{
+    fn meeting_break(&self,c:&County,place:&str,due:i64,loaded:bool)->Option<Step>{
         let v=&self.view;
         let mut best=None;
         let mut wait=None;
@@ -129,10 +131,20 @@ impl Belief<'_>{
                     let row=c.geo.source(tap).1;
                     row.facility&&row.product==name
                 }){continue;}
-                let Some((_,time,gain))=self.portion(i,&self.items[name],i128::MAX) else{continue};
+                let item=&self.items[name];
+                let Some((_,mut time,gain))=self.portion(i,item,i128::MAX) else{continue};
+                if loaded&&v.site==place&&n.feel.is_some()&&n.marks.first().is_some_and(|&m|n.severity<m){
+                    // 只推进自己的缺口与胃余量，不推测异地余水。
+                    let mut later=v.body.clone().into_owned();
+                    later.settle(t.minutes,self.day,false);
+                    let room=later.room(v.minute+t.minutes,&self.parameters.emptying);
+                    let Some((q,_))=later.serving(i,item,i128::MAX,room)else{continue};
+                    let pace=self.parameters.pace[item.volumes.keys().next()?];
+                    time=time.max(ceiling(i128::from(q)*i128::from(item.mass),pace));
+                }
                 let Ok((back,_))=c.walk(t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
-                let cost=t.minutes+time+back.max(1);
-                if cost>=due-v.minute{continue;}
+                let cost=t.minutes.checked_add(time)?.checked_add(back.max(1))?;
+                if !back_before_due(cost,due-v.minute){continue;}
                 // 仅在现场、轻度感知、还能完整往返时短候。身体闹钟和交付通知均可提早唤醒。
                 if v.site==place&&n.feel.is_some()&&n.marks.first().is_some_and(|&m|n.severity<m){
                     let slack=(due-v.minute).min(self.left(n))-cost-1;
@@ -290,9 +302,12 @@ impl Game{
                     if let Some(step)=b.drink_pause(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     if let Some(step)=b.carry_for_meeting(due,*dt,extra){return Some(step);}
                 }
-                if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
+                if let Some(step)=b.meeting_break(c,&r.place,due,d.source.is_some()){return Some(step);}
                 if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
                 let retry=b.revisit_at(due);
+                if d.source.is_some()&&v.body.needs.iter().any(|n|n.asleep<0&&n.feel.is_some_and(|f|n.severity>=f)){
+                    return None;
+                }
                 return b.affords(retry-v.minute).then_some(Step::Meet(retry));
             }
             let point=d.source.as_deref()?;
@@ -339,7 +354,7 @@ impl Game{
                 }
                 if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
                 if worker.site()!=&r.place||worker.away(){
-                    if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
+                    if let Some(step)=b.meeting_break(c,&r.place,due,false){return Some(step);}
                 }
                 let retry=b.revisit_at(due);
                 return b.affords(retry-v.minute).then_some(Step::Meet(retry));
@@ -577,4 +592,11 @@ fn drink_pause_needs_an_actual_drink_and_time_before_delivery(){
     assert!(b.drink_pause(&c,&landing,&home,edge-1).is_none());
     b.next_need=std::cell::OnceCell::from(Some(1));
     assert!(b.drink_pause(&c,&landing,&home,now+c.day).is_none());
+}
+
+#[test]
+fn meeting_needs_time_for_the_arrival_portion_and_return(){
+    assert!(back_before_due(147+3+147,298));
+    assert!(!back_before_due(147+3+147,297));
+    assert!(!back_before_due(147+3+147,296));
 }

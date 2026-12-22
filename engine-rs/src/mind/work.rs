@@ -80,7 +80,7 @@ impl crate::data::Parameters{
 
 #[derive(Default)]
 pub(super) struct Intent{
-    pub resume:Option<(usize,i64,Option<super::Choice>)>,
+    pub resume:Option<(usize,i64,Option<super::Choice>,Option<(Action,i64)>)>,
     pub sold:Option<super::AfterSale>,
     pub goal:Option<(Site,usize)>,
     pub gathering:Option<Good>,
