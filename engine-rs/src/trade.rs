@@ -15,7 +15,7 @@ pub(crate) fn quantity(value:i128)->Option<i64>{
 #[derive(Default,serde::Deserialize)]
 #[serde(transparent)]
 pub struct Offers{
-    rows:std::collections::HashMap<String,Offer>,
+    rows:crate::fast_hash::StringMap<Offer>,
     #[serde(skip)]
     book:OfferIndex,
 }

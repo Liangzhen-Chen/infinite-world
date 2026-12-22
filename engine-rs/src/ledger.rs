@@ -54,7 +54,7 @@ mod quantity {
 // 全账遍历、存档及恢复校验都保留原来的两层字典序。
 #[derive(Deserialize)]
 #[serde(transparent)]
-pub struct Accounts<T>(std::collections::HashMap<String,Table<T>>);
+pub struct Accounts<T>(crate::fast_hash::StringMap<Table<T>>);
 impl<T> Default for Accounts<T>{
     fn default()->Self{Self(Default::default())}
 }

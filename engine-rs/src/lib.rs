@@ -23,6 +23,7 @@ mod reshape;
 mod scheduler;
 mod mind;
 mod index;
+mod fast_hash;
 mod memory;
 mod practice;
 #[cfg(test)]

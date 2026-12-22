@@ -252,7 +252,7 @@ pub struct County {
     #[serde(skip)]
     pub outdoors:crate::travel::Ground,
     #[serde(skip)]
-    pub agent_names:std::collections::HashMap<String,usize>,
+    pub agent_names:crate::fast_hash::StringMap<usize>,
 }
 
 impl County {
