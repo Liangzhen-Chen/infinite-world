@@ -95,7 +95,8 @@ impl Game{
                         let mut s=Selection::default();
                         s.targets.insert("id".into(),r.id.clone());
                         s.lot=Some((id.to_owned(),(*key).clone()));
-                        return Some(Step::Submit(s,b.revisit_at(due)));
+                        let retry=b.revisit_at(due);
+                        return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));
                     }
                 }
                 let back=(v.site!=r.place).then(||trip(&r.place)).flatten().filter(|(_,t)|v.minute+t<due);

@@ -384,7 +384,7 @@ fn return_load_is_reserved_before_a_porter_accepts_and_rechecked_at_delivery(){
             if !l.loose||!l.spendable||!it.trade||it.medium||it.mass<=0||c.products.needs_vessel(&l.resource){return None;}
             let fit=left/i128::from(it.mass);
             let extra=i128::from(c.items[coin].mass/it.mass+2);
-            (fit>extra&&l.qty>=fit+extra*2&&g.payment(buyer,&l.resource,1).is_none())
+            (fit>extra&&l.qty>=fit+extra*2)
                 .then(||(seller,h.clone(),key.clone(),l.resource.clone(),fit as i64,extra as i64))
         })
     }).unwrap();
