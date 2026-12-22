@@ -252,7 +252,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.compare_release
     runs-on: ubuntu-latest
     env:
-      BASE_SHA: c5c82f110162d895c50aba402c55b3eee83d24f8
+      BASE_SHA: 9eae41953a06574e856db8623724a870b7c18a5c
       IF_ENGINE: rust
     steps:
       - uses: actions/checkout@v4
@@ -341,6 +341,95 @@ jobs:
           print('inputs',inputs)
           assert len(inputs)==1
           print('change %',*[100*(n/b-1) for n,b in zip(grouped['candidate'],grouped['base'])])
+          PY
+      - name: 同机两版 140 日普查，核对城乡存量、成交、履约和实际耗时
+        shell: bash
+        run: |
+          set -euo pipefail
+          for side in base candidate; do
+            log="$PWD/proof/$side-140.log"
+            (cd "$side/engine-rs" && COUNTY_CENSUS=45,90,140 COUNTY_FLOW=1 node offline/cloud.mjs --days 140) > "$log" 2>&1 || { tail -12 "$log"; exit 1; }
+            tail -2 "$log"
+          done
+          python - <<'PY' | tee proof/economy.txt
+          from collections import Counter, defaultdict
+          from pathlib import Path
+          from statistics import mean, median
+          import json
+
+          def distribution(values):
+              return dict(mean=round(mean(values),4), median=median(values), zero=values.count(0),
+                          min=min(values), max=max(values)) if values else {}
+
+          def snapshot(side, county, root, slot, day):
+              pack=json.loads((Path(root)/'county'/f'{slot}.json').read_bytes())
+              s=json.loads(pack['shards'][pack['manifest']['shardDigests']['state']])
+              need=county['usage']['home']['energyNeed']
+              groups=defaultdict(list)
+              for key,r in county['residents'].items():
+                  groups[r['settlement']].append(key)
+              for kind,ids in groups.items():
+                  live=[k for k in ids if not s['actors'][k]['lost']]
+                  # 每户实存先合计再按同户存活人数分摊，仅作统计，个人财产不重复计入。
+                  homes=Counter()
+                  people=[]
+                  hungry=0
+                  for k in live:
+                      body=s['actors'][k]['body']
+                      household=body['household']
+                      homes.update(household)
+                      people.append((k,household,body['species']))
+                      n=next(n for n in body['needs'] if n['id']==need)
+                      hungry+=int(n['feel'] is not None and n['severity']>=n['feel'])
+                  cash,food=[],[]
+                  for k,household,sp in people:
+                      coins=kg=0
+                      for owner in [k]+household:
+                          for lot in s['ledger']['goods'].get(owner,{}).values():
+                              if not lot['spendable']: continue
+                              it=county['items'].get(lot['resource'])
+                              if not it: continue
+                              qty=int(lot['qty'])/(1 if owner==k else homes[owner])
+                              if it['medium']: coins+=qty
+                              if it['supply'][sp].get(need,0)>0: kg+=qty*it['mass']/county['scale']
+                      cash.append(coins)
+                      food.append(kg)
+                  print(side,day,kind,json.dumps(dict(live=len(live),lost=len(ids)-len(live),hungry=hungry,
+                      coins=distribution(cash),foodKg=distribution(food),bothZero=sum(x==y==0 for x,y in zip(cash,food)))))
+              print(side,day,'production',s['ledger']['production'])
+              print(side,day,'border',[(k,a['visit']) for k,a in s['actors'].items() if a.get('visit')])
+
+          for side in ('base','candidate'):
+              c=json.loads(Path(f'{side}/engine-rs/target/day0/state.json').read_bytes())['county']
+              root90=json.loads(next(l for l in Path(f'proof/{side}-1.log').open() if l.startswith('{"manifest":')))['root']
+              deals,units,external,paid,counts=Counter(),Counter(),Counter(),Counter(),Counter()
+              rpc=0
+              for line in Path(f'proof/{side}-140.log').open():
+                  if line.startswith('{"manifest":'): root=json.loads(line)['root']
+                  elif line.startswith('{"phase":'): rpc+=json.loads(line)['seconds']
+                  elif line.startswith('INVARIANTS '): print(side,line.strip())
+                  elif line.startswith('COUNTY '):
+                      row=json.loads(line[7:])['counts']
+                      counts.update({k:row[k] for k in ('accept','repairs','craft_posted','broken','fires')})
+                  elif line.startswith('EXCHANGE '):
+                      x=json.loads(line[9:])
+                      if x[2]!='offer.accept': continue
+                      for item,n in ((x[5],x[6]),(x[7],x[8])):
+                          if c['items'][item]['medium']: continue
+                          deals[item]+=1
+                          units[item]+=n
+                          if x[1] in c['visitors'] or x[4] in c['visitors']: external[item]+=1
+                  elif line.startswith('OBLIGATION '):
+                      _,r=json.loads(line[11:])
+                      if r['status']=='fulfilled':
+                          paid[('visitor' if r['issuer'] in c['visitors'] else 'local',r['deliver']['resource'])]+=1
+                  elif line.startswith('{"census":'):
+                      day=json.loads(line)['census']
+                      print(side,day,'RPC seconds with flow',round(rpc,3),dict(counts),'fulfilled',dict(paid))
+                      print(side,day,'goods legs',dict(deals),'units',dict(units),'visitor legs',dict(external))
+              snapshot(side,c,root,1,45)
+              snapshot(side,c,root90,0,90)
+              snapshot(side,c,root,0,140)
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
