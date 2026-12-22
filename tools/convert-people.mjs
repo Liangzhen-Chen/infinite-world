@@ -6,7 +6,7 @@
 // 依据：手写的具名个体是 person 表作者行，与来历模板同表同格式（卷十 R10-9.3 :775、R10-9.7 :779）；出生时刻必给（卷四 P-4 :984），
 //   birthMinute = rules.gen.genesisMinute − 年龄 × 一年的分钟数（年、分钟的折算取 _units.json，与 rules/body/person.mjs 同向零截断）；
 //   出生地旧数据没有，取所属地域 scope（卷四 :997 迁移示例，同 H-4 先例，是迁移取值）；有户的 homePlace 取家户行 seat，无户的取旧数据 home.location 或 location。
-// 不转的（S2-A1 主会话 Q6、Q7、Q8）：npc_a3_* 题集人物（原则三.2）；写了 species 键的行（物种行缺，怪物物种归卷十六的卡）；coins、inventory（开局存货只认 genesisSupplyDays，件数由本脚本推算）与叙事字段。剔除清单只进输出报告，不写进数据。
+// 不转的（S2-A1 主会话 Q6、Q7、Q8）：npc_a3_* 题集人物（原则三.2）；写了 species 键的行（物种行缺，怪物物种归卷十六的卡）；coins、inventory（开局存货按 genesisSupplyDays 推算，另可按件声明 genesisStock）与叙事字段。剔除清单只进输出报告，不写进数据。
 // 旧数据没写 sex 的人不写 sex，由 instantiatePerson 按物种 sexes 采样（卷四 P-4「未给的维度按采样取值」）。
 // 生成行以 basis 前缀 GENERATED 认领：重跑时只换认领的行，作者手写行（如河湾 22 户）一字不动；生成的行一行一条，追加在 rows 末尾。
 // 用法：node tools/convert-people.mjs          按旧数据重转并改写三个文件（重跑结果恒同）
@@ -74,6 +74,21 @@ function stockSupplies(persons, kept) {
   const items = json('world/ontology/dimensions/item.json').rows;
   const materials = json('world/ontology/dimensions/material.json').rows;
   const resources = json('world/ontology/dimensions/_vocab.json').families.resource.entries;
+  // 原料、布头等按件记入，与按天折算的口粮分开。先查冲突，再作任何折算。
+  const goods = Object.fromEntries(json('world/rules/tables/economy/resources.json').rows.map(({ key, value }) => [key, value]));
+  for (const r of kept) {
+    if (r.genesisStock === undefined) continue;
+    const stock = r.genesisStock;
+    if (!stock || typeof stock !== 'object' || Array.isArray(stock) || !Object.keys(stock).length) throw new Error(`${r.id}: invalid genesisStock`);
+    for (const [res, qty] of Object.entries(stock)) {
+      if (Object.hasOwn(r.genesisSupplyDays ?? {}, res)) throw new Error(`${r.id}: ${res} in both genesisSupplyDays and genesisStock`);
+      if (!Object.hasOwn(resources, res) || !Object.hasOwn(items, resources[res].item) ||
+          goods[res]?.unit !== 'piece' || !goods[res].sources.includes('src_genesis')) throw new Error(`${r.id}: invalid genesisStock resource ${res}`);
+      if (!Number.isSafeInteger(qty) || qty <= 0) throw new Error(`${r.id}: invalid genesisStock quantity for ${res}`);
+    }
+    if (typeof r.basis !== 'string' || !r.basis.trim()) throw new Error(`${r.id}: genesisStock requires basis`);
+    persons[r.id].genesisStock = { ...stock };
+  }
   const authored = Object.entries(json('world/ontology/dimensions/person.json').rows).filter(([id, r]) => !(id in persons) && !String(r.basis || '').startsWith(GENERATED));
   const residents = [...authored.map(([, r]) => r), ...Object.values(persons)].filter((r) => typeof r.homePlace === 'string');
   const curve = ruleOf('body', 'saltCurve');
@@ -149,7 +164,7 @@ export function buildPeople() {
     persons[r.id] = {
       species: SPECIES_UNMARKED, ...(r.sex === undefined ? {} : { sex: SEX_OF[r.sex] }), ...(r.culture === undefined ? {} : { culture: r.culture }),
       birthplace: r.scope, birthMinute, origin: null, household, homePlace, ...(r.startingSkills === undefined ? {} : { skills: r.startingSkills }),
-      basis: `${GENERATED}：手写居民，转自 world/people/ 旧作者数据；birthMinute = genesisMinute − 年龄 ${r.age} 年（卷四 P-4 :984）；出生地取旧 scope（迁移取值）`,
+      basis: `${GENERATED}：手写居民，转自 world/people/ 旧作者数据；birthMinute = genesisMinute − 年龄 ${r.age} 年（卷四 P-4 :984）；出生地取旧 scope（迁移取值）${r.basis ? '。' + r.basis : ''}`,
     };
     labels[r.id] = { label: String(r.name) };
   }
