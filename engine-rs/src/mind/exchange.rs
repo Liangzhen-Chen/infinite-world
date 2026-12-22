@@ -123,7 +123,7 @@ impl Belief<'_>{
             // 非当场必需的换装和生火集中在集期询价，闭集不反复占用家人手里的口粮钱。
             if !self.should_bid(g){continue;}
             let count=self.wants(g)+materials.iter().filter(|(k,_)|*k==g).map(|(_,q)|*q).sum::<i128>();
-            let qty=count-self.stock(g)-self.sought(g);
+            let qty=self.procurement_gap(g,count);
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
             let severity=(qty*UNIT as i128/count) as i64;
@@ -445,7 +445,7 @@ impl Belief<'_>{
         if self.recall.market==Some(self.location){
             let good=o.goods.give;
             let count=self.wants(good)+materials.iter().filter(|(k,_)|*k==good).map(|(_,q)|*q).sum::<i128>();
-            let qty=count-self.stock(good)-self.sought(good);
+            let qty=self.procurement_gap(good,count);
             if qty>0{
                 let severity=(qty*UNIT as i128/count) as i64;
                 let count=qty.max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));

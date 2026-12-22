@@ -315,7 +315,15 @@ impl<'a> Belief<'a>{
         self.kin.iter().flat_map(|r|&r.bids).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128).sum()
     }
     pub(super) fn lacks(&self,g:Good)->i128{
-        (self.wants(g)-self.stock(g)-self.sought(g)).max(0)
+        self.procurement_gap(g,self.wants(g)).max(0)
+    }
+
+    pub(super) fn procurement_gap(&self,g:Good,count:i128)->i128{
+        let available=self.stock(g)+self.sought(g);
+        if self.repair_bids.is_empty(){return count-available;}
+        // 同户为修补挂出的量最多冲抵修补目标，不截走另一份加工用料。
+        let covered=self.repair_bids.iter().filter(|(k,_)|*k==g).map(|&(_,q)|q).sum::<i128>();
+        count-available-covered.min((self.wants(g)-available).max(0))
     }
 
     pub(super) fn may_sell(&self,o:Order,delta:&[(Good,i128)],minutes:i64)->bool{

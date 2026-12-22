@@ -60,6 +60,7 @@ struct Belief<'a>{
     focus:bool,
     flow:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
+    repair_bids:Vec<(crate::index::Good,i128)>,
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:Vec<i64>,
     next_need:std::cell::OnceCell<Option<i64>>,
@@ -459,6 +460,27 @@ impl Game{
             });
             kin
         }else{vec![]};
+        // 离家后只补眼前同户公开单超出旧报的部分。私议、未听见的单及别户需求不入账。
+        let mut repair_bids=vec![];
+        if !v.offers.is_empty(){
+            let me=self.actors().id(id);
+            for peer in self.family_here(me).filter(|&p|p!=me){
+                let mut seen=Vec::<(crate::index::Good,i128)>::new();
+                for o in self.posted(peer).filter(|o|o.party.is_none()&&o.visible(id,v.site,self.minute)){
+                    let g=o.goods().want;
+                    if !a.recall.wants.iter().chain(kin.iter().flat_map(|k|&k.wants)).any(|&(k,_)|k==g){continue;}
+                    if !c.recipes.values().any(|r|r.mend.is_some()&&r.inputs.iter().flatten()
+                        .any(|i|i.consumed&&i.items.contains(&c.products.item[g.0]))){continue;}
+                    if let Some((_,n))=seen.iter_mut().find(|(k,_)|*k==g){*n+=i128::from(o.want_qty);}
+                    else{seen.push((g,i128::from(o.want_qty)));}
+                }
+                for (g,n) in seen{
+                    let reported=kin.iter().filter(|k|k.id==peer).flat_map(|k|&k.bids)
+                        .filter(|(k,_)|*k==g).map(|&(_,q)|i128::from(q)).sum::<i128>();
+                    if n>reported{repair_bids.push((g,n-reported));}
+                }
+            }
+        }
         let daily=v.body.needs.iter().enumerate().map(|(i,n)|{
             if n.reserve==0{return n.awake;}
             n.awake+kin.iter().map(|k|{
@@ -540,7 +562,7 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,repair_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -1056,4 +1078,72 @@ fn shared_mending_tracks_the_original_piece_across_save_cancel_and_transfer(){
     restored.minute=due;
     assert_eq!(restored.settle(&c,first),Err("why_durable"));
     assert_eq!(serde_json::to_vec(restored.ledger()).unwrap(),balance);
+}
+
+#[cfg(test)]
+#[test]
+fn visible_repair_bids_cover_only_the_same_household_gap(){
+    use std::path::Path;
+    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let mat=c.recipes.values().filter(|r|r.mend.is_some()).flat_map(|r|r.inputs.iter().flatten())
+        .find(|i|i.consumed).map(|i|c.products.physical[&i.items[0]]).unwrap();
+    let name=c.products.name(mat);
+    let coin=c.items.iter().find(|(_,it)|it.medium&&it.trade).unwrap().0;
+    let (me,peer,other,market)=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        let market=c.geo.name(a.recall.market?);
+        if a.home.as_ref()!=Some(a.site())||a.site()==market||g.known_count(&c,id,name)!=0{return None;}
+        let peer=g.family_here(g.actors().id(id)).map(|i|g.actors().name(i)).find(|p|
+            *p!=id&&g.actors()[*p].able(&c)&&g.payment(p,coin,1).is_some())?;
+        let other=c.residents.keys().find(|p|g.actors()[*p].site()!=market&&g.actors()[*p].recall.market==a.recall.market&&!a.shares_household(&g.actors()[*p])&&
+            g.actors()[*p].able(&c)&&g.payment(p,coin,1).is_some())?;
+        Some((id,peer.to_owned(),other,market))
+    }).unwrap();
+    g.replacement(&c,me,name,1);
+    let travel=|g:&mut Game,id:&str|{
+        let a=&g.actors()[id];
+        let (_,cell)=c.walk(a.site(),a.pos(),market,g.minute,g.ledger().speed(&c,id,&a.body)).unwrap();
+        g.land(&c,id,market.into(),cell,None);
+    };
+    let bid=|g:&mut Game,id:&str|{
+        let mut s=Selection::default();
+        s.lot=Some((id.into(),g.payment(id,coin,1).unwrap()));
+        s.targets.insert("want".into(),name.into());
+        s.numbers.insert("qty".into(),1);
+        s.numbers.insert("wantQty".into(),1);
+        s.numbers.insert("minutes".into(),c.parameters.expiry);
+        g.trade(&c,id,"offer.post",&s).unwrap();
+        s.targets.insert("offer".into(),g.posted(g.actors().id(id)).next().unwrap().id.clone());
+        s
+    };
+    let gap=|g:&Game|g.projected(&c,me).unwrap().lacks(mat);
+    assert_eq!(gap(&g),1);
+    travel(&mut g,me);
+    travel(&mut g,other);
+    bid(&mut g,other);
+    assert_eq!(gap(&g),1,"别户的求购不抵扣");
+    travel(&mut g,&peer);
+    let order=bid(&mut g,&peer);
+    assert_eq!(gap(&g),0,"离家后同户公开单仍可见");
+    assert_eq!(g.projected(&c,me).unwrap().procurement_gap(mat,2),1,"不抵扣另一份加工用料");
+    g.trade(&c,&peer,"offer.cancel",&order).unwrap();
+    assert_eq!(gap(&g),1);
+    bid(&mut g,&peer);
+    g.withdraw(&peer);
+    assert_eq!(gap(&g),1,"离场撤单后可以再询价");
+    // 当面报告已经包含这一单。本人能看到的公开原单不能再扣第二遍。
+    for id in [me.as_str(),peer.as_str()]{
+        let home=g.actors()[id].home.clone().unwrap();
+        let a=&g.actors()[id];
+        let (_,cell)=c.walk(a.site(),a.pos(),&home,g.minute,g.ledger().speed(&c,id,&a.body)).unwrap();
+        g.land(&c,id,home,cell,None);
+    }
+    g.replacement(&c,me,name,2);
+    bid(&mut g,&peer);
+    g.meet(&c,me);
+    let b=g.projected(&c,me).unwrap();
+    assert_eq!((b.sought(mat),b.lacks(mat)),(1,1));
 }
