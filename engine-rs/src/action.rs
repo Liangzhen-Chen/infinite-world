@@ -541,3 +541,49 @@ impl Game {
         Ok(if receipt && facts.is_null(){json!({})}else{facts})
     }
 }
+
+#[cfg(test)]
+#[test]
+fn visible_household_repairs_do_not_double_book_a_piece(){
+    use crate::day0::Day0;
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let row=&day.initial.opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    let mut g=Game::new(&c);
+    let action=json!({"payload":"act","act":row["act"],"slots":{"place":0,"species":0,"origin":0,"lodge":lodge}});
+    assert_eq!(g.act(&c,&day.initial.opening,&action)["result"],"ok");
+    let mut active=std::collections::BTreeMap::<String,(String,String,String,i64)>::new();
+    let mut clashes=vec![];
+    for _ in 0..c.day{
+        let now=g.minute;
+        for id in c.residents.keys(){
+            let a=&g.actors()[id];
+            let Some(x)=a.activity().as_ref().filter(|x|x.started==now) else{continue};
+            let Action::Craft{recipe,batches,skill}=&x.action else{continue};
+            if c.recipes[recipe].mend.is_none(){continue;}
+            let plan=g.craft_plan(&c,id,recipe,*batches,now,Some(*skill)).unwrap();
+            let [(owner,key,_)]=plan.tools.as_slice() else{panic!("missing repair target")};
+            let lot=&g.ledger().goods()[owner][key];
+            let instance=lot.instance.clone().unwrap();
+            println!("START {now} {id} site={} home={:?} owner={owner} piece={instance} wear={:?} due={} recipe={recipe}",a.site(),a.home,lot.wear,x.due);
+            if let Some((other,_,_,_))=active.values().find(|(_,_,k,_)|k==key){
+                println!("SHARED {now} {other} {id} same_site={} household={} visible={}",
+                    g.actors()[other].site()==a.site(),a.body.household.contains(owner),
+                    g.perceive(&c,id).lots.iter().any(|(k,l)|*k==key&&l.instance.as_ref()==Some(&instance)));
+                clashes.push((now,instance));
+            }
+            active.insert(id.clone(),(id.clone(),owner.clone(),key.clone(),x.due));
+        }
+        assert_eq!(g.step(&c,1)["result"],"ok");
+        active.retain(|id,(_,owner,key,due)|{
+            if *due>g.minute{return true;}
+            let after=g.ledger().goods().get(owner).and_then(|m|m.get(key)).map(|l|(&l.instance,l.wear));
+            println!("END {} {id} after={after:?} event={:?}",g.minute,g.events.iter().find(|e|e["actor"]==id.as_str()));
+            false
+        });
+    }
+    assert!(clashes.is_empty(),"{clashes:?}");
+}
