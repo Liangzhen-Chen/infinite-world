@@ -68,7 +68,7 @@ function eventFact(event, field, id) {
   return projectChronicleEvent(event);
 }
 
-/** @param {Goods} row @param {string} field @param {string} id */
+/** @param {Partial<Goods>} row @param {string} field @param {string} id */
 function goods(row, field, id) {
   return {
     resource: key(row?.resource, field + '.resource', id),
@@ -207,7 +207,7 @@ export function projectMemoryBook(observerId, batch) {
 }
 
 /**
- * @param {HTMLElement} container @param {ReturnType<projectMemoryBook>} view @param {Dictionary} labels
+ * @param {HTMLElement} container @param {ReturnType<typeof projectMemoryBook>} view @param {Dictionary} labels
  * @param {{filter?: Filter, copy?: typeof zh}} [options]
  */
 export function renderMemoryBook(container, view, labels, { filter = 'all', copy = zh } = {}) {
