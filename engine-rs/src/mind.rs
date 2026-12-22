@@ -604,6 +604,12 @@ impl Game{
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
         if self.actors()[id].lost{return Ok(());}
         if !self.actors()[id].able(c){
+            let a=&self.actors()[id];
+            if crate::motion::Phase::Start(&Action::Sleep).refusal(a.incapacity(c)).is_none(){
+                if let Some(dt)=a.body_at(c,self.minute).sleep(c.day){
+                    return self.begin(c,id,Action::Sleep,self.minute+dt);
+                }
+            }
             if let Some(dt)=self.actors()[id].body.alarm(c.day,false,true){self.wake(id,self.minute+dt);}
             return Ok(());
         }

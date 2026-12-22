@@ -63,9 +63,13 @@ pub struct Motion {
 use crate::game::Action;
 pub(crate) enum Phase<'a>{Menu(&'a str),Start(&'a Action),Running(&'a Action)}
 impl Phase<'_>{
-    pub(crate) fn needs_awake(self)->bool{
-        !matches!(self,Self::Menu("time"|"await")|Self::Start(Action::Wait|Action::Await)|
-            Self::Running(Action::Wait|Action::Await|Action::Sleep))
+    pub(crate) fn refusal(self,reason:Option<&'static str>)->Option<&'static str>{
+        match self{
+            Self::Menu("time"|"await")|Self::Start(Action::Wait|Action::Await)|
+                Self::Running(Action::Wait|Action::Await|Action::Sleep)=>None,
+            Self::Menu("sleep")|Self::Start(Action::Sleep) if reason==Some("why_exhausted")=>None,
+            _=>reason,
+        }
     }
 }
 
@@ -79,9 +83,12 @@ impl Actor {
         let p=&c.parameters.motion[&self.body.species];
         if p.sleep_blocks&&self.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep)){return Some("why_asleep");}
         let committed=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());
-        let able=!p.blocking.iter().any(|&i|committed.map_or(self.body.needs[i].severity,|v|v[i])>0)
-            && (p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min);
-        (!able).then_some("why_unconscious")
+        let level=|i:usize|committed.map_or(self.body.needs[i].severity,|v|v[i]);
+        if p.blocking.iter().any(|&i|level(i)>0){return Some("why_unconscious");}
+        if p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min{return None;}
+        // 只在清掉可由睡眠恢复的亏空即可过线时，才允许当事人主动歇息。
+        let rested:Vec<_>=self.body.needs.iter().enumerate().map(|(i,n)|if n.asleep<0{0}else{level(i)}).collect();
+        Some(if p.readings(&self.body,Some(&rested))[p.consciousness]>=p.awake_min{"why_exhausted"}else{"why_unconscious"})
     }
 
     // statusStageModifiers 读取已经写回的状态实例。两拍之间 needCourses 预判的

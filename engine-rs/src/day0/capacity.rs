@@ -155,3 +155,53 @@ fn suppressed_need_blocks_even_a_resident_with_a_valid_plan(){
     }
     panic!("no active resident with a positive committed need");
 }
+
+#[test]
+fn exhausted_player_can_sleep_but_waiting_does_not_repay_debt(){
+    let root=Path::new("../world");
+    let mut day=Day0::load(root,Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().max_by_key(|id|g.actors()[*id].body.capacity).unwrap();
+    let sp=g.actors()[id].body.species.clone();
+    // 原始规则的清醒线低于单纯困倦的最低意识。用真实身体的清醒读数作试验线，仅变更副本。
+    let mut rules=day.rules.clone();
+    let w=World::read(root,&rules).unwrap();
+    let profile=w.motion(&sp,&w.growth());
+    let awake=profile["values"][0][profile["consciousness"].as_u64().unwrap() as usize].as_i64().unwrap();
+    rules.get_mut("capacity").unwrap()["rows"].as_array_mut().unwrap().iter_mut()
+        .find(|r|r["key"]=="awakeMin").unwrap()["value"]=json!(awake as f64/c.scale as f64);
+    let w=World::read(root,&rules).unwrap();
+    c.parameters.motion.insert(sp,serde_json::from_value(w.motion(&g.actors()[id].body.species,&w.growth())).unwrap());
+    assert!(g.actors()[id].able(&c));
+    let opening=&day.initial.opening;
+    let name=|op:&str|c.actions.keys().find(|a|c.primitive(a).unwrap()["op"]==op).unwrap().clone();
+    let wait=name("time");
+    let sleep=name("sleep");
+    let walk=name("walk");
+    let debt=|g:&Game|g.actors()[id].body_at(&c,g.minute).needs.iter().find(|n|n.asleep<0).unwrap().severity;
+    let duration=g.actors()[id].body.needs.iter().find(|n|n.asleep<0).unwrap();
+    let end=(duration.marks[0] as i128*c.day as i128/duration.awake as i128) as i64+c.parameters.tick;
+    g.begin(&c,id,Action::Wait,end).unwrap();
+    g.advance(&c,end,None).unwrap();
+    assert_eq!(g.actors()[id].incapacity(&c),Some("why_exhausted"));
+    let menu=g.menu(&c,opening,Some(id));
+    for act in [&wait,&sleep]{assert!(menu.rows.iter().any(|r|r["act"]==*act));}
+    let reject=g.act_as(&c,opening,&json!({"payload":"act","act":walk}),Some(id));
+    assert_eq!(reject["facts"]["reason"],"why_exhausted");
+    let before=debt(&g);
+    let r=g.act_as(&c,opening,&json!({"payload":"act","act":wait,"numbers":{"minutes":1}}),Some(id));
+    assert_eq!(r["result"],"ok","{r}");
+    let after=debt(&g);
+    assert!(after>=before&&!g.actors()[id].able(&c));
+    for _ in 0..g.actors()[id].body.needs.len()+1{
+        if g.actors()[id].able(&c){break;}
+        let r=g.act_as(&c,opening,&json!({"payload":"act","act":sleep}),Some(id));
+        assert_eq!(r["result"],"ok","{r}");
+    }
+    println!("RECOVERY wait={before}->{after} sleep={} able={}",debt(&g),g.actors()[id].able(&c));
+    assert!(g.actors()[id].able(&c)&&debt(&g)<before);
+    assert!(g.menu(&c,opening,Some(id)).rows.iter().any(|r|r["act"]==walk));
+    g.verify_invariants(&c).unwrap();
+}

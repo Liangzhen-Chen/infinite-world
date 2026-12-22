@@ -281,7 +281,7 @@ impl Game {
 
     pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
         let actor=&self.actors()[id];
-        if crate::motion::Phase::Menu(primitive["op"].as_str().ok_or(DENIED)?).needs_awake()&&!actor.able(c){return Err("E-ACT-CAPACITY");}
+        if crate::motion::Phase::Menu(primitive["op"].as_str().ok_or(DENIED)?).refusal(actor.incapacity(c)).is_some(){return Err("E-ACT-CAPACITY");}
         let v=self.perceive(c,id);
         let t=&selection.targets;
         let n=&selection.numbers;

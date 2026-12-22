@@ -44,7 +44,7 @@ impl Game {
             let Some(primitive)=c.primitive(action) else {continue};
             let op=primitive["op"].as_str().unwrap();
             if op=="create" || (op=="await")!=actor.lost || (actor.lost && actor.reshape.is_none()){continue;}
-            if let Some(reason)=blocked.filter(|_|crate::motion::Phase::Menu(op).needs_awake()){
+            if let Some(reason)=crate::motion::Phase::Menu(op).refusal(blocked){
                 menu.causes.insert(action.clone(),"E-ACT-CAPACITY");
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
                     "slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));

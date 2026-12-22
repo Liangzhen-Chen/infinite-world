@@ -411,7 +411,7 @@ impl Game {
     }
 
     fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
-        if crate::motion::Phase::Start(&action).needs_awake()&&!self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
+        if crate::motion::Phase::Start(&action).refusal(self.actors[id].incapacity(c)).is_some(){return Err("E-ACT-CAPACITY");}
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||self.actors[id].outside()||matches!(action,Action::Await){return Err(DENIED);}
@@ -505,7 +505,7 @@ impl Game {
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
-        else if a.activity.as_ref().is_some_and(|x|crate::motion::Phase::Running(&x.action).needs_awake())&&!a.able(c){
+        else if a.activity.as_ref().is_some_and(|x|crate::motion::Phase::Running(&x.action).refusal(a.incapacity(c)).is_some()){
             self.interrupt(c,&self.names.clone()[i.0])?;
             if self.actors[i].autonomous.is_some(){self.wake(&self.names.clone()[i.0],self.minute);}
         }
@@ -804,8 +804,7 @@ impl Game {
         let mut reached=false;
         let result = (|| {
             if let Some(who)=subject.as_deref(){
-                if let Some(reason)=self.actors[who].incapacity(c).filter(|_|
-                    crate::motion::Phase::Menu(primitive["op"].as_str().unwrap_or_default()).needs_awake()){
+                if let Some(reason)=crate::motion::Phase::Menu(primitive["op"].as_str().unwrap_or_default()).refusal(self.actors[who].incapacity(c)){
                     return Err(Rejection("E-ACT-CAPACITY",json!({"reason":reason})));
                 }
             }

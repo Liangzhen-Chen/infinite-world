@@ -175,39 +175,66 @@ mod tests{
         let c=&s.data;
         assert_eq!(s.game.act(c,&s.d.initial.opening,&start)["result"],"ok");
         for _ in 0..45{assert_eq!(s.game.step(c,c.day)["result"],"ok");}
+        let base=s.game.minute;
+        let mut probe=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
         let morning=c.day*9/24;
         assert_eq!(s.game.step(c,morning)["result"],"ok");
         assert_eq!(s.game.minute,c.at+45*c.day+morning);
+        let inspect=|game:&Game|{
         let mut present=0;
         let mut locked=0;
         for (id,t) in &c.visitors{
-            let a=&s.game.actors()[id];
+            let a=&game.actors()[id];
             if a.outside()||Some(a.site())!=t.market.as_ref(){continue;}
             present+=1;
-            assert!(s.game.ledger().carried(id).any(|l|c.usage.rules.get(&l.resource).is_some_and(|r|r.days)
+            assert!(game.ledger().carried(id).any(|l|c.usage.rules.get(&l.resource).is_some_and(|r|r.days)
                 &&l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)));
-            for r in s.game.known_agreements(id).filter(|r|r.issuer==*id&&r.share_due().is_none()){
+            for r in game.known_agreements(id).filter(|r|r.issuer==*id&&r.share_due().is_none()){
                 let pay=serde_json::to_value(&r.reward).unwrap();
-                let lot=&s.game.ledger().goods()[id][pay["account"].as_str().unwrap()];
+                let lot=&game.ledger().goods()[id][pay["account"].as_str().unwrap()];
                 assert_eq!((&lot.resource,lot.qty,&lot.purpose,lot.spendable),(&r.reward.resource,i128::from(r.reward.qty),&c.parameters.escrow,false));
                 println!("MARKET-SAVE {id} {} {} {} {}",r.id,r.status,r.reward.resource,lot.qty);
-                locked+=1;
+                assert!(lot.qty>0);
+                locked+=lot.qty;
             }
         }
-        assert!(present>0&&locked>0,"45 09:00 present={present} escrow={locked}");
-        s.game.verify_invariants(c).unwrap();
-        let bytes=s.encode(&s.game,0).unwrap();
+        (present,locked)
+        };
+        let (present,locked)=inspect(&s.game);
+        let county:Vec<_>=s.game.ledger().goods().iter().flat_map(|(id,rows)|rows.values().map(move |l|(id,l)))
+            .filter(|(_,l)|l.purpose==c.parameters.escrow).map(|(id,l)|(id,&l.resource,l.qty)).collect();
+        println!("MARKET-SAVE 45 09:00 present={present} visitor_locked={locked} county={county:?}");
+        assert!(present>0);
+        let replay=|game:&mut Game|{
+        game.verify_invariants(c).unwrap();
+        let bytes=s.encode(game,0).unwrap();
         let mut restored=s.restore(&bytes).unwrap();
         assert!(s.encode(&restored,0).unwrap()==bytes);
-        for dt in [c.day-morning,c.day,c.day,c.day,c.day]{
-            assert_eq!(s.game.step(c,dt)["result"],"ok");
+        while game.minute<base+5*c.day{
+            let dt=c.day-game.minute%c.day;
+            assert_eq!(game.step(c,dt)["result"],"ok");
             assert_eq!(restored.step(c,dt)["result"],"ok");
             restored.verify_invariants(c).unwrap();
-            let expected=s.encode(&s.game,0).unwrap();
+            let expected=s.encode(game,0).unwrap();
             assert!(expected==s.encode(&restored,0).unwrap());
             println!("MARKET-SAVE minute={} digest={}",restored.minute,digest(&expected));
         }
         assert_eq!(restored.minute,c.at+50*c.day);
+        };
+        replay(&mut s.game);
+        let open=c.parameters.market.hours(base,c.day).0;
+        assert_eq!(probe.step(c,open-base)["result"],"ok");
+        let close=c.parameters.market.hours(probe.minute,c.day).1.unwrap();
+        while probe.minute<close{
+            let (present,locked)=inspect(&probe);
+            if present>0&&locked>0{
+                println!("MARKET-SAVE natural minute={} present={present} visitor_locked={locked}",probe.minute);
+                replay(&mut probe);
+                return;
+            }
+            assert_eq!(probe.step(c,1)["result"],"ok");
+        }
+        panic!("no naturally escrowed visit on market 45");
     }
 
     #[test]
