@@ -67,6 +67,29 @@ fn market_escrow_is_paid_for_food_without_a_source(){
 }
 
 #[test]
+fn residents_vary_payment_and_deadlines(){
+    let mut s=avatar();
+    let c=&s.data;
+    s.game.advance(c,c.at+c.day*45,None).unwrap();
+    s.game.verify_invariants(c).unwrap();
+    let state=json!(&s.game);
+    let book=&state["obligations"];
+    let terms=book["history"].as_array().unwrap().iter().chain(book["live"].as_object().unwrap().values());
+    let mut split=false;
+    let mut cash=false;
+    let mut deadlines=std::collections::BTreeSet::new();
+    for r in terms{
+        deadlines.insert((r["expiresAtMinute"].as_i64().unwrap()-r["createdAtMinute"].as_i64().unwrap(),r["duration"].as_i64().unwrap()));
+        if r["reward"]["account"].is_null(){
+            split|=r["reward"]["qty"].as_i64().unwrap()*2!=r["deliver"]["qty"].as_i64().unwrap();
+        }else{
+            cash|=c.items[r["reward"]["resource"].as_str().unwrap()].medium;
+        }
+    }
+    assert!(split&&cash&&deadlines.len()>1,"split={split} cash={cash} deadlines={deadlines:?}");
+}
+
+#[test]
 fn human_barter_wakes_idle_seller(){
     let mut s=open("barter");
     let [a,b,x,y]=Game::trade_sample(false);
@@ -151,7 +174,12 @@ fn avatar_ages_across_life_stages(){
 
 #[test]
 fn skill_bands_follow_display_scores(){
-    let s=avatar();
+    let mut s=open("skill");
+    let actor=s.data.residents.keys().find(|id|{
+        let a=&s.game.actors()[*id];
+        a.body.skills.keys().any(|k|a.score(&s.data,k,s.game.minute).1.is_some())
+    }).unwrap().clone();
+    s.configure(&json!({"seats":[actor]})).unwrap();
     let vocab:Value=serde_json::from_str(&fs::read_to_string("../world/ontology/dimensions/_vocab.json").unwrap()).unwrap();
     let entries=vocab["families"]["sband"]["entries"].as_object().unwrap();
     let view=s.game.snapshot(&s.data,&[],&json!({}));
@@ -289,9 +317,10 @@ fn two_vessels_unload_two_purposes_once(){
     let mut state=json!(&s.game);
     let lots=&mut state["ledger"]["goods"][&id];
     let mut part=lots[&key].clone();
-    let other=c.inventory.iter().find(|l|l.spendable&&part["purpose"]!=l.purpose).unwrap();
-    let another=format!("{}/{}/{}",other.purpose,product,part["key"].as_str().unwrap());
-    part["purpose"]=json!(other.purpose);
+    // 当前词表仅有一个可支付用途。按开放用途族派生第二个同权限分区。
+    let other=format!("{}_second",part["purpose"].as_str().unwrap());
+    let another=format!("{}/{}/{}",other,product,part["key"].as_str().unwrap());
+    part["purpose"]=json!(other);
     part["qty"]=json!((qty/2).to_string());
     lots[&key]["qty"]=json!((qty-qty/2).to_string());
     lots[another]=part;

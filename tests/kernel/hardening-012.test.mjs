@@ -18,7 +18,7 @@ async function launch(t,root=repo){
   const host=spawn(process.execPath,[join(root,'tools/host/serve.mjs')],{
     env:{...process.env,PORT:'0',IF_SAVE_ROOT:testTempRoot('hardening-host-')},stdio:['ignore','pipe','inherit']});
   t.after(()=>{host.kill();});
-  const [line]=await once(host.stdout,'data');
+  const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(([code])=>{throw Error('host exited '+code);})]);
   const {ready}=JSON.parse(line.toString());
   const send=async body=>(await fetch(new URL('../menu',ready),{method:'POST',body:JSON.stringify(body)})).json();
   assert.equal((await send(create)).result,'ok');
@@ -66,12 +66,12 @@ test('stop pressed during a real leg is sent after that leg settles',async t=>{
   const calls=[];
   let resume;
   const gate=new Promise(resolve=>{resume=()=>resolve(undefined);});
-  let reached;
-  const waiting=new Promise(resolve=>{reached=()=>resolve(undefined);});
+  let legs=0;
+  const waiting=page.waitForRequest(r=>r.url().endsWith('/menu')&&r.postDataJSON().leg&&++legs===2);
   await page.route('**/menu',async route=>{
     const body=route.request().postDataJSON();
     if(body.leg||body.stop)calls.push(body);
-    if(body.leg&&calls.length===2){reached();await gate;}
+    if(body.leg&&calls.length===2)await gate;
     await route.continue();
   });
   await page.locator('[data-level="county"]').click();
@@ -94,6 +94,7 @@ for(const reason of ['watch','stale']){
       const layout=await (await fetch('layout.json')).json();
       const root=document.createElement('div'),main=document.createElement('main');
       root.append(main);
+      document.body.replaceChildren(root);
       const el=(tag,{cls}={cls:''})=>Object.assign(document.createElement(tag),{className:cls});
       const reply=reason==='watch'?{result:'ok',stoppedByWatch:true}:{result:'rejected',code:'E-ACT-STALE'};
       const stage=desktop({root,main,el,layout,viewport:window,notice:el('div'),show:()=>{},
