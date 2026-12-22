@@ -183,6 +183,15 @@ fn real_county_140_days(){
         assert!(g.inputs.len()+g.events.len()<=bound);
         assert!(serde_json::to_vec(&(&g.inputs,&g.events)).unwrap().len()<bound*1024+8*1024*1024);
         if matches!(day,10|30|45|90|140){
+            let mut census=BTreeMap::new();
+            for (id,town) in &towns{
+                let kind=orgs["rows"][town]["orgKind"].as_str().unwrap();
+                let row=census.entry(kind).or_insert([0usize;2]);
+                row[0]+=usize::from(!g.actors()[id].lost);
+                row[1]+=1;
+            }
+            assert_eq!(census.values().map(|p|p[0]).sum::<usize>(),alive);
+            println!("CENSUS day={day} {}",json!(census));
             let mean=times.iter().sum::<f64>()/day as f64;
             println!("HEALTH day={day} alive={alive}/{count} trades={deals} market={market} salt={salt_sales} pots={pot_sales} broken={broken} mean_s={mean:.6} person_day_us={:.2} size={size}",mean*1e6/count as f64);
         }

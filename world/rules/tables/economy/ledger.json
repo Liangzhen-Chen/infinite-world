@@ -5,18 +5,18 @@
    "value": [
     {
      "node": "org_east_pack_station", "gate": "loc_bs_weiting", "destination": "loc_bs",
-     "journeyDays": 5, "currency": "res_coin_civic",
+     "journeyDays": 5, "recruitShare":[1,2], "currency": "res_coin_civic",
      "party": [{"id":"npc_road_luo","wage":"res_oats","species":"species_human","sex":"sex_male","startAgeYears":32},
                {"id":"npc_road_qiu","species":"species_human","sex":"sex_female","startAgeYears":27}],
      "warehouse": {"res_coin_civic": 1200,"res_clothes":80,"res_sickle":24,"res_salt":6000,"res_clay_pot":100,"res_water":120000,"res_oats":600000},
-     "equipment": {"res_clay_pot":2,"res_water":3000,"res_oats":1100,"res_salt":10},
+     "equipment": {"res_clothes":1,"res_clay_pot":2,"res_water":3000,"res_oats":1100,"res_salt":10},
      "supply": {"res_clothes":[2,1],"res_sickle":[2,1],"res_salt":[1,200],"res_oats":[1,2000]},
      "demand": {"res_wood":[4,1],"res_clay_pot":[4,1],"res_oat_flatbread":[4,5]}
     }
    ],
    "source": "统一底层设计总纲 §1.3.3、011 商路边界；外埠实设，design_spec",
    "grade": "designed",
-   "basis": "县界外驮站留有一批实物与周转金。两人随行，按每日步行约 20 公里、县外往返百公里折五日。装备是约一日半的行粮、两罐饮水和随餐盐。外埠参考按[铜钱、实物件数]折算，按缺林地和外埠富产粮布的相对稀缺设定，粮仓 600 公斤，报价一包 2 公斤，非县内成交价。一人以随队运粮中一包作脚钱，另一人付现钱。库存只在开局入账，边界不再补发。"
+   "basis": "县界外驮站留有一批实物与周转金。每人从仓内另取一件随身衣物，返程回仓。招用短工与履约按剩余集时等分，各留一个往返窗口，行程从实际离县的时刻起算，满期后赶下一集。两人随行，按每日步行约 20 公里、县外往返百公里折五日。装备是约一日半的行粮、两罐饮水和随餐盐。外埠参考按[铜钱、实物件数]折算，按缺林地和外埠富产粮布的相对稀缺设定，粮仓 600 公斤，报价一包 2 公斤，非县内成交价。一人以随队运粮中一包作脚钱，另一人付现钱。库存只在开局入账，边界不再补发。"
   },
   {
    "key": "householdUse",

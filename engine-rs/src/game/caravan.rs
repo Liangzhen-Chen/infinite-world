@@ -9,7 +9,7 @@ pub(crate) struct Member{pub(crate) id:String,wage:Option<String>}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Route{
-    node:String,gate:String,currency:String,pub(crate) journey_days:i64,
+    node:String,gate:String,currency:String,pub(crate) journey_days:i64,recruit_share:[i64;2],
     warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
     supply:Table<[i64;2]>,demand:Table<[i64;2]>,
 }
@@ -27,7 +27,7 @@ impl Route{
     }
     fn arrival(&self,c:&County,start:i64)->i64{
         // 走完县外路程后赶下一集。集日从子夜入境，余下县内路程按负重实走。
-        let day=start/c.day+self.journey_days;
+        let day=start/c.day+i64::from(start%c.day!=0)+self.journey_days;
         let period=c.parameters.market.period_days;
         (day+period-1)/period*period*c.day
     }
@@ -36,7 +36,8 @@ impl County{
     pub(crate) fn validate_routes(&self)->Result<(),Box<dyn std::error::Error>>{
         let mut nodes=BTreeSet::new();
         for (i,r) in self.routes.iter().enumerate(){
-            if !nodes.insert(&r.node)||self.visitors.contains_key(&r.node)||self.residents.contains_key(&r.node)
+            let [part,total]=r.recruit_share;
+            if part<=0||part>=total||!nodes.insert(&r.node)||self.visitors.contains_key(&r.node)||self.residents.contains_key(&r.node)
                 ||!self.places.contains_key(&r.gate)||r.journey_days<=0||r.equipment.contains_key(&r.currency)
                 ||!self.items.get(&r.currency).is_some_and(|it|it.medium)||r.party.is_empty()
                 ||r.party.iter().any(|p|self.visitors.get(&p.id).and_then(|v|v.route)!=Some(i))
@@ -103,12 +104,24 @@ impl Game{
             if qty<=0{continue;}
             room-=i128::from(c.items[&l.resource].mass)*qty;
             if enter&&room<0{return Err(DENIED);}
-            if l.instance.is_some(){pieces.push(key.clone());}
+            if l.instance.is_some(){pieces.push((key.clone(),l.resource.clone()));}
             legs.push(Leg{from:Source::Lot(from.into(),key.clone()),resource:l.resource.clone(),qty,to:Some((to.into(),None))});
         }
         let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
         self.post(c,&legs)?;
-        for key in pieces{self.set_holding(c,id,to,&key,enter.then(||carry.into()))?;}
+        // 衣物与货物均取自外仓。按真实件号穿上随队装备，货样保留在手，离境统一卸回。
+        let mut equipment=r.equipment.clone();
+        for (key,name) in pieces{
+            let held=if enter{
+                let lot=&self.ledger.goods()[to][&key];
+                let slot=c.wearable(lot).filter(|_|c.usage.rules.get(&name).is_some_and(|v|v.days));
+                let worn=slot.filter(|_|equipment.get_mut(&name).is_some_and(|n|{
+                    if *n<=0{return false;}*n-=1;true
+                }));
+                Some(worn.unwrap_or(carry).to_owned())
+            }else{None};
+            self.set_holding(c,id,to,&key,held)?;
+        }
         let visit=self.actors.get_mut(id).unwrap().visit.as_mut().unwrap();
         let register=if enter{&mut visit.imports}else{&mut visit.exports};
         for leg in &legs{
@@ -151,10 +164,12 @@ impl Game{
     }
 
     // 同一趟货只招一次工。报酬用一包在售实物或回售价扣最小币单位的现钱，全额托管，
-    // 招约期和履行期各占剩余集时的一半，最迟散集退场前结清。
+    // 按商路表分配剩余集时，最迟散集退场前结清。
     fn hire_porter(&mut self,c:&County,id:&str,r:&Route,close:i64)->Result<(),Refusal>{
-        let span=(close-self.minute)/2;
-        if span<=0||self.actors[id].visit.as_ref().unwrap().hired{return Ok(());}
+        let [part,total]=r.recruit_share;
+        let span=(i128::from(close-self.minute)*i128::from(part)/i128::from(total)) as i64;
+        let duration=close-self.minute-span;
+        if span<=0||duration<=0||self.actors[id].visit.as_ref().unwrap().hired{return Ok(());}
         let sources=self.commission_sources(c,&self.perceive(c,id));
         for (point,items) in sources{
             if &point==self.actors[id].site(){continue;}
@@ -171,7 +186,7 @@ impl Game{
                 let Some(key)=self.payment(id,pay,n) else{continue};
                 let mut s=Selection::default();
                 s.targets.extend([("source".into(),point.clone()),("want".into(),item)]);
-                s.numbers.extend([("qty".into(),qty),("reward".into(),n),("minutes".into(),span),("duration".into(),span)]);
+                s.numbers.extend([("qty".into(),qty),("reward".into(),n),("minutes".into(),span),("duration".into(),duration)]);
                 s.lot=Some((id.into(),key));
                 self.mutate_obligation(c,id,"obligation.post",&s)?;
                 self.actors.get_mut(id).unwrap().visit.as_mut().unwrap().hired=true;
@@ -234,7 +249,9 @@ impl Game{
             for (k,l) in self.ledger.held(id){
                 if !l.spendable{continue;}
                 if let Some(&[price,n])=r.supply.get(&l.resource){
-                    if l.qty>=i128::from(n+r.equipment.get(&l.resource).copied().unwrap_or(0)){
+                    if self.can_pay(c,id,k,l)&&l.qty>=i128::from(n)&&
+                        self.ledger.carried(id).filter(|s|s.spendable&&s.resource==l.resource).map(|s|s.qty).sum::<i128>()
+                            >=i128::from(n)+i128::from(r.equipment.get(&l.resource).copied().unwrap_or(0)){
                         offers.push((false,Listing::new(k,&r.currency,n,price+1)));
                     }
                 }else if l.resource==r.currency{
@@ -296,7 +313,7 @@ impl Game{
                 let id=&m.id;
                 let Some(a)=self.actors.find(id) else{continue};
                 let v=a.visit.as_ref().ok_or("missing visit")?;
-                let interval=r.arrival(c,first)-first;
+                let interval=r.arrival(c,first+1)-first;
                 if v.first!=first||v.entered<first||v.entered>self.minute||v.trips<1
                     ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-first)/interval
                     ||(v.trips==1)!=(v.entered==first)

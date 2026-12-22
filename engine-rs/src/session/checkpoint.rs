@@ -167,6 +167,50 @@ mod tests{
     use std::path::Path;
 
     #[test]
+    fn live_caravan_escrow_resumes_through_next_market(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("live-market-{}",std::process::id()))).unwrap();
+        let row=&s.d.initial.opening[0];
+        let start=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":row["cascade"]["lodge"]["allow"][0][0],"origin":0,"species":0}});
+        let c=&s.data;
+        assert_eq!(s.game.act(c,&s.d.initial.opening,&start)["result"],"ok");
+        for _ in 0..45{assert_eq!(s.game.step(c,c.day)["result"],"ok");}
+        let morning=c.day*9/24;
+        assert_eq!(s.game.step(c,morning)["result"],"ok");
+        assert_eq!(s.game.minute,c.at+45*c.day+morning);
+        let mut present=0;
+        let mut locked=0;
+        for (id,t) in &c.visitors{
+            let a=&s.game.actors()[id];
+            if a.outside()||Some(a.site())!=t.market.as_ref(){continue;}
+            present+=1;
+            assert!(s.game.ledger().carried(id).any(|l|c.usage.rules.get(&l.resource).is_some_and(|r|r.days)
+                &&l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)));
+            for r in s.game.known_agreements(id).filter(|r|r.issuer==*id&&r.share_due().is_none()){
+                let pay=serde_json::to_value(&r.reward).unwrap();
+                let lot=&s.game.ledger().goods()[id][pay["account"].as_str().unwrap()];
+                assert_eq!((&lot.resource,lot.qty,&lot.purpose,lot.spendable),(&r.reward.resource,i128::from(r.reward.qty),&c.parameters.escrow,false));
+                println!("MARKET-SAVE {id} {} {} {} {}",r.id,r.status,r.reward.resource,lot.qty);
+                locked+=1;
+            }
+        }
+        assert!(present>0&&locked>0,"45 09:00 present={present} escrow={locked}");
+        s.game.verify_invariants(c).unwrap();
+        let bytes=s.encode(&s.game,0).unwrap();
+        let mut restored=s.restore(&bytes).unwrap();
+        assert!(s.encode(&restored,0).unwrap()==bytes);
+        for dt in [c.day-morning,c.day,c.day,c.day,c.day]{
+            assert_eq!(s.game.step(c,dt)["result"],"ok");
+            assert_eq!(restored.step(c,dt)["result"],"ok");
+            restored.verify_invariants(c).unwrap();
+            let expected=s.encode(&s.game,0).unwrap();
+            assert!(expected==s.encode(&restored,0).unwrap());
+            println!("MARKET-SAVE minute={} digest={}",restored.minute,digest(&expected));
+        }
+        assert_eq!(restored.minute,c.at+50*c.day);
+    }
+
+    #[test]
     fn arrivals_and_departures_are_real_accounts(){
         let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let mut s=Session::open(day,std::env::temp_dir().join(format!("border-{}",std::process::id()))).unwrap();
