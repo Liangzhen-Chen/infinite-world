@@ -621,6 +621,36 @@
  "npc_road_qiu": {
   "label": "邱行商"
  },
+ "npc_road_du": {
+  "label": "杜行商"
+ },
+ "npc_road_wu": {
+  "label": "吴行商"
+ },
+ "npc_road_feng": {
+  "label": "冯行商"
+ },
+ "npc_road_shi": {
+  "label": "石行商"
+ },
+ "npc_road_lin": {
+  "label": "林行商"
+ },
+ "npc_road_zhao": {
+  "label": "赵行商"
+ },
+ "npc_road_yao": {
+  "label": "姚行商"
+ },
+ "npc_road_shen": {
+  "label": "沈行商"
+ },
+ "npc_road_gu": {
+  "label": "顾行商"
+ },
+ "npc_road_xu": {
+  "label": "徐行商"
+ },
  "recipe_pound_oat_meal": {
   "label": "舂燕麦全麦粉"
  },
