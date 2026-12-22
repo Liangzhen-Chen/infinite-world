@@ -14,6 +14,8 @@ mod hardening;
 #[cfg(test)]
 mod escrow_trace;
 #[cfg(test)]
+pub(crate) mod nutrition_trace;
+#[cfg(test)]
 mod listings;
 use std::{fs, io::Write, path::PathBuf};
 

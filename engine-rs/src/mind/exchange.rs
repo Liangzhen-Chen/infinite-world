@@ -598,6 +598,9 @@ impl Belief<'_>{
                 if x*m>y*n{t}else{b}
             }) else{continue;};
             let x=o.want_qty as i128;
+            #[cfg(test)]
+            crate::session::nutrition_trace::observe(v.minute,v.id,o,lot.qty,t.purse,t.qty,
+                t.bounded,t.reference,t.severity,t.willing(g,t.severity));
             if materials.iter().any(|(k,_)|*k==o.goods.give)&&(g>t.qty||x>t.purse||o.expires<=v.minute){continue;}
             if !o.reply&&o.cannot.is_none(){
                 let willing=t.willing(g,t.severity);
