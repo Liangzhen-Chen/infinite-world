@@ -73,6 +73,12 @@ impl Game{
     pub(super) fn restore_agreements(&mut self){
         self.obligations.expiry=self.obligations.live.values().map(Agreement::due).min();
     }
+    // 只看本人刚过期的委托。下一次开集、现场新见闻或重新走完一趟的时间才可能改变供求。
+    pub(crate) fn previously_unfilled(&self,id:&str,place:&str,point:&str,good:&str,since:i64)->bool{
+        self.obligations.history.iter().rev().take_while(|r|r.closed_at_minute.is_some_and(|m|m>since))
+            .any(|r|r.issuer==id&&r.place==place&&r.status=="cancelled"&&r.closed_at_minute==Some(r.expires_at_minute)&&
+                r.deliver.source.as_deref()==Some(point)&&r.deliver.resource==good)
+    }
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let actor=&self.actors[id];

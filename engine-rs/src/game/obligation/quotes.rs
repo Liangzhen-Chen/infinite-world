@@ -76,6 +76,13 @@ fn residents_vary_payment_and_deadlines(){
     if let Some((key,path))=walks.iter().max_by_key(|(_,p)|p.len()){
         println!("RETURN {} {}",json!(records[key]),json!(path));
     }
+    for (id,path) in walks{
+        let place=&records[&id].place;
+        // 连续三次从交接点冲向同一补给地，再折返时对方都已换位。
+        assert!(!path.windows(6).any(|legs|[0,2,4].into_iter().all(|i|
+            legs[i][1]==*place&&legs[i][2]==legs[0][2]&&legs[i+1][2]==*place&&
+            legs[i][3]!=*place&&legs[i+1][3]==*place)),"missed rendezvous {id} {path:?}");
+    }
     assert!(split&&cash&&deadlines.len()>1,"split={split} cash={cash} deadlines={deadlines:?}");
     assert_eq!(duplicate,None,"unchanged contract reposted at its own expiry");
 }

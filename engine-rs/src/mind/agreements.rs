@@ -33,6 +33,7 @@ impl Belief<'_>{
     fn meeting_break(&self,c:&County,place:&str,due:i64)->Option<Step>{
         let v=&self.view;
         let mut best=None;
+        let mut wait_until=due;
         for (i,n) in v.body.needs.iter().enumerate(){
             if n.severity<=0||n.severity<n.feel.unwrap_or(0){continue;}
             for t in &self.trips{
@@ -46,11 +47,20 @@ impl Belief<'_>{
                 let Ok((back,_))=c.walk(t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
                 let cost=t.minutes+time+back.max(1);
                 if cost>=due-v.minute{continue;}
+                // 已返场且到第一档前仍来得及往返，先在交接点候场。急需、途中及到井后优先补给。
+                if v.site==place&&n.marks.first().is_some_and(|&m|n.severity<m)&&self.left(n)>cost&&self.affords(cost){
+                    wait_until=wait_until.min(v.minute+self.left(n)-cost);
+                    continue;
+                }
                 Choice::select(&mut best,gain.into(),i128::from(cost)*i128::from(self.left(n)),||{
                     let walk=Action::Walk{place:t.place.into(),landing:t.landing.clone()};
                     (Some((t.site,i)),Plan::Start(walk,t.minutes))
                 });
             }
+        }
+        if best.is_none()&&wait_until<due{
+            let wake=wait_until.min(self.revisit_at(due));
+            return self.affords(wake-v.minute).then_some(Step::Meet(wake));
         }
         let choice=best?;
         let Plan::Start(action,time)=choice.plan else{return None};
@@ -284,6 +294,13 @@ impl Game{
             let Ok(qty)=i64::try_from(cap.min(target+daily)) else{continue};
             if qty<=1{continue;}
             let Some(dt)=b.assignment_time(c,pos,point,&row.product,qty) else{continue};
+            let cycle=c.parameters.market.period_days.checked_mul(c.day)?;
+            // 急单至少给一次招募和往返的时间，缺口较小可以等下一集。
+            let span=dt+c.parameters.expiry;
+            let interval=span+ratio((cycle-span).max(0),UNIT-urgency,UNIT);
+            let last_open=b.hours.0-cycle;
+            let since=(v.minute-interval).max(last_open).max(fact.time.minute).min(v.minute-1);
+            if self.previously_unfilled(id,v.site,point,&row.product,since){continue;}
             let mut s=Selection::default();
             s.targets.extend([("source".into(),point.into()),("want".into(),row.product.clone())]);
             // 铜钱先扣本人挂单已承诺的份额。按本地行情与缺口紧迫度报价，不动最后的周转金。
@@ -292,14 +309,22 @@ impl Game{
                 let held=v.offers.iter().filter(|o|o.mine&&o.give==l.resource).map(|o|i128::from(o.qty)).sum::<i128>();
                 let wallet=l.qty-held;
                 if wallet<=1{return None;}
-                let price=b.prior(&row.product,&l.resource,qty.into(),false);
-                let amount=exchange::bid_total(wallet,qty.into(),missing.max(qty.into()),price,urgency);
-                if amount<=0||amount>=wallet||price.is_some_and(|p|amount<p){return None;}
-                #[cfg(test)]
-                eprintln!("QUOTE {} {id} {point} {qty} {amount} {price:?} {wallet}",v.minute);
+                let price=b.prior(&row.product,&l.resource,qty.into(),false)?;
+                let limit=price+i128::from(ceiling(price*i128::from(dt),c.parameters.expiry));
+                let amount=exchange::bid_total(wallet,qty.into(),missing.max(qty.into()),Some(price),urgency).min(limit);
+                if amount<price||amount>=wallet{return None;}
                 Some(((*key).clone(),i64::try_from(amount).ok()?))
             });
             let reward=if let Some((key,pay))=cash{
+                #[cfg(test)]
+                {
+                    // 从实际见闻核对报价依据，不用报价函数自身的返回值作期望。
+                    let currency=&v.lots.iter().find(|(k,_)|**k==key).unwrap().1.resource;
+                    let recent=b.recall.deals.iter().any(|d|d.item==row.product&&&d.currency==currency&&
+                        v.minute-d.minute<c.parameters.history&&v.minute-d.minute<=c.parameters.stability);
+                    let visible=v.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==row.product&&o.want==currency);
+                    assert!(recent||visible,"cash escrow without known price at {} for {id}",v.minute);
+                }
                 s.lot=Some((id.into(),key));
                 pay
             }else{
@@ -314,9 +339,8 @@ impl Game{
                 let fee=effort+daily*i128::from(urgency)/i128::from(UNIT)+premium;
                 ((i128::from(qty)*fee/(target+fee)) as i64).clamp(1,qty-1)
             };
-            let expiry=c.parameters.expiry;
-            let minutes=dt+ratio(expiry,UNIT-urgency,UNIT);
-            let duration=dt+expiry+ceiling(i128::from(qty)*i128::from(expiry),daily as i64);
+            let minutes=span+ratio((b.hours.0-v.minute-span).max(0),UNIT-urgency,UNIT);
+            let duration=span+ceiling(i128::from(qty)*i128::from(dt),daily as i64);
             s.numbers.extend([("qty".into(),qty),("reward".into(),reward),("minutes".into(),minutes),("duration".into(),duration)]);
             return Some(Step::Commit("obligation.post",s));
         }
