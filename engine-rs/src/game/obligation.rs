@@ -47,6 +47,11 @@ impl Agreement {
     // remaining 只记指定来源尚未完成的采集。交割时只扣给对方的净额。
     pub(crate) fn transfer_qty(&self)->i64{self.share_due().unwrap_or(self.deliver.qty)}
     fn due(&self)->i64{self.deadline_minute.unwrap_or(self.expires_at_minute)}
+    fn remaining_time(&self,now:i64)->i64{(self.due()-now).max(0)}
+    pub(crate) fn check_time(&self,now:i64)->Result<(),Refusal>{
+        let expired=if self.closed_at_minute.is_some(){self.expired||self.status=="breached"}else{self.remaining_time(now)==0};
+        if expired{Err("why_delivery_expired")}else{Ok(())}
+    }
     pub fn shown(&self)->Value{
         let mut v=json!(self);
         v["reward"]=json!({"resource":self.reward.resource,"qty":self.reward.qty,"locked":self.reward.account.is_some()});
@@ -57,7 +62,7 @@ impl Agreement {
     pub(super) fn memory(&self,now:i64)->Value{
         json!({"id":self.id,"issuer":self.issuer,"counterparty":self.counterparty,"place":self.place,
             "status":if self.expired{"expired"}else{self.status.as_str()},
-            "expiresIn":self.closed_at_minute.is_none().then(||(self.due()-now).max(0)),
+            "expiresIn":self.closed_at_minute.is_none().then(||self.remaining_time(now)),
             "deliver":{"resource":self.deliver.resource,"qty":self.deliver.qty.to_string(),"unit":self.deliver.resource},
             "reward":{"resource":self.reward.resource,"qty":self.reward.qty.to_string(),"unit":self.reward.resource,
                 "locked":self.reward.account.is_some()}})
@@ -90,20 +95,12 @@ impl Game{
                 r.deliver.source.as_deref()==Some(point)&&r.deliver.resource==good)
     }
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
-    pub(super) fn personal_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
+    pub(crate) fn personal_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         self.obligations.live.values().chain(&self.obligations.history).filter(move |r|r.party(id))
-    }
-    pub(super) fn check_delivery_time(&self,id:&str,key:&str)->Result<(),Refusal>{
-        let expired=match self.obligations.live.get(key){
-            Some(r)=>r.party(id)&&r.due()<=self.minute,
-            None=>self.obligations.history.iter().rev().any(|r|r.id==key&&r.party(id)&&(r.expired||r.status=="breached")),
-        };
-        if expired{return Err("why_delivery_expired");}
-        Ok(())
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let actor=&self.actors[id];
-        self.obligations.live.values().filter(move |r|r.due()>self.minute&&
+        self.obligations.live.values().filter(move |r|r.check_time(self.minute).is_ok()&&
             (r.party(id)||r.status=="open"&&!actor.away()&&r.place==actor.site))
     }
     // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
@@ -171,7 +168,7 @@ impl Game{
 
     pub(crate) fn delivery_ready(&self,c:&County,id:&str,r:&Agreement)->Result<(),Refusal>{
         if r.status!="active"||r.counterparty.as_deref()!=Some(id){return Err(REFUSED);}
-        if r.due()<=self.minute{return Err("why_delivery_expired");}
+        r.check_time(self.minute)?;
         if r.remaining!=0{return Err("why_delivery_collect");}
         let worker=&self.actors[id];
         if worker.away()||worker.busy()||!worker.able(c){return Err(REFUSED);}
@@ -236,8 +233,8 @@ impl Game{
         }
         Ok(())
     }
-    fn store_agreement(&mut self,c:&County,mut row:Agreement){
-        self.remember_terms(&row);
+    fn store_agreement(&mut self,c:&County,mut row:Agreement,change:Option<Change>){
+        self.remember_terms(c,&row,change);
         let book=&mut self.obligations;
         let live=matches!(row.status.as_str(),"open"|"active");
         if !live{
@@ -259,37 +256,36 @@ impl Game{
     }
     pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
         if !self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
-        if self.actors[id].away()||self.actors[id].busy(){return Err("why_obligation_busy");}
-        if op=="obligation.fulfill"{self.check_delivery_time(id,s.targets.get("id").ok_or(REFUSED)?)?;}
-        let row=if op=="obligation.post"{self.post_terms(c,id,s)?}else{
-            let mut r=self.obligations.live.get(s.targets.get("id").ok_or(REFUSED)?).filter(|r|self.minute<r.due()).cloned().ok_or(REFUSED)?;
-            match op{
+        if self.actors[id].away()||self.actors[id].busy(){return Err("E-ACT-BUSY");}
+        let (row,change)=if op=="obligation.post"{(self.post_terms(c,id,s)?,Change::PostAgreement)}else{
+            let key=s.targets.get("id").ok_or(REFUSED)?;
+            let record=self.obligations.live.get(key).or_else(||self.obligations.history.iter().rev()
+                .find(|r|r.id==*key&&r.party(id))).ok_or(REFUSED)?;
+            record.check_time(self.minute)?;
+            if record.closed_at_minute.is_some(){return Err(REFUSED);}
+            let mut r=record.clone();
+            let change=match op{
                 "obligation.accept" if r.status=="open"&&r.issuer!=id&&self.actors[id].site==r.place=>{
                     if r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){return Err(REFUSED);}
                     r.counterparty=Some(id.into());
                     r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
                     r.status="active".into();
                     self.wake(&r.issuer,self.minute+1);
+                    Change::AcceptAgreement
                 }
                 "obligation.fulfill" if r.status=="active"=>{
                     self.fulfill(c,id,s,&r)?;
                     self.wake(&r.issuer,self.minute+1);
                     r.status="fulfilled".into();
+                    Change::FulfillAgreement
                 }
-                "obligation.cancel" if r.status=="open"&&r.issuer==id=>{self.refund(c,&r)?;r.status="cancelled".into();}
+                "obligation.cancel" if r.status=="open"&&r.issuer==id=>{self.refund(c,&r)?;r.status="cancelled".into();Change::CancelAgreement}
                 _=>return Err(REFUSED),
-            }
-            r
-        };
-        if self.seats.contains(id){
-            let action=match op{
-                "obligation.post"=>Change::PostAgreement,"obligation.accept"=>Change::AcceptAgreement,
-                "obligation.fulfill"=>Change::FulfillAgreement,_=>Change::CancelAgreement,
             };
-            self.remember(id,Event::Agreement{action,item:row.deliver.resource.clone(),issuer:row.issuer.clone()});
-        }
+            (r,change)
+        };
         let facts=json!({"id":row.id,"status":row.status});
-        self.store_agreement(c,row);
+        self.store_agreement(c,row,Some(change));
         Ok(facts)
     }
     fn refund(&mut self,c:&County,r:&Agreement)->Result<(),Refusal>{
@@ -297,19 +293,13 @@ impl Game{
         Ok(())
     }
     fn close_agreements(&mut self,c:&County,party:Option<&str>)->Result<(),Refusal>{
-        let rows:Vec<_>=self.obligations.live.values().filter(|r|party.map_or(r.due()<=self.minute,|id|r.party(id))).cloned().collect();
+        let rows:Vec<_>=self.obligations.live.values().filter(|r|party.map_or_else(||r.check_time(self.minute).is_err(),|id|r.party(id))).cloned().collect();
         for mut r in rows{
             self.refund(c,&r)?;
             r.expired=party.is_none()&&r.status=="open";
             r.status=if party.is_none()&&r.status=="active"{"breached"}else{"cancelled"}.into();
-            if party.is_none(){
-                let who=r.counterparty.as_ref().unwrap_or(&r.issuer);
-                if self.seats.contains(who){
-                    self.remember(who,Event::Agreement{action:if r.expired{Change::ExpireAgreement}else{Change::BreachAgreement},
-                        issuer:r.issuer.clone(),item:r.deliver.resource.clone()});
-                }
-            }
-            self.store_agreement(c,r);
+            let change=party.is_none().then_some(if r.expired{Change::ExpireAgreement}else{Change::BreachAgreement});
+            self.store_agreement(c,r,change);
         }
         Ok(())
     }
@@ -322,7 +312,7 @@ impl Game{
     pub(crate) fn check_commission(&self,c:&County,key:&str,id:&str,point:&str,stock:&str,n:i128)->Result<(),Refusal>{
         let r=self.obligations.live.get(key).ok_or(REFUSED)?;
         let resource=&r.deliver.resource;
-        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||r.due()<=self.minute||
+        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||r.check_time(self.minute).is_err()||
             r.deliver.source.as_deref()!=Some(point)||n<=0||n>i128::from(r.remaining)||
             !self.grantable(c,&r.issuer,point,resource)||!c.sources[point].iter().any(|p|p.stock==stock&&p.product==*resource){
             return Err(REFUSED);
@@ -346,7 +336,7 @@ impl Game{
         if self.next_agreement()!=self.obligations.live.values().map(Agreement::due).min(){return Err("agreement clock".into());}
         for (id,r) in &self.obligations.live{
             let valid=|who:&str|self.actors.find(who).is_some()&&!self.actors[who].lost;
-            if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.due()<=self.minute||r.expired||!c.places.contains_key(&r.place)||
+            if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.check_time(self.minute).is_err()||r.expired||!c.places.contains_key(&r.place)||
                 r.counterparty.as_ref().is_some_and(|p|!valid(p)||p==&r.issuer)||
                 r.status!=if r.counterparty.is_some(){"active"}else{"open"}||
                 r.deadline_minute.is_some()!=r.counterparty.is_some()||r.reward.qty<=0||r.deliver.qty<=0||
