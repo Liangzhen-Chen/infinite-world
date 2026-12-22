@@ -398,6 +398,18 @@ jobs:
                       coins=distribution(cash),foodKg=distribution(food),bothZero=sum(x==y==0 for x,y in zip(cash,food)))))
               # 只读已保存的账本。保留持有人、分区和原计量，便于和逐笔成交、托管及遗产对账。
               from csv import writer
+              # 同一份已解码内存快照，逐人计数后去掉可选明细。存档文件不变。
+              compact=lambda obj:len(json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode())
+              start=compact(s)
+              per_house=Counter()
+              for key,a in s['actors'].items():
+                  house=(county['residents'].get(key,{}).get('body',{}).get('household') or [key])[0]
+                  per_house[house]+=len(a.get('recall',{}).pop('cash_orders',[]))
+              end=compact(s)
+              with Path(f'proof/{side}-{day}-memory.csv').open('w',newline='') as f:
+                  rows=writer(f)
+                  rows.writerow(['house','orders','stateBytes','withoutOrdersBytes','deltaBytes'])
+                  rows.writerows([k,n,start,end,start-end] for k,n in sorted(per_house.items()))
               lots=Counter()
               for owner,batches in s['ledger']['goods'].items():
                   for lot in batches.values():
@@ -473,7 +485,7 @@ jobs:
             local -a result
             (cd candidate/engine-rs && env RUST_BACKTRACE=1 "$mode=1" COUNTY_FOCUS="$ids" node offline/cloud.mjs --days 140) 2>&1 |
               LC_ALL=C awk -v people="${ids//,/|}" '
-                /^(DECISION|PROPOSAL|HARVEST|USE|CREDIT|BALANCE|JOB|STOW|HOME|BARTER-BASIS|REST|TERMS|EXCHANGE|ASSIGNMENT-MEAL|ASSIGNMENT|NEED-BID|DEFERRED-BID|PIECE|OBLIGATION|DRAW|MAKER-ACT) / && $0 !~ people {next}
+                /^(DECISION|PROPOSAL|HARVEST|USE|CREDIT|BALANCE|JOB|HOME|BARTER-BASIS|REST|TERMS|EXCHANGE|ASSIGNMENT-MEAL|ASSIGNMENT|NEED-BID|DEFERRED-BID|PIECE|OBLIGATION|DRAW|MAKER-ACT) / && $0 !~ people {next}
                 {print}
               ' > "proof/$output.log"
             result=("${PIPESTATUS[@]}")
