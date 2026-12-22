@@ -44,7 +44,14 @@ impl Game{
     pub(crate) fn settle_wants(&mut self,c:&County,id:&str){
         if self.actors()[id].recall.wants.is_empty(){return;}
         let mut wants=std::mem::take(&mut self.recall_mut(id).wants);
-        wants.retain(|&(g,n)|self.known_count(c,id,c.products.name(g))<i128::from(n));
+        // 合并同一时刻的家人自述，逐项与同一份主观库存比较。
+        let mut totals=vec![0i128;wants.len()];
+        let v=self.local_goods(c,id);
+        v.inventory(c,&self.household(c,id),|item,q|{
+            for (i,&(g,_)) in wants.iter().enumerate(){if item==g{totals[i]+=q;}}
+        });
+        let mut counts=totals.into_iter();
+        wants.retain(|&(_,n)|counts.next().unwrap()<i128::from(n));
         self.recall_mut(id).wants=wants;
     }
 

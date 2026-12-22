@@ -249,13 +249,17 @@ pub struct Game {
     due: BTreeMap<i64,Vec<Person>>,
     #[serde(skip)]
     dependent:BTreeSet<Person>,
+    // 离家做工只接触本人随身和当地自有货，场地工具由静态表定义。
+    // 只缓存本次活动已核验的账本版本，回家、停止或读档时仍须重新验料。
+    #[serde(skip)]
+    checked_inputs:BTreeMap<Person,u64>,
 }
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:c.abandoned.clone(),ledger:Ledger::default(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,panicked:false,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),checked_inputs:BTreeMap::new(),stopped:false,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -295,6 +299,17 @@ impl Game {
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
     pub fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
     pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
+    pub(crate) fn input_version(&self,c:&County,i:Person)->Option<u64>{
+        let a=&self.actors[i];
+        if a.home.as_ref()==Some(a.site())&&!a.body.household.is_empty(){return None;}
+        Some(self.ledger.version(*c.agent_names.get(self.actors.name(i))?))
+    }
+    pub(crate) fn inputs_current(&self,c:&County,i:Person)->bool{
+        self.checked_inputs.get(&i).is_some_and(|&v|self.input_version(c,i)==Some(v))
+    }
+    pub(crate) fn checked_inputs(&mut self,c:&County,i:Person){
+        if let Some(version)=self.input_version(c,i){self.checked_inputs.insert(i,version);}
+    }
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
@@ -353,7 +368,7 @@ impl Game {
         let i=self.actors.id(id);
         let x=self.actors[i].activity.take()?;
         self.untrack(i,x.due);
-        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);}
+        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);self.checked_inputs.remove(&i);}
         Some(x)
     }
 
@@ -650,6 +665,7 @@ impl Game {
         self.occupants.clear();
         self.due.clear();
         self.dependent.clear();
+        self.checked_inputs.clear();
         for i in self.actors.ids(){
             let a=&self.actors[i];
             if !a.lost&&!a.outside(){self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}

@@ -20,16 +20,26 @@ impl Game{
     // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
     pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         if self.dependent().is_empty(){return Ok(());}
+        if self.dependent().iter().all(|&i|self.inputs_current(c,i)){
+            #[cfg(test)]
+            for &i in self.dependent(){
+                let a=self.actors()[i].activity().as_ref().unwrap();
+                let Action::Craft{recipe,batches,..}=&a.action else{unreachable!()};
+                self.craft_inputs(c,self.actors().name(i),&c.recipes[recipe],*batches).expect("invalid cached craft inputs");
+            }
+            return Ok(());
+        }
         let names=self.names().clone();
         let mut pending=self.dependent().clone();
         while let Some(i)=pending.pop_first(){
+            if self.inputs_current(c,i){continue;}
             let id=&names[i.0];
             let Some(activity)=self.actors()[i].activity() else{continue;};
             let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
             let reason=match self.craft_inputs(c,id,&c.recipes[recipe],*batches){
                 Err(reason) if crate::ledger::precondition(reason)=>reason,
                 Err(e)=>return Err(e),
-                Ok(_)=>continue,
+                Ok(_)=>{self.checked_inputs(c,i);continue;},
             };
             if self.metrics.trace.is_some(){
                 eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,activity.started,activity.due,reason]));

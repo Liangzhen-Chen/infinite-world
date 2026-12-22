@@ -224,7 +224,8 @@ impl Belief<'_>{
 
     fn requires_route(&self)->bool{
         let v=&self.view;
-        (self.recall.job.is_some()||!self.recall.wants.is_empty()||!self.recall.orders.is_empty()||self.market_active)
+        (self.recall.job.is_some()||!self.recall.orders.is_empty()||self.market_active||
+            self.recall.wants.iter().any(|&(g,_)|self.usage.home.fuels.contains_key(self.products.name(g))))
             && !v.offers.iter().any(|o|o.mine&&o.reply)
             && !v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
             && (v.site!=self.home||!v.lots.iter().any(|(_,l)|l.for_home(v.id,&v.body,self.items,self.products)))
@@ -475,7 +476,8 @@ impl Game{
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
-            (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&!self.can_pay(c,id,k,l)).map(|(k,_)|k.as_str()).collect();
+            (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
+            (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
@@ -492,7 +494,7 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=!belief.recall.wants.is_empty()||belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
+        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
         let journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
@@ -545,7 +547,10 @@ impl Game{
             if site==a.location(){continue;}
             let place=c.geo.name(site);
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
-            if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
+            // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
+            let local_supply=!commerce&&c.geo.town[site.0]==belief.town&&products.iter().any(|name|
+                c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
+            if !shop_site&&!local_supply&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 if !any_felt{continue;}
                 let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
                 if !products.iter().any(|r|useful(r))&&
