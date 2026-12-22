@@ -1723,7 +1723,7 @@ fn liquid_batch_requires_real_room_and_a_known_draw(){
         c.sources.iter().find_map(|(site,rows)|{
             let row=rows.iter().find(|r|r.vessel&&b.spare(&r.product)>0&&b.unslowed(&r.product,1)>0)?;
             let a=&game.actors()[id];
-            let (_,cell)=c.walk(a.site(),a.pos(),site,game.minute,b.view.speed).ok()?;
+            let (_,cell)=c.walk(a.site(),a.pos(),site,game.minute,game.ledger().speed(&c,id,&a.body)).ok()?;
             Some((id,c.products.id[&row.product],&row.product,site,cell))
         })
     }).unwrap();
