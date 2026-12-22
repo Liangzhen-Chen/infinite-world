@@ -121,7 +121,7 @@ impl Game {
         let a=&self.actors()[id];
         let recalled:Vec<_>=a.observations.iter().filter(|v|{
             if v.site==a.location(){return false;}
-            crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
+            v.trace().fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
         (self.ledger().reachable(id,&a.body,a.site(),a.home.as_deref()),recalled)
     }
@@ -174,8 +174,11 @@ impl Game {
 
     // 看板与居民都只能在本人所在地点看见尚未离场的人。
     pub(crate) fn people_here<'a>(&'a self,v:&'a SubjectiveView<'_>)->impl Iterator<Item=&'a String>+'a{
-        self.occupants().get(v.site).into_iter().flatten().filter(move |other|
-            *other!=v.id&&self.actors()[*other].visible_at(v.site))
+        self.visible_people(v.id,v.site)
+    }
+    pub(crate) fn visible_people<'a>(&'a self,id:&'a str,site:&'a str)->impl Iterator<Item=&'a String>+'a{
+        self.occupants().get(site).into_iter().flatten().filter(move |other|
+            *other!=id&&self.actors()[*other].visible_at(site))
     }
 
     pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
@@ -279,12 +282,13 @@ impl Game {
                 out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
             }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,
-                "notices":self.events.iter().rev().filter(|e|e["ok"]==true&&e["actor"]==id&&e["audience"].get(id).is_some()
+                "notices":self.events.iter().rev().filter(|e|e["ok"]==true&&e.get("fact").is_none()&&e["actor"]==id&&e["audience"].get(id).is_some()
                     &&e["minute"].as_i64().is_some_and(|t|self.minute-t<c.day)).map(|e|{
                     let mut row=e.clone();
                     let fields=row.as_object_mut().unwrap();
                     fields.remove("place");
                     fields.remove("audience");
+                    fields.remove("heat");
                     row
                 }).collect::<Vec<_>>(),
                 "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
