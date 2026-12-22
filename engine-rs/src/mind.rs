@@ -67,6 +67,7 @@ struct Belief<'a>{
     daily:Vec<i64>,
     next_need:std::cell::OnceCell<Option<i64>>,
     meal_wait:std::cell::Cell<Option<(usize,i64)>>,
+    gastric:Gastric,
     waiting_food:std::cell::Cell<Option<crate::index::Good>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
@@ -166,6 +167,38 @@ impl Choice{
 
 fn ceiling(x:i128,d:i64)->i64{((x+d as i128-1)/d as i128) as i64}
 
+// 一次投影的身体、时刻和排空曲线固定。只复用下一折点和最近一次相同体积的物理等待，
+// 即使共用同一份食物，各项需要仍分别算份量、警戒和能否安全等待。
+#[derive(Default)]
+struct Gastric{
+    knot:std::cell::OnceCell<Option<i64>>,
+    ready:std::cell::Cell<Option<(i128,i64)>>,
+}
+
+impl Gastric{
+    fn next(&self,b:&crate::body::Body,now:i64,curve:&crate::body::Emptying)->Option<i64>{
+        *self.knot.get_or_init(||curve.next(&b.meals,now))
+    }
+
+    fn usable(&self,b:&crate::body::Body,i:usize,piece:i64,day:i64,now:i64,curve:&crate::body::Emptying)->Option<i64>{
+        if piece<=b.takes(i){self.next(b,now,curve)}else{b.usable_in(i,piece,day,now,curve)}
+    }
+
+    fn delay(&self,b:&crate::body::Body,now:i64,curve:&crate::body::Emptying,needed:i128)->Option<i64>{
+        if let Some((_,dt))=self.ready.get().filter(|(n,_)|*n==needed){return Some(dt);}
+        let mut hi=self.next(b,now,curve)?;
+        let fits=|dt|i128::from(b.room(now+dt,curve))>=needed;
+        while !fits(hi){hi+=curve.next(&b.meals,now+hi)?;}
+        let mut lo=1;
+        while lo<hi{
+            let mid=lo+(hi-lo)/2;
+            if fits(mid){hi=mid;}else{lo=mid+1;}
+        }
+        self.ready.set(Some((needed,hi)));
+        Some(hi)
+    }
+}
+
 impl Belief<'_>{
     fn carried_mass(&self)->i128{
         self.view.lots.iter().filter(|(_,l)|l.place.is_none())
@@ -235,18 +268,7 @@ impl Belief<'_>{
             .max(i128::from(target)*i128::from(item.volumes.values().sum::<i64>()));
         if needed<=self.room.into()||needed>v.body.stomach.into(){return portion;}
         let curve=&self.parameters.emptying;
-        let Some(mut hi)=curve.next(&v.body.meals,v.minute) else{return portion};
-        // 跨过空速或不足量的折点，再二分找首个整分钟。
-        let fits=|dt|i128::from(v.body.room(v.minute+dt,curve))>=needed;
-        while !fits(hi){
-            let Some(next)=curve.next(&v.body.meals,v.minute+hi)else{return portion;};
-            hi+=next;
-        }
-        let mut lo=1;
-        while lo<hi{
-            let mid=lo+(hi-lo)/2;
-            if fits(mid){hi=mid;}else{lo=mid+1;}
-        }
+        let Some(hi)=self.gastric.delay(&v.body,v.minute,curve,needed)else{return portion;};
         if hi<=0||self.left(n)<=hi||!self.can_wait_for_room(idx,hi){return portion;}
         let delay=self.meal_wait.get().map_or(hi,|(_,prior)|hi.min(prior));
         // 多种需要或食物共用等待时刻时，不据其中一项推断另一项可以继续等。
@@ -342,7 +364,7 @@ impl Belief<'_>{
                 let supply=self.nutrition_at(i,name);
                 if supply<=0{return;}
                 let piece=ratio(supply,UNIT,n.reserve);
-                if let Some(dt)=v.body.usable_in(i,piece,self.day,v.minute,&self.parameters.emptying){
+                if let Some(dt)=self.gastric.usable(&v.body,i,piece,self.day,v.minute,&self.parameters.emptying){
                     // usable_in 在缺口已足时只给下一折点。身体、约定和外部事件的唤醒仍独立保留。
                     if held.is_some_and(|(idx,food,ready)|idx==i&&food==name&&dt<ready)
                         &&piece<=v.body.takes(i)&&self.next_need()!=Some(dt){return;}
@@ -686,7 +708,7 @@ impl Game{
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         let focus=self.metrics.focus.contains(id);
-        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),waiting_food:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),gastric:Default::default(),waiting_food:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus,trace_focus:focus&&self.metrics.trace.is_some(),
             flow:self.metrics.flow,
@@ -1534,4 +1556,34 @@ fn recheck_trip_with_tool_keeps_the_winner_without_a_pick_put_cycle(){
         }
     }
     assert!(picked&&switched);
+}
+
+#[test]
+fn gastric_projection_matches_uncached_knots_and_distinct_volumes(){
+    use crate::body::{Body,Meal,Emptying};
+    let curve:Emptying=serde_json::from_value(serde_json::json!({
+        "first":[[0,UNIT],[3,UNIT],[8,0]],"second":[[0,UNIT],[4,UNIT/2],[11,0]]
+    })).unwrap();
+    let need=|awake,severity|Need{id:String::new(),status:String::new(),awake,asleep:0,severity,
+        reserve:UNIT,marks:vec![],feel:None,lethal:None,revive:None,overflow:None,store:0};
+    let b=Body{profile:None,species:String::new(),mass:1,capacity:1,speed:1,stomach:1000,
+        needs:vec![need(0,50),need(4,100)],household:vec![],grants:vec![],holdings:vec![],
+        skills:Default::default(),opening_factors:Default::default(),
+        meals:vec![Meal{at:0,matter:"first".into(),liters:300},Meal{at:1,matter:"second".into(),liters:700}]};
+    for at in 1..=13{
+        let cache=Gastric::default();
+        assert_eq!(cache.next(&b,at,&curve),curve.next(&b.meals,at));
+        if at==2{assert_eq!(cache.next(&b,at,&curve),Some(1));}
+        if at>=12{assert_eq!(cache.next(&b,at,&curve),None);}
+        for i in [0,1,0]{
+            for piece in [b.takes(i)-1,b.takes(i),b.takes(i)+1]{
+                assert_eq!(cache.usable(&b,i,piece,10,at,&curve),b.usable_in(i,piece,10,at,&curve));
+            }
+            for n in [360,360,910,980,910,1000]{
+                if n<=b.room(at,&curve){continue;}
+                let first=(1..=12).find(|dt|b.room(at+dt,&curve)>=n);
+                assert_eq!(cache.delay(&b,at,&curve,n.into()),first);
+            }
+        }
+    }
 }
