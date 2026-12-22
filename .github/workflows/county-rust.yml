@@ -447,13 +447,28 @@ jobs:
                       if r['status']=='fulfilled':
                           paid[('visitor' if r['issuer'] in c['visitors'] else 'local',r['deliver']['resource'])]+=1
                   elif line.startswith('{"census":'):
-                      day=json.loads(line)['census']
+                      census=json.loads(line)
+                      day=census['census']
+                      with Path(f'proof/{side}-{day}-sources.csv').open('w',newline='') as f:
+                          from csv import writer
+                          rows=writer(f)
+                          rows.writerow(['unit','stock','product','credited','pieces','points'])
+                          for unit,plot in sorted(census['source'].items()):
+                              rows.writerow([unit,plot['stock'],plot['product'],plot['credited'],plot['pieces'],json.dumps(plot['points'])])
                       print(side,day,'RPC seconds with flow',round(rpc,3),dict(counts),'fulfilled',dict(paid))
                       print(side,day,'goods legs',dict(deals),'units',dict(units),'visitor legs',dict(external))
               snapshot(side,c,root,1,45)
               snapshot(side,c,root90,0,90)
               snapshot(side,c,root,0,140)
           PY
+      - name: 计时后只读核查上轮渴亡、补料、熟食与衣物生产相关当事人的决策
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 上轮账本中的个人样本。只筛日志，既不指定动作也不改变初始条件。
+          ids=npc_wt_lvxin,npc_sb_heyang,npc_bs_047_2,npc_bs_061_2,npc_lq_minghe,npc_bs_024_1
+          (cd candidate/engine-rs && COUNTY_TRACE=1 COUNTY_FOCUS="$ids" node offline/cloud.mjs --days 140) 2>&1 |
+            LC_ALL=C grep -E "^(FOCUS |MEAL |(DECISION |PROPOSAL |HARVEST |USE |CREDIT ).*(${ids//,/|})|INVARIANTS |COUNTY |Error)" > proof/candidate-focus.log
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
