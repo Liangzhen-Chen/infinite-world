@@ -466,9 +466,28 @@ jobs:
         run: |
           set -euo pipefail
           # 上轮账本中的个人样本。只筛日志，既不指定动作也不改变初始条件。
-          ids=npc_wt_lvxin,npc_sb_heyang,npc_bs_047_2,npc_bs_061_2,npc_lq_minghe,npc_bs_024_1
-          (cd candidate/engine-rs && COUNTY_TRACE=1 COUNTY_FOCUS="$ids" node offline/cloud.mjs --days 140) 2>&1 |
-            LC_ALL=C grep -E "^(FOCUS |MEAL |(DECISION |PROPOSAL |HARVEST |USE |CREDIT ).*(${ids//,/|})|INVARIANTS |COUNTY |Error)" > proof/candidate-focus.log
+          ids=npc_wt_lvxin,npc_sb_heyang,npc_bs_047_2,npc_bs_061_2,npc_lq_minghe,npc_bs_024_1,npc_wt_duke
+          # TRACE 由 cloud.mjs 追加同户和无户者。FLOW 只含显式样本，分文件保存且不覆盖失败。
+          record_focus() {
+            local mode=$1 output=$2
+            local -a result
+            (cd candidate/engine-rs && env RUST_BACKTRACE=1 "$mode=1" COUNTY_FOCUS="$ids" node offline/cloud.mjs --days 140) 2>&1 |
+              LC_ALL=C awk -v people="${ids//,/|}" '
+                /^(DECISION|PROPOSAL|HARVEST|USE|CREDIT|BALANCE|JOB|STOW|HOME|BARTER-BASIS|REST|TERMS|EXCHANGE|ASSIGNMENT-MEAL|ASSIGNMENT|NEED-BID|DEFERRED-BID|PIECE|OBLIGATION|DRAW|MAKER-ACT) / && $0 !~ people {next}
+                {print}
+              ' > "proof/$output.log"
+            result=("${PIPESTATUS[@]}")
+            echo "$mode node=${result[0]} awk=${result[1]}" | tee -a proof/focus-status.txt
+            if (( result[1] )); then return "${result[1]}"; fi
+            return "${result[0]}"
+          }
+          if record_focus COUNTY_TRACE candidate-focus; then
+            exit 0
+          else
+            failed=$?
+            record_focus COUNTY_FLOW candidate-flow-focus || echo "FLOW failed ($?)"
+            exit "$failed"
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

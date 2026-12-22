@@ -210,6 +210,12 @@ impl Game{
         if a.site()!=dest{
             let speed=a.motion(c,&a.body).speed(&c.parameters.speed,c.scale,self.ledger.mass(c,id));
             if let Ok((dt,landing))=c.walk(a.site(),a.pos(),dest,now,speed){
+                if returning&&(self.metrics.trace.is_some()||self.metrics.flow){
+                    let motion=a.motion(c,&a.body);
+                    let at_capacity=motion.speed(&c.parameters.speed,c.scale,i128::from(motion.capacity));
+                    let standard=c.walk(a.site(),a.pos(),dest,now,at_capacity).ok().map(|(t,_)|t);
+                    eprintln!("RETURN {}",json!([now,id,a.site(),dest,motion.capacity,self.ledger.mass(c,id),speed,dt,at_capacity,standard]));
+                }
                 return self.begin(c,id,Action::Walk{place:dest.clone(),landing},now+dt.max(1));
             }
             self.wake(id,now+alarm.unwrap_or(c.day));
