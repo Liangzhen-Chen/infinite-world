@@ -173,6 +173,10 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   const records=b.v.memory;
   const pages=await b.book();
   assert.match(pages[0],/发起/);
+  assert.match(pages[0],/等了1分钟/);
+  assert.match(pages[0],/接下了/);
+  assert.match(pages[1],/接下了/);
+  assert.equal(records.records.find(r=>r.person===worker).interaction.type,'acceptAgreement');
   assert.ok(pages[1].includes(labels[worker].label));
   assert.match(pages[2],/第\d+天 · \d\d:\d\d在.+亲眼见到/);
   assert.ok(pages[2].includes(labels[food].label));
@@ -184,6 +188,12 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   await a.reload();
   await a.act('obligation.fulfill',{id:key,goods:food});
   assert.equal(terms(a)[0].agreement.status,'fulfilled');
+  await b.reload();
+  assert.equal(terms(b)[0].agreement.status,'fulfilled');
+  const delivered=await b.book();
+  assert.match(delivered[0],/照约交付了/);
+  assert.match(delivered[1],/照约交付了/);
+  t.diagnostic('发约人交割 DOM '+delivered[0].slice(0,135));
   await b.slot('load');
   assert.deepEqual(b.v.memory,records);
   assert.deepEqual(await b.book(),pages);
@@ -204,6 +214,28 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   await b.slot('load');
   assert.deepEqual(await b.book(),pages);
   t.diagnostic('存读逐条一致 '+records.records.length+' '+packed.manifest.shardDigests.state);
+
+  // 正常往返完成后，仅破坏浏览器本次收到的一行，下一次从同一服务器重读。
+  const damaged=records.records.find(r=>r.event?.type==='arrive');
+  assert.ok(damaged);
+  const warning=b.page.waitForEvent('console',m=>m.type()==='warning'&&m.text().startsWith('memory'));
+  await b.page.route('**/menu',async route=>{
+    const response=await route.fetch();
+    const json=await response.json();
+    json.memory.records.find(r=>r.id===damaged.id).at.day=-1;
+    await route.fulfill({response,json});
+  },{times:1});
+  await b.page.reload();
+  await b.page.locator('.entries').getByText(/有些记录没能读出来/).waitFor({state:'attached'});
+  const diagnostic=await (await warning).args()[1].evaluate(({field,id})=>({field,id}));
+  assert.deepEqual(diagnostic,{field:'at.day',id:damaged.id});
+  const partial=await b.book();
+  assert.match(partial[0],/等了1分钟/);
+  assert.notEqual(partial[0],pages[0]);
+  assert.deepEqual(partial.slice(1),pages.slice(1));
+  t.diagnostic('坏行 DOM '+JSON.stringify(diagnostic)+' '+(await b.page.locator('.entries').textContent()).slice(0,130));
+  await b.reload();
+  assert.deepEqual(await b.book(),pages);
 });
 
 // 在真实来历中找能把家中原粮加工成食材，再加水和燃料烹制的组合。

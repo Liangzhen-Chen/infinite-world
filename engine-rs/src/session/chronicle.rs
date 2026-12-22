@@ -46,6 +46,9 @@ fn household_heat_is_witnessed_at_payment_not_inferred_from_balance(){
         assert_eq!(fire[0]["event"]["item"],fuel);
         assert_eq!(fire[0]["event"]["itemQuantity"]["qty"],"1");
         assert_eq!(fire[0]["at"]["minute"],end);
+        assert_eq!(fire[0]["event"]["started"],json!({"day":start/s.data.day,"minuteOfDay":start%s.data.day}));
+        let duration=fire[0]["event"]["duration"].as_i64().unwrap();
+        assert!((1..=end-start).contains(&duration));
     }
     assert!(!memory(&mut s,&outsider).iter().any(burning));
     assert_eq!(bytes,s.encode(&s.game,0).unwrap());
@@ -164,4 +167,64 @@ fn terms_use_acceptance_deadline_and_reject_late_delivery(){
         if left>0{assert_eq!(s.game.step(&s.data,1)["result"],"ok");}
     }
     assert_eq!(act(&mut s,worker,"obligation.fulfill",choice)["facts"]["reason"],"why_delivery_expired");
+    let bytes=s.encode(&s.game,0).unwrap();
+    for id in [maker,worker]{
+        let rows=memory(&mut s,id);
+        for event in ["acceptAgreement","breachAgreement"]{
+            let actions=rows.iter().filter(|v|v["event"]["type"]==event).collect::<Vec<_>>();
+            assert_eq!(actions.len(),1);
+            assert_eq!(actions[0]["event"]["actor"],worker);
+        }
+        assert!(rows.iter().any(|v|v["interaction"]["type"]=="breachAgreement"));
+        s.game=s.restore(&bytes).unwrap();
+        assert_eq!(rows,memory(&mut s,id));
+    }
+}
+
+#[test]
+fn revisited_home_outlasts_a_single_sighting_even_after_restore(){
+    let mut s=session();
+    let order=crate::samples::order();
+    let id=order["buyer"].as_str().unwrap();
+    s.configure(&json!({"seats":[id]})).unwrap();
+    let first=s.encode(&s.game,0).unwrap();
+    assert_eq!(s.game.step(&s.data,1)["result"],"ok");
+    s.game.observe(&s.data,id,true);
+    let twice=s.encode(&s.game,0).unwrap();
+    let later=s.game.minute+s.data.parameters.stability+1;
+    for (bytes,fresh) in [(&first,false),(&twice,true)]{
+        let mut game=s.restore(bytes).unwrap();
+        // 只隔离考察同一批观察的衰减，不执行额外到访或现场刷新。
+        game.minute=later;
+        let before=game.memory_batch(&s.data,id);
+        game.daily_memory(&s.data);
+        let after=game.memory_batch(&s.data,id);
+        assert_eq!(before,after);
+        let rows=after["records"].as_array().unwrap();
+        assert_eq!(rows.iter().any(|r|r["kind"]=="visit"&&r["place"]==order["home"]),fresh);
+        assert!(!rows.iter().any(|r|r["event"]["type"]=="arrive"));
+    }
+}
+
+#[test]
+fn interrupted_sleep_has_one_start_and_one_actual_wake(){
+    let mut s=session();
+    let order=crate::samples::order();
+    let id=order["buyer"].as_str().unwrap();
+    s.configure(&json!({"seats":[id]})).unwrap();
+    let start=s.game.minute;
+    s.game.begin(&s.data,id,Action::Sleep,start+s.data.day/4).unwrap();
+    s.game.advance(&s.data,start+1,None).unwrap();
+    s.game.interrupt(&s.data,id).unwrap();
+    let rows=memory(&mut s,id);
+    let rest=rows.iter().filter(|v|matches!(v["event"]["type"].as_str(),Some("sleep"|"awaken"|"stop"))).collect::<Vec<_>>();
+    assert_eq!(rest.len(),2);
+    assert_eq!(rest[0]["event"]["type"],"sleep");
+    assert_eq!(rest[0]["at"]["minute"],start);
+    assert_eq!(rest[1]["event"]["type"],"awaken");
+    assert_eq!(rest[1]["event"]["duration"],1);
+    assert_eq!(rest[1]["at"]["minute"],start+1);
+    let bytes=s.encode(&s.game,0).unwrap();
+    s.game=s.restore(&bytes).unwrap();
+    assert_eq!(memory(&mut s,id),rows);
 }
