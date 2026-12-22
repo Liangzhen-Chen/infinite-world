@@ -458,6 +458,8 @@ impl Game {
     pub(crate) fn mobile_exchange(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(INVALID)?;
         let extra=self.net_mass(c,lot,qty,take,n);
+        self.caravan_exchange(c,who,self.ledger().mass(c,who)+extra).map_err(|why|
+            if maker&&why=="why_too_heavy"{"why_maker_too_heavy"}else{why})?;
         if extra>0{
             let actor=&self.actors()[who];
             let motion=if actor.settled==self.minute{actor.motion(c,&actor.body)}else{actor.motion(c,&actor.body_at(c,self.minute))};
@@ -746,7 +748,7 @@ impl Game {
                             recall.deals.push(crate::memory::Deal{site:c.geo.by_name[&site],minute:now,sold:(who==o.maker)!=payment,
                                 item:item.clone(),pieces,currency:currency.clone(),amount});
                         }
-                        if who==o.maker&&!c.items[&o.want].medium{
+                        if who==o.maker&&(!c.items[&o.want].medium||self.cash_continuation(c,who,&o.give,o.qty)){
                             self.wake(who,now+1);
                         }
                     }

@@ -378,6 +378,26 @@ impl Belief<'_>{
 }
 
 impl Game{
+    // 现金交割已落账，只在集市营业、本人未忙且确有下一笔买卖时提前醒来。
+    pub(crate) fn cash_continuation(&self,c:&County,id:&str,good:&str,qty:i64)->bool{
+        let a=&self.actors()[id];
+        let market=c.visitors.get(id).or_else(||c.residents.get(id)).and_then(|r|r.market.as_deref());
+        if a.busy()||a.outside()||market!=Some(a.site())||c.parameters.market.hours(self.minute,c.day).1.is_none(){return false;}
+        if a.departure(c).is_some(){return self.caravan_continuation(c,id);}
+        let Ok(b)=self.projected(c,id) else{return false};
+        let g=c.products.id[good];
+        if b.ready_to_sell(g)>=i128::from(qty)&&b.view.lots.iter().any(|(k,l)|l.good==Some(g)&&l.qty>=i128::from(qty)&&b.sale_lot(k,l)){
+            return true;
+        }
+        let needs=b.view.body.needs.iter().enumerate().filter(|(i,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(*i,n,b.left(n)).is_none())
+            .map(|(i,n)|(i,n.severity)).collect();
+        let mut intent=work::Intent::default();
+        let materials=b.materials();
+        b.bids(&b.shopping(needs),&mut intent,&materials);
+        b.missing_goods(&mut intent,&materials);
+        !intent.listings.is_empty()
+    }
+
     fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{

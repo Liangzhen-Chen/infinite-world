@@ -42,11 +42,43 @@ fn market_escrow_is_paid_for_food_without_a_source(){
     let food=sample["resource"].as_str().unwrap();
     s.configure(&json!({"seats":[buyer]})).unwrap();
     let place=s.data.residents[buyer].market.clone().unwrap();
+    let start=s.data.parameters.market.hours(s.game.minute,s.data.day).0;
+    // 席位从开局即由测试控制。集前以真实摄入和步行维持生命，不替换身体或实物账。
+    while s.game.minute<start{
+        let c=&s.data;
+        let v=s.game.local_goods(c,buyer);
+        let mut needs=v.body.needs.iter().enumerate().filter(|(_,n)|n.awake>0&&n.severity>=n.feel.unwrap_or(i64::MAX));
+        let meal=needs.clone().find_map(|(i,_)|{
+            let room=v.body.room(v.minute,&c.parameters.emptying);
+            v.lots.iter().find_map(|(key,l)|{
+                let (qty,_)=v.body.serving(i,&c.items[&l.resource],l.qty,room)?;
+                let dt=v.portion(c,&l.resource,qty).ok()?;
+                Some((Action::Ingest{from:Source::Lot(l.owner.clone(),(*key).clone()),resource:l.resource.clone(),qty},dt))
+            }).or_else(||v.here.iter().filter(|s|s.row.facility).find_map(|s|{
+                let (qty,_)=v.body.serving(i,&c.items[&s.row.product],s.available,room)?;
+                let dt=v.portion(c,&s.row.product,qty).ok()?;
+                Some((Action::Ingest{from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty},dt))
+            }))
+        });
+        if let Some((action,dt))=meal{run(&mut s,buyer,action,dt);continue;}
+        let home=s.game.actors()[buyer].home.as_ref().unwrap();
+        let dest=needs.find_map(|(_,n)|{
+            let helps=|good:&str|c.items[good].supply[&v.body.species].get(&n.id).is_some_and(|q|*q>0);
+            if home!=v.site&&s.game.actors()[buyer].body.household.iter().any(|h|
+                s.game.ledger().held(h).any(|(_,l)|l.place.as_deref()==Some(home)&&helps(&l.resource))){return Some(home.clone());}
+            c.sources.iter().find(|(point,rows)|point.as_str()!=v.site&&c.places[*point].town==c.places[v.site].town&&
+                rows.iter().any(|r|r.facility&&helps(&r.product)&&s.game.ledger().reserves()[&r.unit][&r.stock]>0))
+                .map(|(point,_)|point.clone())
+        });
+        if let Some(dest)=dest{walk(&mut s,buyer,&dest);}
+        else{s.game.advance(&s.data,(s.game.minute+s.data.day/8).min(start),None).unwrap();}
+        assert!(!s.game.actors()[buyer].lost);
+    }
     walk(&mut s,buyer,&place);
     let c=&s.data;
-    let start=c.parameters.market.hours(s.game.minute,c.day).0;
-    let close=c.parameters.market.hours(start,c.day).1.unwrap();
-    s.game.advance(c,start,None).unwrap();
+    let close=c.parameters.market.hours(s.game.minute,c.day).1.unwrap();
+    let delivered=|g:&Game|g.ledger().carried(buyer).filter(|l|l.spendable&&l.resource==food).map(|l|l.qty).sum::<i128>();
+    let before=delivered(&s.game);
     let money=|g:&Game|g.ledger().carried(buyer).filter(|l|l.spendable&&l.resource==coin).map(|l|l.qty).sum::<i128>();
     let funds=i64::try_from(money(&s.game)).unwrap();
     assert!(funds>0);
@@ -61,6 +93,7 @@ fn market_escrow_is_paid_for_food_without_a_source(){
     let row=book["obligations"]["history"].as_array().unwrap().iter().find(|r|r["id"]==id);
     assert!(row.is_some_and(|r|r["counterparty"].is_string()&&r["status"]=="fulfilled"),"{row:?}");
     assert_eq!(money(&s.game),0);
+    assert_eq!(delivered(&s.game),before+1);
     assert!(s.game.payment(buyer,food,1).is_some());
     s.game.verify_invariants(c).unwrap();
     s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
