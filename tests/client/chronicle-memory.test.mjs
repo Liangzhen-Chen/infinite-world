@@ -148,8 +148,8 @@ const early = [
   { id: 'old-price', ...quote, at: morning, place: 'place_ink', amount: 8 },
   { id: 'meeting-yao', kind: 'encounter', source: 'firsthand', at: noon, place: 'place_ink', person: 'person_yao',
     identity: 'role_loom', interaction: { type: 'trade', ...details } },
-  { id: 'walk', kind: 'event', at: morning, event: { type: 'move', ...details } },
-  { id: 'trade', kind: 'event', at: noon, event: { type: 'trade', ...details } },
+  { id: 'walk', kind: 'event', source: 'self', at: morning, event: { type: 'move', ...details } },
+  { id: 'trade', kind: 'event', source: 'self', at: noon, event: { type: 'trade', ...details } },
   { id: 'active', kind: 'agreement', at: noon, agreement: terms },
 ];
 const late = [
@@ -157,8 +157,8 @@ const late = [
   { id: 'other-price', ...quote, at: evening, place: 'place_pearl', amount: '9007199254740993' },
   { id: 'meeting-mo', kind: 'encounter', source: 'firsthand', at: evening, place: 'place_pearl', person: 'person_mo' },
   { id: 'meeting-yao-again', kind: 'encounter', source: 'firsthand', at: following, place: 'place_pearl', person: 'person_yao' },
-  { id: 'work', kind: 'event', at: evening, event: { type: 'craft', ...details } },
-  { id: 'weather', kind: 'event', at: following, event: { type: 'weather', ...details, place: 'place_pearl' } },
+  { id: 'work', kind: 'event', source: 'self', at: evening, event: { type: 'craft', ...details } },
+  { id: 'weather', kind: 'event', source: 'firsthand', at: following, event: { type: 'weather', ...details, place: 'place_pearl' } },
 ];
 
 test('乱序追加与重传不改写远处物价，近期事件按天筛选，多人多地的事实各有原时刻', () => {
@@ -191,15 +191,20 @@ test('乱序追加与重传不改写远处物价，近期事件按天筛选，�
   });
   const invalid = book.append({ observerId: 'person_lan', records: [
     { ...quote, id: 'remote-price', source: 'world', at: following, place: 'place_ink', amount: 99 },
+    { id: 'remote-trade', kind: 'event', source: 'world', at: following, event: { type: 'trade', ...details, actor: 'person_mo' } },
     { ...quote, id: 'no-time', at: at(3, Number.NaN, 4), place: 'place_ink', amount: 99 },
     { id: 'not-my-contract', kind: 'agreement', at: following, agreement: { ...terms, issuer: 'person_mo' } },
     { id: 'bad-status', kind: 'agreement', at: following, agreement: { ...terms, status: 'open' } },
   ] }, labels);
   assert.equal(invalid.added, 0);
   assert.deepEqual(invalid.warnings.map(warning => warning.code), [
-    'not-firsthand', 'invalid-fact', 'not-party', 'inconsistent-agreement',
+    'not-firsthand', 'unobserved-event', 'invalid-fact', 'not-party', 'inconsistent-agreement',
   ]);
   assert.deepEqual(book.view({ nowMinute: 366 }), view);
+  book.append({ observerId: 'person_lan', records: [
+    { id: 'heard-trade', kind: 'event', source: 'heard', at: following, event: { type: 'trade', ...details } },
+  ] }, labels);
+  assert.equal(book.view({ filter: 'trade' }).recent[0].events[0].text, '当时听说：' + sentences.trade);
 });
 
 test('约定依上游状态和同一分钟的顺序归组，读档恢复历史和去重', () => {

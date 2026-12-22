@@ -18,6 +18,7 @@ import { amountText, displayLabel, fillCopy, formatChronicle, isDisplayText } fr
 
 const filters = /** @type {const} */ (['all', 'trade', 'work', 'sights']);
 const categories = new Set(['travel', 'trade', 'work', 'sights']);
+const eventSources = new Set(['self', 'firsthand', 'heard']);
 const groups = /** @type {const} */ (['ongoing', 'fulfilled', 'closed']);
 /** @type {ReadonlyMap<string, AgreementGroup>} */
 const agreementStatus = new Map([
@@ -84,8 +85,8 @@ export class MemoryBook {
   }
 
   /**
-   * The adapter projects explicit firsthand encounter/visit/price facts. Agreement
-   * snapshots carry known terms and the observed status, including terminal changes.
+   * Event sources are self, firsthand or heard. Encounters, visits and prices
+   * require firsthand. Agreement snapshots carry known terms and observed status.
    * at.sequence is the upstream order within the same game minute.
    * @param {SubjectiveBatch} batch @param {Dictionary} labels @param {typeof zh} [copy]
    */
@@ -124,9 +125,14 @@ export class MemoryBook {
     const entry = { id, kind, at, text: '', subject: null, category: null,
       status: null, deadline: null, identity: null, interaction: null };
     if (kind === 'event') {
+      if (!key(fact.source) || !eventSources.has(fact.source)) {
+        warnings.push({ code: 'unobserved-event', id, field: 'source' });
+        return;
+      }
       const result = formatChronicle(/** @type {import('./chronicle.mjs').ChronicleEvent} */ (fact.event), labels, copy);
       warnings.push(...result.warnings.map(warning => ({ ...warning, id })));
-      return { ...entry, text: result.text, category: result.category };
+      const text = fact.source === 'heard' ? fillCopy(copy.memory.heardEvent, { event: result.text }) : result.text;
+      return { ...entry, text, category: result.category };
     }
 
     if (kind !== 'agreement' && fact.source !== 'firsthand') {

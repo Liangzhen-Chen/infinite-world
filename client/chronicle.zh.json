@@ -153,6 +153,7 @@
     "empty": "还没有记录。",
     "day": "第{day}天",
     "clock": "第{day}天，日内第{minuteOfDay}分钟",
+    "heardEvent": "当时听说：{event}",
     "encounter": "{time}，在{place}见过{person}。",
     "identity": "{time}得知的身份线索是{identity}。",
     "noInteraction": "还没有记下和此人的互动。",
