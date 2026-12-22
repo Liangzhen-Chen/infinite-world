@@ -49,6 +49,8 @@ pub struct Activity {
     pub action: Action,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub(crate) obligation:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) mend_instance:Option<(String,String)>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub extra:Vec<(String,i64)>,
     // 开工当时在场且空闲的家人和原有决策时刻。中断时一起撤去。
@@ -507,10 +509,15 @@ impl Game {
             }
         }
         let minutes=end-self.minute;
+        let mut mend_instance=None;
         match &action{
             Action::Craft{recipe,batches,skill}=>{
                 let plan=self.craft_plan(c,id,recipe,*batches,self.minute,None)?;
                 if minutes!=plan.minutes||*skill!=plan.skill{return Err(DENIED);}
+                if c.recipes[recipe].mend.is_some(){
+                    let (owner,instance)=plan.repair_target(self).ok_or(DENIED)?;
+                    mend_instance=Some((owner.into(),instance.into()));
+                }
             }
             Action::Work{point,stock,method,asked}=>{
                 let leg=self.harvest(c,id,point,stock,method,minutes)?;
@@ -550,7 +557,7 @@ impl Game {
             }
         }
         let sleep=matches!(action,Action::Sleep);
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
+        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None,mend_instance});
         if sleep{self.remember(c,id,Event::Sleep);}
         self.track(i);
         if leaving {self.withdraw(id);}
@@ -657,11 +664,13 @@ impl Game {
         Ok(())
     }
     pub(crate) fn use_pieces(&mut self,c:&County,id:&str,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
-        if used.is_empty(){return self.post(c,&legs);}
+        if used.is_empty()&&!legs.iter().any(|l|matches!(l.from,crate::ledger::Source::Craft)&&
+            c.usage.rules.get(&l.resource).is_some_and(|r|r.into.is_empty())){return self.post(c,&legs);}
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
             .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
-        let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
+        let (losses,added)=self.ledger.post_use(c,legs,self.minute/c.day,used,home,id,&self.created)?;
+        if !added.is_empty(){self.actors.get_mut(id).unwrap().body.holdings.extend(added);}
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{

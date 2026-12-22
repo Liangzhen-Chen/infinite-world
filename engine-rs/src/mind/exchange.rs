@@ -345,6 +345,7 @@ impl Belief<'_>{
         let mut answer=None;
         let mut offers=Vec::new();
         let mut coin=None;
+        let mut stock=Vec::new();
         for o in v.offers.iter().filter(|o|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
             None=>!o.reply,
             // 未还过价的公开易物单已在首次应卖时核过，不参与现金还价。
@@ -355,13 +356,24 @@ impl Belief<'_>{
             // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
             if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
             if self.recall.job.is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
-            if let Some((key,_))=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l)&&l.qty>=o.want_qty as i128)
-                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))){
+            let batch=if let Some((_,lot))=stock.iter().find(|(g,_)|*g==o.goods.want){*lot}else{
+                let lot=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
+                    .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)));
+                stock.push((o.goods.want,lot));
+                lot
+            };
+            let payable=batch.filter(|(_,l)|l.qty>=o.want_qty.into());
+            #[cfg(test)]
+            assert_eq!(payable.map(|x|x.0),v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&
+                self.sale_lot(k,l)&&l.qty>=o.want_qty.into())
+                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))).map(|x|x.0));
+            if let Some((key,_))=payable{
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
                 offers.push((o,key));
             }
         }
         offers.sort_unstable_by(|(a,_),(b,_)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
+        let mut last=None;
         for (o,key) in offers{
             let qty=o.want_qty as i128;
             let order=Order::seen(self,o);
@@ -370,7 +382,18 @@ impl Belief<'_>{
                 if o.cannot.is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
                 continue;
             }
-            let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
+            let terms=(o.goods,qty);
+            let price=match last{
+                Some((pair,value)) if pair==terms=>value,
+                _=>{
+                    let value=self.reserve(o.want,o.give,qty);
+                    last=Some((terms,value));
+                    value
+                }
+            };
+            #[cfg(test)]
+            assert_eq!(price,self.reserve(o.want,o.give,qty));
+            let Some((reserve,opening,floor))=price else{continue;};
             let Some((_,pressure))=talk else{
                 if o.qty as i128>=reserve&&o.cannot.is_none(){return self.selection(o,None);}
                 continue;
@@ -553,3 +576,6 @@ fn seller_does_not_wrap_a_scaled_counteroffer(){
     }
     game.verify_invariants(&c).unwrap();
 }
+
+#[cfg(test)]
+mod engine_hardening_013a;

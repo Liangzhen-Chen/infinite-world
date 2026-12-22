@@ -162,6 +162,8 @@ pub struct Recall{
     // knowsCoin 只需知道本人名下开过这种账户。零余额仍保留这一事实，不生成空货批。
     pub currencies:std::collections::BTreeSet<Good>,
     pub stock:Vec<Fact<Tap,i128>>,
+    #[serde(default,skip_serializing_if="std::collections::BTreeSet::is_empty")]
+    pub seen_empty:std::collections::BTreeSet<Tap>,
     pub markets:Vec<Fact<Site,Tally>>,
     pub wants:Vec<(Good,i64)>,
     pub job:Option<Order>,
@@ -173,6 +175,38 @@ pub struct Recall{
     pub haggle:Vec<Bargain>,
     pub market:Option<Site>,
     pub buffer:Option<i64>,
+}
+
+impl Recall{
+    fn prune_stock(&mut self,p:&Parameters,now:i64){
+        self.stock.retain(|e|e.time.fresh(p,now));
+        self.seen_empty.retain(|k|self.stock.binary_search_by_key(k,|e|e.key).is_ok());
+    }
+    pub(crate) fn valid_empty(&self)->bool{
+        self.seen_empty.iter().all(|key|self.stock.binary_search_by_key(key,|f|f.key).is_ok_and(|k|self.stock[k].value==0))
+    }
+
+    pub(crate) fn see_stock(&mut self,key:Tap,value:i128,now:i64,p:&Parameters,arrived:bool){
+        // 首次目击不沿用听说的日期或重复次数。
+        let first=value==0&&self.seen_empty.insert(key);
+        if value!=0{self.seen_empty.remove(&key);}
+        witness(&mut self.stock,key,value,now,p,arrived);
+        if first{
+            let i=self.stock.binary_search_by_key(&key,|f|f.key).unwrap();
+            self.stock[i].time=Trace{minute:now,repeats:0};
+        }
+    }
+
+    fn hear_stock(&mut self,key:Tap,value:i128,minute:i64){
+        let fact=Fact{key,value,time:Trace{minute,repeats:0}};
+        match self.stock.binary_search_by_key(&key,|r|r.key){
+            Ok(i) if self.stock[i].time.minute>=minute=>return,
+            Ok(i)=>self.stock[i]=fact,
+            Err(i)=>self.stock.insert(i,fact),
+        }
+        self.seen_empty.remove(&key);
+    }
+
 }
 
 impl Body{
@@ -206,7 +240,7 @@ impl Actor{
         self.recall.prices.retain(|f|f.time.fresh(p,now));
         self.observations.retain(|o|o.trace().fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
-        self.recall.stock.retain(|e|e.time.fresh(p,now));
+        self.recall.prune_stock(p,now);
         self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
         self.recall.deals.retain(|e|now-e.minute<p.history&&now-e.minute<=p.stability);
@@ -383,10 +417,7 @@ impl Game{
         }).cloned().collect();
         let b=self.recall_at_mut(to);
         for (key,value,minute) in stock{
-            let fact=Fact{key,value,time:Trace{minute,repeats:0}};
-            match b.stock.binary_search_by_key(&key,|r|r.key){
-                Ok(i)=>b.stock[i]=fact,Err(i)=>b.stock.insert(i,fact),
-            }
+            b.hear_stock(key,value,minute);
         }
         for mut fact in markets{
             fact.time.repeats=0;

@@ -27,6 +27,21 @@ pub struct Rule{
     #[serde(default)] pub methods:Vec<String>,
 }
 
+impl Usage{
+    // 新作器物与首次装水拆批共用持有人流水号。仅整笔过账成功才提交游标。
+    pub(crate) fn issue(&self,rule:&Rule,id:&str,created:&serde_json::Value,issued:&mut u64)->Result<(String,String),Refusal>{
+        let stem=self.stems.get(id).ok_or(UNKNOWN)?;
+        loop{
+            let name=format!("{}{stem}_{issued}",rule.infix);
+            *issued=issued.checked_add(1).ok_or(UNKNOWN)?;
+            if !self.taken.contains(&name)&&created.get(&name).is_none(){
+                let key=format!("{}{name}",self.prefix);
+                return Ok((name,key));
+            }
+        }
+    }
+}
+
 // 拆批只由上述磨损规则产生。调用方不能构造任意批次交给账本。
 pub(crate) struct Wear{
     issued:u64,
@@ -115,19 +130,14 @@ impl Game{
                     legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
                     legs.push(Leg{from:Source::Craft,resource:rule.into.clone(),qty:rule.qty as i128,to:Some((id.into(),Some(actor.site().clone())))});
                 }else if l.loose{
-                    let stem=c.usage.stems.get(id).ok_or(UNKNOWN)?;
-                    let inst=loop{
-                        let name=format!("{}{stem}_{issued}",rule.infix);
-                        issued+=1;
-                        if !c.usage.taken.contains(&name)&&self.created.get(&name).is_none(){break name;}
-                    };
+                    let (inst,lot_key)=c.usage.issue(rule,id,&self.created,&mut issued)?;
                     let mut lot=l.clone();
                     lot.qty=1;
                     lot.loose=false;
                     lot.instance=Some(inst);
                     lot.holding=Some(c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?.into());
                     lot.wear=Some((left,self.minute/c.day));
-                    lot.key=format!("{}{}",c.usage.prefix,lot.instance.as_ref().unwrap());
+                    lot.key=lot_key;
                     let dest=format!("{}/{}/{}",lot.purpose,lot.resource,lot.key);
                     if self.ledger().goods()[id].contains_key(&dest){return Err(UNKNOWN);}
                     split.push((key.clone(),dest,lot));
@@ -218,7 +228,7 @@ impl Game{
     // 只由取走待结算活动的写口调用。按实际睡眠与炉火区间的交集共享余热。
     pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
         let a=&self.actors()[id];
-        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()||elapsed<=0{return Ok(());}
+        if elapsed<=0{return Ok(());}
         let Some(town)=c.places[a.site()].town.as_deref() else{return Ok(())};
         let h=&c.usage.home;
         let warmth=c.season(town,start/c.day).and_then(|(_,s)|s["warmth"].as_f64()).ok_or(UNKNOWN)?;
@@ -230,6 +240,12 @@ impl Game{
             &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
         let extra=(rate as f64*h.cold_fraction*cold*if dressed{1.-h.clothing}else{1.}*elapsed as f64/c.day as f64).round() as i64;
         if extra<=0{return Ok(());}
+        // 寒耗按实际睡眠结算，离家时不能借用自家余火或扣取别人燃料。
+        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some(){
+            self.chill(c,id,index,extra);
+            self.notice(c,id,"notice_cold","",0);
+            return Ok(());
+        }
         let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
         let end=start+elapsed;
         let (from,until)=self.hearth(&owner).unwrap_or((start,start));
@@ -415,3 +431,6 @@ fn sleep_uses_real_hearth_and_only_offsets_cold(){
     assert_eq!((none.1,part.1,full.1,interrupted.1),(0,1,2,1));
     assert!(none.0>part.0&&part.0>full.0&&full.0==baseline.0);
 }
+
+#[cfg(test)]
+mod engine_hardening_013a;

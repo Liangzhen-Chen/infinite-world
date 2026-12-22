@@ -19,6 +19,8 @@ mod fault;
 mod hardening;
 #[cfg(test)]
 mod listings;
+#[cfg(test)]
+mod engine_hardening_013a;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
