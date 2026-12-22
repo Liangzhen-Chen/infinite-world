@@ -7,6 +7,38 @@ use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
 
 type Point=[i64;2];
 
+#[cfg(test)]
+thread_local!{static EXPANDED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+
+#[test]
+fn separated_dry_banks_do_not_expand(){
+    use std::path::Path;
+    let mut day=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    let id=c.residents.keys().next().unwrap().clone();
+    g.resident_start(&c,BTreeSet::from([id.clone()])).unwrap();
+    let town=&c.places[g.actors()[&id].site()].town;
+    let n=c.side();
+    let banks:Vec<_>=c.outdoors.regions.iter().filter(|(_,i)|&c.places[c.geo.name(**i)].town==town)
+        .filter(|([w,x,y],_)|!c.outdoors.footprints.keys().any(|[a,b,d]|a==w&&b.div_euclid(n)==*x&&d.div_euclid(n)==*y))
+        .map(|(p,i)|(*p,c.geo.name(*i).to_owned())).collect();
+    let ([w,x,y],site)=&banks[0];
+    let (other,dest)=banks.iter().find(|([a,b,d],_)|a==w&&(b-x).abs()+(d-y).abs()>1).unwrap();
+    // 只保留同一聚落两岸的真实干格，中间地带不可用。
+    c.places.get_mut(site).unwrap().dry.push([*w,*x,*y]);
+    c.places.get_mut(dest).unwrap().dry.push(*other);
+    c.outdoors=crate::travel::Ground::compile(&mut c);
+    let pos=Cell{w:*w,x:x*n,y:y*n};
+    let v=g.perceive(&c,&id);
+    let target=json!({"x":other[1]*n,"y":other[2]*n});
+    EXPANDED.set(0);
+    assert!(c.footpath(&v,&pos,&target,1).is_err());
+    assert_eq!(EXPANDED.get(),0);
+    assert!(c.footpath(&v,&pos,&json!({"x":pos.x+1,"y":pos.y}),1).is_ok());
+    assert!(EXPANDED.get()>0);
+}
+
 impl County {
     pub(crate) fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
 
@@ -72,6 +104,7 @@ impl County {
         while let Some(Reverse((f,h,here)))=queue.pop(){
             let cost=best[&here].0;
             if cost+h!=f {continue;}
+            #[cfg(test)] EXPANDED.set(EXPANDED.get()+1);
             if here==goal {
                 let mut path=Vec::new();
                 let mut point=goal;

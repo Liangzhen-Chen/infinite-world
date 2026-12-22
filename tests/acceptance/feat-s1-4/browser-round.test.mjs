@@ -278,11 +278,14 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     });
 
     // --- 存档（槽 1）→ 再等 → 读档（槽 1）---
-    // 存档块与按钮代号都取自 layout.json（kind=save 的块：buttons 给按钮代号，slots 给槽号）。
+    // 布局只提供按钮代号，独立从宿主规则核对每个可选槽号。
     const saveDef = layout.find((b) => b.kind === 'save');
     assert.ok(saveDef, 'layout.json 应有 kind=save 的存档块');
     const saveB = page.locator(blockSel(saveDef)).first();
-    assert.equal(await saveB.locator('select option').count(), saveDef.slots.length, '槽位下拉框的选项数应等于 layout.json 给出的槽数');
+    const hostRules = JSON.parse(readFileSync(join(REPO, 'world/rules/tables/host.json'), 'utf8'));
+    const count = hostRules.rows.find(r => r.key === 'saveSlotCount').value;
+    assert.deepEqual(await saveB.locator('select option').evaluateAll(options => options.map(o => o.getAttribute('value'))),
+      Array.from({ length: count }, (_, i) => String(i)));
     await pickSlot(saveB, 1);
     const saved = await fire(saveB.locator(`[data-code="${saveDef.buttons.save}"]`).first(), posts, menuUrl);
     assert.equal(saved.body.payload, 'act');
