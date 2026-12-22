@@ -47,6 +47,12 @@
  "uitok_gross": {
   "label": "交付总件数"
  },
+ "why_obligation_busy": {
+  "label": "你还在忙，等手里的事做完再处理约定。"
+ },
+ "why_delivery_expired": {
+  "label": "这项约定已经过了期限，不能再按这份约定交货了。"
+ },
  "why_delivery_busy": {
   "label": "收货人正忙。等对方停下手里的事，再在交接点交货。"
  },
@@ -112,6 +118,9 @@
  },
  "atlas_news": {
   "label": "眼下值得留意"
+ },
+ "atlas_memory": {
+  "label": "记事本"
  },
  "atlas_journal": {
   "label": "经历"
@@ -6343,7 +6352,7 @@
   "label": "有内容被丢弃"
  },
  "uitok_notice_previous": {
-  "label": "最新存档损坏，已退回上一份。恢复时刻为世界时间"
+  "label": "最新存档损坏，已退回上一份。恢复到了"
  },
  "uitok_notice_slots": {
   "label": "没能读取存档槽数，存读档暂不可用。请检查宿主连接后刷新。"

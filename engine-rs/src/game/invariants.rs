@@ -11,6 +11,7 @@ impl Game{
         }
         self.verify_fields(c)?;
         self.verify_agreements(c)?;
+        self.verify_memory(c)?;
         if self.actors.is_empty(){
             if !self.names.is_empty()||self.birth.is_some()||!self.seats.is_empty()
                 ||!self.ledger.is_pristine(){

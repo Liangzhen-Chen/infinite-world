@@ -7,7 +7,7 @@
   "meters": {"status_hungry":"satiety","status_thirsty":"hydration"},
   "dock": [
    {"key":"pack","icon":"▤"}, {"key":"news","icon":"✧"}, {"key":"stats","icon":"◈"},
-   {"key":"actions","icon":"✥"}, {"key":"county","icon":"⌖"}, {"key":"save","icon":"▣"},
+   {"key":"actions","icon":"✥"}, {"key":"county","icon":"⌖"}, {"key":"memory","icon":"▥"}, {"key":"save","icon":"▣"},
    {"key":"quests"}, {"key":"relations"}, {"key":"guilds"}, {"key":"arts"}, {"key":"combat"}, {"key":"narrator"}
   ]
  },

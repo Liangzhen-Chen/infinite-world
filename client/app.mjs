@@ -6,6 +6,8 @@
 // 显示名一律经 labels.mjs#labelOf；DOM 元素挂 data-code（代号）与 data-value（数值、候选编号）。
 
 import { desktop } from './desktop.mjs';
+import { formatGameClock, rollbackText, fillCopy, displayLabel } from './chronicle.mjs';
+import copy from './chronicle.zh.json' with { type: 'json' };
 import { loadLabels } from './labels.mjs';
 
 /** @typedef {{wireBody: string | null, bytes: Uint8Array, saveSlotCount?: number}} RawReply */
@@ -81,7 +83,7 @@ export async function mount(caps) {
   const format = {
     int: (n) => String(Math.round(n)),
     percent: (n) => [String(Math.round(n * 100)), '%'].join(''),
-    clock: (n, row) => [Math.floor(n / row.per), n % row.per].map((x) => String(x).padStart(2, '0')).join(':'),
+    clock: n => formatGameClock(n),
   };
   // 语言包读到了没有：读到了就不把没有显示名的代号露给玩家；读不到时全部显示代号，照样能玩（卷二十九 总则 2）。
   const packed = labels.labelOf(layout.title).translated;
@@ -261,7 +263,9 @@ export async function mount(caps) {
     }
     if (r.save?.previous) {
       const warning = named('strong', layout.notices.previous);
-      warning.append(' ', num('span', r.save.clockMinute), ' ', named('span', layout.timeUnit));
+      const elapsed = num('small', r.save.clockMinute);
+      elapsed.textContent = fillCopy(copy.minuteCount, { minute: r.save.clockMinute });
+      warning.append(' ', rollbackText(r.save), ' ', elapsed);
       out.unshift(warning);
     }
     if (r.save) {
@@ -802,7 +806,9 @@ export async function mount(caps) {
     const ul = el('ul');
     for (const r of log) {
       const li = el('li', { code: String(r.op) });
-      li.append(...outcome(r));
+      const action = displayLabel(labels, r.op);
+      const result = displayLabel(labels, r.facts?.reason) ?? (r.result === RESULT_OK ? copy.done : copy.unsuccessful);
+      li.textContent = action ? fillCopy(copy.receipt, { action, result }) : result;
       ul.append(li);
     }
     bodies[logBlock.block].replaceChildren(ul);
@@ -831,7 +837,7 @@ export async function mount(caps) {
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
-      stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
+      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
         perform: async (a,params) => {
           if(params.stop&&inFlight){
             if(pendingStop)return null;

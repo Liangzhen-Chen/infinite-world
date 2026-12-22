@@ -1,0 +1,97 @@
+use super::*;
+use crate::{game::Action,ledger::{Leg,Source}};
+use std::path::Path;
+
+fn session()->Session{
+    let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    Session::open(day,std::env::temp_dir().join(format!("county-memory-{}",std::process::id()))).unwrap()
+}
+fn memory(s:&mut Session,id:&str)->Vec<Value>{
+    let v=s.dispatch("snapshot",json!({"route":"menu","seat":id,"body":{"payload":"ui","command":"view"}})).unwrap();
+    assert_eq!(v["memory"]["observerId"],id);
+    v["memory"]["records"].as_array().unwrap().clone()
+}
+
+#[test]
+fn household_heat_is_witnessed_at_payment_not_inferred_from_balance(){
+    let mut s=session();
+    let order=crate::samples::order();
+    let (actor,other)=(order["seller"].as_str().unwrap(),order["buyer"].as_str().unwrap());
+    let home=order["home"].as_str().unwrap();
+    let house=order["house"].as_str().unwrap();
+    let outsider=s.data.residents.iter().find(|(_,r)|s.data.places[&r.place].town!=s.data.places[home].town).unwrap().0.clone();
+    s.configure(&json!({"seats":[actor,other,outsider]})).unwrap();
+    let c=&s.data;
+    let source=c.sources.values().flatten().find(|r|c.usage.home.fuels.contains_key(&r.product)&&r.qty!="0").unwrap();
+    let fuel=source.product.clone();
+    let leg=Leg{from:Source::Field(source.unit.clone(),source.stock.clone()),resource:fuel.clone(),qty:1,
+        to:Some((house.into(),Some(home.into())))};
+    s.game.post(c,&[leg]).unwrap();
+    let start=s.game.minute;
+    let end=start+c.day/4;
+    let opening=s.game.ledger().opening_totals(c).unwrap();
+    let town=c.places[home].town.as_ref().unwrap();
+    assert!(c.season(town,start/c.day).unwrap().1["warmth"].as_f64().unwrap()<c.usage.home.comfort);
+    s.game.begin(c,actor,Action::Sleep,end).unwrap();
+    s.game.advance(c,end,None).unwrap();
+    assert_eq!(opening,s.game.ledger().opening_totals(c).unwrap());
+    assert_eq!(s.game.ledger().held(house).filter(|(_,l)|l.resource==fuel).map(|(_,l)|l.qty).sum::<i128>(),0);
+    let bytes=s.encode(&s.game,0).unwrap();
+    let burning=|v:&Value|v["event"]["type"]=="notice_heating"&&v["event"]["actor"]==actor;
+    let seen=memory(&mut s,other);
+    for (rows,source) in [(&seen,"firsthand"),(&memory(&mut s,actor),"self")]{
+        let fire=rows.iter().filter(|v|burning(v)).collect::<Vec<_>>();
+        assert_eq!(fire.len(),1);
+        assert_eq!(fire[0]["source"],source);
+        assert_eq!(fire[0]["event"]["item"],fuel);
+        assert_eq!(fire[0]["event"]["itemQuantity"]["qty"],"1");
+        assert_eq!(fire[0]["at"]["minute"],end);
+    }
+    assert!(!memory(&mut s,&outsider).iter().any(burning));
+    assert_eq!(bytes,s.encode(&s.game,0).unwrap());
+    s.game=s.restore(&bytes).unwrap();
+    assert_eq!(memory(&mut s,other),seen);
+    let mut forged=json!(s.game);
+    let row=forged["events"].as_array_mut().unwrap().iter_mut().find(|e|e["code"]=="notice_heating"&&e["actor"]==actor).unwrap();
+    row["audience"][&outsider]=json!(1);
+    assert!(s.checked_state(serde_json::from_value(forged).unwrap()).is_err());
+}
+
+#[test]
+fn terms_use_acceptance_deadline_and_reject_late_delivery(){
+    let mut s=session();
+    let order=crate::samples::order();
+    let maker=order["seller"].as_str().unwrap();
+    let worker=order["buyer"].as_str().unwrap();
+    s.configure(&json!({"seats":[maker,worker]})).unwrap();
+    let act=|s:&mut Session,seat:&str,op:&str,mut body:Value|{
+        let action=s.data.actions.keys().find(|id|s.data.primitive(id).is_some_and(|p|p["op"]==op)).unwrap();
+        body["act"]=json!(action);
+        body["payload"]=json!("act");
+        s.dispatch("act",json!({"route":"menu","seat":seat,"body":body})).unwrap()
+    };
+    let r=act(&mut s,maker,"obligation.post",json!({"targets":{"want":order["resource"]},
+        "numbers":{"qty":2,"reward":1,"minutes":30,"duration":5}}));
+    assert_eq!(r["result"],"ok","{r}");
+    let terms=|s:&mut Session,who:&str|memory(s,who).into_iter().find(|v|v["agreement"]["id"]==r["facts"]["id"]);
+    assert!(terms(&mut s,worker).is_none());
+    let choice=json!({"targets":{"id":r["facts"]["id"]}});
+    assert_eq!(act(&mut s,worker,"obligation.accept",choice.clone())["result"],"ok");
+    for left in (0..=5).rev(){
+        for id in [maker,worker]{
+            let entry=terms(&mut s,id).unwrap();
+            let row=&entry["agreement"];
+            assert_eq!(row["counterparty"],worker);
+            assert_eq!(row["place"],order["home"]);
+            if left>0{
+                assert_eq!(row["expiresIn"],left);
+                assert_eq!(row["status"],"active");
+            }else{
+                assert_eq!(row["status"],"breached");
+                assert!(row["expiresIn"].is_null());
+            }
+        }
+        if left>0{assert_eq!(s.game.step(&s.data,1)["result"],"ok");}
+    }
+    assert_eq!(act(&mut s,worker,"obligation.fulfill",choice)["facts"]["reason"],"why_delivery_expired");
+}

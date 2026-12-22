@@ -3,6 +3,7 @@ pub(crate) use obligation::Agreement;
 pub(crate) mod caravan;
 pub(crate) use obligation::Partition;
 mod observation;
+pub(crate) use observation::chronicle::{Journal,Event,Use,Change};
 pub(crate) mod regrowth;
 mod invariants;
 
@@ -288,8 +289,10 @@ impl Game {
 
     pub(crate) fn notice(&mut self,c:&County,id:&str,code:&str,name:&str,n:i128){
         if self.metrics.flow{eprintln!("USE {} {id} {code} {name} {n}",self.minute);}
-        if self.seats.contains(id){
-            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":id,"minute":self.minute,"code":code,"resource":name,"qty":n}));
+        let audience=self.notice_audience(id,code);
+        if !audience.is_empty(){
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":id,"minute":self.minute,"code":code,"resource":name,"qty":n,
+                "place":self.actors[id].site(),"audience":audience}));
         }
     }
     pub fn log_event(&mut self,c:&County,event:Value){
@@ -391,6 +394,7 @@ impl Game {
     fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
         let result=self.finish_activity(c,id,Settlement(activity),interrupted);
+        if interrupted{self.remember(id,Event::Stop);}
         self.notify_delivery(c,id);
         result
     }
@@ -534,11 +538,13 @@ impl Game {
         let old=self.occupants.get_mut(&a.site).unwrap();
         old.remove(id);
         if old.is_empty(){self.occupants.remove(&a.site);}
+        let moved=a.location!=location;
         a.location=location;
         a.site=place;
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
         self.occupants.entry(a.site.clone()).or_default().insert(id.into());
+        if moved&&self.seats.contains(id){self.remember(id,Event::Move);}
     }
 
     // 账本暂存两腿，通过之后才移交携带边。边和实例在转移中均不重建。
@@ -676,9 +682,15 @@ impl Game {
         a.body.grants.clear();
         a.body.holdings.retain(|e|e["kind"]==c.parameters.seat);
         a.home=None;
-        if clear{a.forget();}
+        if clear{a.forget();self.clear_audience(id);}
         self.withdraw(id);
         Ok(())
+    }
+
+    fn clear_audience(&mut self,id:&str){
+        for row in &mut self.events{
+            if let Some(record)=row.get_mut("audience").and_then(Value::as_object_mut){record.remove(id);}
+        }
     }
 
     pub(crate) fn apply_reshape(&mut self,c:&County,id:&str,legs:&[Leg],r:Reshape,balances:[i64;2],revived:bool,clear:bool)->Result<(),Refusal>{
@@ -691,6 +703,8 @@ impl Game {
         self.occupants.entry(a.site.clone()).or_default().insert(id.to_owned());
         a.settled=self.minute;
         for n in &mut a.body.needs{n.severity=n.revive.unwrap_or(0);}
+        if clear{self.clear_audience(id);}
+        self.remember(id,Event::Reshape);
         self.wake(id,self.minute);
         Ok(())
     }
@@ -811,7 +825,11 @@ impl Game {
         for id in c.residents.keys(){self.meet(c,id);}
         self.seats = seats;
         self.created = created;
-        for id in self.seats.clone(){self.observe(c,&id,true);}
+        for id in self.seats.clone(){
+            self.observe(c,&id,true);
+            self.remember(&id,Event::Arrive);
+            self.witness_scene(c,&id);
+        }
         Ok(())
     }
 
@@ -842,8 +860,13 @@ impl Game {
                     return Err(Rejection("E-ACT-CAPACITY",json!({"reason":reason})));
                 }
             }
-            let menu=menu.ok_or("E-ACT-BUSY")?;
+            let menu=menu.ok_or(if primitive["op"].as_str().is_some_and(|op|op.starts_with("obligation.")){"why_obligation_busy"}else{"E-ACT-BUSY"})?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
+            if primitive["op"]=="obligation.fulfill"{
+                if let (Some(who),Some(key))=(subject.as_deref(),body["targets"]["id"].as_str()){
+                    self.check_delivery_time(who,key)?;
+                }
+            }
             let selection = menu.choose(id,body)?;
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
             let Some(actor) = subject else {
@@ -909,6 +932,9 @@ impl Game {
             }else if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],precise)?;}
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
+        if !self.panicked&&self.halt.is_none()&&(result.is_ok()||self.minute>before){
+            for who in self.seats.clone(){self.witness_scene(c,&who);}
+        }
         let mut receipt=self.receipt(before,result);
         if receipt["result"]=="rejected" && self.events.last().is_none_or(|event|event["seq"]!=self.seq()){
             self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"code":receipt["code"]}));

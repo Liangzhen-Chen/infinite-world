@@ -22,5 +22,5 @@
   "outfit": {"instantiate":{"kinds":["person"],"handler":"engine-rs/src/day0/stock.rs#kit","sortKey":2}},
   "knowing": {"placed":{"kinds":["person"],"handler":"engine-rs/src/game/observation.rs#observe"}}
  },
- "rustModules": ["engine-rs/src/game.rs", "engine-rs/src/memory.rs", "engine-rs/src/game/observation.rs"]
+ "rustModules": ["engine-rs/src/game.rs", "engine-rs/src/memory.rs", "engine-rs/src/game/observation.rs", "engine-rs/src/game/observation/chronicle.rs"]
 }

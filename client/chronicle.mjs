@@ -7,6 +7,25 @@ import zh from './chronicle.zh.json' with { type: 'json' };
 
 /** @type {ReadonlyMap<string, readonly [EventCategory, ...string[]]>} */
 const events = new Map([
+  ['arrive', ['sights', 'actor', 'place']],
+  ['wait', ['work', 'actor']],
+  ['stop', ['work', 'actor']],
+  ['ground', ['work', 'actor', 'item']],
+  ['spill', ['work', 'actor', 'item']],
+  ['ingest', ['work', 'actor', 'item']],
+  ['pick', ['work', 'actor', 'item']],
+  ['put', ['work', 'actor', 'item']],
+  ['wearClothes', ['work', 'actor', 'item']],
+  ['doff', ['work', 'actor', 'item']],
+  ['takeout', ['work', 'actor', 'item']],
+  ['failed', ['work', 'actor', 'recipe']],
+  ['renewOffer', ['trade', 'actor', 'item']],
+  ['expireAgreement', ['trade', 'actor', 'item']],
+  ['notice_firing', ['work', 'actor', 'item']],
+  ['notice_heating', ['work', 'actor', 'item']],
+  ['notice_cold', ['work', 'actor']],
+  ['notice_mended', ['work', 'actor', 'item']],
+  ['notice_broken', ['work', 'actor', 'item']],
   ['move', ['travel', 'actor', 'place']],
   ['moveBlocked', ['travel', 'actor', 'reason']],
   ['interrupted', ['work', 'actor', 'action', 'reason']],
@@ -142,7 +161,14 @@ export function chronicleText(labels, copy, warn) {
     },
     /** @param {unknown} value @param {unknown} unit @param {string} field */
     amount(value, unit, field) {
-      const qty = amountText(value);
+      let qty = amountText(value);
+      // 生产批次给出库存单位键。显示单位与背包共用同一换算，钱币按币名显示。
+      if (qty !== undefined && field !== 'amount' && typeof unit === 'string'
+          && 'amountOf' in labels && typeof labels.amountOf === 'function') {
+        const amount = labels.amountOf(unit, qty);
+        unit = amount.unit;
+        qty = amount.text;
+      }
       const name = lookup(unit, field + '.unit');
       if (qty === undefined) {
         warn({ code: value == null ? 'missing-field' : 'invalid-field', field: field + '.qty' });
@@ -204,11 +230,29 @@ export function formatChronicle(event, labels, copy = zh) {
     if (!Object.hasOwn(event, quantityField)) continue;
     const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[quantityField]);
     const amount = resolver.amount(quantity?.qty, quantity?.unit, quantityField);
-    if (amount !== undefined) names[field] = fillCopy(copy.quantity, { amount, item: names[field] });
+    if (amount !== undefined) {
+      const missing = warnings.some(w => w.field === quantityField + '.unit');
+      names[field] = missing ? fillCopy(copy.unmeasured, { item: names[field], qty: amountText(quantity.qty) })
+        : fillCopy(copy.quantity, { amount, item: names[field] });
+    }
   }
   let text = fillCopy(copy.events[type], names);
   if (Object.hasOwn(event, 'location') && !(keys.includes('place') && event.location === event.place)) {
     text += fillCopy(copy.location, { place: resolver.name(event.location, 'place', 'location') });
   }
   return { text, category, warnings };
+}
+
+/** @param {{day:number,minuteOfDay:number,rollbackMinutes?:number}} save */
+export function rollbackText(save) {
+  const duration = save.rollbackMinutes;
+  return formatGameTime(save) + (!isGameMinute(duration) ? zh.unknownRollback
+    : duration === 0 ? zh.sameTime : fillCopy(zh.rollback, { duration: formatGameDuration(duration) }));
+}
+
+/** @param {{source:string,event:ChronicleEvent}} row @param {Dictionary} labels @param {typeof zh} [copy] */
+export function formatObservation(row, labels, copy = zh) {
+  const result = formatChronicle(row.event, labels, copy);
+  if (row.source === 'heard') result.text = fillCopy(copy.memory.heardEvent, { event: result.text });
+  return result;
 }

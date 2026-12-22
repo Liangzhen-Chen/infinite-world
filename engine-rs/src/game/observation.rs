@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod chronicle;
 use crate::memory::{Trace,witness};
 use crate::index::Good;
 

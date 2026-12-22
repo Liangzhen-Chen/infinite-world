@@ -147,6 +147,8 @@ pub struct Tally{pub bids:Vec<(Good,i128)>,pub asks:Vec<(Good,i128)>}
 
 #[derive(Serialize,Default,serde::Deserialize)]
 pub struct Recall{
+    #[serde(default,skip_serializing_if="crate::game::Journal::empty")]
+    pub(crate) journal:crate::game::Journal,
     // knowsCoin 只需知道本人名下开过这种账户。零余额仍保留这一事实，不生成空货批。
     pub currencies:std::collections::BTreeSet<Good>,
     pub stock:Vec<Fact<Tap,i128>>,
@@ -190,6 +192,7 @@ impl Actor{
         for e in &mut self.trials{e.stuck=None;}
     }
     pub(crate) fn expire_memories(&mut self,p:&Parameters,now:i64){
+        self.recall.journal.expire(p,now);
         self.observations.retain(|o|Trace{minute:o.minute,repeats:o.encounters}.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
         self.recall.stock.retain(|e|e.time.fresh(p,now));

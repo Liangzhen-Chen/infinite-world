@@ -1,6 +1,6 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 import {
-  amountText, chronicleText, fillCopy, formatChronicle, formatGameDay,
+  amountText, chronicleText, fillCopy, formatChronicle, formatObservation, formatGameDay,
   formatGameDuration, formatGameTime, isGameMinute, projectChronicleEvent,
 } from './chronicle.mjs';
 
@@ -251,10 +251,11 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
     for (const { day, events } of view.recent) {
       const rows = [];
       for (const row of events) {
-        const result = eventText(row, row.event, report);
+        const result = formatObservation(row, labels, copy);
+        if (report) warnings.push(...result.warnings.map(warning => ({ ...warning, id: row.id })));
         const category = result.category === 'travel' ? 'sights' : result.category;
         if (selected === 'all' || category === selected) {
-          rows.push(row.source === 'heard' ? fillCopy(words.heardEvent, { event: result.text }) : result.text);
+          rows.push(result.text);
         }
       }
       if (!rows.length) continue;
