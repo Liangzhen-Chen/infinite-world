@@ -87,6 +87,8 @@ export async function mount(caps) {
     int: (n) => String(Math.round(n)),
     percent: (n) => [String(Math.round(n * 100)), '%'].join(''),
     clock: n => chronicle.formatGameClock(n),
+    day: n => chronicle.formatGameDay(n),
+    duration: n => chronicle.formatGameDuration(n),
   };
   // 语言包读到了没有：读到了就不把没有显示名的代号露给玩家；读不到时全部显示代号，照样能玩（卷二十九 总则 2）。
   const packed = labels.labelOf(layout.title).translated;
@@ -225,7 +227,9 @@ export async function mount(caps) {
         const f = el('span');
         const net = Object.entries(layout.netFacts).find(([loss, labels]) => Object.hasOwn(labels, k)
           && isCount(Object(facts)[loss]) && fewer(0, Object(facts)[loss]));
-        f.append(named('span', net?.[1][k] ?? layout.facts[k]), ' ', num('span', v));
+        const value = num('span', v);
+        if (layout.durationFacts.includes(k) && chronicle) value.textContent = chronicle.formatGameDuration(Number(v));
+        f.append(named('span', net?.[1][k] ?? layout.facts[k]), ' ', value);
         out.push(f);
       }
     }
@@ -248,7 +252,8 @@ export async function mount(caps) {
     // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
-      took.append(' ', named('span', layout.timeUnit));
+      if (chronicle) took.textContent = chronicle.formatGameDuration(r.advancedMinutes);
+      else took.append(' ', named('span', layout.timeUnit));
       out.push(took);
     }
     // 拿来对比的事实（layout.shortfall：原本要的那个键 → 与它比的键，李白 12-13 裁定）：只有实际比原本要的少才说；一样多就是照常做完，这两个数都不显示。
@@ -268,9 +273,9 @@ export async function mount(caps) {
     }
     if (r.save?.previous) {
       const warning = named('strong', layout.notices.previous);
-      const elapsed = num('small', r.save.clockMinute);
-      elapsed.textContent = chronicle.minuteCount(r.save.clockMinute);
-      warning.append(' ', chronicle.rollbackText(r.save), ' ', elapsed);
+      const restored = num('span', r.save.clockMinute);
+      restored.textContent = chronicle.rollbackText(r.save);
+      warning.append(restored);
       out.unshift(warning);
     }
     if (r.save) {
@@ -358,8 +363,8 @@ export async function mount(caps) {
       out.set(row.id, [title(row.issuer), title(row.place), title('uitok_delivery') + ' ' + goods(row.deliver),
         title(row.reward.locked ? 'uitok_locked' : 'uitok_split') + ' ' + goods(row.reward),
         ...(row.deliver.source ? [title(row.deliver.source), title('uitok_take_left') + ' ' + row.remaining] : []),
-        title(row.deadlineMinute ? 'uitok_deadline' : 'uitok_expiry') + ' ' + term,
-        title('duration') + ' ' + row.duration + title(layout.timeUnit)].join(' · '));
+        title(row.deadlineMinute == null ? 'uitok_expiry' : 'uitok_deadline') + ' ' + chronicle.formatInstant(term, view.spatial.day),
+        title('duration') + ' ' + chronicle.formatGameDuration(row.duration)].join(' · '));
     }
     for (const d of block.describe ?? []) {
       const t = blockOf[d.block].tables.find((/** @type {any} */ x) => x.token === d.table);
@@ -509,7 +514,7 @@ export async function mount(caps) {
             // 同名的几批货、几件器物：加注件数与耐久，下拉里才分得清（服务端 notes 与候选逐项对应）。
             const note = a.notes?.[slot]?.[i];
             // 配方：做一批的预计分钟与把握档（服务端只给档代号，不给百分比）。
-            if (note?.sure !== undefined) opt.textContent = `${opt.textContent} · ${note.minutes} ${labels.labelOf(layout.timeUnit).text} · ${labels.labelOf(note.sure).text}`;
+            if (note?.sure !== undefined) opt.textContent = `${opt.textContent} · ${chronicle.formatGameDuration(note.minutes)} · ${labels.labelOf(note.sure).text}`;
             else if (note !== undefined && note !== null && (note.durability != null || cands.filter((/** @type {string} */ c) => c === id).length > 1)) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
             opt.value = String(i);
             opt.dataset.value = String(i);

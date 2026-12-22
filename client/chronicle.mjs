@@ -10,6 +10,8 @@ import zh from './chronicle.zh.json' with { type: 'json' };
 const events = new Map([
   ['arrive', ['sights', 'actor', 'place']],
   ['wait', ['work', 'actor']],
+  ['awaken', ['work', 'actor']],
+  ['waitStopped', ['work', 'actor']],
   ['stop', ['work', 'actor']],
   ['ground', ['work', 'actor', 'item']],
   ['spill', ['work', 'actor', 'item']],
@@ -189,7 +191,7 @@ export function projectChronicleEvent(event) {
   const fields = events.get(type)?.slice(1) ?? [];
   /** @type {{type?: string} & Record<string, unknown>} */
   const projected = { type };
-  for (const field of [...fields, 'location']) {
+  for (const field of [...fields, 'location', 'duration', 'started']) {
     if (Object.hasOwn(event, field)) projected[field] = event[field];
   }
   for (const field of quantityFields) {
@@ -237,7 +239,12 @@ export function formatChronicle(event, labels, copy = zh) {
         : fillCopy(copy.quantity, { amount, item: names[field] });
     }
   }
-  let text = fillCopy(copy.events[type], names);
+  if (isGameMinute(event.duration)) names.duration = formatGameDuration(event.duration, copy);
+  let text = fillCopy(names.duration && Object.hasOwn(copy.timed, type) ? copy.timed[type] : copy.events[type], names);
+  if (event.started && typeof event.started === 'object' && 'day' in event.started && 'minuteOfDay' in event.started
+      && isGameMinute(event.started.day) && isGameMinute(event.started.minuteOfDay)) {
+    text = fillCopy(copy.since, { time: formatGameTime({day:event.started.day, minuteOfDay:event.started.minuteOfDay}, copy), event:text });
+  }
   if (Object.hasOwn(event, 'location') && !(keys.includes('place') && event.location === event.place)) {
     text += fillCopy(copy.location, { place: resolver.name(event.location, 'place', 'location') });
   }
@@ -249,14 +256,14 @@ export function formatReceipt(labels, op, reply) {
   const action = displayLabel(labels, op);
   let result = reply.stoppedByWatch ? zh.stopped : reply.result === 'ok' ? zh.done : zh.unsuccessful;
   if (reply.save?.previous) result = zh.recovered;
-  if (reply.result === 'rejected') result = displayLabel(labels, reply.facts?.reason) ?? result;
+  if (reply.result === 'rejected') result = displayLabel(labels, reply.facts?.reason ?? reply.code) ?? result;
   if (reply.result === null) return action ?? zh.unknownEvent;
   return action ? fillCopy(zh.receipt, { action, result }) : result;
 }
 
-/** @param {number} minute */
-export function minuteCount(minute) {
-  return fillCopy(zh.minuteCount, { minute });
+/** @param {number} minute @param {number} dayLength */
+export function formatInstant(minute, dayLength) {
+  return formatGameTime({day:Math.floor(minute / dayLength), minuteOfDay:minute % dayLength});
 }
 
 /** @param {{day:number,minuteOfDay:number,rollbackMinutes?:number}} save */

@@ -19,7 +19,7 @@ import {
  * reward: {locked: boolean, resource?: string, qty?: string | number, unit?: string}}} Agreement */
 /** @typedef {{id: string, source: string, at: Stamp}} FactKey */
 /** @typedef {FactKey & {kind: 'event', event: Event}} EventFact */
-/** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event}} Encounter */
+/** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event, interactionAt?: Stamp}} Encounter */
 /** @typedef {FactKey & {kind: 'visit', place: string}} Visit */
 /** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string, bid?: boolean}} Price */
 /** @typedef {FactKey & {kind: 'agreement', agreement: Agreement}} AgreementFact */
@@ -98,19 +98,21 @@ function agreementFact(row, factId) {
   };
 }
 
+/** @param {Stamp} value @param {string} id */
+function stamp(value, id) {
+  const day = gameMinute(value?.day, 'at.day', id);
+  if (!Number.isSafeInteger(day + 1)) fail('FIELD', 'at.day', id);
+  return { day, minute: gameMinute(value.minute, 'at.minute', id),
+    minuteOfDay: gameMinute(value.minuteOfDay, 'at.minuteOfDay', id),
+    sequence: gameMinute(value.sequence, 'at.sequence', id) };
+}
+
 /** @param {Fact} fact @param {string} observerId @returns {ProjectedFact} */
 function normalize(fact, observerId) {
   const id = key(fact?.id, 'id');
   const source = key(fact.source, 'source', id);
   if (!sources.has(source)) fail('FIELD', 'source', id);
-  const day = gameMinute(fact.at?.day, 'at.day', id);
-  if (!Number.isSafeInteger(day + 1)) fail('FIELD', 'at.day', id);
-  const at = {
-    day,
-    minute: gameMinute(fact.at?.minute, 'at.minute', id),
-    minuteOfDay: gameMinute(fact.at?.minuteOfDay, 'at.minuteOfDay', id),
-    sequence: gameMinute(fact.at?.sequence, 'at.sequence', id),
-  };
+  const at = stamp(fact.at, id);
   const base = { id, source, at };
   const kind = fact.kind;
   if (kind === 'event') return { ...base, kind, event: eventFact(/** @type {Event} */ (fact.event), 'event', id) };
@@ -135,6 +137,7 @@ function normalize(fact, observerId) {
     ...base, kind, place, person,
     identity: fact.identity == null ? undefined : key(fact.identity, 'identity', id),
     interaction: fact.interaction == null ? undefined : eventFact(/** @type {Event} */ (fact.interaction), 'interaction', id),
+    ...(fact.interactionAt == null ? {} : {interactionAt: stamp(/** @type {Stamp} */ (fact.interactionAt), id)}),
   };
 }
 
@@ -149,19 +152,30 @@ function newest(a, b) {
  * within this view and across retransmission, for example an event sequence and its fact
  * ordinal when one event projects several rows. at.sequence is engine ordering, not arrival
  * order. Never derive an ID from a name, time, translated string, or content.
- * @param {string} observerId @param {SubjectiveBatch} batch
+ * @param {string} observerId @param {SubjectiveBatch} batch @param {(error:any)=>void} [onInvalid]
  */
-export function projectMemoryBook(observerId, batch) {
+export function projectMemoryBook(observerId, batch, onInvalid) {
   key(observerId, 'observerId');
   if (batch?.observerId !== observerId) fail('OBSERVER', 'observerId');
   if (!Array.isArray(batch.records)) fail('FIELD', 'records');
   /** @type {Map<string, ProjectedFact>} */
   const unique = new Map();
+  const conflicts = new Set();
   for (const fact of batch.records) {
-    const row = normalize(fact, observerId);
-    const prior = unique.get(row.id);
-    if (prior === undefined) unique.set(row.id, row);
-    else if (JSON.stringify(prior) !== JSON.stringify(row)) fail('CONFLICT', 'id', row.id);
+    try {
+      const row = normalize(fact, observerId);
+      if (conflicts.has(row.id)) continue;
+      const prior = unique.get(row.id);
+      if (prior === undefined) unique.set(row.id, row);
+      else if (JSON.stringify(prior) !== JSON.stringify(row)) {
+        unique.delete(row.id);
+        conflicts.add(row.id);
+        fail('CONFLICT', 'id', row.id);
+      }
+    } catch (error) {
+      if (!onInvalid) throw error;
+      onInvalid(error);
+    }
   }
 
   const rows = [...unique.values()].sort(newest);
@@ -290,7 +304,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
       identity: resolver(lastIdentity).name(lastIdentity.identity, 'identity'),
     }) : '';
     const interaction = lastInteraction ? fillCopy(words.lastInteraction, {
-      time: formatGameTime(lastInteraction.at, copy), interaction: eventText(lastInteraction, lastInteraction.interaction).text,
+      time: formatGameTime(lastInteraction.interactionAt ?? lastInteraction.at, copy), interaction: eventText(lastInteraction, lastInteraction.interaction).text,
     }) : words.noInteraction;
     return [seen, identity, interaction].filter(Boolean).join(' ');
   });

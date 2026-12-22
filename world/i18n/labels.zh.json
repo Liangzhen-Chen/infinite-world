@@ -267,7 +267,7 @@
   "label": "前往 {0}"
  },
  "atlas_roadTime": {
-  "label": "走了 {0} / {1} 分钟"
+  "label": "已经走了{0}，全程预计要{1}。"
  },
  "atlas_travelNote": {
   "label": "中途落脚会停在已走过的路口。"
@@ -327,7 +327,7 @@
   "label": "地上"
  },
  "atlas_fromNow": {
-  "label": "{0} 前，曾见 {1}"
+  "label": "{0}前曾见到{1}。"
  },
  "atlas_minutes": {
   "label": "{0} 分钟"
@@ -423,7 +423,7 @@
   "label": "这次要（升）"
  },
  "uitok_fact_minutes": {
-  "label": "分钟"
+  "label": "用时"
  },
  "uitok_fact_limit": {
   "label": "上限（分钟）"
@@ -441,10 +441,10 @@
   "label": "做坏（批）"
  },
  "uitok_fact_elapsed": {
-  "label": "已过（分钟）"
+  "label": "已用时"
  },
  "uitok_fact_planned": {
-  "label": "原定（分钟）"
+  "label": "原定用时"
  },
  "menu_chargen": {
   "label": "开局"
@@ -754,7 +754,7 @@
   "label": "容器里还装着东西，倒空了才能交给别人"
  },
  "E-ACT-BUSY": {
-  "label": "正忙",
+  "label": "手头的事还没做完，等忙完再试。",
   "hint": "手头的事还没做完，先等它结束。"
  },
  "why_asleep": {
@@ -6300,7 +6300,7 @@
   "label": "历法"
  },
  "uitok_fld_day": {
-  "label": "第几日"
+  "label": "日期"
  },
  "uitok_fld_day_part": {
   "label": "时段"
@@ -6537,13 +6537,13 @@
   "label": "还价"
  },
  "uitok_fld_expires_in": {
-  "label": "剩余分钟"
+  "label": "剩余时间"
  },
  "uitok_fld_reply_to": {
   "label": "回的是"
  },
  "uitok_fld_heard_in": {
-  "label": "对方听完还要（分钟）"
+  "label": "对方听完还要"
  },
  "uitok_fld_own_cannot": {
   "label": "你这张单此刻交不出"
@@ -6564,7 +6564,7 @@
   "label": "记得的别处取用点"
  },
  "uitok_fld_seen_ago": {
-  "label": "多少分钟前看见的"
+  "label": "距上次看见已过"
  },
  "uitok_fld_facility": {
   "label": "这里是"

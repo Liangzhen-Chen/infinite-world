@@ -1,5 +1,5 @@
 import { paintMap } from './landscape.mjs';
-import { formatGameTime, formatObservation } from './chronicle.mjs';
+import { formatGameTime, formatGameDuration, formatObservation } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -107,12 +107,20 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const id=view.self.subject;
     const words={amountOf,labelOf:key=>key===id?{text:copy.memory.self,translated:true}:labels.labelOf(key,'chronicle')};
     try{
-      const book=projectMemoryBook(id,view.memory);
+      let incomplete=false;
+      const book=projectMemoryBook(id,view.memory,error=>{
+        incomplete=true;
+        console.warn('memory',{observerId:id,code:error.code,field:error.field,id:error.id,error});
+      });
       const keep=layout.blocks.find(b=>b.kind==='log').keep;
       const latest=book.recent.flatMap(group=>group.events).slice(0,keep);
       const lines=latest.map(row=>node('li','',formatGameTime(row.at)+'  '+formatObservation(row,words).text));
+      if(incomplete)lines.unshift(node('li','',copy.memory.partial));
       entries.replaceChildren(...lines);
-      if(notebook.open)renderPages(book,words);
+      if(notebook.open){
+        renderPages(book,words);
+        if(incomplete)pages.prepend(node('p','',copy.memory.partial));
+      }
     }catch(error){
       console.warn('memory', {observerId:id,code:error.code,field:error.field,id:error.id,error});
       entries.replaceChildren(node('li','',copy.memory.invalid));
@@ -289,7 +297,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(travel){
       const progress=node('progress','');progress.max=travel.duration;progress.value=travel.elapsed;
       road.replaceChildren(node('b','',t('onRoad',name(travel.to))),progress,
-        node('small','',t('roadTime',travel.elapsed,travel.duration)),
+        node('small','',t('roadTime',formatGameDuration(travel.elapsed),formatGameDuration(travel.duration))),
         button(t(running?'pause':'resume'),()=>{if(running){running=false;controls();}else journey(travel.to);}),
         button(t('stop'),()=>{running=false;if(travelling)stopRequested=true;else advance(travel.to,true);}),node('small','',t('travelNote')));
     }
@@ -322,7 +330,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       marker.style.left=h.x+'px';marker.style.top=h.y+'px';
       const key=h.target.place??h.target.person;
       if(key)marker.dataset.place=key;
-      marker.title=[h.caption,...(view.recalled?.sources??[]).filter(r=>r.place===key).map(r=>t('fromNow',t('minutes',r.seenAgo),lot({...r,resource:r.product})))].join('\n');
+      marker.title=[h.caption,...(view.recalled?.sources??[]).filter(r=>r.place===key).map(r=>t('fromNow',formatGameDuration(r.seenAgo),lot({...r,resource:r.product})))].join('\n');
       markers.push(marker);
     }
     pins.replaceChildren(...markers);
