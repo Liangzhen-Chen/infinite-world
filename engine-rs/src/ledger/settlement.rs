@@ -13,8 +13,33 @@ fn estate_disappears_only_after_the_last_piece(){
     let c=county();
     for consume in [false,true]{
         let mut b=Ledger::open(&c,&[]).unwrap();
-        let (id,r)=c.residents.iter().find(|(id,_)|b.held(id).any(|(_,l)|l.spendable&&l.loose&&l.qty>1&&c.items.get(&l.resource).is_some_and(|it|it.medium))
-            &&b.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)).count()==1).unwrap();
+        let mut world=crate::game::Game::new(&c);
+        world.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let money=|l:&Lot|l.spendable&&l.loose&&l.qty>1&&c.items[&l.resource].medium;
+        let garment=|l:&Lot|l.spendable&&l.instance.is_some()&&l.qty==1&&l.place.is_none()&&
+            c.usage.rules.get(&l.resource).is_some_and(|rule|rule.days);
+        let (id,r,recipient)=c.residents.iter().find_map(|(id,r)|{
+            if b.held(id).filter(|(_,l)|money(l)).count()!=1||!b.held(id).any(|(_,l)|garment(l))||
+                b.held(id).any(|(_,l)|!money(l)&&!garment(l)){return None;}
+            let peer=c.residents.iter().find(|(p,a)|*p!=id&&a.place==r.place&&world.actors()[*p].shares_household(&world.actors()[id]))?;
+            Some((id,r,peer.0))
+        }).expect("co-resident with only cash and worn clothes");
+        let (batch,coin)=b.held(id).find(|(_,l)|money(l)).unwrap();
+        let (batch,balance)=(batch.clone(),serde_json::to_value(coin).unwrap());
+        let garments:Vec<_>=b.held(id).filter(|(_,l)|garment(l))
+            .map(|(k,l)|(k.clone(),l.instance.clone().unwrap(),l.resource.clone())).collect();
+        for (key,piece,resource) in garments{
+            b.set_holding(&c,id,&key,None).unwrap();
+            let leg=Leg{from:Source::Lot(id.clone(),key.clone()),resource,qty:1,to:Some((recipient.clone(),Some(r.place.clone())))};
+            b.post(&c,std::slice::from_ref(&leg)).unwrap();
+            assert!(b.post(&c,&[leg]).is_err());
+            let received=&b.goods[recipient][&key];
+            assert_eq!((&received.owner,received.instance.as_ref(),received.qty),(recipient,Some(&piece),1));
+            assert_eq!(received.place.as_ref(),Some(&r.place));
+            assert!(b.held(id).all(|(_,l)|l.instance.as_ref()!=Some(&piece)));
+        }
+        assert_eq!(b.held(id).count(),1);
+        assert_eq!(serde_json::to_value(&b.goods[id][&batch]).unwrap(),balance);
         let corpse=format!("{id}@{}",c.at);
         b.leave_estate(&c,id,&corpse,&r.place).unwrap();
         let (k,l)=b.held(&corpse).next().unwrap();

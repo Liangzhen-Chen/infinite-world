@@ -20609,7 +20609,10 @@
    "terrain": "terrain_plain"
   },
   "loc_bs_liquan": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_liquan）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 14001 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "flora": "mat_oak",
+   "floraM3": 24,
+   "ledgerHolder": true,
+   "basis": "design_spec，村边约 0.6 公顷薪林，沿用镇边每公顷实积 40 m³，开局 24 m³，按野生植被规则再生。旧 world/geo/locations.json（旧 id loc_bs_liquan）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 14001 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
    "classes": [
     "comp_tract"
    ],
@@ -20641,7 +20644,10 @@
    "terrain": "terrain_plain"
   },
   "loc_bs_sangban": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_sangban）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 14142 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "flora": "mat_oak",
+   "floraM3": 24,
+   "ledgerHolder": true,
+   "basis": "design_spec，村边约 0.6 公顷薪林，沿用镇边每公顷实积 40 m³，开局 24 m³，按野生植被规则再生。旧 world/geo/locations.json（旧 id loc_bs_sangban）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 14142 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
    "classes": [
     "comp_tract"
    ],
@@ -20655,7 +20661,10 @@
    "terrain": "terrain_hill"
   },
   "loc_bs_weiting": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_weiting）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 11323 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "flora": "mat_oak",
+   "floraM3": 24,
+   "ledgerHolder": true,
+   "basis": "design_spec，村边约 0.6 公顷薪林，沿用镇边每公顷实积 40 m³，开局 24 m³，按野生植被规则再生。旧 world/geo/locations.json（旧 id loc_bs_weiting）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 11323 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
    "classes": [
     "comp_tract"
    ],
@@ -20669,7 +20678,10 @@
    "terrain": "terrain_plain"
   },
   "loc_bs_yupo": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_yupo）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 9920 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "flora": "mat_oak",
+   "floraM3": 24,
+   "ledgerHolder": true,
+   "basis": "design_spec，村边约 0.6 公顷薪林，沿用镇边每公顷实积 40 m³，开局 24 m³，按野生植被规则再生。旧 world/geo/locations.json（旧 id loc_bs_yupo）；terrain 取旧文本\"丘陵\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 9920 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
    "classes": [
     "comp_tract"
    ],

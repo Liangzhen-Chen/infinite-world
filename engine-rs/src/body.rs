@@ -221,7 +221,10 @@ pub fn settle_needs<T:Course>(needs:&mut [T],elapsed:i64,day:i64,sleeping:bool){
     let dt=ratio(elapsed,UNIT,day);
     for start in 0..needs.len(){
         let (_,_,awake,asleep)=needs[start].levels();
-        let mut delta=ratio(dt,if sleeping{asleep}else{awake},UNIT);
+        add_need(needs,start,ratio(dt,if sleeping{asleep}else{awake},UNIT));
+    }
+}
+pub(crate) fn add_need<T:Course>(needs:&mut [T],start:usize,mut delta:i64){
         let mut i=start;
         while delta!=0{
             let (s,reserve,_,_)=needs[i].levels();
@@ -234,5 +237,4 @@ pub fn settle_needs<T:Course>(needs:&mut [T],elapsed:i64,day:i64,sleeping:bool){
             delta=ratio(ratio(raw-UNIT,reserve,UNIT),UNIT,needs[next].levels().1);
             i=next;
         }
-    }
 }

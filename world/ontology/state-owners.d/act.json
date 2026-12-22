@@ -2,10 +2,10 @@
  "stateKeys": {
   "minds": {
    "writers": {
-    "*.goal": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
-    "*.job": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
-    "*.wake": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false},
-    "*.since": {"create": ["rules/act/mind.mjs"], "rewrite": "rules/act/mind.mjs", "rewriteRows": "all", "viaRelocate": false}
+    "*.goal": {"create": ["engine-rs/src/mind.rs"], "rewrite": "engine-rs/src/mind.rs", "rewriteRows": "all", "viaRelocate": false},
+    "*.job": {"create": ["engine-rs/src/mind.rs"], "rewrite": "engine-rs/src/mind.rs", "rewriteRows": "all", "viaRelocate": false},
+    "*.wake": {"create": ["engine-rs/src/game.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false},
+    "*.since": {"create": ["engine-rs/src/game.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false}
    },
    "subjectRecords": {
     "minds.*.goal": {"recordClass": "rcls_activity", "subjectSegments": [1]},
@@ -16,10 +16,10 @@
   },
   "activities": {
    "writers": {
-    "*.due": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false},
-    "*.effects": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false},
-    "*.start": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false},
-    "*.held": {"create": ["kernel/transaction.mjs"], "rewrite": "kernel/transaction.mjs", "rewriteRows": "all", "viaRelocate": false}
+    "*.due": {"create": ["engine-rs/src/game.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false},
+    "*.effects": {"create": ["engine-rs/src/game.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false},
+    "*.start": {"create": ["engine-rs/src/game.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false},
+    "*.held": {"create": ["engine-rs/src/game.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false}
    },
    "subjectRecords": {
     "activities.*.due": {"recordClass": "rcls_activity", "subjectSegments": [1]},
@@ -30,8 +30,8 @@
   }
  },
  "pathTypes": {
-  "minds.*.goal": "opaque:上次为哪条需要去哪个地方 {place, need}（rules/act/mind.mjs）",
-  "minds.*.job": "opaque:接下的求购单的快照 {id, seq, place, give: {resource, qty}, want: {resource, qty}, expiresAtMinute}（接单时与每次回到挂单处时本人看见的；件数记十进制串；rules/act/work-mind.mjs#jobRecord / jobOf，收口五）",
+  "minds.*.goal": "opaque:上次为哪条需要去哪个地方 {place, need}（engine-rs/src/mind.rs）",
+  "minds.*.job": "opaque:接下的求购单的快照 {id, seq, place, give: {resource, qty}, want: {resource, qty}, expiresAtMinute}（接单时与每次回到挂单处时本人看见的；件数记十进制串；engine-rs/src/mind/work.rs / jobOf，收口五）",
   "minds.*.wake": "integer:minute",
   "minds.*.since": "integer:minute",
   "activities.*.due": "integer:minute",
@@ -49,21 +49,5 @@
   "activities.*.start": [["person"]],
   "activities.*.held": [["person"]]
  },
- "kernelApi": {
-  "exports": [
-   {"export": "kernel/transaction.mjs#startActivity", "callers": ["rules"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#settleActivity", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#activityOf", "callers": ["rules"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#isBusy", "callers": ["rules"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#admitProposal", "callers": ["rules"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#interruptActivity", "callerFiles": ["rules/lifecycle/terminate.mjs", "rules/status/need.mjs"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#acrossPast", "callerFiles": ["rules/status/need.mjs"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#acrossChange", "callerFiles": ["rules/status/status.mjs"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#logOutcome", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": false},
-   {"export": "kernel/transaction.mjs#collectOutcome", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": true},
-   {"export": "kernel/transaction.mjs#releaseActivity", "callerFiles": ["kernel/scheduler.mjs"], "acceptsState": true},
-   {"export": "kernel/scheduler.mjs#takeHalt", "callerFiles": ["rules/transport/menu-entry.mjs"], "acceptsState": true},
-   {"export": "rules/act/activity-order.mjs#activityTie", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": true}
-  ]
- }
+ "rustModules": ["engine-rs/src/game.rs", "engine-rs/src/mind.rs", "engine-rs/src/scheduler.rs"]
 }

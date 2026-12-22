@@ -1598,13 +1598,13 @@
    "origin": "loc_bs"
   },
   "item_clothes": {
-   "basis": "旧 world/meta/items.json：旧 id item_clothes；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 100（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_clothes；massKg 取旧 weight（单件，kg）；design_spec，按 300 个穿用日计耐用期，见 householdUse；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [
     "comp_wearable"
    ],
    "massKg": 0.5,
    "origin": "bld_hw_weaving",
-   "wearPerUse": 0.01
+   "wearPerUse": 0.003333
   },
   "item_coin_civic": {
    "basis": "旧 world/meta/items.json：旧 id item_coin_civic；massKg 取旧 weight（单件，kg）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
@@ -3707,13 +3707,13 @@
     "ability_pry": null,
     "ability_reap": 1
    },
-   "basis": "旧 world/meta/items.json：旧 id item_sickle；massKg 取旧 weight（单件，kg）；abilities 由旧用途标签 cut、harvest 按对照表迁（初值 1 级，basis_kind migrated）；wearPerUse 取 1 ÷ 旧 durability 100（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_sickle；massKg 取旧 weight（单件，kg）；abilities 由旧用途标签 cut、harvest 按对照表迁（初值 1 级，basis_kind migrated）；design_spec，按 2000 次采收计耐用期，见 householdUse；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [
     "comp_tool"
    ],
    "massKg": 0.5,
    "origin": "loc_hw",
-   "wearPerUse": 0.01
+   "wearPerUse": 0.0005
   },
   "item_sighting_rule": {
    "basis": "旧 world/meta/items.json：旧 id item_sighting_rule；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 260（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
@@ -3966,13 +3966,13 @@
    "origin": "loc_wild_yp_north"
   },
   "item_stone_mortar": {
-   "basis": "旧 world/meta/items.json：旧 id item_stone_mortar；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 140（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
+   "basis": "旧 world/meta/items.json：旧 id item_stone_mortar；massKg 取旧 weight（单件，kg）；design_spec，按 1000 批舂磨计耐用期，见 householdUse；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",
    "classes": [
     "comp_tool"
    ],
    "massKg": 1.8,
    "origin": "loc_bs",
-   "wearPerUse": 0.0071
+   "wearPerUse": 0.001
   },
   "item_stone_point": {
    "basis": "旧 world/meta/items.json：旧 id item_stone_point；massKg 取旧 weight（单件，kg）；wearPerUse 取 1 ÷ 旧 durability 280（旧 durability 是可用次数）；basePrice 不进 valueBase（M3b-27，旧价留在旧文件作标定参考）",

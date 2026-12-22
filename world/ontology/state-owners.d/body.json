@@ -1,27 +1,20 @@
 {
  "stateKeys": {
-  "reshape": {"writers": {"*": {"create": ["rules/body/reshape.mjs"], "rewrite": "rules/body/reshape.mjs", "rewriteRows": "all", "viaRelocate": false}}},
+  "reshape": {"writers": {"*": {"create": ["engine-rs/src/reshape.rs"], "rewrite": "engine-rs/src/reshape.rs", "rewriteRows": "all", "viaRelocate": false}}},
   "created": {"writers": {
-   "*.props.adultMassKg": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
-   "*.props.birthMinute": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
-   "*.props.origin": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
-   "*.props.sex": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
-   "*.props.species": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false},
-   "*.props.startAgeYears": {"create": ["kernel/storage.mjs"], "rewrite": null, "viaRelocate": false}
+   "*.props.adultMassKg": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": null, "viaRelocate": false},
+   "*.props.birthMinute": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": null, "viaRelocate": false},
+   "*.props.origin": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": null, "viaRelocate": false},
+   "*.props.sex": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": null, "viaRelocate": false},
+   "*.props.species": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": null, "viaRelocate": false},
+   "*.props.startAgeYears": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": null, "viaRelocate": false}
   }}
  },
- "pathTypes": {"reshape.*": "opaque:守恒慢重塑的目标与结算余数（rules/body/reshape.mjs；进度是账本批次余额本身）"},
+ "pathTypes": {"reshape.*": "opaque:守恒慢重塑的目标与结算余数（engine-rs/src/reshape.rs；进度是账本批次余额本身）"},
  "keyKinds": {"reshape.*": ["lot"]},
- "systems": {"reshape": {
-  "primitiveWriter": {"ops": ["await"], "handler": "rules/body/reshape.mjs#awaitWriter"},
-  "terminationCleanup": {"kinds": ["person"], "handler": "rules/body/reshape.mjs#beginReshape", "sortKey": 2},
-  "cadenceHook": {"handler": "rules/body/reshape.mjs#reshapeTick", "cadenceTable": "reshape", "cadenceKey": "tickMinutes", "phaseOffset": 0, "phase": "body", "sortKey": 1}}},
- "rxNamespaces": [{"ns": "actor.reshaping", "type": "boolean", "args": 0, "setFields": [], "entry": "行动者身毁后正在慢重塑（rules/body/reshape.mjs#reshapingOf 非 null）", "shape": "boolean", "volume": "总纲 §7.8.2；李白 12-02 slow-reshape Q6"}],
- "kernelApi": {
-  "exports": [
-   {"export": "kernel/bytes.mjs#deepFreeze", "callerFiles": ["rules/load/mount.mjs"], "acceptsState": false},
-   {"export": "kernel/det-math.mjs#fixedCurveAt", "callerFiles": ["rules/body/body.mjs", "rules/body/metabolism.mjs"], "acceptsState": false},
-   {"export": "rules/body/load.mjs#loadOf", "callers": ["rules"], "acceptsState": true}
-  ]
- }
+ "rxNamespaces": [{"ns": "actor.reshaping", "type": "boolean", "args": 0, "setFields": [], "entry": "行动者身毁后正在慢重塑（engine-rs/src/reshape.rs 非 null）", "shape": "boolean", "volume": "总纲 §7.8.2；李白 12-02 slow-reshape Q6"}],
+ "systems": {
+  "reshape": {"primitiveWriter":{"ops":["await"],"handler":"engine-rs/src/scheduler.rs#advance_outcome"},"terminationCleanup":{"kinds":["person"],"handler":"engine-rs/src/reshape.rs#terminate","sortKey":2},"cadenceHook":{"handler":"engine-rs/src/reshape.rs#reshape_tick","cadenceTable":"reshape","cadenceKey":"tickMinutes","phaseOffset":0,"phase":"body","sortKey":1}}
+ },
+ "rustModules": ["engine-rs/src/body.rs", "engine-rs/src/reshape.rs", "engine-rs/src/game.rs"]
 }

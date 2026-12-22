@@ -77,11 +77,12 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     Math.abs(view.now.minuteOfDay-details().day/2)>view.now.daylightMinutes/2;
   const fmt=(key,n)=>amountNode(key,n).textContent;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
-  const say=(text,op=null)=>{
+  const usage=e=>name(e.code)+(e.qty?' '+lot(e):'');
+  const say=(text,op=null,minute=view.now.minuteOfDay)=>{
     // Only retain the latest of consecutive waits. A fresh view supplies
     // the clock, including any interruption during a planned wait.
     if(op&&op===row('time')?.act&&entries.firstChild?.dataset.op===op)entries.firstChild.remove();
-    const entry=node('li','',clock(view.now.minuteOfDay)+'   '+text);
+    const entry=node('li','',clock(minute)+'   '+text);
     if(op)entry.dataset.op=op;
     entries.prepend(entry);
     while(entries.childElementCount>layout.blocks.find(b=>b.kind==='log').keep)entries.lastChild.remove();
@@ -128,7 +129,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     list.replaceChildren();
     for(const item of self.carried){
       const line=node('div','item');
-      line.append(node('span','',name(item.resource)),amountNode(item.resource,item.balance));
+      line.append(node('span','',name(item.resource)+(item.durability==null?'':` ${Math.round(item.durability*100)}%`)),amountNode(item.resource,item.balance));
       for(const a of view.menu){
         if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'||a.direction==='put'))continue;
         const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carried);
@@ -139,6 +140,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     if(!list.childElementCount)list.append(t('noBag'));
     news.replaceChildren(node('h2','',t('news')));
     const warnings=self.needs.filter(n=>data.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity).map(n=>name(n.status)+' '+Math.round(n.severity*100)+'%');
+    if(self.notices?.length)warnings.push(usage(self.notices[0]));
     if(now.loadRatio>1)warnings.unshift(load.textContent);
     if(data.county.travel)warnings.unshift(t('onRoad',name(data.county.travel.to)));
     if(lastReply?.stoppedByWatch)warnings.unshift(name(layout.notices.interrupted));
@@ -397,12 +399,16 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       }
       if(from.size)arrivals={from,start:viewport.performance.now()};
     }
+    const previous=view?.self?.subject===next.self?.subject&&lastTown?view.stateSeq:-1;
     view=next;
     root.classList.add('visual');
     root.classList.toggle('opening',!view.self);
     root.classList.toggle('inworld',!!details());
     stage.hidden=tools.hidden=!details();
     if(!details()){running=false;held.clear();destination=null;lastSite=lastTown=undefined;trail=focus=null;entries.replaceChildren();return;}
+    for(const e of (view.self.notices??[]).slice().reverse()){
+      if(e.seq>previous)say(usage(e),null,e.minute%details().day);
+    }
     if(!lastTown)scroll(stage);
     if(!lastTown||lastTown!==details().county.from){
       level='street';focus=null;trail=null;

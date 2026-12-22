@@ -101,20 +101,26 @@ impl Game {
     }
 
     pub fn local<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
-        use crate::phases::Phase;
-        let mut v={let _span=Phase::Perception.start();self.local_goods(c,id)};
-        v.offers={let _span=Phase::Quotes.start();self.visible_terms(c,id,v.site,&v.lots)};
+        let mut v=self.local_goods(c,id);
+        v.offers=self.visible_terms(c,id,v.site,&v.lots);
         v
+    }
+
+    // 库存只依赖持有人、位置和观察时间。销缺时不用复制身体再计算步速和附近水源。
+    pub(crate) fn known_stores<'a>(&'a self,c:&'a County,id:&str)->(Vec<(&'a String,&'a Lot)>,Vec<(&'a str,&'a Observation)>){
+        let a=&self.actors()[id];
+        let recalled:Vec<_>=a.observations.iter().filter(|v|{
+            if v.site==a.location(){return false;}
+            crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
+        }).map(|v|(c.geo.name(v.site),v)).collect();
+        (self.ledger().reachable(id,&a.body,a.site(),a.home.as_deref()),recalled)
     }
 
     pub fn local_goods<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let a=&self.actors()[id];
         let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
-        let recalled:Vec<_>=a.observations.iter().filter(|v|{
-            if v.site==a.location(){return false;}
-            crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
-        }).map(|v|(c.geo.name(v.site),v)).collect();
-        SubjectiveView{id,site:a.site(),motion:a.motion(c,&body),lots:self.ledger().reachable(id,&body,a.site(),a.home.as_deref()),here:self.sources(c,a.location()).collect(),
+        let (lots,recalled)=self.known_stores(c,id);
+        SubjectiveView{id,site:a.site(),motion:a.motion(c,&body),lots,here:self.sources(c,a.location()).collect(),
             known:Vec::new(),recalled,offers:vec![],speed:0,body,minute:self.minute}
     }
 
@@ -218,7 +224,11 @@ impl Game {
                     row["place"]=json!(site);
                     stored.push(row);
                 } else {
-                    if c.items.contains_key(&lot.resource){carried.push(row.clone());}
+                    if c.items.contains_key(&lot.resource){
+                        let mut piece=row.clone();
+                        if let Some(left)=lot.durability(c){piece["durability"]=json!(left);}
+                        carried.push(piece);
+                    }
                     accounts.push(row);
                 }
             }
@@ -253,6 +263,7 @@ impl Game {
                 out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
             }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,
+                "notices":self.events.iter().rev().filter(|e|e["ok"]==true&&e["actor"]==id&&e["minute"].as_i64().is_some_and(|t|self.minute-t<c.day)).collect::<Vec<_>>(),
                 "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
         let menu=self.menu(c,opening,id);
