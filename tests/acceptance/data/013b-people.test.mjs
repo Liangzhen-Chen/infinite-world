@@ -11,6 +11,8 @@ test('013B real author inventory and evidence survive repeat conversion', () => 
   const authored = ['baseline', 'residents'].flatMap((name) => JSON.parse(fs.readFileSync(new URL(`../../../world/people/${name}.json`, import.meta.url), 'utf8')));
   for (const row of authored.filter((r) => r.genesisStock !== undefined)) {
     const person = first.persons[row.id];
+    assert.ok('genesisStock' in person && person.genesisStock !== null && typeof person.genesisStock === 'object');
+    assert.ok('basis' in person && typeof person.basis === 'string');
     for (const [good, qty] of Object.entries(row.genesisStock)) assert.equal(person.genesisStock[good], qty);
     assert.ok(person.basis.startsWith(GENERATED));
     assert.ok(person.basis.endsWith(row.basis));
