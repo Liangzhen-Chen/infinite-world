@@ -324,7 +324,7 @@ impl<'a> Belief<'a>{
         let hand=self.view.lots.iter().enumerate().filter(|(i,(_,l))|l.resource==name&&self.sale_stock(*i)).map(|(_,(_,l))|l.qty).sum::<i128>();
         hand.min((self.stock(g)-self.reserve_goods(g)).max(0))
     }
-    fn pledged(&self,g:Good)->i128{
+    pub(super) fn pledged(&self,g:Good)->i128{
         if self.products.medium[g.0]{return 0;}
         let family=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128);
         let own=self.view.offers.iter().filter(|o|o.mine&&o.goods.give==g).map(|o|o.qty as i128);
@@ -440,6 +440,28 @@ impl<'a> Belief<'a>{
         let bids=self.house_bids.iter().filter(|(k,_)|*k==g).map(|(_,n)|*n).sum::<i128>();
         let available=(self.stock(g)-self.pledged(g)).max(0);
         (self.wants(g)+units-available-self.sought(g)-bids).max(0)
+    }
+
+    // 仅当场易物有这条补充路径。净余量不含已承诺货物，补到自留目标便不再加分。
+    pub(super) fn spot_barter(&self,o:Order)->bool{
+        let give=i128::from(o.count);
+        if self.products.medium[o.give.0]||self.products.medium[o.want.0]||o.give==o.want||
+            self.free_at_source(self.products.name(o.give))||!self.can_sell_amount(o.want,give){return false;}
+        let Some((gap,_))=self.shortage(o.give)else{return false;};
+        let missing=gap-self.sought(o.give)-self.house_bids.iter().filter(|(g,_)|*g==o.give).map(|p|p.1).sum::<i128>();
+        let available=self.ready_to_sell(o.want)-self.pledged(o.want);
+        if !barter_share(o.qty.into(),missing,give,available){return false;}
+        let price=|g:Good,coin:Good|{
+            let name=self.products.name(g);
+            let recent=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==name&&
+                d.currency==self.products.name(coin)&&self.recent(d)).map(|d|(d.amount,d.pieces));
+            recent.or_else(||self.view.offers.iter().find(|q|!q.mine&&!q.reply&&!q.busy&&q.cannot.is_none()&&
+                q.expires>self.view.minute&&q.goods.give==g&&q.goods.want==coin).map(|q|(q.want_qty,q.qty)))
+        };
+        self.recall.currencies.iter().all(|&coin|{
+            let Some(((p,n),(q,m)))=price(o.give,coin).zip(price(o.want,coin))else{return true;};
+            barter_value(o.qty,p,n,o.count,q,m)
+        })
     }
 
     pub(super) fn may_sell(&self,o:Order,delta:&[(Good,i128)],minutes:i64)->bool{
@@ -1608,4 +1630,24 @@ fn selected_gathering_keeps_a_unit_of_room_after_tool_pickup(){
     assert!(b.supply_tool(&c,dest,Some(item)).is_none(),"能提工具但不能再带一单位原料");
     b.view.lots.pop();
     assert!(b.supply_tool(&c,dest,Some(item)).is_some(),"有余量仍取工具");
+}
+
+fn barter_share(received:i128,missing:i128,paid:i128,available:i128)->bool{
+    missing>0&&paid>0&&available>=paid&&received.min(missing).checked_mul(available)
+        .zip(paid.checked_mul(missing)).is_some_and(|(gain,cost)|gain>=cost)
+}
+
+fn barter_value(received:i64,p:i64,n:i64,paid:i64,q:i64,m:i64)->bool{
+    (i128::from(received)*i128::from(p)).checked_mul(m.into())
+        .zip((i128::from(paid)*i128::from(q)).checked_mul(n.into())).is_some_and(|(gain,cost)|gain>=cost)
+}
+
+#[test]
+fn spot_barter_consumes_only_surplus_and_compares_real_value(){
+    assert!(barter_share(5,10,2,10));
+    assert!(!barter_share(5,10,6,10));
+    assert!(!barter_share(5,0,2,10));
+    assert!(!barter_share(5,2,2,1));
+    assert!(!barter_value(100,1,100,2,1,1));
+    assert!(barter_value(200,1,100,2,1,1));
 }

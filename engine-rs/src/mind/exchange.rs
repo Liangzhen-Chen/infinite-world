@@ -173,9 +173,8 @@ impl Belief<'_>{
     }
 
     // 只出随身可交的余量。实物还要扣掉同户承诺，保留在手工单及下一批生产所需。
-    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)])->Option<(&str,&str,i128)>{
+    fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)],cash:bool)->Option<(&str,&str,i128)>{
         let v=&self.view;
-        let cash=self.has_money();
         if !cash&&self.recall.market!=Some(self.location){return None;}
         v.lots.iter().filter_map(|(key,l)|{
             let g=l.good?;
@@ -185,7 +184,9 @@ impl Belief<'_>{
                 if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
                 if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
                 let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
-                balance=balance.min(self.ready_to_sell(g)-held);
+                let committed=v.offers.iter().filter(|o|o.mine&&o.goods.give==g&&(o.reply||o.want!=want))
+                    .map(|o|i128::from(o.qty)).sum::<i128>();
+                balance=balance.min(self.ready_to_sell(g)-held-committed);
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
         }).max_by(|a,b|a.3.cmp(&b.3).then(b.0.cmp(a.0))).map(|(key,name,n,_)|(key,name,n))
@@ -231,7 +232,7 @@ impl Belief<'_>{
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
             let Some(days)=self.recall.buffer.map(|n|ceil(n.into(),UNIT.into()))else{return};
             let severity=(qty*UNIT as i128/count) as i64;
-            let Some((key,pay,balance))=self.bid_funds(name,intent,materials) else{continue;};
+            let Some((key,pay,balance))=self.bid_funds(name,intent,materials,self.has_money()) else{continue;};
             let price=if batch>0&&self.has_money(){
                 let coin=self.products.id[pay];
                 let Some(bill)=self.visible_bill(g,coin,qty)else{continue;};
@@ -497,7 +498,7 @@ impl Belief<'_>{
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
             if !o.goods.gives_money{
-                if o.cannot.is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
+                if o.cannot.is_none()&&(self.may_sell(order,&delta,0)||!o.reply&&self.spot_barter(order)){return self.selection(o,None);}
                 continue;
             }
             let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
@@ -552,7 +553,17 @@ impl Belief<'_>{
         for &(i,severity) in needs{
             let Some(good)=self.known_item(i) else{continue};
             if !self.items[good].trade{continue;}
-            let Some((key,pay,balance))=self.bid_funds(good,intent,materials) else{continue;};
+            let cash=self.has_money();
+            let mut funds=self.bid_funds(good,intent,materials,cash);
+            if let Some((_,coin,wallet))=funds.filter(|_|cash&&self.hours.1.is_some()&&self.recall.market==Some(self.location)){
+                let lowest=v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&o.expires>v.minute&&
+                    o.give==good&&o.want==coin&&matches!(o.cannot,None|Some("why_not_enough")))
+                    .map(|o|i128::from(o.want_qty)).min();
+                if short_cash(wallet,lowest){
+                    funds=self.bid_funds(good,intent,materials,false).or(funds);
+                }
+            }
+            let Some((key,pay,balance))=funds else{continue;};
             let Some(t)=self.purchase(i,severity,good,pay,balance) else{continue};
             let price=bid_total(t.purse,t.qty,t.count,t.reference,t.severity);
             if self.flow&&!self.has_money(){
@@ -912,4 +923,15 @@ fn joint_purchase_needs_a_personal_report_and_a_fresh_view_of_home(){
     b.kin.clear();
     assert!(!b.family_market());
     assert!(!b.family_delivery());
+}
+
+fn short_cash(wallet:i128,lowest:Option<i128>)->bool{
+    wallet>0&&lowest.is_some_and(|price|wallet<price)
+}
+
+#[test]
+fn a_smaller_affordable_lot_stays_a_cash_purchase(){
+    assert!(short_cash(1,Some(2)));
+    assert!(!short_cash(1,Some(1)));
+    assert!(!short_cash(1,None));
 }
