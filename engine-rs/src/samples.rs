@@ -16,7 +16,10 @@ fn select(c:&County)->Option<Value>{
 }
 
 // 闭市才验货的座席没有自治补给。只用开局负重、路程和身体投影预判，绝不试跑挑成交者。
-pub(crate) fn market_order(c:&County,g:&crate::game::Game)->Value{
+pub(crate) fn market_order(c:&County)->Value{
+    // Session::configure 之前原会话尚无居民。只构建独立的初始账，不推进时钟。
+    let mut g=crate::game::Game::new(c);
+    g.resident_start(c,c.residents.keys().cloned().collect()).unwrap();
     select_with_buyer(c,|id|{
         let Some(place)=&c.residents[id].market else{return false};
         let a=&g.actors()[id];
