@@ -40,6 +40,48 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  mutations:
+    if: github.event_name == 'workflow_dispatch' && !inputs.compare_release
+    needs: county
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        defect: [imports, affords, missing, doubled]
+    defaults:
+      run:
+        working-directory: engine-rs
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-host
+          path: engine-rs/target
+      - name: 生产写口和交付安全条件逐项变异
+        run: |
+          set -eu
+          case "${{ matrix.defect }}" in
+            imports)
+              target=arrivals_and_departures_are_real_accounts
+              sed -i '/\*register.entry(leg.resource.clone())/s/.*/if !enter { & }/' src/game/caravan.rs ;;
+            affords)
+              target=submit_requires_enough_time_to_survive_a_rejected_delivery
+              sed -i 's/return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));/return Some(Step::Submit(s,retry));/' src/mind/agreements.rs ;;
+            missing|doubled)
+              target=actual_fire_must_reconcile_with_county_outflow
+              factor=0
+              if [ "${{ matrix.defect }}" = doubled ]; then factor=2; fi
+              sed -i "/let total=self.outflow.get(resource)/s/checked_add(\*qty)/checked_add(if c.usage.home.fuels.contains_key(resource) { *qty * $factor } else { *qty })/" src/ledger.rs ;;
+          esac
+          git diff --exit-code && exit 1
+          if cargo test --release --locked "$target" > target/mutation.log 2>&1; then
+            cat target/mutation.log
+            exit 1
+          fi
+          tail -n 42 target/mutation.log
+          grep "$target .* FAILED" target/mutation.log
+
   native:
     needs: county
     runs-on: ubuntu-latest
@@ -65,6 +107,18 @@ jobs:
       - run: chmod +x target/release/county
       - name: 原生单测与县域 45、90、140 日体检
         run: cargo test --release --locked -- --show-output
+      - name: 手动复核失能拦截的反证
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -eu
+          cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
+          sed -i '/if !self.actors()\[id\].able(c){/,/^        }/d' src/mind.rs
+          if cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
+            cat target/negative.log
+            exit 1
+          fi
+          grep 'suppressed_need_blocks_even_a_resident_with_a_valid_plan .* FAILED' target/negative.log
+          git restore src/mind.rs
       - name: 逐分钟与整日推进、存读一致性
         if: ${{ !cancelled() }}
         run: |
@@ -198,7 +252,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.compare_release
     runs-on: ubuntu-latest
     env:
-      BASE_SHA: b173478fa123064bfd73bfa1a322595102b2b83b
+      BASE_SHA: c5c82f110162d895c50aba402c55b3eee83d24f8
       IF_ENGINE: rust
     steps:
       - uses: actions/checkout@v4
@@ -227,11 +281,7 @@ jobs:
               npm ci --prefix ..
               test ! -e target
               cargo build --locked --release
-              if [[ "$side" == base ]]; then
-                node offline/day0.mjs
-              else
-                target/release/county --day0 ../world target/day0
-              fi
+              target/release/county --day0 ../world target/day0
               git diff --exit-code
               sha256sum Cargo.lock target/release/county offline/cloud.mjs target/day0/{state,manifest}.json
               cat target/day0/manifest.json

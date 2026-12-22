@@ -162,7 +162,7 @@ impl Game{
     pub(super) fn agreement_step(&self,c:&County,id:&str,b:&Belief<'_>)->Option<Step>{
         let v=&b.view;
         let _span=crate::phases::Phase::Agreements.start();
-        let terms=self.known_agreements(id);
+        let terms=b.agreements.iter().copied();
         let trip=|dest:&str|{
             let speed=v.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
             let (duration,landing)=c.walk(v.site,self.actors()[id].pos(),dest,v.minute,speed).ok()?;
@@ -192,7 +192,7 @@ impl Game{
                 let mut s=Selection::default();
                 s.targets.insert("id".into(),r.id.clone());
                 s.lot=Some((id.to_owned(),(*key).clone()));
-                return Some(Step::Submit(s,retry));
+                return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));
             }
             let point=d.source.as_deref()?;
             if !v.here.iter().any(|x|x.point==point){
@@ -205,7 +205,7 @@ impl Game{
             let dt=ceiling(i128::from(draw.asked)*i128::from(c.items[&d.resource].mass),rate);
             return (v.minute+dt<r.deadline_minute?).then(||Step::Work(draw.into(),dt,r.id.clone()));
         }
-        if let Some(r)=self.known_agreements(id).find(|r|r.issuer==id){
+        if let Some(r)=b.agreements.iter().copied().find(|r|r.issuer==id){
             if let Some(due)=r.deadline_minute{
                 if let Some(meal)=b.meal_before_return(None){return Some(meal);}
                 if r.share_due().is_some_and(|q|!self.can_receive_share(c,id,&r.deliver.resource,q)){
@@ -232,13 +232,14 @@ impl Game{
             let dt=b.next_need().unwrap_or(due-v.minute).min(due-v.minute);
             return (v.site==r.place&&dt>0&&b.affords(dt)).then(||Step::Meet(v.minute+dt));
         }
-        if b.recall.job.is_some(){return None;}
+        if b.recall.job.is_some()||c.visitors.contains_key(id){return None;}
+        if b.recall.market!=Some(b.location)&&b.residence!=Some(v.site)&&b.agreements.is_empty(){return None;}
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
         let pos=self.actors()[id].pos();
         let mut candidates=Vec::new();
         let mut coin=None;
-        for (seq,r) in self.known_agreements(id).filter(|r|r.status=="open"&&r.issuer!=id).enumerate(){
+        for (seq,r) in b.agreements.iter().copied().filter(|r|r.status=="open"&&r.issuer!=id).enumerate(){
             // 户内划拨酬金不能补家户缺口。只约束居民择单，不改变公开约定的可见范围。
             if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
             let Some(o)=b.terms(c,r,seq) else{continue};
@@ -264,16 +265,21 @@ impl Game{
             return Some(Step::Commit("obligation.accept",s));
         }
         if b.recall.market!=Some(b.location)&&b.residence!=Some(v.site){return None;}
+        // 分成只用于填补生理缺口。先从物种补给表排除无法摄入的货种，
+        // 可食用时仍按原始时间、本人库存及真实转授权复核。
+        let food=c.products.nourishing.get(&v.body.species);
         for fact in &b.recall.stock{
+            let g=c.products.tap_good[fact.key.0];
+            if food.is_some_and(|row|!row[g.0]){continue;}
             if fact.value<=0||!fact.time.fresh(&c.parameters,v.minute){continue;}
             let (point,row)=c.geo.source(fact.key);
             if v.here.iter().any(|x|x.point==point)||!c.items.get(&row.product).is_some_and(|it|it.trade)||
                 !self.grantable(c,id,point,&row.product){continue;}
-            let good=c.products.id[&row.product];
-            let Some((missing,urgency))=b.shortage(good) else{continue};
-            let daily=i128::from(b.needed_share(good));
+            let daily=i128::from(b.needed_share(g));
+            if daily<=0{continue;}
+            let Some((missing,urgency))=b.shortage(g) else{continue};
             let cap=b.unslowed(&row.product,fact.value);
-            if daily<=0||fact.value<=cap{continue;}
+            if fact.value<=cap{continue;}
             let target=missing.min(daily);
             let Ok(qty)=i64::try_from(cap.min(target+daily)) else{continue};
             if qty<=1{continue;}

@@ -86,6 +86,7 @@ pub enum Direction { Put, Pick, Wear, Doff, Takeout }
 
 #[derive(Deserialize)]
 pub struct Resident {
+    pub(crate) route:Option<usize>,
     pub calendar:Option<String>,
     #[serde(default,rename="emptyCurrencies")]
     pub empty_currencies:Vec<String>,
@@ -134,6 +135,7 @@ pub struct Product {
 
 #[derive(Deserialize)]
 pub struct Recipe {
+    pub mend:Option<i64>,
     pub inputs: Vec<Vec<Ingredient>>,
     pub outputs: Vec<Product>,
     pub skill: String,
@@ -215,6 +217,8 @@ pub struct County {
     pub templates: Table<Table<Template>>,
     pub homes: Table<Vec<String>>,
     pub residents: Table<Resident>,
+    pub(crate) visitors: Table<Resident>,
+    pub(crate) routes: Vec<crate::game::caravan::Route>,
     pub inventory: Vec<Lot>,
     pub abandoned: std::collections::BTreeSet<String>,
     pub items: Table<Item>,
@@ -256,19 +260,24 @@ impl County {
     }
 
     pub fn take(day: &mut Day0) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut c: Self = serde_json::from_value(day.initial.county.take())?;
+        let mut county=day.initial.county.take();
+        // 公开的开局生长名册只含在籍居民。入境模板与居民共用生长计算，编号接在居民之后。
+        let visiting:Vec<_>=county["visitors"].as_object_mut().ok_or("visitor templates")?.values_mut()
+            .map(|t|t["profile"].take()).collect();
+        county["growth"]["people"].as_array_mut().ok_or("growth profiles")?.extend(visiting);
+        let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
         c.weather=crate::environment::Weather::compile(&mut c.environment)?;
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
         c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
         let mut profiles=std::collections::BTreeSet::new();
-        if c.growth.people.len()!=c.residents.len(){return Err("growth profile coverage".into());}
+        if c.growth.people.len()!=c.residents.len()+c.visitors.len(){return Err("growth profile coverage".into());}
         for (index,p) in c.growth.people.iter().enumerate(){
-            let b=&mut c.residents.get_mut(&p.id).ok_or("unknown growth subject")?.body;
+            let b=&mut c.residents.get_mut(&p.id).or_else(||c.visitors.get_mut(&p.id)).ok_or("unknown growth subject")?.body;
             if b.profile.replace(index).is_some(){return Err("duplicate growth subject".into());}
         }
         c.growth.people.append(&mut c.growth.avatars);
-        for (id,b) in c.residents.iter().map(|(id,r)|(id,&r.body))
+        for (id,b) in c.residents.iter().chain(c.visitors.iter()).map(|(id,r)|(id,&r.body))
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|(&t.subject,&t.body)))){
             let index=b.profile.ok_or("missing growth profile")?;
             let p=c.growth.people.get(index).filter(|p|&p.id==id).ok_or("growth subject mismatch")?;
@@ -287,7 +296,19 @@ impl County {
                 return Err(format!("volume parts mismatch: {name}").into());
             }
         }
+        let h=&c.usage.home;
+        if h.fuels.is_empty()||h.fuels.iter().any(|(k,v)|*v<=0||c.items.get(k).is_none_or(|it|it.mass<=0||!it.trade))||
+            h.heat_kj<=0||!(0.<h.cold_fraction&&h.cold_fraction<=1.&&0.<=h.clothing&&h.clothing<=1.)||
+            c.residents.values().any(|r|!r.body.needs.iter().any(|n|n.id==h.energy_need&&n.asleep>0))||!(0.<h.efficiency&&h.efficiency<=1.&&0.<h.comfort&&h.comfort<=1.){
+            return Err("invalid household heating".into());
+        }
         for (name,r) in &c.usage.rules{
+            if r.salvage.as_ref().is_some_and(|s|c.items.get(s).is_none_or(|out|out.mass<=0||out.mass>c.items[name].mass))
+                ||!(0..c.scale).contains(&r.threshold){return Err("invalid salvaged material".into());}
+            if r.into.is_empty(){
+                if r.per<=0||r.per>c.scale||r.methods.iter().any(|m|!c.parameters.methods.contains_key(m)){return Err("invalid service interval".into());}
+                continue;
+            }
             if r.per<=0||r.qty<=0||c.items[name].mass as i128!=c.items[&r.into].mass as i128*r.qty as i128{
                 return Err("invalid wear or residue mass".into());
             }
@@ -301,7 +322,8 @@ impl County {
         c.geo=crate::index::Geography::compile(&c);
         c.products=crate::index::Products::compile(&c);
         c.outdoors=crate::travel::Ground::compile(&mut c);
-        let mut names:Vec<_>=c.residents.keys().cloned().chain(c.births.values().flat_map(|homes|homes.values())
+        c.validate_routes()?;
+        let mut names:Vec<_>=c.residents.keys().chain(c.visitors.keys()).cloned().chain(c.births.values().flat_map(|homes|homes.values())
             .flat_map(|species|species.values()).flat_map(|origins|origins.values()).map(|t|t.subject.clone())).collect();
         names.sort();
         names.dedup();
@@ -344,7 +366,7 @@ impl County {
             return Err("invalid county data".into());
         }
         c.regrowth.validate(&c,day)?;
-        for body in c.residents.values().map(|r| &r.body)
+        for body in c.residents.values().chain(c.visitors.values()).map(|r| &r.body)
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))) {
             if !c.learning.covers(body)||c.recipes.values().any(|r|!body.opening_factors.contains_key(&r.skill)){
                 return Err("incomplete skill definitions or body factors".into());

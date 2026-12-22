@@ -160,7 +160,7 @@ impl World<'_>{
         // play、opportunities 仍按模板采样，原生回归仍读 avatar。待其迁到完整 births
         // 与受控席位，并逐项验清所有合法开局后一起撤去这两个兼容字段。
         let county=json!({"at":self.at,"scale":self.scale,"day":self.day,"avatar":avatar,"homes":geo.homes,"templates":pop.templates,
-            "births":pop.births,"residents":pop.residents,"inventory":pop.book.lots,"abandoned":pop.book.abandoned,
+            "births":pop.births,"residents":pop.residents,"visitors":pop.visitors,"routes":ledger("externalMarkets"),"inventory":pop.book.lots,"abandoned":pop.book.abandoned,
             "places":geo.places,"terrain":geo.terrain,"backdrop":geo.backdrop,"items":catalog.items,"sources":geo.sources,
             "usage":pop.usage,"regrowth":{"plots":geo.plots,"flow":get("growth","flow"),"tick":get("growth","tickMinutes")},
             "growth":pop.growth,"recipes":catalog.recipes,"phases":geo.phases,"measures":catalog.measures,

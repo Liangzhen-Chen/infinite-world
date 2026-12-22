@@ -20,7 +20,9 @@ use crate::{game::Experience,index::Site};
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
 struct Belief<'a>{
     view:SubjectiveView<'a>,
+    agreements:Vec<&'a crate::game::Agreement>,
     products:&'a crate::index::Products,
+    usage:&'a crate::wear::Usage,
     nutrition:&'a [(String,Vec<i64>)],
     payer:bool,
     supply_contract:bool,
@@ -55,6 +57,7 @@ struct Belief<'a>{
     trips:Vec<Trip<'a>>,
     hours:(i64,Option<i64>),
     market_active:bool,
+    order_active:bool,
     itinerary:Option<(Site,i64,Cell)>,
     market_only:Option<Trip<'a>>,
     free:Vec<crate::index::Good>,
@@ -74,12 +77,20 @@ impl From<Draw<'_>> for Action{
     }
 }
 
+// 通常一个取用点只有一种产物。多种时才单独分配，仍按地点表原序比较。
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Supplies<'a>{Single([&'a str;1]),List(Vec<&'a str>)}
+impl<'a> std::ops::Deref for Supplies<'a>{
+    type Target=[&'a str];
+    fn deref(&self)->&Self::Target{match self{Self::Single(s)=>s,Self::List(v)=>v}}
+}
 struct Trip<'a>{
     place:&'a str,
     site:Site,
     minutes:i64,
     landing:Cell,
-    products:Vec<&'a str>,
+    products:Supplies<'a>,
     common:bool,
     hidden:bool,
     town:Option<Site>,
@@ -224,7 +235,8 @@ impl Belief<'_>{
 
     fn requires_route(&self)->bool{
         let v=&self.view;
-        (self.recall.job.is_some()||!self.recall.orders.is_empty()||self.market_active)
+        (self.recall.job.is_some()||self.order_active||self.market_active||
+            self.recall.wants.iter().any(|&(g,_)|self.products.fuel[g.0]))
             && !v.offers.iter().any(|o|o.mine&&o.reply)
             && !v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
             && (v.site!=self.home||!v.lots.iter().any(|(_,l)|l.for_home(v.id,&v.body,self.items,self.products)))
@@ -263,6 +275,19 @@ impl Belief<'_>{
                     v.here.iter().any(|s|s.available>0&&helps(&s.row.product))||
                     self.trips.iter().any(|t|!t.hidden&&self.known_at(t,idx).is_some()){continue;}
                 unmet.push((idx,n.severity));
+            }
+        }
+        // 已到可采食物的地点且手中尚有饮水，趁手收下一批再喝。
+        // 只推迟随身饮用，不能错过任何身体警戒线或放下现成食物去重复收取。
+        if matches!(choice.as_ref().map(|x|&x.plan),Some(Plan::Start(Action::Ingest{from:Source::Lot(owner,_),resource,..},_))
+            if owner==v.id&&self.products.vessel[self.products.id[resource].0]){
+            for (draw,time,product,_) in &self.harvest{
+                if self.products.vessel[self.products.id[*product].0]||!self.affords(*time){continue;}
+                if v.body.needs.iter().enumerate().any(|(i,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&self.nutrition_at(i,product)>0
+                    &&!v.lots.iter().any(|(_,l)|self.nutrition_at(i,&l.resource)>0))
+                    &&v.body.needs.iter().all(|n|n.awake<=0||self.left(n)>*time){
+                    return Some(Plan::Start((*draw).into(),*time));
+                }
             }
         }
         let felt=v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0));
@@ -309,8 +334,17 @@ impl Belief<'_>{
             intent.goal=step.goal;
             return Some(step.plan);
         }
+        if !felt&&self.recall.job.is_none(){
+            if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|self.fuel_for_home(g))){
+                if !self.routes_ready{return None;}
+                if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
+                    return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
+                }
+            }
+            if let Some(step)=self.replenish(){return Some(step);}
+        }
         let (_,close)=self.hours;
-        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||!self.recall.orders.is_empty(){
+        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
             if !self.routes_ready{return None;}
             if may_earn{
                 let safe=|step:&Plan|!broke||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
@@ -322,7 +356,7 @@ impl Belief<'_>{
                 let waiting=close.is_some()&&self.has_money()&&materials.iter().any(|(g,_)|
                     intent.listings.iter().any(|(_,s)|s.want==self.products.name(*g)));
                 // 眼前有人收手里的货，不为备别的货中途离场。
-                let serving=at_market&&close.is_some()&&!self.recall.orders.is_empty()&&v.offers.iter().any(|o|
+                let serving=at_market&&close.is_some()&&self.order_active&&v.offers.iter().any(|o|
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
@@ -344,17 +378,31 @@ impl Belief<'_>{
 }
 
 impl Game{
+    fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
+        let a=&self.actors()[id];
+        c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
+            let skill=a.score(c,&r.skill,self.minute).1?;
+            c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
+            r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
+                .then_some((name.as_str(),r,skill))
+        }).collect()
+    }
+
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         let a=&self.actors()[id];
-        let mut v=self.local(c,id);
+        let mut v={let _span=Phase::Perception.start();self.local_goods(c,id)};
+        v.offers={let _span=Phase::Quotes.start();self.visible_terms(c,id,v.site,&v.lots)};
         let pantry_span=Phase::Household.start();
         let mut harvest=vec![];
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
-        let supply=self.known_agreements(id).any(|r|r.issuer!=id&&r.deliver.source.is_none());
-        let orders=supply||a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
+        // 同一份感知只筛一次本人可见的条款。交易或签约后与报价一起重新投影。
+        let agreements:Vec<_>=self.known_agreements(id).collect();
+        let supply=agreements.iter().any(|r|r.issuer!=id&&r.deliver.source.is_none());
+        let order_active=a.recall.orders.iter().any(|&(g,_,t)|t.fresh(&c.parameters,self.minute)&&work::current(&c.products,&v,c.day,hours.1,g,t));
+        let orders=supply||a.recall.job.is_some()||order_active;
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
@@ -402,12 +450,7 @@ impl Game{
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&a.recall.market==Some(a.location())||
             (orders||open||job_offer)&&(!payer||!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))){
-            for (name,r) in &c.recipes{
-                let Some(skill)=a.score(c,&r.skill,self.minute).1 else{continue;};
-                if c.parameters.craft_minutes(c.scale,r,skill,1).is_ok()&&r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0){
-                    craft.push((name.as_str(),r,skill));
-                }
-            }
+            craft=self.available_crafts(c,id);
         }
         drop(skills);
         if v.lots.iter().any(|(_,l)|l.place.is_some()){
@@ -421,18 +464,26 @@ impl Game{
         }
         drop(equipment);
         let _draws=Phase::Draws.start();
+        let food=c.products.nourishing.get(&v.body.species);
+        let assigned=agreements.iter().any(|r|r.counterparty.as_deref()==Some(id));
         for s in &v.here{
             let row=s.row;
+            let g=c.products.tap_good[s.tap.0];
             // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
-            if s.available<=0 || !orders&&c.items[&row.product].supply[&v.body.species].is_empty(){continue;}
+            if s.available<=0 || !orders&&food.is_some_and(|v|!v[g.0])&&
+                !(c.products.fuel[g.0]&&(a.recall.wants.iter().any(|&(k,_)|g==k)||
+                     v.lots.iter().any(|(_,l)|l.good.is_some_and(|k|c.products.made[k.0])&&l.place.is_none())))
+                &&!assigned{continue;}
+            // 在手清单已包含全部可支用的随身器具。没有盛器时取液余量必为零。
+            if row.vessel&&!v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|k|c.products.container[k.0])){continue;}
             let mut qty=match self.limit_at(c,id,row,s.available,||(v.motion,mass())){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
-            if row.vessel&&!a.recall.orders.is_empty(){
+            if row.vessel&&order_active{
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));
                 if qty<=0{continue;}
             }
             for (method,m) in &c.parameters.methods{
                 if !m.kinds.contains(&row.kind){continue;}
-                let mass=c.items[&row.product].mass;
+                let mass=c.products.mass[g.0];
                 let qty=qty.min(c.parameters.work_limit as i128*m.rate as i128/mass as i128);
                 if qty<=0{continue;}
                 let time=ceiling(qty*mass as i128,m.rate);
@@ -446,14 +497,15 @@ impl Game{
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
-            (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&!self.can_pay(c,id,k,l)).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,nutrition,payer,
+            (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
+            (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
+        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
-            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,itinerary:route,market_only:None,free:vec![],
+            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
             routes_ready:false,can_gather:false,harvest})
     }
 
@@ -463,10 +515,10 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let delivery=self.known_agreements(id).find(|r|r.counterparty.as_deref()==Some(id))
+        let delivery=belief.agreements.iter().find(|r|r.counterparty.as_deref()==Some(id))
             .map(|r|r.place.as_str());
         let commerce=delivery.is_some()||belief.supply_contract||
-            belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
+            belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||belief.order_active;
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
         let journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
@@ -482,20 +534,22 @@ impl Game{
         let home=a.home.as_ref().and_then(|h|c.geo.by_name.get(h)).copied();
         let mut familiar=a.familiar.iter().copied().peekable();
         let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
+        let edible=c.products.nourishing.get(&v.body.species);
         belief.trips.reserve(v.known.len());
         for &site in &v.known{
+            let taps=&c.geo.direct[site.0];
+            let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
+                belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
+            if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
             let common=familiar.peek()==Some(&site);
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
-            let taps=&c.geo.direct[site.0];
-            let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
-                belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
-            if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，
             // 这时不会为自己算去井的路，但仍然知道能免费取水。
-            let mut products=Vec::with_capacity(taps.len());
+            let mut products=Supplies::List(Vec::new());
+            let mut feeds=false;
             let remembered=common||!taps.is_empty()&&(memory.is_some()||
                 a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute)));
             for &tap in taps{
@@ -509,9 +563,11 @@ impl Game{
                 }
                 if here.map_or_else(||seen!=Some(0),|x|x.available>0){
                     let name=row.product.as_str();
-                    products.push(name);
+                    feeds|=edible.is_none_or(|row|row[c.products.tap_good[tap.0].0]);
+                    if taps.len()==1{products=Supplies::Single([name]);}
+                    else if let Supplies::List(v)=&mut products{v.push(name);}
                     if known{
-                        let good=c.products.id[name];
+                        let good=c.products.tap_good[tap.0];
                         if !belief.free.contains(&good){belief.free.push(good);}
                     }
                 }
@@ -519,7 +575,13 @@ impl Game{
             if site==a.location(){continue;}
             let place=c.geo.name(site);
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
-            if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
+            // 外地的非食用原料不能在本地备货。只影响此处择路，已知取用点仍按原逻辑计入。
+            if !feeds&&!shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()
+                &&!a.trials.iter().any(|t|t.site==site){continue;}
+            // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
+            let local_supply=!commerce&&c.geo.town[site.0]==belief.town&&products.iter().any(|name|
+                c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
+            if !shop_site&&!local_supply&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 if !any_felt{continue;}
                 let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
                 if !products.iter().any(|r|useful(r))&&
@@ -538,7 +600,7 @@ impl Game{
             if belief.market_active{
                 if let Ok((time,landing))=journey(site){
                     belief.market_only=Some(Trip{site,place:c.geo.name(site),minutes:time.max(1),landing,
-                        products:vec![],common:false,hidden:false,town:c.geo.town[site.0],tools:&[]});
+                        products:Supplies::List(vec![]),common:false,hidden:false,town:c.geo.town[site.0],tools:&[]});
                 }
             }
         }
@@ -548,6 +610,12 @@ impl Game{
     pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
         if self.actors()[id].lost{return Ok(());}
         if !self.actors()[id].able(c){
+            let a=&self.actors()[id];
+            if crate::motion::Phase::Start(&Action::Sleep).refusal(a.incapacity(c)).is_none(){
+                if let Some(dt)=a.body_at(c,self.minute).sleep(c.day){
+                    return self.begin(c,id,Action::Sleep,self.minute+dt);
+                }
+            }
             if let Some(dt)=self.actors()[id].body.alarm(c.day,false,true){self.wake(id,self.minute+dt);}
             return Ok(());
         }
@@ -575,7 +643,7 @@ impl Game{
                     continue;
                 }
             }
-            if belief.supply_contract||self.known_agreements(id).any(|r|r.status=="active"){
+            if belief.supply_contract||belief.agreements.iter().any(|r|r.status=="active"){
                 self.routes(c,id,&mut belief);
             }
             if let Some(step)=self.agreement_step(c,id,&belief){
@@ -603,10 +671,41 @@ impl Game{
                         return Ok(());
                     }
                     agreements::Step::Go(action,time)=>{
+                        if let Action::Walk{place,..}=&action{
+                            if let Some(Plan::Start(pick,dt))=belief.pack_tool(c,place){
+                                if self.begin(c,id,pick,self.minute+dt).is_ok(){return Ok(());}
+                            }
+                        }
                         if self.begin(c,id,action,self.minute+time).is_ok(){return Ok(());}
                     }
                 }
                 belief=self.projected(c,id)?;
+            }
+            if let Some(close)=self.actors()[id].departure(c){
+                let mut best=None;
+                for (i,n) in belief.view.body.needs.iter().enumerate(){
+                    if n.severity>0&&n.severity>=n.feel.unwrap_or(0){
+                        if let Some(step)=belief.relief(i,n,belief.left(n)){step.consider(&mut best);}
+                    }
+                }
+                if let Some(Choice{plan:Plan::Start(action,dt),..})=best{
+                    // 途中可歇脚，散集要起身返程。随身干粮和饮水仍按正常用时消耗。
+                    if !matches!(action,Action::Sleep){return self.begin(c,id,action,self.minute+dt);}
+                    if self.minute<close{return self.begin(c,id,action,close.min(self.minute+dt));}
+                }
+                return self.caravan_step(c,id,belief.idle_delay());
+            }
+            // 只在自己能见到修料和磨薄的实物时才试做。与玩家共用配方和交付复查。
+            if sold.is_none()&&belief.view.site==belief.home&&belief.agreements.is_empty()
+                &&belief.view.body.needs.iter().all(|n|n.feel.is_none_or(|line|n.severity<line))
+                &&belief.view.lots.iter().any(|(_,l)|l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
+                for (key,_) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
+                    if let Ok(plan)=self.craft_plan(c,id,key,1,self.minute,None){
+                        if belief.affords(plan.minutes){
+                            return self.begin(c,id,Action::Craft{recipe:key.clone(),batches:1,skill:plan.skill},self.minute+plan.minutes);
+                        }
+                    }
+                }
             }
             let spoke=sold.is_some();
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
@@ -632,6 +731,10 @@ impl Game{
                     belief.evaluate(&mut intent).ok_or(UNKNOWN)?
                 }
             };
+            // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
+            let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
+                belief.pack_tool(c,place).unwrap_or(plan)
+            }else{plan};
             // errand 开工被拒时，原版接着安顿器具或等下一个需要、集日等唤醒点。
             // 不把未通过的尝试挂成活动，也不在本刻重试。
             let mut declined=None;

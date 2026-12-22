@@ -10,7 +10,16 @@ impl Session {
         if n>=(1usize<<53)||now<c.at||now>=(1i64<<53)||point.inputs.len()>c.day as usize+1
             ||point.offset>0&&point.inputs.len()!=c.day as usize+1
             ||point.events.len()>c.day as usize
-            ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false
+            ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false&&!(e["ok"]==true&&
+                // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色或本局化身。
+                e["actor"].as_str().is_some_and(|id|c.residents.contains_key(id)||point.birth.as_ref().and_then(|choice|c.birth(choice)).is_some_and(|t|t.subject==id))&&
+                e["minute"].as_i64().is_some_and(|t|(c.at..=now).contains(&t))&&
+                e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
+                    Some("notice_firing"|"notice_heating")=>c.usage.home.fuels.contains_key(r)&&e["qty"].as_i64().is_some_and(|q|q>0),
+                    Some("notice_cold")=>r.is_empty()&&e["qty"]==0,
+                    Some("notice_mended"|"notice_broken")=>c.usage.rules.contains_key(r)&&e["qty"]==1,
+                    _=>false,
+                }))
                 ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
                 ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors().find(name).is_none())))
             ||point.offers().len() as u64>point.offer_seq()||point.offer_seq()>=(1u64<<53){return Err(CORRUPT);}
@@ -46,7 +55,7 @@ impl Session {
             if point.seats.len()!=1||!point.seats.contains(&t.subject){return Err(CORRUPT);}
         }
         if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
-            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())
+            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())+c.expected_visitors(now)
             ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
         if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
@@ -60,12 +69,8 @@ impl Session {
                 if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err(CORRUPT);}
                 if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err(CORRUPT);}
             }
-            if let Some((n,d))=lot.wear{
-                let Some(piece)=&lot.instance else{return Err(CORRUPT)};
-                let rule=c.usage.rules.get(&lot.resource).ok_or(CORRUPT)?;
-                let initial=c.usage.aged.get(piece).map_or(c.scale,|x|x.0);
-                if n<=0||n>initial||(initial-n)%rule.per!=0||d<0||d>now/c.day{return Err(CORRUPT);}
-            }
+            // 耐久上限、逐次磨损同余和修补实料由下方通用账本不变量核对。
+            if lot.wear.is_some_and(|(_,d)|d<0||d>now/c.day){return Err(CORRUPT);}
         }
         let site_count=c.geo.names.len();
         let goods=c.products.names.len();
@@ -73,7 +78,7 @@ impl Session {
             let id=point.actors().name(i);
             let a=&point.actors()[i];
             let b=&a.body;
-            let resident=c.residents.get(id);
+            let resident=c.residents.get(id).or_else(||c.visitors.get(id));
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
             if b.profile!=initial.profile{return Err(CORRUPT);}
             let mut aged=initial.starting_body();
@@ -165,6 +170,123 @@ impl Session {
 mod tests{
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn live_caravan_escrow_resumes_through_next_market(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("live-market-{}",std::process::id()))).unwrap();
+        let row=&s.d.initial.opening[0];
+        let start=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":row["cascade"]["lodge"]["allow"][0][0],"origin":0,"species":0}});
+        let c=&s.data;
+        assert_eq!(s.game.act(c,&s.d.initial.opening,&start)["result"],"ok");
+        for _ in 0..45{assert_eq!(s.game.step(c,c.day)["result"],"ok");}
+        let base=s.game.minute;
+        let mut probe=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+        let morning=c.day*9/24;
+        assert_eq!(s.game.step(c,morning)["result"],"ok");
+        assert_eq!(s.game.minute,c.at+45*c.day+morning);
+        let inspect=|game:&Game|{
+        let mut present=0;
+        let mut locked=0;
+        for (id,t) in &c.visitors{
+            let a=&game.actors()[id];
+            if a.outside()||Some(a.site())!=t.market.as_ref(){continue;}
+            present+=1;
+            assert!(game.ledger().carried(id).any(|l|c.usage.rules.get(&l.resource).is_some_and(|r|r.days)
+                &&l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)));
+            for r in game.known_agreements(id).filter(|r|r.issuer==*id&&r.share_due().is_none()){
+                let pay=serde_json::to_value(&r.reward).unwrap();
+                let lot=&game.ledger().goods()[id][pay["account"].as_str().unwrap()];
+                assert_eq!((&lot.resource,lot.qty,&lot.purpose,lot.spendable),(&r.reward.resource,i128::from(r.reward.qty),&c.parameters.escrow,false));
+                println!("MARKET-SAVE {id} {} {} {} {}",r.id,r.status,r.reward.resource,lot.qty);
+                assert!(lot.qty>0);
+                locked+=lot.qty;
+            }
+        }
+        (present,locked)
+        };
+        let (present,locked)=inspect(&s.game);
+        let county:Vec<_>=s.game.ledger().goods().into_iter().flat_map(|(id,rows)|rows.values().map(move |l|(id,l)))
+            .filter(|(_,l)|l.purpose==c.parameters.escrow).map(|(id,l)|(id,&l.resource,l.qty)).collect();
+        println!("MARKET-SAVE 45 09:00 present={present} visitor_locked={locked} county={county:?}");
+        assert!(present>0);
+        let mut continuous=std::mem::replace(&mut s.game,Game::new(c));
+        let replay=|game:&mut Game|{
+        game.verify_invariants(c).unwrap();
+        let bytes=s.encode(game,0).unwrap();
+        let mut restored=s.restore(&bytes).unwrap();
+        assert!(s.encode(&restored,0).unwrap()==bytes);
+        while game.minute<base+5*c.day{
+            let dt=c.day-game.minute%c.day;
+            assert_eq!(game.step(c,dt)["result"],"ok");
+            assert_eq!(restored.step(c,dt)["result"],"ok");
+            restored.verify_invariants(c).unwrap();
+            let expected=s.encode(game,0).unwrap();
+            assert!(expected==s.encode(&restored,0).unwrap());
+            println!("MARKET-SAVE minute={} digest={}",restored.minute,digest(&expected));
+        }
+        assert_eq!(restored.minute,c.at+50*c.day);
+        };
+        replay(&mut continuous);
+        let open=c.parameters.market.hours(base,c.day).0;
+        assert_eq!(probe.step(c,open-base)["result"],"ok");
+        let close=c.parameters.market.hours(probe.minute,c.day).1.unwrap();
+        while probe.minute<close{
+            let (present,locked)=inspect(&probe);
+            if present>0&&locked>0{
+                println!("MARKET-SAVE natural minute={} present={present} visitor_locked={locked}",probe.minute);
+                replay(&mut probe);
+                return;
+            }
+            assert_eq!(probe.step(c,1)["result"],"ok");
+        }
+        panic!("no naturally escrowed visit on market 45");
+    }
+
+    #[test]
+    fn arrivals_and_departures_are_real_accounts(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("border-{}",std::process::id()))).unwrap();
+        let row=&s.d.initial.opening[0];
+        let start=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":row["cascade"]["lodge"]["allow"][0][0],"origin":0,"species":0}});
+        assert_eq!(s.game.act(&s.data,&s.d.initial.opening,&start)["result"],"ok");
+        let c=&s.data;
+        let first=c.parameters.market.hours(c.at,c.day).0;
+        let opening=s.game.ledger().opening_totals(c).unwrap();
+        let id=c.visitors.keys().next().unwrap();
+        let home=c.residents.keys().next().unwrap();
+        let mut matched=0;
+        for date in 1..=first/c.day+1{
+            assert_eq!(s.game.step(c,c.day)["result"],"ok");
+            if date==1{assert!(c.visitors.keys().all(|id|s.game.actors().find(id).is_none()));}
+            if date<first/c.day{continue;}
+            let pack=s.encode(&s.game,0).unwrap();
+            let live=s.restore(&pack).unwrap();
+            assert_eq!(s.encode(&live,0).unwrap(),pack);
+            live.verify_invariants(c).unwrap();
+            assert_eq!(live.ledger().opening_totals(c).unwrap(),opening);
+            let gone=date>first/c.day;
+            assert_eq!(live.actors()[id].outside(),gone);
+            assert_eq!(live.ledger().held(id).next().is_none(),gone);
+            assert_eq!(live.occupants().values().any(|group|group.contains(id)),!gone);
+            let state=serde_json::to_value(&live).unwrap();
+            for fault in 0..6{
+                let mut bad=state.clone();
+                let actors=bad["actors"].as_object_mut().unwrap();
+                match fault{
+                    0=>{actors.remove(id);},
+                    1=>{actors.insert("unknown".into(),actors[id].clone());},
+                    2=>{actors.insert(home.clone(),actors[id].clone());},
+                    3=>{actors.get_mut(id).unwrap()["visit"]["imports"]=json!({});},
+                    4=>{actors.get_mut(id).unwrap()["visit"]["trips"]=json!(2);},
+                    _=>{actors.get_mut(id).unwrap()["visit"]["first"]=json!(c.at);},
+                }
+                assert!(s.checked_state(serde_json::from_value(bad).unwrap()).is_err(),"accepted fault {fault}");
+            }
+            matched+=1;
+        }
+        assert_eq!(matched,2);
+    }
 
     #[test]
     fn interrupted_save_uses_last_halt_and_rejects_tampered_balances(){

@@ -92,8 +92,8 @@ impl Offers{
         self.book=OfferIndex::default();
         for (id,o) in &mut self.rows{
             if id!=&o.id||o.seq>seq||o.seq==0||*id!=format!("offer_{}",o.seq)||!o.valid_numbers()||o.give==o.want||!c.items.contains_key(&o.give)
-                ||!c.items.contains_key(&o.want)||names.binary_search(&o.maker).is_err()
-                ||o.party.as_ref().is_some_and(|x|names.binary_search(x).is_err())
+                ||!c.items.contains_key(&o.want)||people.find(&o.maker).is_none()
+                ||o.party.as_ref().is_some_and(|x|people.find(x).is_none())
                 ||o.words.len()>names.len()||o.words.iter().enumerate().any(|(i,w)|
                     o.thread.is_some()||w.speaker.0>=names.len()||names[w.speaker.0]==o.maker||
                     w.began<o.start||w.began>now||o.words[..i].iter().any(|x|x.speaker==w.speaker))
@@ -373,16 +373,10 @@ impl Game {
         let mut rows=Vec::with_capacity(local.len().max(mine.len()));
         // 一次感知只清点自己的随身散货一次。最大余额批不够时，别的批也不够。
         // 与 pay_from 同余额取最小账户键。成交仍由交易入口重新核算。
-        let mut payment=Vec::<Option<(&String,&crate::ledger::Lot)>>::new();
-        if let Some((c,lots))=terms{
-            payment.resize(c.products.medium.len(),None);
-            for &(k,l) in lots{
-                let Some(g)=l.good else{continue;};
-                if l.owner!=id||!self.can_pay(c,id,k,l){continue;}
-                let slot=&mut payment[g.0];
-                if slot.is_none_or(|(key,b)|l.qty>b.qty||l.qty==b.qty&&k<key){*slot=Some((k,l));}
-            }
-        }
+        // 付款按眼前持有的货种索引，避免为每个旁观者清空全世界的物品表。
+        // 同时留存最大原批次，供不可交出的整件给出准确拒因。
+        let mut payment=BTreeMap::<Good,[Option<(&String,&crate::ledger::Lot)>;2]>::new();
+        let mut prepared=false;
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
         let mut append=|o:&'a Offer|{
@@ -400,11 +394,22 @@ impl Game {
                 if maker!=me&&reason.is_none(){
                     cannot=face.and_then(|_|{
                         let goods=o.goods();
+                        if !prepared{
+                            for &(key,l) in _lots{
+                                let Some(g)=l.good else{continue};
+                                if l.owner!=id||l.place.is_some()||!l.spendable||l.qty<=0{continue;}
+                                let free=self.can_pay(c,id,key,l);
+                                let best=&mut payment.entry(g).or_default()[usize::from(!free)];
+                                if best.is_none_or(|(k,b)|l.qty>b.qty||l.qty==b.qty&&key<k){*best=Some((key,l));}
+                            }
+                            prepared=true;
+                        }
+                        let [available,held]=payment.get(&goods.want).copied().unwrap_or_default();
                         #[cfg(test)]
-                        assert_eq!(payment[goods.want.0].map(|x|x.0),
+                        assert_eq!(available.map(|x|x.0),
                             Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
-                        let (k,lot)=payment[goods.want.0].filter(|(_,l)|l.qty>=o.want_qty.into())
-                            .or_else(||Self::pay_from(_lots.iter().copied().filter(|(_,l)|l.owner==id),&o.want,o.want_qty))
+                        let (k,lot)=available.filter(|(_,l)|l.qty>=o.want_qty.into())
+                            .or_else(||held.filter(|(_,l)|l.qty>=o.want_qty.into()))
                             .ok_or("why_not_enough")?;
                         self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
                     }).err();
@@ -467,25 +472,19 @@ impl Game {
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
-        let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
-        // 工具占用会在账本不变时变化。交割的净负重在成交前现核。
-        if !lot.loose{
-            return self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
-        }
-        let check=||self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
-        let slot=if let Some((slot,version,out))=o.checked.get(){
+        // 缓存只为散货建立。先验持有人版本，再查可能已经移走的批次。
+        if let Some((slot,version,out))=o.checked.get(){
             if version==self.ledger().version(slot){
                 #[cfg(test)]
-                assert_eq!(out,check(),"stale maker side {}",o.id);
+                assert_eq!(out,self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true),"stale maker side {}",o.id);
                 return out;
             }
-            slot
-        }else{
-            let Some(&i)=c.agent_names.get(&o.maker) else{return check()};
-            i
-        };
-        let result=check();
-        o.checked.set(Some((slot,self.ledger().version(slot),result)));
+        }
+        let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
+        let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
+        if let Some(&slot)=c.agent_names.get(&o.maker).filter(|_|lot.loose){
+            o.checked.set(Some((slot,self.ledger().version(slot),result)));
+        }
         result
     }
 
@@ -712,6 +711,14 @@ impl Game {
                         }
                         for (seller,buyer,goods,n,pay) in [(o.maker.as_str(),id,&o.give,o.qty,&o.want),(id,o.maker.as_str(),&o.want,o.want_qty,&o.give)]{
                             if !c.items[goods].medium{
+                                let price=if seller==id{o.qty}else{o.want_qty};
+                                if c.visitors.contains_key(seller)||c.visitors.contains_key(buyer){
+                                    assert!(c.items[pay].medium);
+                                    assert_ne!(c.visitors.contains_key(seller),c.visitors.contains_key(buyer));
+                                    let selling=c.visitors.contains_key(seller);
+                                    self.external_price(c,if selling{seller}else{buyer},goods,selling,n,price);
+                                    println!("EXTERNAL {now} {seller} {buyer} {goods} qty={n} payment={price}");
+                                }
                                 self.metrics.sales.push((seller.into(),buyer.into(),goods.clone(),n,c.items[pay].medium));
                             }
                         }

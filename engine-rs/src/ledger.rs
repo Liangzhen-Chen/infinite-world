@@ -22,11 +22,21 @@ pub struct Lot {
     pub holding: Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub wear:Option<(i64,i64)>,
+    // 原件成功修补次数。过户随实物走，原始错峰耐久不重置。
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    repairs:Option<u32>,
     pub place: Option<String>,
     pub spendable: bool,
     pub loose: bool,
     #[serde(with = "quantity")]
     pub qty: i128,
+}
+
+impl Lot{
+    pub(crate) fn durability(&self,c:&County)->Option<f64>{
+        c.usage.rules.get(&self.resource)?;
+        Some(self.wear.map_or(c.scale,|(left,_)|left) as f64/c.scale as f64)
+    }
 }
 
 mod quantity {
@@ -118,7 +128,7 @@ impl Ledger {
         self.post(c,legs)?;
         if updates.is_empty()&&split.is_empty(){return Ok(());}
         let row=self.goods.get_mut(id).expect("worn vessels");
-        for (key,left) in updates{row.get_mut(&key).unwrap().wear=Some((left,day));}
+        for (key,left) in updates{Self::set_durability(row,key.as_str(),left,day);}
         if !split.is_empty(){self.issued.insert(id.into(),issued);}
         for (key,dest,lot) in split{
             let source=row.get_mut(&key).unwrap();
@@ -128,6 +138,59 @@ impl Ledger {
         }
         self.changed(c,id,true);
         Ok(())
+    }
+
+    fn set_durability(row:&mut Table<Lot>,key:&str,left:i64,day:i64){
+        row.get_mut(key).expect("verified piece").wear=Some((left,day));
+    }
+
+    // 用损与同次加工、采收的分录共同提交。任何一腿被拒，耐久与持有边均未写入。
+    pub(crate) fn post_use(&mut self,c:&County,mut legs:Vec<Leg>,day:i64,used:&[(String,String,i64)],home:Option<(&str,&str)>)
+        ->Result<Vec<(String,String,String)>,Refusal>{
+        let mut changes=Vec::new();
+        let mut losses=Vec::new();
+        for (index,(owner,key,times)) in used.iter().enumerate(){
+            if used[..index].iter().any(|(o,k,_)|o==owner&&k==key){return Err(INVALID);}
+            let l=self.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
+            let id=l.instance.as_ref().ok_or(DENIED)?;
+            let rule=c.usage.rules.get(&l.resource).ok_or(UNKNOWN)?;
+            if rule.days&&(*times!=1||l.wear.is_some_and(|(_,last)|last>=day)){return Err(DENIED);}
+            if *times<=0||!rule.into.is_empty()||!l.spendable||legs.iter().any(|leg|matches!(&leg.from,Source::Lot(o,k) if o==owner&&k==key)){return Err(DENIED);}
+            let left=l.wear.map_or(c.scale,|v|v.0)-times.checked_mul(rule.per).ok_or(INVALID)?;
+            if left>0{changes.push((owner,key,left));}
+            else{
+                losses.push((owner.clone(),id.clone(),l.resource.clone()));
+                if let Some(scrap)=&rule.salvage{
+                    let to=home.map_or_else(||(owner.clone(),None),|(holder,at)|(holder.to_owned(),Some(at.to_owned())));
+                    legs.push(Leg{from:Source::Craft,resource:scrap.clone(),qty:1,to:Some(to)});
+                }
+                legs.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
+            }
+        }
+        if !legs.is_empty(){self.post(c,&legs)?;}
+        for (owner,key,left) in changes{
+            Self::set_durability(self.goods.get_mut(owner).unwrap(),key,left,day);
+            self.changed(c,owner,false);
+        }
+        Ok(losses)
+    }
+
+    // 修补不另造一件。先预核原件和实料，再一次过账；保留上次实际磨损日。
+    pub(crate) fn mend(&mut self,c:&County,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<String,Refusal>{
+        let (owner,key,_)=piece;
+        let l=self.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
+        let name=l.resource.clone();
+        let (left,day)=l.wear.ok_or(DENIED)?;
+        if !l.spendable||l.instance.is_none()||restore<=0||left>c.usage.rules[&name].threshold||legs.is_empty()
+            ||legs.iter().any(|leg|leg.to.is_some()||!matches!(&leg.from,Source::Lot(o,k) if o!=owner||k!=key)){return Err(DENIED);}
+        let next=left.checked_add(restore).filter(|n|*n<=c.scale).ok_or(INVALID)?;
+        let count=l.repairs.unwrap_or(0).checked_add(1).ok_or(INVALID)?;
+        self.post(c,legs)?;
+        let row=self.goods.get_mut(owner).unwrap();
+        Self::set_durability(row,key,next,day);
+        row.get_mut(key).unwrap().repairs=Some(count);
+        self.changed(c,owner,false);
+        Ok(name)
     }
 
     pub(crate) fn is_pristine(&self)->bool{
@@ -179,9 +242,29 @@ impl Ledger {
             return Err(format!("balance {name}: {:?} != {:?}",actual.get(name),expected.get(name)));
         }
         if self.versions.len()!=c.agent_names.len(){return Err("ledger versions".into());}
+        let mut repairs=Table::<i128>::new();
         let mut placed=0;
         for (owner,row) in &self.goods{
             for (key,lot) in row{
+                if let Some(count)=lot.repairs{
+                    let rule=c.usage.rules.get(&lot.resource).ok_or("unknown repair")?;
+                    let r=rule.mend.as_ref().and_then(|k|c.recipes.get(k)).ok_or("missing repair recipe")?;
+                    let input=r.inputs.iter().flatten().find(|o|o.consumed).ok_or("no repair input")?;
+                    let mat=c.products.physical.get(&input.items[0]).ok_or("unknown repair material")?;
+                    *repairs.entry(c.products.name(*mat).into()).or_default()+=i128::from(count)*i128::from(input.qty);
+                    if count==0||lot.wear.is_none(){return Err("missing repair target".into());}
+                }
+                if let Some((left,d))=lot.wear{
+                    let piece=lot.instance.as_ref().ok_or("missing worn piece")?;
+                    let rule=c.usage.rules.get(&lot.resource).ok_or("missing wear rule")?;
+                    let start=c.usage.aged.get(piece).map_or(c.scale,|x|x.0);
+                    let restore=rule.mend.as_ref().and_then(|k|c.recipes.get(k)?.mend).unwrap_or(0);
+                    let gained=i128::from(lot.repairs.unwrap_or(0))*i128::from(restore);
+                    let spent=i128::from(start)+gained-i128::from(left);
+                    if left<=0||left>c.scale||spent<0||spent%i128::from(rule.per)!=0||
+                        rule.days&&spent>i128::from(d)*i128::from(rule.per)||
+                        gained>0&&left>rule.threshold+restore{return Err(format!("invalid use or repair {piece}"));}
+                }
                 if lot.good!=c.products.id.get(&lot.resource).copied(){return Err(format!("product {owner}/{key}"));}
                 if let Some(site)=&lot.place{
                     placed+=1;
@@ -190,6 +273,9 @@ impl Ledger {
                     }
                 }
             }
+        }
+        if repairs.iter().any(|(k,n)|self.outflow.get(k).is_none_or(|spent|spent<n)){
+            return Err("repair material not consumed".into());
         }
         let (_,empty,entries)=self.ground_counts();
         if empty!=0||entries!=placed{return Err("extra ground entries".into());}
@@ -275,7 +361,7 @@ impl Ledger {
             }else if balance>0 {
                 batches.insert(key,Lot{key:batch.into(),owner:owner.into(),purpose:purpose.into(),resource:resource.into(),
                     good:c.products.id.get(resource).copied(),
-                    qty:balance.into(),instance:None,holding:None,wear:None,spendable:true,loose:true,place:Some(site.into())});
+                    qty:balance.into(),instance:None,holding:None,repairs:None,wear:None,spendable:true,loose:true,place:Some(site.into())});
             }
         }
         self.index_owner(owner,true);
@@ -642,7 +728,7 @@ impl Ledger {
                         _ => unreachable!(),
                     }
                     Lot { good:c.products.id.get(good).copied(), owner: String::new(), purpose: c.parameters.outfit["purpose"].as_str().ok_or(UNKNOWN)?.into(),
-                        resource: good.clone(), key: String::new(), instance: None, holding: None, wear:None, place: None,
+                        resource: good.clone(), key: String::new(), instance: None, holding: None, repairs:None,wear:None, place: None,
                         spendable: true, loose: true, qty: leg.qty }
                 }
             };
@@ -762,6 +848,40 @@ impl Ledger{
 mod audit{
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn real_repairs_require_consumption_and_preserve_the_piece(){
+        let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut d).unwrap();
+        let mut g=crate::game::Game::new(&c);
+        g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+        for _ in 0..45{
+            assert_eq!(g.step(&c,c.day)["result"],"ok");
+            if g.metrics.repairs==0{continue;}
+            g.verify_invariants(&c).unwrap();
+            let clean=serde_json::to_vec(g.ledger()).unwrap();
+            let lot=g.ledger().goods.values().flat_map(|r|r.values()).find(|l|l.repairs.is_some()).unwrap();
+            let piece=lot.instance.as_ref().unwrap();
+            let rule=&c.usage.rules[&lot.resource];
+            let recipe=rule.mend.as_ref().unwrap();
+            let r=&c.recipes[recipe];
+            let input=r.inputs.iter().flatten().find(|o|o.consumed).unwrap();
+            let mat=c.products.name(c.products.physical[&input.items[0]]);
+            let charges=g.metrics.transformed.iter().filter(|(name,k,_)|name==recipe&&k==mat).map(|(_,_,q)|*q).sum::<i128>();
+            assert!(charges>=i128::from(input.qty)&&g.ledger().outflow()[mat]>=charges);
+            assert!(c.usage.aged.contains_key(piece));
+            println!("REPAIR piece={piece} recipe={recipe} material={mat} charged={charges} wear={:?}",lot.wear);
+            for count in [None,Some(lot.repairs.unwrap()+1)]{
+                let mut bad:Ledger=serde_json::from_slice(&clean).unwrap();
+                bad.restore_indexes(&c);
+                bad.verify(&c,&[]).unwrap();
+                bad.goods.get_mut(&lot.owner).unwrap().values_mut().find(|l|l.instance==lot.instance).unwrap().repairs=count;
+                assert!(bad.verify(&c,&[]).is_err());
+            }
+            return;
+        }
+        panic!("no completed repair");
+    }
 
     #[test]
     fn ground_packing_and_money_are_verified_against_source_rows(){

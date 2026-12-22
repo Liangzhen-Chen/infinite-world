@@ -7,11 +7,16 @@ impl Game {
         let mut menu=Menu{optional:Table::new(),causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors()[id];
-        let able=actor.able(c);
+        let blocked=actor.incapacity(c);
         if let Some((place,_,_))=actor.on_road() {
             for (key,rule) in &c.actions {
                 if c.primitive(key).is_some_and(|p|p["op"]=="walk") {
-                    if !able{menu.causes.insert(key.clone(),"E-ACT-CAPACITY");continue;}
+                    if let Some(reason)=blocked{
+                        menu.causes.insert(key.clone(),"E-ACT-CAPACITY");
+                        menu.unavailable.push(json!({"act":key,"actionId":key,"group":rule["menu"]["group"],
+                            "slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
+                        continue;
+                    }
                     menu.rows.push(json!({"act":key,"actionId":key,"op":"walk","group":rule["menu"]["group"],
                         "slots":{"place":[place]},"numbers":{}}));
                 }
@@ -41,10 +46,10 @@ impl Game {
             let Some(primitive)=c.primitive(action) else {continue};
             let op=primitive["op"].as_str().unwrap();
             if op=="create" || (op=="await")!=actor.lost || (actor.lost && actor.reshape.is_none()){continue;}
-            if !able&&!matches!(op,"time"|"await"){
+            if let Some(reason)=crate::motion::Phase::Menu(op).refusal(blocked){
                 menu.causes.insert(action.clone(),"E-ACT-CAPACITY");
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
-                    "slots":{},"code":"E-ACT-CAPACITY","facts":{}}));
+                    "slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
                 continue;
             }
             let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
@@ -100,7 +105,7 @@ impl Game {
                             if ok {
                                 goods.push(l.resource.clone());
                                 keys.push((l.owner.clone(),(*k).clone()));
-                                notes.push(json!({"qty":l.qty.to_string(),"durability":l.wear.map(|(left,_)|left as f64/c.scale as f64),"carried":hand,"carriedIndex":if hand{carried.get(*k)}else{None},
+                                notes.push(json!({"qty":l.qty.to_string(),"durability":l.durability(c),"carried":hand,"carriedIndex":if hand{carried.get(*k)}else{None},
                                     "supplies":item.supply.get(&v.body.species).map(|s|s.keys().collect::<Vec<_>>()).unwrap_or_default()}));
                             }
                         }
@@ -132,6 +137,7 @@ impl Game {
                         let mut choices=Vec::new();
                         for name in c.recipes.keys(){
                             match self.craft_plan(c,id,name,1,self.minute,None){
+                              Err("why_missing_fuel")=>why=Some("why_missing_fuel"),
                               Err(reason)=>{why.get_or_insert(reason);}
                               Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");

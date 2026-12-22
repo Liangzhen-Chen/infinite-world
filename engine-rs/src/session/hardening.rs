@@ -83,6 +83,8 @@ fn residents_vary_payment_and_deadlines(){
     let mut cash=false;
     let mut deadlines=std::collections::BTreeSet::new();
     for r in terms{
+        // 商队也会按商路条款锁钱雇工，不能替代在籍居民自己的报价。
+        if !c.residents.contains_key(r["issuer"].as_str().unwrap()){continue;}
         deadlines.insert((r["expiresAtMinute"].as_i64().unwrap()-r["createdAtMinute"].as_i64().unwrap(),r["duration"].as_i64().unwrap()));
         if r["reward"]["account"].is_null(){
             split|=r["reward"]["qty"].as_i64().unwrap()*2!=r["deliver"]["qty"].as_i64().unwrap();

@@ -64,6 +64,17 @@ fn real_county_140_days(){
     let mut eaten=[0i64;3];
     let mut broken=0;
     let mut worst=0;
+    let mut household=0;
+    let mut cooking=0;
+    let mut repairs=0;
+    let mut charges=Vec::new();
+    let mut previous=std::collections::BTreeMap::new();
+    let mut peak=0;
+    let mut missing_clothes=BTreeSet::new();
+    let mut replaced=BTreeSet::new();
+    let mut kiln=0;
+    let mut fires=BTreeSet::new();
+    let (mut inward,mut outward,mut fuel,mut garments,mut tools,mut worn,mut cloth_lost)=(0,0,0,0,0,0,0);
     let mut pot_sales=0;
     let mut salt_sales=0;
     let mut market=0;
@@ -104,11 +115,55 @@ fn real_county_140_days(){
                 if child&&funded.contains(house){days[2][usize::from(lack)]+=1;}
             }
         }
+        for (id,good,n,put,at) in &g.metrics.moves{
+            let key=(id.clone(),good.clone(),*n);
+            let row=previous.entry(key).or_insert((*put,*at,0));
+            let consecutive=*put!=row.0&&*at-row.1==c.parameters.stow_minutes;
+            *row=(*put,*at,if consecutive{row.2+1}else{1});
+            peak=peak.max(row.2);
+            assert!(row.2<=6,"alternating storage {id} {good} {n} at {at}");
+        }
+        for (date,owner,res,n) in &g.metrics.combustion{
+            assert!(c.usage.home.fuels.contains_key(res)&&*n>0);
+            assert!(fires.insert((*date,owner.clone(),res.clone())),"duplicate household charge");
+            if res=="res_wood"{household+=*n;charges.push(*n);}
+        }
+        for (recipe,resource,qty) in &g.metrics.transformed{
+            if resource=="res_wood"{
+                let out=&c.recipes[recipe].outputs;
+                assert!(*qty>0);
+                if out.iter().any(|o|o.resource==pot){kiln+=qty;}
+                else{
+                    assert!(out.iter().any(|o|c.items[&o.resource].supply.values().any(|s|s.contains_key(&c.usage.home.energy_need))),"unclassified wood use {recipe}");
+                    cooking+=qty;
+                }
+            }
+        }
         broken+=losses;
         deals+=g.metrics.accept;
         market+=g.metrics.market_deals;
         assert!(market<=deals);
+        let (entries,exits)=g.caravan_audit(c);
+        tools+=g.metrics.used_tools;
+        worn+=g.metrics.dressed;
+        repairs+=g.metrics.repairs;
+        cloth_lost+=g.metrics.losses.iter().filter(|(name,_)|c.usage.rules[*name].days).map(|(_,q)|*q).sum::<usize>();
+        for (id,res) in &g.metrics.lost_pieces{
+            if c.usage.rules[res].days{missing_clothes.insert((id.clone(),res.clone()));}
+        }
         for (seller,buyer,res,n,cash) in &g.metrics.sales{
+            if c.visitors.contains_key(seller){inward+=1;}
+            if c.visitors.contains_key(buyer){outward+=1;}
+            if c.usage.home.fuels.contains_key(res){fuel+=1;}
+            if c.usage.rules.get(res).is_some_and(|r|r.days){
+                garments+=1;
+                let key=(buyer.clone(),res.clone());
+                if missing_clothes.contains(&key)&&g.ledger().carried(buyer).any(|l|
+                    l.resource==*res&&l.instance.is_some()&&l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)){
+                    missing_clothes.remove(&key);
+                    replaced.insert(key);
+                }
+            }
             let export=*cash&&towns.get(buyer).zip(towns.get(seller)).is_some_and(|(v,t)|orgs["rows"][v]["parent"]==*t);
             if res==salt{
                 first_salt.get_or_insert(day);
@@ -136,6 +191,15 @@ fn real_county_140_days(){
         assert!(g.inputs.len()+g.events.len()<=bound);
         assert!(serde_json::to_vec(&(&g.inputs,&g.events)).unwrap().len()<bound*1024+8*1024*1024);
         if matches!(day,10|30|45|90|140){
+            let mut census=BTreeMap::new();
+            for (id,town) in &towns{
+                let kind=orgs["rows"][town]["orgKind"].as_str().unwrap();
+                let row=census.entry(kind).or_insert([0usize;2]);
+                row[0]+=usize::from(!g.actors()[id].lost);
+                row[1]+=1;
+            }
+            assert_eq!(census.values().map(|p|p[0]).sum::<usize>(),alive);
+            println!("CENSUS day={day} {}",json!(census));
             let mean=times.iter().sum::<f64>()/day as f64;
             println!("HEALTH day={day} alive={alive}/{count} trades={deals} market={market} salt={salt_sales} pots={pot_sales} broken={broken} mean_s={mean:.6} person_day_us={:.2} size={size}",mean*1e6/count as f64);
         }
@@ -150,10 +214,31 @@ fn real_county_140_days(){
             let used=g.ledger().outflow();
             assert!(made["res_potsherd"]>0&&made["res_potsherd"]%12==0);
             assert!(made[pot]>0);
-            assert_eq!([used["res_clay"],used["res_wood"]],[made[pot]/5*4,made[pot]/5]);
+            assert_eq!(used["res_clay"],made[pot]/5*4);
+            assert_eq!(kiln,made[pot]/5);
+            assert!(household>0);
+            assert_eq!(used["res_wood"],kiln+cooking+household);
+            let reconciles=|rows:&[i128]|used["res_wood"]==kiln+cooking+rows.iter().sum::<i128>();
+            assert!(reconciles(&charges));
+            let mut duplicate=charges.clone();
+            duplicate.push(charges[0]);
+            assert!(!reconciles(&duplicate));
+            assert!(!reconciles(&charges[1..]));
+            println!("FUEL heating={household} cooking={cooking} kiln={kiln} outflow={}",used["res_wood"]);
             assert!(pot_export);
         }
         if day==90{assert!(replacement&&salt_export&&market>0);}
+        if matches!(day,10|45|90|140){
+            println!("ECONOMY day={day} trips={entries}/{exits} imports={inward} exports={outward} fires={household} fuelSales={fuel} wearDays={worn} clothingLost={cloth_lost} clothingSales={garments} toolUses={tools} peakStow={peak}");
+        }
+        if day==140{
+            println!("REPAIR total={repairs}");
+            assert!(repairs>0);
+            println!("REPLACED lost, bought and wearing at day's end {}",replaced.len());
+            assert!(!replaced.is_empty());
+            assert!(entries>0&&exits>0&&inward>0&&outward>0);
+            assert!(household>0&&fuel>0&&cloth_lost>0&&garments>0&&tools>0);
+        }
         // #162 实证下限：保留绝对人数并防止扩县时存活比例低于 465/752。
         if day==140{assert!(alive>=465&&alive*752>=count*465);}
         if day%35==0||matches!(day,45|90){

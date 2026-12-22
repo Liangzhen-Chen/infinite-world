@@ -519,8 +519,44 @@
  "batches": {
   "label": "批数"
  },
+ "recipe_pan_oat_flatbread": {
+  "label": "和面烙燕麦饼"
+ },
+ "npc_road_luo": {
+  "label": "骆行商"
+ },
+ "npc_road_qiu": {
+  "label": "邱行商"
+ },
  "recipe_pound_oat_meal": {
   "label": "舂燕麦全麦粉"
+ },
+ "why_missing_fuel": {
+  "label": "缺烧火的柴。去林地拾柴，带回灶边再做。"
+ },
+ "notice_heating": {
+  "label": "家中生火取暖，用去"
+ },
+ "notice_firing": {
+  "label": "加工生火，用去"
+ },
+ "notice_cold": {
+  "label": "家里火力不足，受寒更容易饿。备柴放在住处可取暖。"
+ },
+ "notice_broken": {
+  "label": "用坏了，需要换新"
+ },
+ "notice_mended": {
+  "label": "已用材料修补"
+ },
+ "why_durable": {
+  "label": "这件还很结实，暂时不用补。"
+ },
+ "recipe_repair_clothes": {
+  "label": "缝补衣物"
+ },
+ "recipe_repair_handle": {
+  "label": "重新绑牢工具柄"
  },
  "why_missing_input": {
   "label": "手边原料不够"
@@ -690,6 +726,15 @@
  "E-ACT-BUSY": {
   "label": "正忙",
   "hint": "手头的事还没做完，先等它结束。"
+ },
+ "why_asleep": {
+  "label": "正在睡觉，等睡醒后再做。"
+ },
+ "why_unconscious": {
+  "label": "眼下昏迷，无法主动做事。只能等待醒来或他人救助。"
+ },
+ "why_exhausted": {
+  "label": "困得没力气了。选睡觉歇一会儿，光等着不能补觉。醒来后饿了吃饭，渴了喝水。"
  },
  "E-ACT-CAPACITY": {
   "label": "行动能力不足",

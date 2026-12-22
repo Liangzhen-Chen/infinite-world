@@ -1,5 +1,7 @@
 mod obligation;
-pub(crate) use obligation::{Agreement,Partition};
+pub(crate) use obligation::Agreement;
+pub(crate) mod caravan;
+pub(crate) use obligation::Partition;
 mod observation;
 pub(crate) mod regrowth;
 mod invariants;
@@ -96,6 +98,8 @@ pub struct Actor {
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub anchor:Option<(i64,Vec<i64>)>,
     activity: Option<Activity>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    visit:Option<caravan::Visit>,
     pub lost: bool,
     pub reshape: Option<crate::reshape::Reshape>,
 }
@@ -172,7 +176,7 @@ impl Actor {
     }
 
     pub fn away(&self) -> bool {
-        self.lost || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
+        self.lost || self.outside() || self.activity.as_ref().is_some_and(|a| matches!(a.action, Action::Sleep | Action::Walk {..}))
     }
     fn rewind(body:&mut Body,at:i64,anchor:&Option<(i64,Vec<i64>)>)->i64{
         if let Some((start,values))=anchor{
@@ -197,7 +201,7 @@ impl Actor {
 
     pub fn body_at(&self, c: &County, now: i64) -> Body {
         let mut body = self.body.clone();
-        if !self.lost {
+        if !self.lost&&!self.outside() {
             let start=Self::rewind(&mut body,self.settled,&self.anchor);
             c.growth.apply(&mut body,now,Some(self.settled),c.scale);
             body.settle(now-start,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
@@ -223,6 +227,8 @@ pub struct Game {
     pub seats: BTreeSet<String>,
     pub created: Value,
     ledger: Ledger,
+    #[serde(default)]
+    hearths:Table<(i64,i64)>,
     fields:regrowth::Fields,
     pub abandoned:BTreeSet<String>,
     #[serde(default)]
@@ -246,13 +252,17 @@ pub struct Game {
     due: BTreeMap<i64,Vec<Person>>,
     #[serde(skip)]
     dependent:BTreeSet<Person>,
+    // 离家做工只接触本人随身和当地自有货，场地工具由静态表定义。
+    // 只缓存本次活动已核验的账本版本，回家、停止或读档时仍须重新验料。
+    #[serde(skip)]
+    checked_inputs:BTreeMap<Person,u64>,
 }
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,panicked:false,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),checked_inputs:BTreeMap::new(),stopped:false,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -269,6 +279,12 @@ impl Game {
         self.stopped=false;
     }
 
+    pub(crate) fn notice(&mut self,c:&County,id:&str,code:&str,name:&str,n:i128){
+        if self.metrics.flow{eprintln!("USE {} {id} {code} {name} {n}",self.minute);}
+        if self.seats.contains(id){
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":id,"minute":self.minute,"code":code,"resource":name,"qty":n}));
+        }
+    }
     pub fn log_event(&mut self,c:&County,event:Value){
         self.metrics.event_count+=1;
         if self.events.len()>=c.day as usize{self.events.remove(0);}
@@ -292,6 +308,17 @@ impl Game {
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
     pub fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
     pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
+    pub(crate) fn input_version(&self,c:&County,i:Person)->Option<u64>{
+        let a=&self.actors[i];
+        if a.home.as_ref()==Some(a.site())&&!a.body.household.is_empty(){return None;}
+        Some(self.ledger.version(*c.agent_names.get(self.actors.name(i))?))
+    }
+    pub(crate) fn inputs_current(&self,c:&County,i:Person)->bool{
+        self.checked_inputs.get(&i).is_some_and(|&v|self.input_version(c,i)==Some(v))
+    }
+    pub(crate) fn checked_inputs(&mut self,c:&County,i:Person){
+        if let Some(version)=self.input_version(c,i){self.checked_inputs.insert(i,version);}
+    }
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
@@ -338,7 +365,7 @@ impl Game {
 
     pub fn wake(&mut self,id:&str,time:i64){
         let Some(actor)=self.actors.find(id) else{return};
-        if actor.autonomous.is_none()||actor.lost||actor.activity.is_some()||actor.wake.is_some_and(|n|n<=time){return;}
+        if actor.autonomous.is_none()||actor.lost||actor.outside()||actor.activity.is_some()||actor.wake.is_some_and(|n|n<=time){return;}
         let i=self.actors.id(id);
         if actor.wake.is_some(){self.metrics.woke_early+=1;self.cancel_wake(i);}
         self.actors[i].wake=Some(time);
@@ -350,7 +377,7 @@ impl Game {
         let i=self.actors.id(id);
         let x=self.actors[i].activity.take()?;
         self.untrack(i,x.due);
-        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);}
+        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);self.checked_inputs.remove(&i);}
         Some(x)
     }
 
@@ -393,10 +420,10 @@ impl Game {
     }
 
     fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
-        if !matches!(action,Action::Wait)&&!self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
+        if crate::motion::Phase::Start(&action).refusal(self.actors[id].incapacity(c)).is_some(){return Err("E-ACT-CAPACITY");}
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
-        if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
+        if self.actors[id].lost||self.actors[id].outside()||matches!(action,Action::Await){return Err(DENIED);}
         self.prepare_stow(c,id,&action)?;
         if !extra.is_empty(){
             let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&action else{return Err(DENIED)};
@@ -483,11 +510,11 @@ impl Game {
 
     pub(crate) fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
         let a=&mut self.actors[i];
-        if a.lost || a.settled==self.minute{return Ok(());}
+        if a.lost || a.outside() || a.settled==self.minute{return Ok(());}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
-        else if a.activity.as_ref().is_some_and(|x|!matches!(x.action,Action::Wait|Action::Sleep))&&!a.able(c){
+        else if a.activity.as_ref().is_some_and(|x|crate::motion::Phase::Running(&x.action).refusal(a.incapacity(c)).is_some()){
             self.interrupt(c,&self.names.clone()[i.0])?;
             if self.actors[i].autonomous.is_some(){self.wake(&self.names.clone()[i.0],self.minute);}
         }
@@ -554,6 +581,32 @@ impl Game {
         }
         Ok(())
     }
+    pub(crate) fn use_pieces(&mut self,c:&County,id:&str,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
+        if used.is_empty(){return self.post(c,&legs);}
+        let a=&self.actors[id];
+        let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
+            .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
+        let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
+        self.metrics.worn+=used.len() as u64;
+        self.metrics.broken+=losses.len() as u64;
+        for (owner,instance,name) in losses{
+            self.notice(c,id,"notice_broken",&name,1);
+            if let Some(a)=self.actors.get_mut(&owner){a.body.holdings.retain(|h|h["subject"]!=instance);}
+            #[cfg(test)]
+            {*self.metrics.losses.entry(name.clone()).or_default()+=1;self.metrics.lost_pieces.push((owner,name.clone()));}
+            let target=self.known_count(c,id,&name)+1;
+            self.replacement(c,id,&name,target);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn mend(&mut self,c:&County,id:&str,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<(),Refusal>{
+        let name=self.ledger.mend(c,legs,piece,restore)?;
+        self.notice(c,id,"notice_mended",&name,1);
+        self.metrics.repairs+=1;
+        Ok(())
+    }
+
     pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::wear::Wear,
         added:Vec<Value>,lost:impl Iterator<Item=String>)->Result<(),Refusal>{
         self.ledger.post_take(c,id,legs,self.minute/c.day,wear)?;
@@ -575,6 +628,13 @@ impl Game {
         Ok(())
     }
 
+    pub(crate) fn hearth(&self,owner:&str)->Option<(i64,i64)>{self.hearths.get(owner).copied()}
+    pub(crate) fn heated(&mut self,owner:String,span:(i64,i64)){self.hearths.insert(owner,span);}
+    pub(crate) fn chill(&mut self,c:&County,id:&str,index:usize,extra:i64){
+        let a=self.actors.get_mut(id).unwrap();
+        a.project_body(c,self.minute,true,true);
+        crate::body::add_need(&mut a.body.needs,index,extra);
+    }
     pub(crate) fn consume(&mut self,c:&County,id:&str,resource:&str,n:i64){
         let a=self.actors.get_mut(id).unwrap();
         let item=&c.items[resource];
@@ -633,16 +693,20 @@ impl Game {
         self.occupants.clear();
         self.due.clear();
         self.dependent.clear();
+        self.checked_inputs.clear();
         for i in self.actors.ids(){
             let a=&self.actors[i];
-            if !a.lost{self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
+            if !a.lost&&!a.outside(){self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
             self.track(i);
         }
     }
 
     fn residents(c:&County)->Table<Actor>{
-        c.residents.iter().map(|(id,r)| (id.clone(),Actor{
-            body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
+        c.residents.iter().map(|(id,r)| (id.clone(),Self::from_entry(c,r))).collect()
+    }
+    fn from_entry(c:&County,r:&crate::data::Resident)->Actor{
+        Actor{
+            visit:None,body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{
                 currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
@@ -650,7 +714,7 @@ impl Game {
             known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
             family:vec![]
-        })).collect()
+        }
     }
 
     pub fn resident_start(&mut self,c:&County,seats:BTreeSet<String>)->Result<(),Refusal>{
@@ -680,7 +744,7 @@ impl Game {
         let mut known=BTreeSet::from([home.clone()]);
         if let Some(town)=&place.town {known.extend(c.landmarks(town));}
         let mut actors=Self::residents(c);
-        actors.insert(subject.clone(),Actor{body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
+        actors.insert(subject.clone(),Actor{visit:None,body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
             known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
             activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![]});
@@ -766,6 +830,11 @@ impl Game {
         let mut path=Vec::new();
         let mut reached=false;
         let result = (|| {
+            if let Some(who)=subject.as_deref(){
+                if let Some(reason)=crate::motion::Phase::Menu(primitive["op"].as_str().unwrap_or_default()).refusal(self.actors[who].incapacity(c)){
+                    return Err(Rejection("E-ACT-CAPACITY",json!({"reason":reason})));
+                }
+            }
             let menu=menu.ok_or("E-ACT-BUSY")?;
             if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
             let selection = menu.choose(id,body)?;
@@ -863,7 +932,7 @@ impl Game {
             Err(Rejection(code,details)) => {
                 // 只有在途制作中断才有批次结算。开工前沿用条件拒绝和具体原因。
                 let code=match (code,details.get("batches")){
-                    ("why_missing_input",Some(_))=>"E-ACT-CRAFT-INPUT",
+                    ("why_missing_input"|"why_missing_fuel",Some(_))=>"E-ACT-CRAFT-INPUT",
                     ("why_missing_tool",Some(_))=>"E-ACT-CRAFT-TOOL",
                     _=>code,
                 };

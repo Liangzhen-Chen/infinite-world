@@ -485,7 +485,7 @@ export async function mount(caps) {
             const note = a.notes?.[slot]?.[i];
             // 配方：做一批的预计分钟与把握档（服务端只给档代号，不给百分比）。
             if (note?.sure !== undefined) opt.textContent = `${opt.textContent} · ${note.minutes} ${labels.labelOf(layout.timeUnit).text} · ${labels.labelOf(note.sure).text}`;
-            else if (note !== undefined && note !== null && cands.filter((/** @type {string} */ c) => c === id).length > 1) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
+            else if (note !== undefined && note !== null && (note.durability != null || cands.filter((/** @type {string} */ c) => c === id).length > 1)) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
             opt.value = String(i);
             opt.dataset.value = String(i);
             select.append(opt);
