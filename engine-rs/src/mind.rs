@@ -186,6 +186,36 @@ impl Belief<'_>{
         Some((qty,ceiling(item.mass as i128*qty as i128,pace),benefit))
     }
 
+    // 旅程适用原往返判据。已越警时仅核同地这一小段，用原代谢顺序计算到进食完成。
+    // 将该项先按已满计入，保守地把整段增长都传给后继储备，临界相等一律不等。
+    fn can_wait_for_room(&self,idx:usize,dt:i64)->bool{
+        if self.affords(dt){return true;}
+        let body=&self.view.body;
+        if !self.parameters.motion[&body.species].always_conscious(){return false;}
+        if !body.needs.iter().any(|n|n.lethal.is_some_and(|end|
+            n.marks.iter().any(|&m|m<end&&m<=n.severity)&&
+            !n.marks.iter().any(|&m|m<end&&m>n.severity))){return false;}
+        struct Level<'a>(&'a Need,i64);
+        impl crate::body::Course for Level<'_>{
+            fn row(&self)->&Need{self.0}
+            fn levels(&self)->(i64,i64,i64,i64){(self.1,self.0.reserve,self.0.awake,self.0.asleep)}
+            fn set(&mut self,s:i64){self.1=s;}
+        }
+        let mut levels:Vec<_>=body.needs.iter().map(|n|Level(n,n.severity)).collect();
+        if levels[idx].0.overflow.is_some(){levels[idx].1=UNIT;}
+        crate::body::settle_needs(&mut levels,dt+1,self.day,false);
+        levels.iter().enumerate().all(|(i,Level(n,s))|{
+            if n.lethal.is_some_and(|end|*s>=end){return false;}
+            if i==idx{return true;}
+            !n.marks.iter().any(|&m|m>n.severity&&m<=*s)
+        })
+    }
+
+    fn full_portion(&self,item:&Item)->Option<i64>{
+        let matter=item.volumes.keys().next()?;
+        (item.mass>0).then(||self.parameters.pace[matter]/item.mass).filter(|&q|q>1)
+    }
+
     // 只影响居民眼前有存量的选择。质量和每分钟摄入质量同标度，按整件向下取整。
     // 手中不够、缺口不足一分钟、立即有生命危险时保留原份量。
     fn local_portion(&self,idx:usize,item:&Item,have:i128)->Option<(i64,i64,i64)>{
@@ -193,9 +223,8 @@ impl Belief<'_>{
         let n=&v.body.needs[idx];
         let portion=self.portion(idx,item,have);
         if have<=0||item.mass<=0||n.lethal.is_some(){return portion;}
-        let Some(matter)=item.volumes.keys().next() else{return portion};
-        let target=self.parameters.pace[matter]/item.mass;
-        if target<=1||have<i128::from(target)||portion.is_some_and(|(q,_,_)|q>=target){return portion;}
+        let Some(target)=self.full_portion(item)else{return portion;};
+        if have<i128::from(target)||portion.is_some_and(|(q,_,_)|q>=target){return portion;}
         let Some(&supply)=item.supply[&v.body.species].get(&n.id) else{return portion};
         let piece=ratio(supply,UNIT,n.reserve);
         if piece<=0||v.body.takes(idx)/piece<target{return portion;}
@@ -204,16 +233,18 @@ impl Belief<'_>{
         if needed<=self.room.into()||needed>v.body.stomach.into(){return portion;}
         let curve=&self.parameters.emptying;
         let Some(mut hi)=curve.next(&v.body.meals,v.minute) else{return portion};
-        // 排空曲线的下一折点最迟复核一次。若此前已腾出足量空间，二分找首个整分钟。
+        // 跨过空速或不足量的折点，再二分找首个整分钟。
         let fits=|dt|i128::from(v.body.room(v.minute+dt,curve))>=needed;
-        if fits(hi){
-            let mut lo=1;
-            while lo<hi{
-                let mid=lo+(hi-lo)/2;
-                if fits(mid){hi=mid;}else{lo=mid+1;}
-            }
+        while !fits(hi){
+            let Some(next)=curve.next(&v.body.meals,v.minute+hi)else{return portion;};
+            hi+=next;
         }
-        if hi<=0||self.left(n)<=hi||!self.affords(hi){return portion;}
+        let mut lo=1;
+        while lo<hi{
+            let mid=lo+(hi-lo)/2;
+            if fits(mid){hi=mid;}else{lo=mid+1;}
+        }
+        if hi<=0||self.left(n)<=hi||!self.can_wait_for_room(idx,hi){return portion;}
         let delay=self.meal_wait.get().map_or(hi,|(_,prior)|hi.min(prior));
         self.meal_wait.set(Some((idx,delay)));
         None
@@ -234,6 +265,11 @@ impl Belief<'_>{
             }
         }
         time(UNIT,n.awake)
+    }
+
+    fn redundant_draw(&self,name:&str,amount:i64)->bool{
+        !self.products.needs_vessel(name)&&self.full_portion(&self.items[name]).is_some_and(|target|
+            amount<target&&self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.resource==name&&l.qty>=i128::from(target)))
     }
 
     fn relief(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
@@ -263,6 +299,7 @@ impl Belief<'_>{
         for (action,time,product,qty) in &self.harvest{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
+                if self.redundant_draw(product,*qty){continue;}
                 Choice::local(&mut best,*time,ratio(unit,UNIT,n.reserve)*qty,left,||(*action).into());
             }
         }
@@ -1249,4 +1286,46 @@ fn cramped_stomach_waits_for_a_minute_of_food_without_blocking_a_drink_or_a_last
     let per=item.supply[&body.species][&body.needs[i].id];
     body.needs[i].severity=ratio(per,UNIT,body.needs[i].reserve);
     assert_eq!(b.local_portion(i,item,have).unwrap().0,1,"缺口只够一件");
+}
+
+#[cfg(test)]
+#[test]
+fn same_site_wait_stays_below_fatal_overflow_and_never_displaces_sleep(){
+    let mut d=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().find(|id|g.actors()[*id].able(&c)&&g.actors()[*id].body.needs.iter().any(|n|n.overflow.is_some())).unwrap();
+    let mut b=g.projected(&c,id).unwrap();
+    let body=b.view.body.to_mut();
+    for n in &mut body.needs{n.severity=0;}
+    let i=body.needs.iter().position(|n|n.overflow.is_some()).unwrap();
+    let target=body.needs[i].overflow.clone().unwrap();
+    let j=body.needs.iter().position(|n|n.id==target).unwrap();
+    let end=body.needs[j].lethal.unwrap();
+    body.needs[i].severity=UNIT;
+    body.needs[j].severity=*body.needs[j].marks.iter().filter(|m|**m<end).max().unwrap();
+    assert!(!b.affords(1)&&b.can_wait_for_room(i,1));
+    b.view.body.to_mut().needs[j].severity=end-1;
+    assert!(!b.can_wait_for_room(i,1));
+    let body=b.view.body.to_mut();
+    body.needs[j].severity=0;
+    let sleep=body.needs.iter().position(|n|n.asleep<0).unwrap();
+    body.needs[sleep].severity=body.needs[sleep].feel.unwrap_or(UNIT/2);
+    b.meal_wait.set(Some((i,1)));
+    let need=&b.view.body.needs[sleep];
+    assert!(matches!(b.relief(sleep,need,b.left(need)).unwrap().plan,Plan::Start(Action::Sleep,_)));
+    let (key,lot)=b.view.lots.iter().find(|(_,l)|l.place.is_some()&&b.full_portion(&c.items[&l.resource]).is_some_and(|q|l.qty>=q.into())).unwrap();
+    let name=&lot.resource;
+    let mut food=(*lot).clone();
+    food.place=None;
+    let q=b.full_portion(&c.items[name]).unwrap();
+    food.qty=i128::from(q);
+    let mut tail=food.clone();
+    tail.qty-=1;
+    let key=*key;
+    b.view.lots=vec![(key,&food)];
+    assert!(b.redundant_draw(name,q-1)&&!b.redundant_draw(name,q));
+    b.view.lots=vec![(key,&tail)];
+    assert!(!b.redundant_draw(name,q-1));
 }
