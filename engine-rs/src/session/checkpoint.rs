@@ -1,6 +1,9 @@
 use super::*;
 use crate::{body::UNIT,game::Action,ledger::Source};
 
+#[cfg(test)]
+mod engine_hardening_013a;
+
 impl Session {
     // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。
     pub(super) fn checked_state(&self,mut point:Game)->Result<Game,&'static str>{

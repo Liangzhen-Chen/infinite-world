@@ -10,6 +10,15 @@ pub(super) enum Step{
     Work(Action,i64,String),
 }
 
+// 表由一次择约调用持有。包括不可达在内的结果只在此次投影内有效。
+fn reuse<K:PartialEq,V>(rows:&mut Vec<(K,V)>,key:K,compute:impl FnOnce()->V)->&V{
+    let i=rows.iter().position(|(k,_)|*k==key).unwrap_or_else(||{
+        rows.push((key,compute()));
+        rows.len()-1
+    });
+    &rows[i].1
+}
+
 impl Belief<'_>{
     // 只从当下实际能吃喝的份量中选。随身交付批次的约定量不能提前吃掉。
     fn meal_before_return(&self,held:Option<(&str,i64)>)->Option<Step>{
@@ -94,12 +103,20 @@ impl Belief<'_>{
         Some(time.max(1))
     }
 
-    fn assignment_time(&self,c:&County,pos:&Cell,point:&str,name:&str,n:i64)->Option<i64>{
+    fn outward(&self,c:&County,pos:&Cell,point:&str)->Option<(i64,Cell)>{
         let v=&self.view;
         let speed=v.motion.speed(&c.parameters.speed,c.scale,self.carried_mass());
-        let (out,landing)=c.walk(v.site,pos,point,v.minute,speed).ok()?;
-        let dt=out.max(1).checked_add(self.draw_time(c,point,name,n)?)?;
-        dt.checked_add(self.return_time(c,point,&landing,v.site,dt,i128::from(n)*i128::from(self.items[name].mass))?)
+        c.walk(v.site,pos,point,v.minute,speed).ok()
+    }
+
+    fn assignment_from(&self,c:&County,point:&str,name:&str,n:i64,outward:&(i64,Cell))->Option<i64>{
+        let (out,landing)=outward;
+        let dt=(*out).max(1).checked_add(self.draw_time(c,point,name,n)?)?;
+        dt.checked_add(self.return_time(c,point,landing,self.view.site,dt,i128::from(n)*i128::from(self.items[name].mass))?)
+    }
+
+    fn assignment_time(&self,c:&County,pos:&Cell,point:&str,name:&str,n:i64)->Option<i64>{
+        self.assignment_from(c,point,name,n,&self.outward(c,pos,point)?)
     }
 
     // 未指定来源的委托和市场求购共用库存底线、加工耗料和保留价。
@@ -249,6 +266,8 @@ impl Game{
         let pos=self.actors()[id].pos();
         let mut candidates=Vec::new();
         let mut coin=None;
+        let mut needs=Vec::new();
+        let mut departures=Vec::new();
         for (seq,r) in b.agreements.iter().copied().filter(|r|r.status=="open"&&r.issuer!=id).enumerate(){
             // 户内划拨酬金不能补家户缺口。只约束居民择单，不改变公开约定的可见范围。
             if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
@@ -257,10 +276,11 @@ impl Game{
                 // 分成没有托管，出工前要在现场见到接货人。公开告示仍按原规则展示和受理。
                 if r.share_due().is_some()&&!self.people_here(v).any(|who|who==&r.issuer){continue;}
                 if point==v.site||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}
-                let Some(dt)=b.assignment_time(c,pos,point,&r.deliver.resource,r.deliver.qty) else{continue};
+                let out=reuse(&mut departures,point.as_str(),||b.outward(c,pos,point));
+                let Some(dt)=out.as_ref().and_then(|leg|b.assignment_from(c,point,&r.deliver.resource,r.deliver.qty,leg)) else{continue};
                 if dt>=r.duration||!b.affords(dt){continue;}
                 // 指定取用点提供原料，承约人出工，不从自家库里卖货。仍按本人缺粮或缺周转金择工。
-                if b.needed_share(o.give)<=0&&(!c.products.medium[o.give.0]||b.payer){continue;}
+                if *reuse(&mut needs,o.give,||b.needed_share(o.give))<=0&&(!c.products.medium[o.give.0]||b.payer){continue;}
                 if r.share_due().is_some()&&b.lasts(o.give,o.qty.into())*i128::from(c.day)<i128::from(dt)*i128::from(UNIT){continue;}
                 dt
             }else{
@@ -340,3 +360,6 @@ impl Game{
         None
     }
 }
+
+#[cfg(test)]
+mod engine_hardening_013a;

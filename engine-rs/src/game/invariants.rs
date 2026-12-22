@@ -10,6 +10,7 @@ impl Game{
             }
         }
         self.verify_fields(c)?;
+        self.obligations.verify_index()?;
         self.verify_agreements(c)?;
         self.verify_memory(c)?;
         if self.actors.is_empty(){
