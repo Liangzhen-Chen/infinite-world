@@ -46,6 +46,7 @@ pub(super) struct Visit{
     hired:bool,trips:i64,imports:Table<i64>,exports:Table<i64>,
 }
 impl Actor{
+    pub(crate) fn departure(&self,c:&County)->Option<i64>{self.visit.as_ref().map(|v|v.entered+c.parameters.market.close_minute)}
     pub(crate) fn first_arrival(&self)->Option<i64>{self.visit.as_ref().map(|v|v.first)}
     pub(crate) fn outside(&self)->bool{self.visit.as_ref().is_some_and(|v|v.departed.is_some())}
 }
@@ -230,7 +231,7 @@ impl Game{
             if let Some(out)=v.departed{
                 assert!(out-v.entered<c.day&&self.minute<r.arrival(c,out),"delayed {id}");
             }else{
-                assert!(self.minute-v.entered<c.day,"stranded {id} at {}",a.site());
+                assert!(self.minute-v.entered<c.day,"stranded {id} at {} {} {} {:?} {}",a.site(),v.entered,self.minute,a.wake,json!(a.activity));
                 assert!(a.activity.is_some()||a.wake.is_some());
             }
         }

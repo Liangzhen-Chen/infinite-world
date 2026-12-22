@@ -79,6 +79,7 @@ fn awake_boundaries_and_suppression(){
                     assert_eq!(begin,Err("E-ACT-CAPACITY"));
                     let reply=g.act_as(&c,opening,&json!({"payload":"act","act":key,"targets":pick.targets,"numbers":pick.numbers}),Some(id));
                     assert_eq!(reply["code"],"E-ACT-CAPACITY");
+                    assert_eq!(reply["facts"]["reason"],"why_unconscious");
                 }
             }
             if !allowed{
@@ -100,6 +101,9 @@ fn awake_boundaries_and_suppression(){
     assert_eq!(g.actors()[id].incapacity(&c),Some("why_asleep"));
     let asleep=g.menu(&c,opening,Some(id));
     for (key,pick,action,dt) in &jobs{
+        assert!(asleep.unavailable.iter().any(|row|row["act"]==**key&&row["facts"]["reason"]=="why_asleep"));
+        let reply=g.act_as(&c,opening,&json!({"payload":"act","act":key,"targets":pick.targets,"numbers":pick.numbers}),Some(id));
+        assert_eq!(reply["facts"]["reason"],"why_asleep");
         assert_eq!(asleep.causes.get(*key),Some(&"E-ACT-CAPACITY"));
         assert!(matches!(g.prepare(&c,id,c.primitive(key).unwrap(),pick),Err("E-ACT-CAPACITY")));
         assert_eq!(g.begin(&c,id,action.clone(),g.minute+dt),Err("E-ACT-CAPACITY"));

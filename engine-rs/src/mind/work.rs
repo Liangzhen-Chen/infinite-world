@@ -800,7 +800,7 @@ fn wet_chain_prepares_vessel_intermediate_and_liquid(){
         g.verify_invariants(&c).unwrap();
         assert_eq!(g.ledger().opening_totals(&c).unwrap(),initial);
         if final_step{
-            for name in [water,intermediate]{assert!(g.metrics.transformed.iter().any(|(k,n)|k==name&&*n>0));}
+            for name in [water,intermediate]{assert!(g.metrics.transformed.iter().any(|(_,k,n)|k==name&&*n>0));}
             assert!(g.ledger().production().get(product).copied().unwrap_or_default()>0);
             return;
         }

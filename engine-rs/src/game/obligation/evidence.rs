@@ -94,10 +94,19 @@ fn actual_recalled_sources_and_completed_deliveries(){
     let mut rows=BTreeMap::new();
     let mut heard=0;
     let mut returns=BTreeMap::<String,ReturnTrip>::new();
+    let mut journeys=BTreeMap::<String,usize>::new();
     for d in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
             for r in g.obligations.live.values(){
+                if let Some(worker)=r.counterparty.as_deref(){
+                    if g.actors()[worker].activity().as_ref().is_some_and(|a|a.started==g.minute&&matches!(a.action,Action::Walk{..})){
+                        // 取货及交割两段，另容许途中往返三次取得给养。
+                        let steps=journeys.entry(r.id.clone()).or_default();
+                        *steps+=1;
+                        assert!(*steps<=8,"{} {worker} {steps} walk segments",r.id);
+                    }
+                }
                 if r.remaining!=0||r.deliver.source.is_none(){continue;}
                 if let Some(worker)=r.counterparty.as_deref(){
                     returns.entry(r.id.clone()).or_default().watch(&c,&g,r,worker);
@@ -151,7 +160,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
         *status.entry(&r.status).or_insert(0)+=1;
         issuers.insert(&r.issuer);
         *places.entry(&r.place).or_insert(0)+=1;
-        if c.visitors.contains_key(&r.issuer){println!("CARAVAN-HIRE {}",r.shown());}
+
         let Some(id)=r.counterparty.as_deref() else{continue};
         let same=g.actors()[&r.issuer].shares_household(&g.actors()[id]);
         let key=format!("{}/{}/{}",if same{"same"}else{"outside"},kind[&r.issuer],kind[id]);
@@ -167,6 +176,9 @@ fn actual_recalled_sources_and_completed_deliveries(){
             }
         }
     }
+    let hired=rows.values().filter(|r|c.visitors.contains_key(&r.issuer)&&r.status=="fulfilled").count();
+    println!("CARAVAN-HIRE fulfilled={hired} peakWalks={}",journeys.values().max().unwrap());
+    assert!(hired>0);
     assert_eq!(rows.len() as u64,g.obligations.next);
     assert!(outside.fulfilled>0);
     println!("COLLECTED {}",json!({"closed":closed,"overdue":overdue,"drankReturnedFulfilled":drank}));

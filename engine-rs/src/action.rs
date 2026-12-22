@@ -479,7 +479,7 @@ impl Game {
                 };
                 let (name,record)=self.actors()[id].body.practice(c,&recipe,done,self.minute)?;
                 #[cfg(test)]
-                let inputs=plan.legs.iter().filter(|l|l.to.is_none()).map(|l|(l.resource.clone(),l.qty)).collect::<Vec<_>>();
+                let inputs=plan.legs.iter().filter(|l|l.to.is_none()).map(|l|(recipe.clone(),l.resource.clone(),l.qty)).collect::<Vec<_>>();
                 self.use_pieces(c,id,plan.legs,&plan.tools)?;
                 self.metrics.used_tools+=plan.tools.len() as u64;
                 #[cfg(test)]

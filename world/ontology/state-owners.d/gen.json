@@ -11,5 +11,8 @@
  "keyKinds": {
   "genDone.*": [["place"]]
  },
+ "systems": {
+  "materialize": {"placed":{"kinds":["person"],"handler":"engine-rs/src/game.rs#install"}}
+ },
  "rustModules": ["engine-rs/src/day0/compile.rs", "engine-rs/src/day0/population.rs"]
 }

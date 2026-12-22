@@ -139,10 +139,12 @@ impl Ledger {
         ->Result<Vec<(String,String,String)>,Refusal>{
         let mut changes=Vec::new();
         let mut losses=Vec::new();
-        for (owner,key,times) in used{
+        for (index,(owner,key,times)) in used.iter().enumerate(){
+            if used[..index].iter().any(|(o,k,_)|o==owner&&k==key){return Err(INVALID);}
             let l=self.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
             let id=l.instance.as_ref().ok_or(DENIED)?;
             let rule=c.usage.rules.get(&l.resource).ok_or(UNKNOWN)?;
+            if rule.days&&(*times!=1||l.wear.is_some_and(|(_,last)|last>=day)){return Err(DENIED);}
             if *times<=0||!rule.into.is_empty()||!l.spendable||legs.iter().any(|leg|matches!(&leg.from,Source::Lot(o,k) if o==owner&&k==key)){return Err(DENIED);}
             let left=l.wear.map_or(c.scale,|v|v.0)-times.checked_mul(rule.per).ok_or(INVALID)?;
             if left>0{changes.push((owner,key,left));}

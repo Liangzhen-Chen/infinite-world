@@ -15,5 +15,11 @@
  },
  "pathTypes": {"growth.*": "opaque:存量单元的再生记录（engine-rs/src/game/regrowth.rs）：野生类 {rem 再生不足一个存量单位的整数余数（分母 = 承载量 × 标度，十进制串）}；农田作物 {stage 发育阶段 休眠/生长/成熟, milli 已累积积温（毫度日整数）}；总纲 4.4、G-09"},
  "keyKinds": {"growth.*": [["place"]]},
+ "systems": {
+  "take": {"primitiveWriter":{"ops":["take"],"handler":"engine-rs/src/action.rs#finish_activity"},"interruptWriter":{"ops":["take"],"handler":"engine-rs/src/action.rs#finish_activity"}},
+  "stow": {"primitiveWriter":{"ops":["stow"],"handler":"engine-rs/src/action.rs#finish_activity"}},
+  "provision": {"primitiveWriter":{"ops":["provision"],"handler":"engine-rs/src/day0/stock.rs#grant"}},
+  "growth": {"cadenceHook":{"handler":"engine-rs/src/game/regrowth.rs#grow_fields","cadenceTable":"growth","cadenceKey":"tickMinutes","phaseOffset":0,"phase":"world","sortKey":0}}
+ },
  "rustModules": ["engine-rs/src/day0/places.rs", "engine-rs/src/game/regrowth.rs", "engine-rs/src/spatial.rs"]
 }

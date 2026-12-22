@@ -94,6 +94,11 @@ try{
     const onFloor=v.scene.goods.filter(x=>x.mine&&x.resource===out.resource).reduce((n,x)=>n+Number(x.qty),0);
     assert.equal(carried(out.resource)+onFloor,out.qty*(1-made.facts.failed));
   }
+  for(const out of c.recipes[plan.recipe].outputs){
+    const left=v.scene.goods.filter(x=>x.mine&&x.resource===out.resource).reduce((n,x)=>n+Number(x.qty),0);
+    if(left)await move('pick',out.resource,left);
+    assert.equal(carried(out.resource),out.qty*(1-made.facts.failed));
+  }
   await walk(plan.water);
   const take=find('take');
   const point=take.slots.point.indexOf(plan.water);

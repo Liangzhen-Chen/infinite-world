@@ -52,5 +52,16 @@
   "stockLots.*": [["item", "org", "person", "place"]],
   "stockRemainders.*.*": [["place"], "resource"]
  },
+ "systems": {
+  "endow": {"instantiate":{"kinds":["person"],"handler":"engine-rs/src/day0/population.rs#population","sortKey":1}},
+  "ledger": {"primitiveWriter":{"ops":["transfer"],"handler":"engine-rs/src/ledger.rs#post"}},
+  "trade": {"primitiveWriter":{"ops":["trade"],"handler":"engine-rs/src/trade.rs#trade"}},
+  "obligations": {"primitiveWriter":{"ops":["obligation.post","obligation.accept","obligation.fulfill","obligation.cancel"],"handler":"engine-rs/src/game/obligation.rs#mutate_obligation"}},
+  "offers": {"primitiveWriter":{"ops":["offer.post","offer.counter","offer.cancel","offer.accept","offer.renew"],"handler":"engine-rs/src/trade.rs#trade"}},
+  "obligationsTerminate": {"terminationCleanup":{"kinds":["person"],"handler":"engine-rs/src/game/obligation.rs#terminate_agreements","sortKey":1}},
+  "offersTerminate": {"terminationCleanup":{"kinds":["person"],"handler":"engine-rs/src/trade.rs#withdraw","sortKey":1}},
+  "ledgerTerminate": {"terminationCleanup":{"kinds":["person"],"handler":"engine-rs/src/ledger.rs#leave_estate","sortKey":2}},
+  "crossings": {"cadenceHook":{"handler":"engine-rs/src/game/caravan.rs#crossings","cadenceTable":"growth","cadenceKey":"tickMinutes","phase":"world","phaseOffset":0,"sortKey":2}}
+ },
  "rustModules": ["engine-rs/src/ledger.rs", "engine-rs/src/trade.rs", "engine-rs/src/game/obligation.rs", "engine-rs/src/mind/exchange.rs"]
 }

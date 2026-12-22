@@ -169,6 +169,15 @@ impl Game{
         if let Some((_,target))=wants.iter_mut().find(|(k,_)|*k==g){*target=(*target).max(n);}
         else{wants.push((g,n));}
     }
+    fn burn(&mut self,c:&County,owner:&str,fire:&[Leg])->Result<(),Refusal>{
+        if fire.is_empty()||fire.iter().any(|leg|leg.to.is_some()||!c.usage.home.fuels.contains_key(&leg.resource)
+            ||!matches!(&leg.from,Source::Lot(holder,_) if holder==owner)){return Err(crate::ledger::DENIED);}
+        self.post(c,fire)?;
+        self.metrics.fires+=1;
+        #[cfg(test)]
+        for leg in fire{self.metrics.combustion.push((self.minute/c.day,owner.to_owned(),leg.resource.clone(),leg.qty));}
+        Ok(())
+    }
     // 日界与调度器同步，按穿着边计日，家中同灶只点一次火。无人留守时不扣远处库存。
     pub(crate) fn domestic(&mut self,c:&County)->Result<(),Refusal>{
         let day=self.minute/c.day;
@@ -214,10 +223,7 @@ impl Game{
                 if left<=0{break;}
             }
             if !fire.is_empty(){
-                self.post(c,&fire)?;
-                self.metrics.fires+=1;
-                #[cfg(test)]
-                for leg in &fire{self.metrics.combustion.push((day,owner.clone(),leg.resource.clone(),leg.qty));}
+                self.burn(c,&owner,&fire)?;
             }
             if left>0{
                 let name=home.fuels.keys().max_by_key(|k|home.fuels[*k]).ok_or(UNKNOWN)?;
@@ -233,4 +239,35 @@ impl Household{
     fn energy(&self,c:&County,name:&str)->Option<i128>{
         Some(i128::from(*self.fuels.get(name)?)*i128::from(c.items[name].mass)/i128::from(c.scale))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn refused_fuel_and_duplicate_wear_leave_real_inventory_untouched(){
+    use crate::day0::Day0;
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,r)=c.residents.iter().find(|(_,r)|!r.body.household.is_empty()).unwrap();
+    let h=&r.body.household[0];
+    let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
+    let res=&src.product;
+    g.post(&c,&[Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:res.clone(),qty:1,to:Some((h.clone(),Some(r.place.clone())))}]).unwrap();
+    let (key,lot)=g.ledger().held(h).find(|(_,l)|l.resource==*res).unwrap();
+    let charge=Leg{from:Source::Lot(h.clone(),key.clone()),resource:res.clone(),qty:lot.qty,to:None};
+    let (key,l)=g.ledger().held(id).find(|(_,l)|c.usage.rules.get(&l.resource).is_some_and(|r|r.days)).unwrap();
+    let wear=(id.clone(),key.clone(),1);
+    let rule=&c.usage.rules[&l.resource];
+    assert!((180..=365).contains(&((c.scale+rule.per-1)/rule.per)));
+    let before=serde_json::to_vec(g.ledger()).unwrap();
+    assert!(g.burn(&c,h,&[charge.clone(),charge.clone()]).is_err());
+    assert!(g.metrics.combustion.is_empty());
+    assert!(g.use_pieces(&c,id,vec![],&[wear.clone(),wear]).is_err());
+    assert_eq!(serde_json::to_vec(g.ledger()).unwrap(),before);
+    g.burn(&c,h,&[charge.clone()]).unwrap();
+    assert!(g.burn(&c,h,&[charge]).is_err());
+    assert_eq!(g.metrics.combustion.len(),1);
+    g.verify_invariants(&c).unwrap();
 }

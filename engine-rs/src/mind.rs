@@ -265,6 +265,19 @@ impl Belief<'_>{
                 unmet.push((idx,n.severity));
             }
         }
+        // 已到可采食物的地点且手中尚有饮水，趁手收下一批再喝。
+        // 只推迟随身饮用，不能错过任何身体警戒线或放下现成食物去重复收取。
+        if matches!(choice.as_ref().map(|x|&x.plan),Some(Plan::Start(Action::Ingest{from:Source::Lot(owner,_),resource,..},_))
+            if owner==v.id&&self.products.vessel[self.products.id[resource].0]){
+            for (draw,time,product,_) in &self.harvest{
+                if self.products.vessel[self.products.id[*product].0]||!self.affords(*time){continue;}
+                if v.body.needs.iter().enumerate().any(|(i,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&self.nutrition_at(i,product)>0
+                    &&!v.lots.iter().any(|(_,l)|self.nutrition_at(i,&l.resource)>0))
+                    &&v.body.needs.iter().all(|n|n.awake<=0||self.left(n)>*time){
+                    return Some(Plan::Start((*draw).into(),*time));
+                }
+            }
+        }
         let felt=v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0));
         let at_market=self.recall.market==Some(self.location);
         let broke=!unmet.is_empty()&&!self.has_money();
@@ -626,7 +639,7 @@ impl Game{
                 }
                 belief=self.projected(c,id)?;
             }
-            if self.actors()[id].first_arrival().is_some(){
+            if let Some(close)=self.actors()[id].departure(c){
                 let mut best=None;
                 for (i,n) in belief.view.body.needs.iter().enumerate(){
                     if n.severity>0&&n.severity>=n.feel.unwrap_or(0){
@@ -634,7 +647,9 @@ impl Game{
                     }
                 }
                 if let Some(Choice{plan:Plan::Start(action,dt),..})=best{
-                    return self.begin(c,id,action,self.minute+dt);
+                    // 途中可歇脚，散集要起身返程。随身干粮和饮水仍按正常用时消耗。
+                    if !matches!(action,Action::Sleep){return self.begin(c,id,action,self.minute+dt);}
+                    if self.minute<close{return self.begin(c,id,action,close.min(self.minute+dt));}
                 }
                 return self.caravan_step(c,id,belief.idle_delay());
             }

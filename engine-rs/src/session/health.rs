@@ -114,7 +114,12 @@ fn real_county_140_days(){
             assert!(fires.insert((*date,owner.clone(),res.clone())),"duplicate household charge");
             if res=="res_wood"{household+=*n;charges.push(*n);}
         }
-        kiln+=g.metrics.transformed.iter().filter(|(res,_)|res=="res_wood").map(|(_,n)|n).sum::<i128>();
+        for (recipe,resource,qty) in &g.metrics.transformed{
+            if resource=="res_wood"{
+                assert!(c.recipes[recipe].outputs.iter().any(|o|o.resource==pot)&&*qty>0,"unclassified wood use {recipe}");
+                kiln+=qty;
+            }
+        }
         broken+=losses;
         deals+=g.metrics.accept;
         market+=g.metrics.market_deals;

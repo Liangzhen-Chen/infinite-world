@@ -200,7 +200,7 @@ impl Actor {
 
     pub fn body_at(&self, c: &County, now: i64) -> Body {
         let mut body = self.body.clone();
-        if !self.lost {
+        if !self.lost&&!self.outside() {
             let start=Self::rewind(&mut body,self.settled,&self.anchor);
             c.growth.apply(&mut body,now,Some(self.settled),c.scale);
             body.settle(now-start,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
@@ -398,7 +398,7 @@ impl Game {
         if crate::motion::Phase::Start(&action).needs_awake()&&!self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
-        if self.actors[id].lost||matches!(action,Action::Await){return Err(DENIED);}
+        if self.actors[id].lost||self.actors[id].outside()||matches!(action,Action::Await){return Err(DENIED);}
         self.prepare_stow(c,id,&action)?;
         if !extra.is_empty(){
             let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&action else{return Err(DENIED)};

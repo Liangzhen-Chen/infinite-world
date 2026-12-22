@@ -5,6 +5,10 @@
    "*.props.pos": {"create": ["engine-rs/src/day0/population.rs"], "rewrite": "engine-rs/src/game.rs", "rewriteRows": "all", "viaRelocate": false}
   }}
  },
+ "systems": {
+  "position": {"primitiveWriter":{"ops":["move"],"handler":"engine-rs/src/game.rs#land"}},
+  "walk": {"primitiveWriter":{"ops":["walk"],"handler":"engine-rs/src/action.rs#finish_activity"},"interruptWriter":{"ops":["walk"],"handler":"engine-rs/src/action.rs#finish_activity"}}
+ },
  "rustModules": ["engine-rs/src/travel.rs", "engine-rs/src/game.rs"],
  "rxNamespaces": [
   {"ns": "place.walkable", "type": "boolean", "args": 0, "setFields": [], "entry": "被筛的地点候选，行动者此刻走不走得过去：同一聚落、不在原地、按负重走得动（engine-rs/src/travel.rs，步行原语 walk 同用这一处判；engine-rs/src/menu.rs 读数，对象筛选 tf_walkable_place 读它）", "shape": "boolean", "volume": "总纲 5.3 第 4 条（按步态、负重真实移动）；ALIVE-1，李白 12-01 批 L3d"},
