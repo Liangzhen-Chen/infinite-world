@@ -294,7 +294,10 @@ impl Game{
                 if wallet<=1{return None;}
                 let price=b.prior(&row.product,&l.resource,qty.into(),false);
                 let amount=exchange::bid_total(wallet,qty.into(),missing.max(qty.into()),price,urgency);
-                (amount>0&&amount<wallet&&price.is_none_or(|p|amount>=p)).then_some(((*key).clone(),i64::try_from(amount).ok()?))
+                if amount<=0||amount>=wallet||price.is_some_and(|p|amount<p){return None;}
+                #[cfg(test)]
+                eprintln!("QUOTE {} {id} {point} {qty} {amount} {price:?} {wallet}",v.minute);
+                Some(((*key).clone(),i64::try_from(amount).ok()?))
             });
             let reward=if let Some((key,pay))=cash{
                 s.lot=Some((id.into(),key));

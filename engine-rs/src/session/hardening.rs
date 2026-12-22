@@ -67,35 +67,6 @@ fn market_escrow_is_paid_for_food_without_a_source(){
 }
 
 #[test]
-fn residents_vary_payment_and_deadlines(){
-    let mut s=avatar();
-    let c=&s.data;
-    for day in [45,140]{
-        let timing=crate::phases::begin(true);
-        s.game.advance(c,c.at+c.day*day,None).unwrap();
-        s.game.verify_invariants(c).unwrap();
-        println!("INVARIANTS day={day} verified {:?}",crate::phases::finish(timing));
-    }
-    let state=json!(&s.game);
-    let book=&state["obligations"];
-    let terms=book["history"].as_array().unwrap().iter().chain(book["live"].as_object().unwrap().values());
-    let mut split=false;
-    let mut cash=false;
-    let mut deadlines=std::collections::BTreeSet::new();
-    for r in terms{
-        // 商队也会按商路条款锁钱雇工，不能替代在籍居民自己的报价。
-        if !c.residents.contains_key(r["issuer"].as_str().unwrap()){continue;}
-        deadlines.insert((r["expiresAtMinute"].as_i64().unwrap()-r["createdAtMinute"].as_i64().unwrap(),r["duration"].as_i64().unwrap()));
-        if r["reward"]["account"].is_null(){
-            split|=r["reward"]["qty"].as_i64().unwrap()*2!=r["deliver"]["qty"].as_i64().unwrap();
-        }else{
-            cash|=c.items[r["reward"]["resource"].as_str().unwrap()].medium;
-        }
-    }
-    assert!(split&&cash&&deadlines.len()>1,"split={split} cash={cash} deadlines={deadlines:?}");
-}
-
-#[test]
 fn human_barter_wakes_idle_seller(){
     let mut s=open("barter");
     let [a,b,x,y]=Game::trade_sample(false);

@@ -1,6 +1,8 @@
 use super::*;
 #[cfg(test)]
 mod evidence;
+#[cfg(test)]
+mod quotes;
 use crate::ledger::{Lot,Source};
 use serde::Deserialize;
 

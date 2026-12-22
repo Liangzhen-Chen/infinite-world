@@ -1,0 +1,81 @@
+//! 按实际条款逐日入账，在记忆过期前收齐结案记录。商队雇工与居民自发报价分列。
+use super::*;
+use crate::day0::Day0;
+use std::path::Path;
+
+#[test]
+fn residents_vary_payment_and_deadlines(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let kind:BTreeMap<_,_>=day.initial.county["residents"].as_object().unwrap().iter()
+        .map(|(id,row)|(id.clone(),row["settlement"].as_str().unwrap().to_owned())).collect();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    let opening=&day.initial.opening;
+    let row=&opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    assert_eq!(g.act(&c,opening,&json!({"payload":"act","act":row["act"],
+        "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
+    let mut records=BTreeMap::new();
+    let mut walks=BTreeMap::<String,Vec<_>>::new();
+    for day in 1..=140{
+        for _ in 0..c.day{
+            g.advance(&c,g.minute+1,None).unwrap();
+            for r in g.obligations.live.values().filter(|r|r.remaining==0){
+                let Some(worker)=r.counterparty.as_deref() else{continue};
+                let a=&g.actors()[worker];
+                if let Some(act)=a.activity().as_ref().filter(|act|act.started==g.minute){
+                    if let Action::Walk{place,..}=&act.action{
+                        let maker=&g.actors()[&r.issuer];
+                        walks.entry(r.id.clone()).or_default().push(json!([g.minute,a.site(),place,maker.site(),maker.busy(),r.deadline_minute]));
+                    }
+                }
+            }
+        }
+        for r in g.obligations.live.values().chain(&g.obligations.history){records.insert(r.id.clone(),r.clone());}
+        if day==45||day==140{
+            g.verify_invariants(&c).unwrap();
+            println!("INVARIANTS day={day} verified");
+        }
+    }
+    assert_eq!(records.len() as u64,g.obligations.next);
+    let mut split=false;
+    let mut cash=false;
+    let mut deadlines=BTreeSet::new();
+    let mut summary=BTreeMap::<String,[i64;4]>::new();
+    let mut rows:Vec<_>=records.values().collect();
+    rows.sort_by_key(|r|r.created_at_minute);
+    let mut prior=BTreeMap::<_,&Agreement>::new();
+    let mut duplicate=None;
+    for r in rows{
+        let mode=if r.reward.account.is_none(){"split"}else if c.items[&r.reward.resource].medium{"cash"}else{"goods"};
+        let group=kind.get(&r.issuer).map_or("visitor",String::as_str);
+        let reason=if r.status=="cancelled"{
+            if r.closed_at_minute==Some(r.expires_at_minute){"expired"}else{"early"}
+        }else{r.status.as_str()};
+        let totals=summary.entry(format!("{group}/{mode}/{reason}")).or_default();
+        totals[0]+=1;
+        if r.reward.account.is_some()&&matches!(r.status.as_str(),"cancelled"|"breached"){totals[1]+=r.reward.qty;}
+        if !c.residents.contains_key(&r.issuer){continue;}
+        deadlines.insert((r.expires_at_minute-r.created_at_minute,r.duration));
+        split|=mode=="split"&&r.reward.qty*2!=r.deliver.qty;
+        cash|=mode=="cash";
+        let key=(&r.issuer,&r.place,&r.deliver.source,&r.deliver.resource);
+        if let Some(old)=prior.insert(key,r){
+            if old.status=="cancelled"&&old.closed_at_minute==Some(r.created_at_minute){
+                totals[2]+=1;
+                if old.deliver.qty==r.deliver.qty&&old.reward.resource==r.reward.resource&&old.reward.qty==r.reward.qty&&
+                    old.reward.account.is_some()==r.reward.account.is_some()&&old.duration==r.duration{
+                    totals[3]+=1;
+                    duplicate.get_or_insert((&old.id,&r.id));
+                }
+            }
+        }
+    }
+    println!("COMMISSIONS count/refundedUnits/immediate/identical {}",json!(summary));
+    if let Some((key,path))=walks.iter().max_by_key(|(_,p)|p.len()){
+        println!("RETURN {} {}",json!(records[key]),json!(path));
+    }
+    assert!(split&&cash&&deadlines.len()>1,"split={split} cash={cash} deadlines={deadlines:?}");
+    assert_eq!(duplicate,None,"unchanged contract reposted at its own expiry");
+}
