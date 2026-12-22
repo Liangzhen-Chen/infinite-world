@@ -1,0 +1,214 @@
+import zh from './chronicle.zh.json' with { type: 'json' };
+
+/** @typedef {Readonly<Record<string, string | Readonly<{label: string}>>> | import('./labels.mjs').Labels} Dictionary */
+/** @typedef {'travel' | 'trade' | 'work' | 'sights'} EventCategory */
+/** @typedef {{type?: string} & Readonly<Record<string, unknown>>} ChronicleEvent */
+/** @typedef {{code: string, type?: string, field?: string, id?: string, label?: string}} ChronicleWarning */
+
+/** @type {ReadonlyMap<string, readonly [EventCategory, ...string[]]>} */
+const events = new Map([
+  ['move', ['travel', 'actor', 'place']],
+  ['moveBlocked', ['travel', 'actor', 'reason']],
+  ['interrupted', ['work', 'actor', 'action', 'reason']],
+  ['gather', ['work', 'actor', 'item']],
+  ['farm', ['work', 'actor', 'action', 'place']],
+  ['chopWood', ['work', 'actor', 'item']],
+  ['craft', ['work', 'actor', 'item']],
+  ['process', ['work', 'actor', 'recipe', 'item']],
+  ['eat', ['work', 'actor', 'item']],
+  ['drink', ['work', 'actor', 'item']],
+  ['hunger', ['work', 'actor']],
+  ['thirst', ['work', 'actor']],
+  ['warm', ['work', 'actor']],
+  ['rest', ['work', 'actor']],
+  ['sleep', ['work', 'actor']],
+  ['faint', ['work', 'actor']],
+  ['reshape', ['work', 'actor']],
+  ['offer', ['trade', 'actor', 'item', 'wanted']],
+  ['trade', ['trade', 'actor', 'counterparty', 'item', 'wanted']],
+  ['negotiate', ['trade', 'actor', 'counterparty', 'item', 'wanted']],
+  ['cancelOffer', ['trade', 'actor', 'item']],
+  ['postAgreement', ['trade', 'actor', 'item']],
+  ['acceptAgreement', ['trade', 'actor', 'counterparty', 'item']],
+  ['fulfillAgreement', ['trade', 'actor', 'item']],
+  ['breachAgreement', ['trade', 'actor', 'item']],
+  ['cancelAgreement', ['trade', 'actor', 'item']],
+  ['wear', ['work', 'item']],
+  ['caravanArrive', ['sights', 'place']],
+  ['caravanDepart', ['sights', 'place']],
+  ['daylight', ['sights']],
+  ['nightfall', ['sights']],
+  ['weather', ['sights', 'weather', 'place']],
+]);
+
+const roles = { actor: 'person', counterparty: 'person', wanted: 'item', location: 'place' };
+const quantityFields = ['item', 'wanted'];
+const minutesPerHour = 60;
+const hoursPerDay = 24;
+
+/** @param {unknown} value @returns {value is string} */
+export function isDisplayText(value) {
+  return typeof value === 'string' && /\p{Script=Han}/u.test(value)
+    && !/(?:[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+|E-[A-Z][A-Z0-9-]*|\b(?:undefined|null|NaN|Infinity)\b)/i.test(value);
+}
+
+/** @param {Dictionary} labels @param {unknown} code */
+export function displayLabel(labels, code) {
+  if (typeof code !== 'string' || !code) return;
+  if (typeof labels.labelOf === 'function') {
+    const result = labels.labelOf(code);
+    return result.translated && result.text !== code && isDisplayText(result.text) ? result.text : undefined;
+  }
+  if (!Object.hasOwn(labels, code)) return;
+  const row = labels[code];
+  const text = typeof row === 'string' ? row : row?.label;
+  return text !== code && isDisplayText(text) ? text : undefined;
+}
+
+/** @param {unknown} value */
+export function amountText(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return String(value);
+  if (typeof value === 'string' && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return value;
+}
+
+/**
+ * Only the copy supplies placeholders. Substitutions are single-pass, including when a name contains braces.
+ * @param {string} template @param {Readonly<Record<string, string | number>>} values
+ */
+export function fillCopy(template, values) {
+  return template.replace(/\{([a-zA-Z]+)\}/g, (_, field) => {
+    const value = Object.hasOwn(values, field) ? values[field] : undefined;
+    if (typeof value !== 'string' && !Number.isFinite(value)) throw new TypeError('E-CHRONICLE-COPY');
+    return String(value);
+  });
+}
+
+/** @param {unknown} value @returns {value is number} */
+export function isGameMinute(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** HUD 的 day 从零起算。 @param {number} day @param {typeof zh} [copy] */
+export function formatGameDay(day, copy = zh) {
+  if (!isGameMinute(day) || !Number.isSafeInteger(day + 1)) throw new TypeError('E-CHRONICLE-DAY');
+  return fillCopy(copy.day, { day: day + 1 });
+}
+
+/** @param {number} minuteOfDay */
+export function formatGameClock(minuteOfDay) {
+  if (!isGameMinute(minuteOfDay)) throw new TypeError('E-CHRONICLE-CLOCK');
+  return [Math.floor(minuteOfDay / minutesPerHour), minuteOfDay % minutesPerHour]
+    .map(value => String(value).padStart(2, '0')).join(':');
+}
+
+/** @param {{day: number, minuteOfDay: number}} at @param {typeof zh} [copy] */
+export function formatGameTime(at, copy = zh) {
+  return fillCopy(copy.clock, { day: formatGameDay(at.day, copy), clock: formatGameClock(at.minuteOfDay) });
+}
+
+/** 只格式化引擎给出的时长，不从时钟推算。 @param {number} minutes @param {typeof zh} [copy] */
+export function formatGameDuration(minutes, copy = zh) {
+  if (!isGameMinute(minutes)) throw new TypeError('E-CHRONICLE-DURATION');
+  const totalHours = Math.floor(minutes / minutesPerHour);
+  const day = Math.floor(totalHours / hoursPerDay);
+  const hour = totalHours % hoursPerDay;
+  const minute = minutes % minutesPerHour;
+  return [
+    day > 0 && fillCopy(copy.duration.day, { value: day }),
+    hour > 0 && fillCopy(copy.duration.hour, { value: hour }),
+    (minute > 0 || minutes === 0) && fillCopy(copy.duration.minute, { value: minute }),
+  ].filter(Boolean).join('');
+}
+
+/**
+ * @param {Dictionary} labels @param {typeof zh} copy
+ * @param {(issue: ChronicleWarning) => void} warn
+ */
+export function chronicleText(labels, copy, warn) {
+  /** @param {unknown} key @param {string} field */
+  function lookup(key, field) {
+    if (typeof key !== 'string' || !key.trim()) {
+      warn({ code: key == null || key === '' ? 'missing-field' : 'invalid-field', field });
+      return;
+    }
+    const name = displayLabel(labels, key);
+    if (name === undefined) warn({ code: 'missing-label', field, label: key });
+    return name;
+  }
+  return {
+    /** @param {unknown} key @param {keyof typeof zh.unknown} role @param {string} [field] */
+    name(key, role, field = role) {
+      return lookup(key, field) ?? copy.unknown[role];
+    },
+    /** @param {unknown} value @param {unknown} unit @param {string} field */
+    amount(value, unit, field) {
+      const qty = amountText(value);
+      const name = lookup(unit, field + '.unit');
+      if (qty === undefined) {
+        warn({ code: value == null ? 'missing-field' : 'invalid-field', field: field + '.qty' });
+        return;
+      }
+      return name === undefined ? fillCopy(copy.amountWithoutUnit, { qty }) : fillCopy(copy.amount, { qty, unit: name });
+    },
+  };
+}
+
+/**
+ * Copies only fields used by the event projection, in a stable order for exact retransmission checks.
+ * @param {ChronicleEvent} event @returns {ChronicleEvent}
+ */
+export function projectChronicleEvent(event) {
+  const type = event.type;
+  const fields = events.get(type)?.slice(1) ?? [];
+  /** @type {{type?: string} & Record<string, unknown>} */
+  const projected = { type };
+  for (const field of [...fields, 'location']) {
+    if (Object.hasOwn(event, field)) projected[field] = event[field];
+  }
+  for (const field of quantityFields) {
+    const key = field + 'Quantity';
+    if (!fields.includes(field) || !Object.hasOwn(event, key)) continue;
+    const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[key]);
+    projected[key] = { qty: quantity?.qty, unit: quantity?.unit };
+  }
+  return projected;
+}
+
+/**
+ * 014B supplies a normalized, already perceived fact. Its fields are dictionary keys,
+ * with actor/counterparty, place, item/wanted, action, recipe, reason and weather used by type.
+ * Optional itemQuantity/wantedQuantity carry a display-unit quantity {qty, unit}.
+ * Optional location is the place where this fact was observed.
+ * @param {ChronicleEvent} event @param {Dictionary} labels
+ * @param {typeof zh} [copy] @returns {{text: string, category: EventCategory, warnings: ChronicleWarning[]}}
+ */
+export function formatChronicle(event, labels, copy = zh) {
+  const type = typeof event?.type === 'string' ? event.type : undefined;
+  const fields = events.get(type);
+  if (!fields) {
+    return { text: copy.unknownEvent, category: 'sights', warnings: [{ code: 'unknown-event', type }] };
+  }
+  const [category, ...keys] = fields;
+  /** @type {ChronicleWarning[]} */
+  const warnings = [];
+  const resolver = chronicleText(labels, copy, warning => warnings.push({ ...warning, type }));
+  /** @type {Record<string, string>} */
+  const names = {};
+  for (const field of keys) {
+    const role = /** @type {keyof typeof zh.unknown} */ (roles[field] ?? field);
+    names[field] = resolver.name(Object.hasOwn(event, field) ? event[field] : undefined, role, field);
+  }
+  for (const field of quantityFields) {
+    if (!Object.hasOwn(names, field)) continue;
+    const quantityField = field + 'Quantity';
+    if (!Object.hasOwn(event, quantityField)) continue;
+    const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[quantityField]);
+    const amount = resolver.amount(quantity?.qty, quantity?.unit, quantityField);
+    if (amount !== undefined) names[field] = fillCopy(copy.quantity, { amount, item: names[field] });
+  }
+  let text = fillCopy(copy.events[type], names);
+  if (Object.hasOwn(event, 'location') && !(keys.includes('place') && event.location === event.place)) {
+    text += fillCopy(copy.location, { place: resolver.name(event.location, 'place', 'location') });
+  }
+  return { text, category, warnings };
+}
