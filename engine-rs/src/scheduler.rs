@@ -116,6 +116,10 @@ impl Game{
         let sort=crate::phases::Phase::Order.start();
         let mut order:Vec<_>=self.due().range(..=now).flat_map(|(_,batch)|batch.iter().copied()).collect();
         let hearing=self.audible();
+        for peer in &hearing{
+            let id=&names[peer.0];
+            if self.seats.contains(id){self.remember_replies(c,id);}
+        }
         order.extend(hearing.iter().copied());
         let sort_order=|order:&mut Vec<Person>|{
             if order.len()<2{return;}

@@ -56,6 +56,12 @@ impl Game {
             if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
             let mut deliveries=std::collections::BTreeMap::new();
             if op=="obligation.fulfill"{
+                // 已截止的旧卡仍按当事人自己的约定簿给出准入拒因，不把历史约定重新挂上菜单。
+                for agreement in self.personal_agreements(id){
+                    if let Err(reason)=agreement.check_time(self.minute){
+                        menu.blocked_targets.entry(action.clone()).or_default().insert(agreement.id.clone(),reason);
+                    }
+                }
                 for agreement in self.known_agreements(id).filter(|a|a.status=="active"&&a.counterparty.as_deref()==Some(id)){
                     let reason=match self.delivery_ready(c,id,agreement){
                         Err(reason)=>reason,

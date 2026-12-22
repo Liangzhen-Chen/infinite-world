@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) mod chronicle;
 use crate::memory::{Trace,witness};
 use crate::index::Good;
 
@@ -153,19 +154,28 @@ impl Game{
                 .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
                 .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
         }else{Vec::new()};
-        let observations=&mut self.actors[i].observations;
+        let actor=&mut self.actors[i];
+        let observations=&mut actor.observations;
+        let personal=self.seats.contains(id);
         match observations.binary_search_by_key(&site,|o|o.site){
             Ok(k)=>{
                 let old=&mut observations[k];
-                old.encounters+=u32::from(self.minute!=old.minute);
-                old.minute=self.minute;
+                // 交还居民控制后，既有见闻仍随观察更新，不能把新时间挂在旧序号上。
+                if old.sequence.map_or(personal,|_|old.minute!=self.minute){
+                    old.sequence=Some(actor.recall.serial.stamp(self.minute).sequence);
+                }
+                let mut trace=old.trace();
+                trace.revisit(&c.parameters,self.minute);
+                old.encounters=trace.repeats;
+                old.minute=trace.minute;
                 if old.stored!=stored||!old.goods_seen.fresh(&c.parameters,self.minute){
                     old.goods_seen=seen;
                 }else if arrived{old.goods_seen.revisit(&c.parameters,self.minute);}
                 old.stored=stored;
                 old.household=household;
             }
-            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household})
+            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household,
+                opening:None,sequence:personal.then(||actor.recall.serial.stamp(self.minute).sequence)})
         }
     }
 

@@ -348,6 +348,7 @@ impl Game {
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
+        use crate::game::{Event,Use};
         let receipt=self.seats.contains(id);
         let arrived=matches!(action,Action::Walk{..});
         let mut facts=Value::Null;
@@ -372,6 +373,7 @@ impl Game {
                 if done<1{return Ok(Value::Null);}
                 let leg=self.work_yield(c,id,&point,&stock,&method,due-started,Some(done))?;
                 let made=leg.qty;
+                let product=receipt.then(||leg.resource.clone());
                 if let Some(key)=&obligation{
                     self.check_commission(c,key,id,&point,&stock,made)?;
                 }
@@ -387,6 +389,10 @@ impl Game {
                 }else{self.write_take(c,id,leg)?};
                 if let Some(key)=obligation{self.record_draw(key,made as i64);}
                 if receipt{
+                    let item=product.unwrap();
+                    for (kind,n) in [(Use::Gather,made-ground-spill),(Use::Ground,ground),(Use::Spill,spill)]{
+                        if n>0{self.remember(c,id,Event::Goods(kind,item.clone(),n));}
+                    }
                     facts=json!({"qty":made-ground-spill,"asked":asked});
                     if ground>0{facts["ground"]=json!(ground);}
                     if broken>0{
@@ -424,7 +430,10 @@ impl Game {
                 if self.metrics.flow&&self.has_assignment(id){
                     eprintln!("ASSIGNMENT-MEAL {}",json!([self.minute,id,self.actors()[id].site(),resource,n,started]));
                 }
-                if receipt{facts=json!({"qty":n,"asked":qty});}
+                if receipt{
+                    self.remember(c,id,Event::Goods(Use::Ingest,resource,n.into()));
+                    facts=json!({"qty":n,"asked":qty});
+                }
             }
             Action::Stow{direction,owner,key,qty:asked,to}=>{
                 let _storage=crate::phases::Phase::Storage.start();
@@ -435,6 +444,7 @@ impl Game {
                 let qty=lot.qty.min(asked.into());
                 if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
                 let individual=lot.instance.is_some();
+                let item=receipt.then(||lot.resource.clone());
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
                 let held=match direction{
                     Direction::Put|Direction::Pick=>{
@@ -476,7 +486,12 @@ impl Game {
                 if let Some(house)=to.as_deref().filter(|&h|h!=id){
                     self.handed(c,id,house,&audience);
                 }
-                if receipt{facts=json!({"qty":qty as i64,"asked":asked});}
+                if let Some(item)=item{
+                    let kind=match direction{Direction::Put=>Use::Put,Direction::Pick=>Use::Pick,Direction::Wear=>Use::WearClothes,
+                        Direction::Doff=>Use::Doff,Direction::Takeout=>Use::Takeout};
+                    self.remember(c,id,Event::Goods(kind,item,qty));
+                    facts=json!({"qty":qty as i64,"asked":asked});
+                }
             }
             Action::Craft{recipe,batches,skill}=>{
                 let check=if interrupted{Tools::VerifiedUntilStop}else{Tools::Required};
@@ -505,12 +520,20 @@ impl Game {
                 let inputs=plan.legs.iter().filter(|l|l.to.is_none()).map(|l|(recipe.clone(),l.resource.clone(),l.qty)).collect::<Vec<_>>();
                 let fuel:Vec<_>=plan.legs.iter().filter(|l|l.to.is_none()&&c.usage.home.fuels.contains_key(&l.resource))
                     .map(|l|(l.resource.clone(),l.qty)).collect();
+                let output=receipt.then(||plan.legs.iter().filter(|l|matches!(l.from,Source::Craft))
+                    .map(|l|(l.resource.clone(),l.qty,l.to.as_ref().is_some_and(|(_,p)|p.is_some()))).collect::<Vec<_>>());
                 if let Some(restore)=c.recipes[&recipe].mend{
                     let [piece]=plan.tools.as_slice() else{return Err(UNKNOWN)};
                     if plan.facts["failed"]==0{self.mend(c,id,&plan.legs,piece,restore)?;}
                     else{self.post(c,&plan.legs)?;}
                 }else{self.use_pieces(c,id,plan.legs,&plan.tools)?;}
                 for (resource,n) in fuel{self.notice(c,id,"notice_firing",&resource,n);}
+                if let Some(output)=output{
+                    for (item,n,ground) in output{
+                        self.remember(c,id,Event::Goods(if ground{Use::Ground}else{Use::Craft},item,n));
+                    }
+                    if plan.facts["failed"]!=0{self.remember(c,id,Event::Failed(recipe));}
+                }
                 self.metrics.used_tools+=plan.tools.len() as u64;
                 #[cfg(test)]
                 self.metrics.transformed.extend(inputs);
@@ -519,8 +542,12 @@ impl Game {
                 facts=plan.facts;
                 facts["asked"]=json!(batches);
             }
-            Action::Sleep=>self.warm_rest(c,id,started,elapsed)?,
-            Action::Wait|Action::Await=>{}
+            Action::Sleep=>{
+                self.warm_rest(c,id,started,elapsed)?;
+                if receipt&&interrupted{self.remember(c,id,Event::Awaken(elapsed));}
+            }
+            Action::Wait=>if receipt{self.remember(c,id,Event::Wait{elapsed,interrupted});},
+            Action::Await=>{}
         }
         let observation=crate::phases::Phase::Observation.start();
         // 原版 observer.onPlaced / onAway 才写取用点和市场记忆。

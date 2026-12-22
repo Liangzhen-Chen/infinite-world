@@ -14,12 +14,12 @@ impl Session {
                 // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色或本局化身。
                 e["actor"].as_str().is_some_and(|id|c.residents.contains_key(id)||point.birth.as_ref().and_then(|choice|c.birth(choice)).is_some_and(|t|t.subject==id))&&
                 e["minute"].as_i64().is_some_and(|t|(c.at..=now).contains(&t))&&
-                e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
+                (e.get("fact").is_some()||e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
                     Some("notice_firing"|"notice_heating")=>c.usage.home.fuels.contains_key(r)&&e["qty"].as_i64().is_some_and(|q|q>0),
                     Some("notice_cold")=>r.is_empty()&&e["qty"]==0,
                     Some("notice_mended"|"notice_broken")=>c.usage.rules.contains_key(r)&&e["qty"]==1,
                     _=>false,
-                }))
+                })))
                 ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
                 ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors().find(name).is_none())))
             ||point.offers().len() as u64>point.offer_seq()||point.offer_seq()>=(1u64<<53){return Err(CORRUPT);}

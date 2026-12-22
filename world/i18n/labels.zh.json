@@ -47,6 +47,9 @@
  "uitok_gross": {
   "label": "交付总件数"
  },
+ "why_delivery_expired": {
+  "label": "这项约定已经过了期限，不能再按这份约定交货了。"
+ },
  "why_delivery_busy": {
   "label": "收货人正忙。等对方停下手里的事，再在交接点交货。"
  },
@@ -112,6 +115,9 @@
  },
  "atlas_news": {
   "label": "眼下值得留意"
+ },
+ "atlas_memory": {
+  "label": "记事本"
  },
  "atlas_journal": {
   "label": "经历"
@@ -258,7 +264,7 @@
   "label": "前往 {0}"
  },
  "atlas_roadTime": {
-  "label": "走了 {0} / {1} 分钟"
+  "label": "已经走了{0}，全程预计要{1}。"
  },
  "atlas_travelNote": {
   "label": "中途落脚会停在已走过的路口。"
@@ -318,7 +324,7 @@
   "label": "地上"
  },
  "atlas_fromNow": {
-  "label": "{0} 前，曾见 {1}"
+  "label": "{0}前曾见到{1}。"
  },
  "atlas_minutes": {
   "label": "{0} 分钟"
@@ -414,7 +420,7 @@
   "label": "这次要（升）"
  },
  "uitok_fact_minutes": {
-  "label": "分钟"
+  "label": "用时"
  },
  "uitok_fact_limit": {
   "label": "上限（分钟）"
@@ -432,10 +438,10 @@
   "label": "做坏（批）"
  },
  "uitok_fact_elapsed": {
-  "label": "已过（分钟）"
+  "label": "已用时"
  },
  "uitok_fact_planned": {
-  "label": "原定（分钟）"
+  "label": "原定用时"
  },
  "menu_chargen": {
   "label": "开局"
@@ -745,7 +751,7 @@
   "label": "容器里还装着东西，倒空了才能交给别人"
  },
  "E-ACT-BUSY": {
-  "label": "正忙",
+  "label": "手头的事还没做完，等忙完再试。",
   "hint": "手头的事还没做完，先等它结束。"
  },
  "why_asleep": {
@@ -5923,6 +5929,7 @@
   "label": "温果醋饮"
  },
  "res_water": {
+  "chronicle": "清水",
   "label": "清水一份"
  },
  "res_wax_candle": {
@@ -6220,7 +6227,7 @@
   "label": "我在哪"
  },
  "uitok_blk_log": {
-  "label": "记录"
+  "label": "本页操作回执"
  },
  "uitok_blk_menu": {
   "label": "可做的事"
@@ -6265,15 +6272,19 @@
   "label": "此地有人挂着的"
  },
  "uitok_unit_g": {
+  "chronicle": "克",
   "label": "g"
  },
  "uitok_unit_kg": {
+  "chronicle": "千克",
   "label": "kg"
  },
  "uitok_unit_l": {
+  "chronicle": "升",
   "label": "L"
  },
  "uitok_unit_ml": {
+  "chronicle": "毫升",
   "label": "mL"
  },
  "uitok_unit_piece": {
@@ -6286,7 +6297,7 @@
   "label": "历法"
  },
  "uitok_fld_day": {
-  "label": "第几日"
+  "label": "日期"
  },
  "uitok_fld_day_part": {
   "label": "时段"
@@ -6343,7 +6354,7 @@
   "label": "有内容被丢弃"
  },
  "uitok_notice_previous": {
-  "label": "最新存档损坏，已退回上一份。恢复时刻为世界时间"
+  "label": "最新存档损坏，已退回上一份。恢复到了"
  },
  "uitok_notice_slots": {
   "label": "没能读取存档槽数，存读档暂不可用。请检查宿主连接后刷新。"
@@ -6523,13 +6534,13 @@
   "label": "还价"
  },
  "uitok_fld_expires_in": {
-  "label": "剩余分钟"
+  "label": "剩余时间"
  },
  "uitok_fld_reply_to": {
   "label": "回的是"
  },
  "uitok_fld_heard_in": {
-  "label": "对方听完还要（分钟）"
+  "label": "对方听完还要"
  },
  "uitok_fld_own_cannot": {
   "label": "你这张单此刻交不出"
@@ -6550,7 +6561,7 @@
   "label": "记得的别处取用点"
  },
  "uitok_fld_seen_ago": {
-  "label": "多少分钟前看见的"
+  "label": "距上次看见已过"
  },
  "uitok_fld_facility": {
   "label": "这里是"
