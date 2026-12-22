@@ -378,17 +378,24 @@ impl Game {
         // 同时留存最大原批次，供不可交出的整件给出准确拒因。
         let mut payment=BTreeMap::<Good,[Option<(&String,&crate::ledger::Lot)>;2]>::new();
         let mut prepared=false;
+        let mut makers=BTreeMap::new();
+        let mut payments=BTreeMap::new();
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
         let mut append=|o:&'a Offer|{
             if !o.visible(id,site,self.minute){return;}
             let maker=o.publisher.expect("indexed offer");
-            let busy=self.actors()[maker].busy();
-            let absent=(maker!=me&&!self.actors()[maker].visible_at(site)).then_some("why_maker_away");
-            // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
-            let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
-            let answerable=!waiting&&!busy&&face.is_ok()&&
-                !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
+            let status=||{
+                let busy=self.actors()[maker].busy();
+                let absent=(maker!=me&&!self.actors()[maker].visible_at(site)).then_some("why_maker_away");
+                let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
+                let answerable=!waiting&&!busy&&face.is_ok()&&
+                    !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
+                (busy,absent,face,answerable)
+            };
+            let (busy,absent,face,answerable)=*makers.entry(maker).or_insert_with(status);
+            #[cfg(test)]
+            assert_eq!((busy,absent,face,answerable),status(),"stale quote contact");
             let mut reason=absent.or(busy.then_some("why_maker_busy"));
             let mut cannot=None;
             if let Some((c,_lots))=terms.filter(|_|!busy&&absent.is_none()){
@@ -413,7 +420,12 @@ impl Game {
                         let (k,lot)=available.filter(|(_,l)|l.qty>=o.want_qty.into())
                             .or_else(||held.filter(|(_,l)|l.qty>=o.want_qty.into()))
                             .ok_or("why_not_enough")?;
-                        self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
+                        // 同一货种可能有多个整件批次，必须保留本次实际选中的账户。
+                        let key=(goods.want,o.want_qty,goods.give,o.qty,k.as_str());
+                        let result=*payments.entry(key).or_insert_with(||self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false));
+                        #[cfg(test)]
+                        assert_eq!(result,self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false),"stale quote payment");
+                        result
                     }).err();
                 }
             }
@@ -515,7 +527,7 @@ impl Game {
         if !lot.loose{
             let instance=lot.instance.as_ref().ok_or("why_held_piece")?;
             let actor=&self.actors()[owner];
-            let carry=c.parameters.stow["carryKind"].as_str().ok_or(INVALID)?;
+            let carry=c.parameters.carry_kind.as_deref().ok_or(INVALID)?;
             let mut edges=actor.body.holdings.iter().filter(|e|e["subject"]==*instance);
             if lot.qty!=1||lot.holding.as_deref()!=Some(carry)||actor.activity().is_some()
                 ||edges.next().is_none_or(|e|e["kind"]!=carry)||edges.next().is_some(){return Err("why_held_piece");}

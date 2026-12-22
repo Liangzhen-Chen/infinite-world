@@ -35,6 +35,7 @@ struct Belief<'a>{
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
     prices:std::cell::OnceCell<exchange::Prices>,
+    stations:std::cell::RefCell<std::collections::BTreeMap<(usize,Option<Site>,bool),Option<Option<usize>>>>,
     pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
     tools:&'a [String],
@@ -138,12 +139,17 @@ impl Belief<'_>{
 
     // 只读物品和物种表。摄入收益仍用本人当前的储备、胃容量及曲线计算。
     fn nutrition_at(&self,idx:usize,name:&str)->i64{
+        if let Some(&good)=self.products.id.get(name){return self.nutrition_good(idx,good);}
         let b=&self.view.body;
         let need=&b.needs[idx].id;
-        if let Some((_,units))=self.nutrition.get(idx).filter(|(id,_)|id==need){
-            return self.products.id.get(name).map_or(0,|g|units[g.0]);
-        }
+        if self.nutrition.get(idx).is_some_and(|(id,_)|id==need){return 0;}
         self.items.get(name).and_then(|it|it.supply[&b.species].get(need)).copied().unwrap_or(0)
+    }
+
+    fn nutrition_good(&self,idx:usize,good:crate::index::Good)->i64{
+        let need=&self.view.body.needs[idx].id;
+        if let Some((_,units))=self.nutrition.get(idx).filter(|(id,_)|id==need){return units[good.0];}
+        self.items[self.products.name(good)].supply[&self.view.body.species].get(need).copied().unwrap_or(0)
     }
 
     fn portion(&self,idx:usize,item:&Item,have:i128)->Option<(i64,i64,i64)>{
@@ -380,8 +386,12 @@ impl Belief<'_>{
 impl Game{
     fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
+        let mut scores=std::collections::BTreeMap::new();
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
-            let skill=a.score(c,&r.skill,self.minute).1?;
+            let score=*scores.entry(r.skill.as_str()).or_insert_with(||a.score(c,&r.skill,self.minute).1);
+            #[cfg(test)]
+            assert_eq!(score,a.score(c,&r.skill,self.minute).1,"stale craft score");
+            let skill=score?;
             c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
             r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
                 .then_some((name.as_str(),r,skill))
@@ -498,9 +508,9 @@ impl Game{
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
-            (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
+            (!l.loose&&l.holding.as_deref()!=c.parameters.carry_kind.as_deref()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
-            sale_limit:Default::default(),
+            sale_limit:Default::default(),stations:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
@@ -580,10 +590,14 @@ impl Game{
                 &&!a.trials.iter().any(|t|t.site==site){continue;}
             // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
             let local_supply=!commerce&&c.geo.town[site.0]==belief.town&&products.iter().any(|name|
-                c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
+                {let g=c.products.id[*name];c.products.fuel[g.0]&&belief.recall.wants.iter().any(|&(want,_)|want==g)});
             if !shop_site&&!local_supply&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 if !any_felt{continue;}
-                let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
+                let useful=|resource:&str|{
+                    let good=c.products.id.get(resource).copied();
+                    v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&
+                        good.map_or_else(||belief.nutrition_at(i,resource),|g|belief.nutrition_good(i,g))>0)
+                };
                 if !products.iter().any(|r|useful(r))&&
                    !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
                    !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
