@@ -175,7 +175,7 @@ impl Belief<'_>{
         local.chain(stored).sum()
     }
 
-    fn recent(&self,d:&crate::memory::Deal)->bool{
+    pub(super) fn recent(&self,d:&crate::memory::Deal)->bool{
         let age=self.view.minute-d.minute;
         age<self.parameters.history&&age<=self.parameters.stability
     }
@@ -193,7 +193,7 @@ impl Belief<'_>{
         }).get(&(*self.products.id.get(good)?,*self.products.id.get(coin)?)).copied()
     }
 
-    fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
+    pub(super) fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
         if !self.items[coin].medium{return self.public_price(good,coin);}
         self.recall.deals.iter().rev().find(|d|d.item==good&&d.currency==coin&&self.recent(d))
             .map(|d|(d.amount as i128,d.pieces as i128)).or_else(||self.public_price(good,coin))
@@ -216,7 +216,7 @@ impl Belief<'_>{
     }
 
     // 试挂不能用未知原料的零估值。直接应单和还价沿用原有的部分估值。
-    fn input_cost(&self,name:&str,coin:&str,qty:i128,complete:bool)->Option<i128>{
+    pub(super) fn input_cost(&self,name:&str,coin:&str,qty:i128,complete:bool)->Option<i128>{
         if !self.products.made[self.products.id[name].0]{return None;}
         self.recipes.values().filter_map(|r|{
             let out=r.outputs.iter().find(|p|p.resource==name)?;

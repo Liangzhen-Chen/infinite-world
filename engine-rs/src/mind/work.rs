@@ -4,6 +4,29 @@ use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Ord
 
 enum Pickup { Ingredient, FullBatch, ForSale }
 
+#[derive(PartialEq,Eq,Debug,Copy,Clone)]
+struct Margin{coin:Good,net:i128,minutes:i64,product:Good,seq:u64}
+
+impl Margin{
+    fn better(&self,other:&Self)->bool{
+        // 不同币种间没有汇率。固定按计价物顺序，同币种先比单位工时再比总净收入。
+        self.coin.cmp(&other.coin)
+            .then_with(||(other.net*i128::from(self.minutes)).cmp(&(self.net*i128::from(other.minutes))))
+            .then(other.net.cmp(&self.net)).then(self.product.cmp(&other.product)).then(self.seq.cmp(&other.seq)).is_lt()
+    }
+}
+
+#[test]
+fn profitable_batch_is_independent_of_order_sequence(){
+    let a=Margin{coin:Good(1),net:2,minutes:60,product:Good(2),seq:2};
+    let b=Margin{net:6,minutes:90,product:Good(3),seq:4,..a};
+    let c=Margin{net:1,minutes:15,product:Good(4),seq:3,..a};
+    let d=Margin{net:3,minutes:100,..a};
+    let choose=|v:[Margin;4]|v.into_iter().reduce(|x,y|if y.better(&x){y}else{x});
+    assert_eq!(choose([a,b,c,d]),Some(b));
+    assert_eq!(choose([d,c,b,a]),Some(b));
+}
+
 // 熟食只凭本集亲耳听到的需求备货。闭集后保留行情记忆，
 // 不再拿家中口粮反复做无人收取的批次。已经接下的工单按自身期限处理。
 fn prepared_food(products:&crate::index::Products,v:&super::SubjectiveView<'_>,g:Good)->bool{
@@ -135,7 +158,7 @@ impl Game{
                     if b.goods_spare(g)<=0{
                         if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
                         if !b.routes_ready{self.routes(c,id,b);}
-                        if !b.can_supply(g)&&!made.contains(&(g,true)){continue;}
+                        if !made.contains(&(g,true))&&!b.can_supply(g){continue;}
                     }
                     let entry=(g,qty,Trace{minute:now,repeats:0});
                     match position{
@@ -791,10 +814,102 @@ impl<'a> Belief<'a>{
         }))
     }
 
+    // 同一货种的整批只估一次。原单不能拆分，按单价与单号累计本趟能交的件数。
+    fn priced_batch(&self)->Option<Plan>{
+        if self.recall.cash_orders.is_empty()||self.recall.job.is_some()||self.hours.1.is_none(){return None;}
+        let v=&self.view;
+        let market=self.recall.market?;
+        let trip=self.market_only.as_ref().or_else(||self.trips.iter().find(|t|t.site==market));
+        let back=if self.location==market{0}else{trip?.minutes};
+        let mut demand=std::collections::BTreeMap::<_,Vec<_>>::new();
+        for &(o,t) in &self.recall.cash_orders{
+            if o.site!=market||o.expires-v.minute<=back||!self.actionable(o.want,t){continue;}
+            if self.location==market&&!v.offers.iter().any(|q|!q.mine&&!q.reply&&!q.busy&&Order::seen(self,q)==o){continue;}
+            demand.entry((o.want,o.give)).or_default().push(o);
+        }
+        let mut best=None;
+        for ((g,coin),mut bids) in demand{
+            let name=self.products.name(g);
+            let spare=(self.ready_to_sell(g)-self.pledged(g)).max(0);
+            if spare>0&&self.stalled(g,spare)||self.feeling(name){continue;}
+            bids.sort_unstable_by(|a,b|(i128::from(b.qty)*i128::from(a.count)).cmp(&(i128::from(a.qty)*i128::from(b.count))).then(a.seq.cmp(&b.seq)));
+            let currency=self.products.name(coin);
+            let mut consider=|step:Plan,minutes:i64,units:i128,cost:i128|{
+                let arrive=v.minute.checked_add(minutes)?;
+                if arrive>=self.hours.1?||!self.affords(minutes){return None;}
+                let mut left=units;
+                let mut gross=0i128;
+                for o in &bids{
+                    if o.expires<=arrive||i128::from(o.count)>left{continue;}
+                    gross+=i128::from(o.qty);
+                    left-=i128::from(o.count);
+                    if left==0{break;}
+                }
+                if gross<=cost{return None;}
+                let rank=Margin{coin,net:gross-cost,minutes:minutes.max(1),product:g,seq:bids[0].seq};
+                if best.as_ref().is_none_or(|(old,_)|rank.better(old)){best=Some((rank,step));}
+                Some(())
+            };
+            let hand=v.lots.iter().filter(|(k,l)|l.good==Some(g)&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>().min(spare);
+            if bids.iter().any(|o|i128::from(o.count)<=spare){
+                if self.location==market{continue;}
+                // 已有整批余货时优先带货，不再为了同一单追加生产。
+                let available=self.unslowed(name,spare-hand);
+                let ready=hand+available;
+                if !bids.iter().any(|o|i128::from(o.count)<=ready){continue;}
+                let value=self.reference(name,currency).or_else(||self.input_cost(name,currency,1,true).map(|p|(p,1)));
+                let Some((price,units))=value.filter(|(price,_)|*price>0) else{continue;};
+                let gross=bids.iter().find(|o|i128::from(o.count)<=ready).unwrap();
+                if price.checked_mul(gross.count.into()).is_none_or(|cost|i128::from(gross.qty)*units<cost){continue;}
+                if available>0{
+                    if let Some((step,dt))=self.pickups(name,available,Pickup::ForSale){consider(step,back+dt,ready,0);}
+                }else if let Some(step)=trip.and_then(|t|self.depart(t,&[])){consider(step,back,hand,0);}
+                continue;
+            }
+            for &(key,r,skill) in &self.craft{
+                let Some(out)=r.outputs.iter().find(|o|o.resource==name)else{continue;};
+                let Some(run)=self.parameters.production(self.scale,r,skill,out.qty,1)else{continue;};
+                let Some(station)=self.station(r,self.town)else{continue;};
+                let floor=run.minutes+back+station.map_or(0,|t|2*t.minutes);
+                if !bids.iter().any(|o|o.expires-v.minute>floor&&i128::from(o.count)<=run.expected){continue;}
+                let mut load=self.carried_mass();
+                let mut spent=0;
+                let mut cost=0;
+                let inputs=r.inputs.iter().filter(|group|group.iter().all(|i|i.consumed));
+                let mut delta=vec![(g,run.expected)];
+                let enough=inputs.into_iter().all(|group|{
+                    let selected=group.iter().flat_map(|o|o.items.iter().map(move |it|(it,i128::from(o.qty))))
+                        .find_map(|(it,n)|{
+                            let &k=self.products.physical.get(it)?;
+                            let item=self.products.name(k);
+                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){return None;}
+                            let (price,units)=self.reference(item,currency)?;
+                            Some((k,n,(n*price+units-1)/units))
+                        });
+                    let Some((k,n,price))=selected else{return false;};
+                    cost+=price;
+                    load+=(n-self.carried(self.products.name(k))).max(0)*i128::from(self.products.mass[k.0]);
+                    spent+=n*i128::from(self.products.mass[k.0]);
+                    delta.push((k,-n));
+                    true
+                });
+                let result_mass=r.outputs.iter().map(|o|i128::from(o.qty)*i128::from(self.items[&o.resource].mass)).sum::<i128>();
+                if !enough||cost<=0||load+(result_mass-spent).max(0)>i128::from(v.motion.capacity)
+                    ||!self.keeps(g,&delta)||!self.provisioned(r,1,&mut vec![g]){continue;}
+                if let Some((step,dt))=self.produce(key,r,skill,name,None){
+                    consider(step,dt+back+station.map_or(0,|t|t.minutes),run.expected,cost);
+                }
+            }
+        }
+        best.map(|(_,step)|step)
+    }
+
     pub(super) fn supply(&self)->Option<Plan>{
+        if let Some(step)=self.priced_batch(){return Some(step);}
         for &(key,qty,t) in &self.recall.orders{
             if !self.actionable(key,t){continue;}
-            let qty=self.recall.remaining_orders(key,qty,self.parameters,self.view.minute);
+            // 已逐单估过的现金需求不在无价的易货分支重试。
+            let qty=qty-self.recall.cash_orders.iter().filter(|(o,_)|o.want==key).map(|(o,_)|i128::from(o.count)).sum::<i128>();
             if qty<=0{continue;}
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
