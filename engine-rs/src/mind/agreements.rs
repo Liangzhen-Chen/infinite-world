@@ -245,47 +245,6 @@ impl Belief<'_>{
             give:self.products.id[&r.reward.resource],qty:r.reward.qty})
     }
 
-    // 不授予异地采收权。只为本人尚未买到的登记用料发约，酬劳从同地实售过的随身余物中托管。
-    fn goods_commission(&self)->Option<Step>{
-        let v=&self.view;
-        if self.recall.market!=Some(self.location)||self.recall.wants.is_empty()||self.recall.deals.is_empty()
-            ||v.body.needs.iter().any(|n|n.feel.is_some_and(|f|n.severity>=f)){return None;}
-        let left=(self.hours.1?-v.minute).min(self.next_need().unwrap_or(i64::MAX));
-        if left<=0||!self.affords(left){return None;}
-        for &(g,_) in &self.recall.wants{
-            let good=self.products.name(g);
-            let missing=self.lacks(g);
-            if missing<=0||!self.items[good].trade||self.products.needs_vessel(good)||
-                self.free_at_source(good)||self.agreements.iter().any(|r|r.deliver.resource==good)||
-                v.offers.iter().any(|o|o.mine&&o.goods.want==g||!o.mine&&!o.busy&&!o.reply&&
-                    o.goods.give==g&&o.cannot.is_none()&&o.expires>v.minute){continue;}
-            let Some(buy)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&!d.sold&&d.item==good&&self.recent(d))else{continue;};
-            let qty=missing.min(i128::from(buy.pieces));
-            if self.unslowed(good,qty)<qty{continue;}
-            let effort=self.recipes.values().filter_map(|r|r.outputs.iter().find(|o|o.resource==good)
-                .and_then(|o|r.minutes.checked_mul(ceiling(qty,o.qty)))).min().unwrap_or(self.parameters.stow_minutes);
-            let duration=effort.checked_add(self.parameters.stow_minutes)?;
-            let minutes=self.parameters.expiry.min(left-duration);
-            if minutes<=0{continue;}
-            for (key,l) in &v.lots{
-                let Some(pay)=l.good else{continue;};
-                if pay==g||!l.loose||!self.sale_lot(key,l)||!self.items[&l.resource].trade||self.products.medium[pay.0]
-                    ||self.products.needs_vessel(&l.resource)||self.job_uses(pay)||self.needed_share(pay)>0{continue;}
-                let Some(sale)=self.recall.deals.iter().rev().find(|d|d.sold&&d.site==self.location&&d.item==l.resource&&
-                    d.currency==buy.currency&&self.recent(d))else{continue;};
-                let Some(reward)=goods_fee(qty,buy,sale,effort,self.day,l.qty)else{continue;};
-                if !self.can_sell_amount(pay,reward.into()){continue;}
-                let mut s=Selection::default();
-                s.lot=Some((v.id.into(),(*key).clone()));
-                s.targets.insert("want".into(),good.into());
-                s.numbers.extend([("qty".into(),i64::try_from(qty).ok()?),("reward".into(),reward),
-                    ("minutes".into(),minutes),("duration".into(),duration)]);
-                return Some(Step::Commit("obligation.post",s));
-            }
-        }
-        None
-    }
-
     // 工时折算为按当前保留价补回同样备货所需的日用成本。
     fn pays_for_time(&self,o:Order,dt:i64)->bool{
         if !self.products.medium[o.give.0]{return true;}
@@ -426,7 +385,6 @@ impl Game{
             return Some(Step::Commit("obligation.accept",s));
         }
         if b.recall.market!=Some(b.location)&&b.residence!=Some(v.site){return None;}
-        if let Some(step)=b.goods_commission(){return Some(step);}
         // 分成只用于填补生理缺口。先从物种补给表排除无法摄入的货种，
         // 可食用时仍按原始时间、本人库存及真实转授权复核。
         let food=c.products.nourishing.get(&v.body.species);
@@ -621,6 +579,7 @@ fn drink_pause_needs_an_actual_drink_and_time_before_delivery(){
     assert!(b.drink_pause(&c,&landing,&home,now+c.day).is_none());
 }
 
+#[cfg(test)]
 fn goods_fee(n:i128,buy:&crate::memory::Deal,sale:&crate::memory::Deal,effort:i64,day:i64,hand:i128)->Option<i64>{
     if n<=0||effort<=0||buy.currency!=sale.currency||!sale.sold||buy.sold||buy.amount<=0||sale.amount<=0{return None;}
     let cost=n.checked_mul(buy.amount.into())?.checked_mul(sale.pieces.into())?
