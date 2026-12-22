@@ -34,10 +34,42 @@ impl Belief<'_>{
             .map_or(due,|t|due.min(now+t.max(1)))
     }
 
+    // 有约者在可取用点已经解渴后才装随行份。只装本人到约期的缺额，不占用预留的交货空间。
+    fn carry_for_meeting(&self,due:i64,back:i64,reserved:i128)->Option<Step>{
+        let v=&self.view;
+        let span=due-v.minute;
+        if back<=0||span<=back||!self.affords(back){return None;}
+        for &(mut draw,_,name,limit) in &self.harvest{
+            if !self.products.needs_vessel(name){continue;}
+            let item=&self.items[name];
+            let count=v.body.needs.iter().enumerate().filter_map(|(i,n)|{
+                if n.lethal.is_none()||n.awake<=0{return None;}
+                let unit=self.nutrition_at(i,name);
+                if unit<=0||n.reserve<=0{return None;}
+                let piece=ratio(unit,UNIT,n.reserve);
+                if piece<=0{return None;}
+                let required=i128::from(n.severity)+i128::from(n.awake)*i128::from(span)/i128::from(self.day);
+                let held=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.spendable)
+                    .map(|(_,l)|i128::from(ratio(self.nutrition_at(i,&l.resource),UNIT,n.reserve))*l.qty).sum::<i128>();
+                (required>held).then(||ceiling(required-held,piece))
+            }).max().unwrap_or(0);
+            if count<=0||limit<count||self.spare(name)<i128::from(count){continue;}
+            let mass=i128::from(count)*i128::from(item.mass);
+            let after=self.carried_mass()+mass;
+            if after+reserved>i128::from(v.motion.capacity)||self.unslowed(name,count.into())<count.into(){continue;}
+            let dt=ceiling(mass,self.parameters.methods[draw.method].rate);
+            if dt+back>=span||!self.affords(dt+back)||v.body.needs.iter().any(|n|n.awake>0&&self.left(n)<=dt){continue;}
+            draw.asked=count;
+            return Some(Step::Go(draw.into(),dt));
+        }
+        None
+    }
+
     // 去交割地途中或等人期间，只绕行本人已知、能直接摄入且来得及回场的补给点。
     fn meeting_break(&self,c:&County,place:&str,due:i64)->Option<Step>{
         let v=&self.view;
         let mut best=None;
+        let mut wait=None;
         for (i,n) in v.body.needs.iter().enumerate(){
             if n.severity<=0||n.severity<n.feel.unwrap_or(0){continue;}
             for t in &self.trips{
@@ -51,13 +83,22 @@ impl Belief<'_>{
                 let Ok((back,_))=c.walk(t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
                 let cost=t.minutes+time+back.max(1);
                 if cost>=due-v.minute{continue;}
+                // 仅在现场、轻度感知、还能完整往返时短候。身体闹钟和交付通知均可提早唤醒。
+                if v.site==place&&n.feel.is_some()&&n.marks.iter().all(|&m|n.severity<m){
+                    let slack=(due-v.minute).min(self.left(n))-cost-1;
+                    let dt=slack.min(self.revisit_at(due)-v.minute);
+                    if dt>0&&self.affords(dt+cost)&&v.body.needs.iter().all(|m|m.awake<=0||self.left(m)>dt){
+                        wait=Some(wait.map_or(dt,|prior:i64|prior.min(dt)));
+                        continue;
+                    }
+                }
                 Choice::select(&mut best,gain.into(),i128::from(cost)*i128::from(self.left(n)),||{
                     let walk=Action::Walk{place:t.place.into(),landing:t.landing.clone()};
                     (Some((t.site,i)),Plan::Start(walk,t.minutes))
                 });
             }
         }
-        let choice=best?;
+        let Some(choice)=best else{return wait.map(|dt|Step::Meet(v.minute+dt));};
         let Plan::Start(action,time)=choice.plan else{return None};
         Some(Step::Seek(action,time,choice.goal?))
     }
@@ -101,6 +142,10 @@ impl Game{
                 }
                 let back=(v.site!=r.place).then(||trip(&r.place)).flatten().filter(|(_,t)|v.minute+t<due);
                 if let Some(meal)=b.meal_before_return(Some((key,d.qty)),back.as_ref().map(|(_,t)|*t)){return Some(meal);}
+                if let Some((_,dt))=&back{
+                    let extra=c.exchange_mass(&d.resource,d.qty,&r.reward.resource,r.reward.qty).max(0);
+                    if let Some(step)=b.carry_for_meeting(due,*dt,extra){return Some(step);}
+                }
                 if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                 if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
                 let retry=b.revisit_at(due);
@@ -135,6 +180,10 @@ impl Game{
                     let ready=v.minute+t+c.parameters.stow_minutes;
                     let back=c.walk(home,landing,&r.place,ready,v.speed).ok()?.0;
                     return (ready+back.max(1)<due).then_some(Step::Go(a,t));
+                }
+                if let Some((_,dt))=&back{
+                    let incoming=i128::from(r.share_due().unwrap_or(r.deliver.qty))*i128::from(c.items[&r.deliver.resource].mass);
+                    if let Some(step)=b.carry_for_meeting(due,*dt,incoming){return Some(step);}
                 }
                 if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
                 if worker.site()!=&r.place||worker.away(){
@@ -187,4 +236,59 @@ impl Game{
         }
         None
     }
+}
+
+#[test]
+fn meeting_draw_is_real_and_cannot_take_reserved_space(){
+    use crate::{day0::Day0,data::Direction,ledger::Ledger};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,house,key,point,landing,row)=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        let house=a.body.household.first()?;
+        if !a.able(&c)||a.home.as_ref()!=Some(a.site()){return None;}
+        for (point,rows) in &c.sources{
+            if point==a.site()||c.places[point].town!=c.places[a.site()].town||!c.places[point].points.contains(point){continue;}
+            let Ok((_,landing))=c.walk(a.site(),a.pos(),point,g.minute,a.body.speed)else{continue;};
+            for row in rows.iter().filter(|s|s.vessel&&s.facility){
+                if g.ledger().room(&c,id,&row.product,None)!=Ok(0){continue;}
+                let Some((key,_))=g.ledger().held(house).find(|(_,l)|l.place.as_ref()==Some(a.site())&&l.spendable&&
+                    l.instance.is_some()&&Ledger::capacity(&c,l,&row.product).is_ok_and(|n|n>0))else{continue;};
+                return Some((id,house.clone(),key.clone(),point,landing,row));
+            }
+        }
+        None
+    }).unwrap();
+    let run=|g:&mut Game,action,dt|{
+        let end=g.minute+dt;
+        g.begin(&c,id,action,end).unwrap();
+        g.minute=end;
+        g.settle(&c,id).unwrap();
+    };
+    let source=|g:&Game|g.ledger().reserves()[&row.unit][&row.stock];
+    let start=source(&g);
+    let home=g.actors()[id].site().clone();
+    let pos=g.actors()[id].pos().clone();
+    g.land(&c,id,point.clone(),landing.clone(),None);
+    let span=c.day/4;
+    assert!(g.projected(&c,id).unwrap().carry_for_meeting(g.minute+span,1,0).is_none());
+    g.land(&c,id,home,pos,None);
+    run(&mut g,Action::Stow{direction:Direction::Pick,owner:house,key,qty:1,to:None},c.parameters.stow_minutes);
+    g.land(&c,id,point.clone(),landing,None);
+    let mut b=g.projected(&c,id).unwrap();
+    let due=g.minute+span;
+    assert!(b.carry_for_meeting(due,1,b.view.motion.capacity.into()).is_none());
+    assert_eq!(source(&g),start);
+    let Step::Go(draw@Action::Work{asked,..},dt)=b.carry_for_meeting(due,1,0).expect("可带走的随行份")else{panic!()};
+    let thirst=b.view.body.to_mut().needs.iter_mut().find(|n|n.lethal.is_some()&&
+        c.items[&row.product].supply[&g.actors()[id].body.species].contains_key(&n.id)).unwrap();
+    thirst.severity=thirst.lethal.unwrap()-1;
+    assert!(b.carry_for_meeting(due,1,0).is_none());
+    assert!(matches!(b.meal_before_return(None,Some(1)),Some(Step::Go(Action::Ingest{..},_))));
+    run(&mut g,draw,dt);
+    assert_eq!(source(&g),start-i128::from(asked));
+    assert!(g.ledger().carried(id).any(|l|l.resource==row.product&&l.qty>=asked.into()));
+    assert!(g.projected(&c,id).unwrap().carry_for_meeting(due,1,0).is_none());
 }
