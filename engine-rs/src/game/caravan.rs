@@ -108,7 +108,7 @@ impl Game{
             if l.instance.is_some(){pieces.push((key.clone(),l.resource.clone()));}
             legs.push(Leg{from:Source::Lot(from.into(),key.clone()),resource:l.resource.clone(),qty,to:Some((to.into(),None))});
         }
-        let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
+        let carry=c.parameters.carry_kind.as_str();
         self.post(c,&legs)?;
         // 衣物与货物均取自外仓。按真实件号穿上随队装备，货样保留在手，离境统一卸回。
         let mut equipment=r.equipment.clone();

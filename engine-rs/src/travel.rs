@@ -22,12 +22,13 @@ struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
 #[derive(Default)]
 struct Distances{
     // 估算跨日返程时不淘汰全县今天的路网。每条起终点只保存最近两次日期的静态里程。
-    pairs:BTreeMap<(Site,Site),[Option<(i64,Result<i64,Refusal>)>;2]>,
+    pairs:Vec<[Option<(i64,Result<i64,Refusal>)>;2]>,
 }
 impl Ground {
     pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().flatten().map(|(_,v)|v.len()).sum()}
     pub fn compile(c:&mut County)->Self {
         let mut g=Self::default();
+        g.distances.get_mut().pairs.resize(c.geo.town_count*c.geo.town_count,[None;2]);
         g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
         for (name,p) in &mut c.places{
             for cell in &p.cells {
@@ -245,7 +246,9 @@ impl County{
     fn distance(&self,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
         let day=at/self.day;
         let mut cache=self.outdoors.distances.borrow_mut();
-        let pair=cache.pairs.entry((start,end)).or_default();
+        let from=self.geo.town_index[start.0].expect("indexed origin town");
+        let to=self.geo.town_index[end.0].expect("indexed destination town");
+        let pair=&mut cache.pairs[from*self.geo.town_count+to];
         if let Some((_,result))=pair.iter().flatten().find(|(date,_)|*date==day){return *result;}
         let result=self.road(self.geo.name(start),self.geo.name(end),at).and_then(|path|
             i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN));
@@ -330,6 +333,42 @@ mod tests{
     use super::*;
     use crate::day0::Day0;
     use std::path::Path;
+
+    #[test]
+    fn structural_town_distance_matches_original_two_day_slots(){
+        for seed in [0,1]{
+            let (mut c,_,_)=crate::structural_perf::opened(seed);
+            let towns:Vec<_>=c.geo.town.iter().flatten().copied().collect::<BTreeSet<_>>().into_iter().collect();
+            let mut original=BTreeMap::<(Site,Site),[Option<(i64,Result<i64,Refusal>)>;2]>::new();
+            // Opening actions query future return dates. Start both implementations
+            // cold once, then preserve their independent histories across removal.
+            c.outdoors.distances.get_mut().pairs.fill([None;2]);
+            let compare=|c:&County,original:&mut BTreeMap<(Site,Site),[Option<(i64,Result<i64,Refusal>)>;2]>|{
+                for day in [0,1,0,2,1,3]{
+                    for &from in &towns{for &to in &towns{
+                        let pair=original.entry((from,to)).or_default();
+                        let expected=if let Some((_,out))=pair.iter().flatten().find(|(d,_)|*d==day){*out}else{
+                            let out=c.road(c.geo.name(from),c.geo.name(to),day*c.day).and_then(|path|
+                                i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN));
+                            pair.rotate_right(1);
+                            pair[0]=Some((day,out));
+                            out
+                        };
+                        assert_eq!(c.distance(from,to,day*c.day),expected);
+                        let k=c.geo.town_index[from.0].unwrap()*c.geo.town_count+c.geo.town_index[to.0].unwrap();
+                        assert_eq!(&c.outdoors.distances.borrow().pairs[k],pair);
+                    }}
+                }
+            };
+            compare(&c,&mut original);
+            // Runtime removal does not renumber compiled sites or cached town pairs.
+            let leaf=c.places.keys().find(|name|!towns.iter().any(|&t|c.geo.name(t)==name.as_str())&&
+                !c.parameters.roads.iter().any(|r|r.from==name.as_str()||r.to==name.as_str())).unwrap().clone();
+            let removed=c.places.remove(&leaf).unwrap();
+            compare(&c,&mut original);
+            c.places.insert(leaf,removed);
+        }
+    }
 
     #[test]
     fn road_closing_at_midnight_does_not_rewrite_departure(){

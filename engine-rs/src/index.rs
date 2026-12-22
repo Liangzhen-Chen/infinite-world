@@ -1,7 +1,7 @@
 use crate::{body::Table, data::{County,Source},game::Actor};
 use serde::{Serialize,Serializer};
 use std::ops::{Index,IndexMut};
-use std::collections::HashMap;
+use crate::fast_hash::StringMap;
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
@@ -15,7 +15,7 @@ pub struct Population{
     rows:Vec<Actor>,
     names:Vec<String>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
-    lookup:HashMap<String,Person>,
+    lookup:StringMap<Person>,
     recent:std::cell::Cell<Option<Person>>,
 }
 impl Population{
@@ -78,11 +78,13 @@ impl Serialize for Population{
 #[derive(Default)]
 pub struct Geography{
     pub names:Vec<String>,
-    pub by_name:HashMap<String,Site>,
+    pub by_name:StringMap<Site>,
     pub adjacent:Vec<Vec<Site>>,
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
     pub town:Vec<Option<Site>>,
+    pub(crate) town_index:Vec<Option<usize>>,
+    pub(crate) town_count:usize,
     pub equipped:Vec<bool>,
     pub tools:Vec<Vec<String>>,
     pub chain:Vec<Vec<Site>>,
@@ -97,7 +99,7 @@ impl Geography{
     }
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.places.keys().cloned().collect();
-        let by_name:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
+        let by_name:StringMap<_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
         let mut direct=vec![vec![];names.len()];
         let mut sources=Vec::new();
         for (place,rows) in &c.sources{
@@ -117,11 +119,15 @@ impl Geography{
             adjacent.push(access);
             nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
         }
-        let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let town:Vec<_>=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let towns:std::collections::BTreeSet<_>=town.iter().flatten().copied().collect();
+        let town_count=towns.len();
+        let mut town_index=vec![None;names.len()];
+        for (i,site) in towns.into_iter().enumerate(){town_index[site.0]=Some(i);}
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
         let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,town_index,town_count,equipped,tools,chain}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{
@@ -139,7 +145,7 @@ pub struct Good(pub usize);
 pub struct Products{
     pub plain:Vec<bool>,
     pub names:Vec<String>,
-    pub id:HashMap<String,Good>,
+    pub id:StringMap<Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
     pub fuel:Vec<bool>,
@@ -161,7 +167,7 @@ pub struct Products{
 impl Products{
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.items.keys().cloned().collect();
-        let id:HashMap<_,_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let id:StringMap<_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
         let mut vessel=vec![false;names.len()];
         let mut made=vessel.clone();
         let mut solid=vessel.clone();

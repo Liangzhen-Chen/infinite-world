@@ -177,6 +177,8 @@ pub struct Parameters {
     pub work_limit:i64,
     pub stow: Value,
     #[serde(skip)]
+    pub carry_kind:String,
+    #[serde(skip)]
     pub stow_minutes:i64,
     pub outfit: Value,
     pub turn: i64,
@@ -250,7 +252,7 @@ pub struct County {
     #[serde(skip)]
     pub outdoors:crate::travel::Ground,
     #[serde(skip)]
-    pub agent_names:std::collections::HashMap<String,usize>,
+    pub agent_names:crate::fast_hash::StringMap<usize>,
 }
 
 impl County {
@@ -329,6 +331,7 @@ impl County {
         names.dedup();
         c.agent_names=names.into_iter().enumerate().map(|(i,name)|(name,i)).collect();
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
+        c.parameters.carry_kind=c.parameters.stow["carryKind"].as_str().ok_or("missing carry kind")?.into();
         let mut limits=std::collections::BTreeSet::new();
         for op in ["take","craft"]{
             let mut found=false;

@@ -29,7 +29,7 @@ impl County {
             return l.place.as_deref()==Some(site)&&authorized;
         }
         if l.place.is_some()||l.owner!=id{return false;}
-        let carry=self.parameters.stow["carryKind"].as_str();
+        let carry=Some(self.parameters.carry_kind.as_str());
         let simple=l.instance.is_none()||l.holding.as_deref()==carry;
         match dir{
             Direction::Put=>unreachable!(),
@@ -45,7 +45,7 @@ impl County {
 impl Lot {
     pub(crate) fn can_put(&self,id:&str,p:&crate::data::Parameters,products:&crate::index::Products)->bool{
         self.spendable&&self.place.is_none()&&self.good.is_some_and(|g|!products.vessel[g.0])&&self.owner==id&&
-            (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())
+            (self.instance.is_none()||self.holding.as_deref()==Some(p.carry_kind.as_str()))
     }
     // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
     pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{
@@ -379,7 +379,7 @@ impl Game {
                 }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
                 let tool=self.ledger().held(id).find(|(_,l)|l.place.is_none()&&l.instance.is_some()&&l.spendable&&
-                    l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()&&
+                    l.holding.as_deref()==Some(c.parameters.carry_kind.as_str())&&
                     c.usage.rules.get(&l.resource).is_some_and(|r|r.methods.contains(&method)))
                     .map(|(key,_)|(id.to_owned(),key.clone(),1));
                 let (spill,broken)=if let Some(tool)=tool.filter(|_|!c.products.needs_vessel(&leg.resource)){
@@ -445,7 +445,7 @@ impl Game {
                 if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
                 let individual=lot.instance.is_some();
                 let item=receipt.then(||lot.resource.clone());
-                let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
+                let carry=c.parameters.carry_kind.as_str();
                 let held=match direction{
                     Direction::Put|Direction::Pick=>{
                         let put=direction==Direction::Put;
