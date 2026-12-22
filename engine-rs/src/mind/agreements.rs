@@ -50,6 +50,40 @@ impl Belief<'_>{
             .map_or(due,|t|due.min(now+t.max(1)))
     }
 
+    // 交割本身同步完成，另为对方到场后的通知留出一分钟。这里只排下次复核，不预扣水。
+    fn drink_pause(&self,c:&County,pos:&Cell,place:&str,due:i64)->Option<Step>{
+        let v=&self.view;
+        if v.site==place||!v.body.meals.iter().any(|m|m.at==v.minute&&m.liters>0){return None;}
+        let now=v.minute;
+        let curve=&c.parameters.emptying;
+        let wait=curve.next(&v.body.meals,now)?;
+        let at=now.checked_add(wait)?;
+        if wait<=0||at>=due||!c.parameters.motion[&v.body.species].always_conscious(){return None;}
+        for tap in v.here.iter().filter(|s|s.row.facility&&s.row.vessel&&s.available>0){
+            let item=&self.items[&tap.row.product];
+            if !v.body.meals.iter().any(|m|m.at==now&&m.liters>0&&item.volumes.contains_key(&m.matter)){continue;}
+            for (i,n) in v.body.needs.iter().enumerate(){
+                if n.lethal.is_none()||n.awake<=0||n.feel.is_none_or(|feel|n.severity<feel)||self.nutrition_at(i,&tap.row.product)<=0{continue;}
+                if v.body.serving(i,item,tap.available,self.room).is_some()
+                    ||v.body.serving(i,item,tap.available,v.body.stomach).is_none(){continue;}
+                let mut later=v.body.clone().into_owned();
+                later.settle(wait,self.day,false);
+                let (qty,_)=later.serving(i,item,tap.available,later.room(at,curve))?;
+                let drink=ceiling(i128::from(qty)*i128::from(item.mass),self.parameters.pace[item.volumes.keys().next()?]);
+                let out=wait.checked_add(drink)?;
+                let back=self.return_time(c,v.site,pos,place,out,0)?;
+                let span=out.checked_add(back)?.checked_add(1)?;
+                if now.checked_add(span)?>=due||!self.affords(span)||self.next_need().is_some_and(|dt|dt<=span)
+                    ||v.body.crisis(self.day,false).is_some_and(|dt|dt<=span){return None;}
+                // 保守按全程没有喝到这口水推进，检查溢出、步速与返程安全。
+                later.settle(span-wait,self.day,false);
+                if later.fatal()||later.motion(c,None).speed(&c.parameters.speed,c.scale,self.carried_mass())<v.speed{return None;}
+                return Some(Step::Meet(at.min(self.revisit_at(due))));
+            }
+        }
+        None
+    }
+
     // 有约者在可取用点已经解渴后才装随行份。只装本人到约期的缺额，不占用预留的交货空间。
     fn carry_for_meeting(&self,due:i64,back:i64,reserved:i128)->Option<Step>{
         let v=&self.view;
@@ -253,6 +287,7 @@ impl Game{
                 if let Some(meal)=b.meal_before_return(Some((key,r.transfer_qty())),back.as_ref().map(|(_,t)|*t)){return Some(meal);}
                 if let Some((_,dt))=&back{
                     let extra=if r.share_due().is_some(){0}else{c.exchange_mass(&d.resource,d.qty,&r.reward.resource,r.reward.qty).max(0)};
+                    if let Some(step)=b.drink_pause(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     if let Some(step)=b.carry_for_meeting(due,*dt,extra){return Some(step);}
                 }
                 if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
@@ -299,6 +334,7 @@ impl Game{
                 }
                 if let Some((_,dt))=&back{
                     let incoming=i128::from(r.share_due().unwrap_or(r.deliver.qty))*i128::from(c.items[&r.deliver.resource].mass);
+                    if let Some(step)=b.drink_pause(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     if let Some(step)=b.carry_for_meeting(due,*dt,incoming){return Some(step);}
                 }
                 if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
@@ -491,4 +527,54 @@ fn short_source_is_local_to_the_witness_and_expires_or_recovers(){
     let now=g.minute;
     witness(&mut g.recall_mut(id).stock,tap,3,now,&c.parameters,true);
     assert!(!short(&g,3)&&short(&g,4));
+}
+
+
+#[cfg(test)]
+#[test]
+fn drink_pause_needs_an_actual_drink_and_time_before_delivery(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,point,landing,row)=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        if !a.able(&c)||!c.parameters.motion[&a.body.species].always_conscious(){return None;}
+        c.sources.iter().find_map(|(point,rows)|{
+            if a.site()==point||c.places[point].town!=c.places[a.site()].town||!c.places[point].points.contains(point){return None;}
+            let row=rows.iter().find(|s|s.vessel&&s.facility&&a.body.needs.iter().any(|n|n.lethal.is_some()&&
+                c.items[&s.product].supply[&a.body.species].contains_key(&n.id)))?;
+            let (time,landing)=c.walk(a.site(),a.pos(),point,g.minute,a.body.speed).ok()?;
+            (time<c.day/48).then_some((id,point,landing,row))
+        })
+    }).unwrap();
+    let home=g.actors()[id].site().clone();
+    g.land(&c,id,point.clone(),landing.clone(),None);
+    let mut b=g.projected(&c,id).unwrap();
+    let item=&c.items[&row.product];
+    let body=b.view.body.to_mut();
+    let supply=&item.supply[&body.species];
+    let i=body.needs.iter().position(|n|n.lethal.is_some()&&supply.contains_key(&n.id)).unwrap();
+    for n in &mut body.needs{n.severity=0;}
+    body.needs[i].severity=body.needs[i].lethal.unwrap()/3;
+    body.meals.clear();
+    b.room=body.stomach;
+    let now=b.view.minute;
+    assert!(b.drink_pause(&c,&landing,&home,now+c.day).is_none());
+    let body=b.view.body.to_mut();
+    let (qty,_)=body.serving(i,item,i128::MAX,b.room).unwrap();
+    let curve=&c.parameters.emptying;
+    body.consume(now,qty,supply,item,curve);
+    b.room=body.room(now,curve);
+    b.view.speed=body.motion(&c,None).speed(&c.parameters.speed,c.scale,0);
+    let wait=curve.next(&body.meals,now).unwrap();
+    let (second,_)=body.serving(i,item,i128::MAX,body.room(now+wait,curve)).unwrap();
+    let drink=ceiling(i128::from(second)*i128::from(item.mass),c.parameters.pace[item.volumes.keys().next().unwrap()]);
+    let back=b.return_time(&c,point,&landing,&home,wait+drink,0).unwrap();
+    let edge=now+wait+drink+back+1;
+    assert!(matches!(b.drink_pause(&c,&landing,&home,edge+1),Some(Step::Meet(t)) if t==now+wait));
+    assert!(b.drink_pause(&c,&landing,&home,edge).is_none());
+    assert!(b.drink_pause(&c,&landing,&home,edge-1).is_none());
+    b.next_need=std::cell::OnceCell::from(Some(1));
+    assert!(b.drink_pause(&c,&landing,&home,now+c.day).is_none());
 }
