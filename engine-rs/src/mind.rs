@@ -64,6 +64,7 @@ struct Belief<'a>{
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:Vec<i64>,
     next_need:std::cell::OnceCell<Option<i64>>,
+    meal_wait:std::cell::Cell<Option<(usize,i64)>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
     prices:std::cell::OnceCell<exchange::Prices>,
@@ -185,6 +186,43 @@ impl Belief<'_>{
         Some((qty,ceiling(item.mass as i128*qty as i128,pace),benefit))
     }
 
+    // 只影响居民眼前有存量的选择。质量和每分钟摄入质量同标度，按整件向下取整。
+    // 手中不够、缺口不足一分钟、立即有生命危险时保留原份量。
+    fn local_portion(&self,idx:usize,item:&Item,have:i128)->Option<(i64,i64,i64)>{
+        let v=&self.view;
+        let n=&v.body.needs[idx];
+        let portion=self.portion(idx,item,have);
+        if have<=0||item.mass<=0||n.lethal.is_some(){return portion;}
+        let Some(matter)=item.volumes.keys().next() else{return portion};
+        let target=self.parameters.pace[matter]/item.mass;
+        if target<=1||have<i128::from(target)||portion.is_some_and(|(q,_,_)|q>=target){return portion;}
+        let Some(&supply)=item.supply[&v.body.species].get(&n.id) else{return portion};
+        let piece=ratio(supply,UNIT,n.reserve);
+        if piece<=0||v.body.takes(idx)/piece<target{return portion;}
+        let needed=item.portion_volumes(target).map(|(_,v)|v).sum::<i128>()
+            .max(i128::from(target)*i128::from(item.volumes.values().sum::<i64>()));
+        if needed<=self.room.into()||needed>v.body.stomach.into(){return portion;}
+        let curve=&self.parameters.emptying;
+        let Some(mut hi)=curve.next(&v.body.meals,v.minute) else{return portion};
+        // 排空曲线的下一折点最迟复核一次。若此前已腾出足量空间，二分找首个整分钟。
+        let fits=|dt|i128::from(v.body.room(v.minute+dt,curve))>=needed;
+        if fits(hi){
+            let mut lo=1;
+            while lo<hi{
+                let mid=lo+(hi-lo)/2;
+                if fits(mid){hi=mid;}else{lo=mid+1;}
+            }
+        }
+        if hi<=0||self.left(n)<=hi||!self.affords(hi){return portion;}
+        let delay=self.meal_wait.get().map_or(hi,|(_,prior)|hi.min(prior));
+        self.meal_wait.set(Some((idx,delay)));
+        None
+    }
+
+    fn awaiting_meal(&self,idx:usize)->bool{
+        self.meal_wait.get().is_some_and(|(i,_)|i==idx)
+    }
+
     fn left(&self,n:&Need)->i64{
         let time=|s:i64,r:i64|ceiling(s as i128*self.day as i128,r).max(1);
         if n.awake<=0{return 1;}
@@ -209,7 +247,7 @@ impl Belief<'_>{
         for (k,l) in &v.lots{
             if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
             let reserved=held.filter(|(key,_)|l.owner==v.id&&l.place.is_none()&&*key==k.as_str()).map_or(0,|(_,q)|i128::from(q));
-            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty-reserved)){
+            if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.local_portion(idx,it,l.qty-reserved)){
                 Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                     from:Source::Lot(l.owner.clone(),(*k).clone()),resource:l.resource.clone(),qty});
             }
@@ -221,7 +259,7 @@ impl Belief<'_>{
             Choice::local(&mut best,time,benefit,left,||Action::Ingest{
                 from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
         }}
-        if intake_only{return best;}
+        if intake_only||self.awaiting_meal(idx){return best;}
         for (action,time,product,qty) in &self.harvest{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
@@ -238,7 +276,7 @@ impl Belief<'_>{
     fn idle_delay(&self)->Option<i64>{
         let v=&self.view;
         let market=self.recall.market.map(|_|self.hours.0-v.minute);
-        let mut next=self.next_need().into_iter().chain(market).min();
+        let mut next=self.next_need().into_iter().chain(market).chain(self.meal_wait.get().map(|(_,dt)|dt)).min();
         for (i,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             let mut check=|name:&str|{
                 let supply=self.nutrition_at(i,name);
@@ -292,6 +330,7 @@ impl Belief<'_>{
             let left=if let Some((_,left))=current.filter(|p|p.0==idx){left}else{
                 let left=self.left(n);
                 if let Some(step)=self.relief(idx,n,left){step.consider(&mut choice);continue;}
+                if self.awaiting_meal(idx){continue;}
                 if !self.routes_ready{
                     intent.resume=Some((idx,left,choice));
                     return None;
@@ -562,7 +601,7 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,repair_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),meal_wait:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,repair_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -1146,4 +1185,65 @@ fn visible_repair_bids_cover_only_the_same_household_gap(){
     g.meet(&c,me);
     let b=g.projected(&c,me).unwrap();
     assert_eq!((b.sought(mat),b.lacks(mat)),(1,1));
+}
+
+#[cfg(test)]
+#[test]
+fn cramped_stomach_waits_for_a_minute_of_food_without_blocking_a_drink_or_a_last_bite(){
+    use std::path::Path;
+    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().find(|id|g.actors()[*id].able(&c)&&g.actors()[*id].body.needs.iter()
+        .any(|n|n.overflow.is_some()&&n.feel.is_some_and(|f|n.marks.iter().any(|&m|m-f>n.awake/24)))).unwrap();
+    let mut b=g.projected(&c,id).unwrap();
+    let now=b.view.minute;
+    let body=b.view.body.to_mut();
+    let i=body.needs.iter().position(|n|n.overflow.is_some()&&n.feel.is_some()).unwrap();
+    let n=&body.needs[i];
+    let (name,item)=c.sources.values().flatten().filter(|s|!s.vessel).filter_map(|r|{
+        let item=&c.items[&r.product];
+        let unit=*item.supply[&body.species].get(&n.id)?;
+        (unit>0&&item.mass>0).then_some((&r.product,item))
+    }).min_by_key(|(_,it)|it.supply[&body.species][&n.id]/it.mass).unwrap();
+    let matter=item.volumes.keys().next().unwrap();
+    let target=c.parameters.pace[matter]/item.mass;
+    let liters=|qty|item.portion_volumes(qty).map(|(_,v)|v).sum::<i128>() as i64;
+    let curve=&c.parameters.emptying;
+    let eat=body.stomach/liters(1)-target/4;
+    body.meals.clear();
+    body.consume(now,eat,&item.supply[&body.species],item,curve);
+    for n in &mut body.needs{n.severity=0;}
+    body.needs[i].severity=body.needs[i].feel.unwrap();
+    b.room=body.room(now,curve);
+    let before=serde_json::to_vec(&b.view.body).unwrap();
+    let have=i128::from(target);
+    let small=b.portion(i,item,have).unwrap();
+    assert!(small.0<target);
+    assert!(b.local_portion(i,item,have).is_none());
+    let (_,dt)=b.meal_wait.get().unwrap();
+    let serving=|t|b.view.body.serving(i,item,have,b.view.body.room(now+t,curve)).map_or(0,|p|p.0);
+    assert!(dt>0&&serving(dt-1)<target&&serving(dt)==target);
+    assert_eq!(b.local_portion(i,item,1).unwrap().0,1);
+    assert_eq!(b.view.portion(&c,name,small.0),Ok(1),"玩家仍可立即吃小份");
+    assert_eq!(before,serde_json::to_vec(&b.view.body).unwrap(),"选择不改代谢");
+    let (j,water)=c.sources.values().flatten().filter(|s|s.vessel&&s.facility).find_map(|s|{
+        let drink=&c.items[&s.product];
+        let j=b.view.body.needs.iter().position(|n|n.lethal.is_some()&&drink.supply[&b.view.body.species].contains_key(&n.id))?;
+        Some((j,drink))
+    }).unwrap();
+    let thirst=&mut b.view.body.to_mut().needs[j];
+    thirst.severity=thirst.feel.unwrap();
+    assert!(b.local_portion(j,water,i128::MAX).is_some(),"其他急需不等食物排空");
+    let overflow=b.view.body.needs[i].overflow.clone().unwrap();
+    let body=b.view.body.to_mut();
+    let reserve=body.needs.iter_mut().find(|n|n.id==overflow).unwrap();
+    reserve.severity=reserve.lethal.unwrap()-1;
+    assert!(b.local_portion(i,item,have).is_some(),"临危立即进食");
+    let body=b.view.body.to_mut();
+    for n in &mut body.needs{n.severity=0;}
+    let per=item.supply[&body.species][&body.needs[i].id];
+    body.needs[i].severity=ratio(per,UNIT,body.needs[i].reserve);
+    assert_eq!(b.local_portion(i,item,have).unwrap().0,1,"缺口只够一件");
 }
