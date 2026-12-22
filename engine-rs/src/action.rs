@@ -44,8 +44,8 @@ impl County {
 
 impl Lot {
     pub(crate) fn can_put(&self,id:&str,p:&crate::data::Parameters,products:&crate::index::Products)->bool{
-        self.spendable&&self.good.is_some()&&self.place.is_none()&&self.owner==id&&
-            (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())&&!products.needs_vessel(&self.resource)
+        self.spendable&&self.place.is_none()&&self.good.is_some_and(|g|!products.vessel[g.0])&&self.owner==id&&
+            (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())
     }
     // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
     pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{

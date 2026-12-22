@@ -4,11 +4,12 @@ use serde::Serialize;
 impl crate::view::SubjectiveView<'_>{
     // 求购、留用、碎裂记缺和补足销账都按同一个知情范围清点。
     pub(crate) fn inventory(&self,c:&County,kin:&[std::borrow::Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
-        Self::count_inventory(c,self.minute,&self.lots,&self.recalled,kin,&mut add)
+        Self::count_inventory(c,self.minute,&self.lots,&self.recalled,&mut add);
+        for k in kin{for &(g,q) in &k.carried{add(g,q);}}
     }
 
     pub(crate) fn count_inventory(c:&County,now:i64,lots:&[(&String,&crate::ledger::Lot)],
-        recalled:&[(&str,&crate::game::Observation)],kin:&[std::borrow::Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
+        recalled:&[(&str,&crate::game::Observation)],mut add:impl FnMut(Good,i128)){
         for (_,l) in lots{
             if let Some(g)=l.good{add(g,l.qty);}
         }
@@ -20,7 +21,6 @@ impl crate::view::SubjectiveView<'_>{
             }
             for &(g,q) in &o.household{add(g,q);}
         }
-        for k in kin{for &(g,q) in &k.carried{add(g,q);}}
     }
 
     // knownSupplies 先按地点展开 tapsKnown，再用非空 homeKnown 整处覆盖。
@@ -213,21 +213,29 @@ impl Actor{
 
 impl Game{
     // 当面沟通只投影家人自己知道的存货，不能查询放在别处的货堆。
-    fn report(&self,c:&County,listener:Person,speaker:Person)->Kin{
+    fn report_stock(&self,c:&County,speaker:Person,mut add:impl FnMut(Good,i128))->bool{
         let b=&self.actors()[speaker];
-        let name=self.actors().name(speaker);
-        let courses=b.reported(c,&self.actors()[listener].body,self.minute);
         let mut medium=false;
-        let mut carried:Vec<_>=self.ledger().held(name).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==b.site()))
-            .filter_map(|(_,l)|{
-                let g=l.good?;
+        for (_,l) in self.ledger().held(self.actors().name(speaker)).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==b.site())){
+            if let Some(g)=l.good{
                 medium|=l.place.is_none()&&l.qty>0&&c.products.medium[g.0];
-                Some((g,l.qty))
-            }).collect();
+                add(g,l.qty);
+            }
+        }
         for o in &b.observations{
             if o.site==b.location()||!o.goods_seen.fresh(&c.parameters,self.minute){continue;}
-            carried.extend(o.stored.iter().filter(|l|l.spendable).filter_map(|l|Some((*c.products.id.get(&l.resource)?,l.balance))));
+            for l in o.stored.iter().filter(|l|l.spendable){
+                if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
+            }
         }
+        medium
+    }
+
+    fn report(&self,c:&County,listener:Person,speaker:Person)->Kin{
+        let b=&self.actors()[speaker];
+        let courses=b.reported(c,&self.actors()[listener].body,self.minute);
+        let mut carried=Vec::new();
+        let medium=self.report_stock(c,speaker,|g,q|carried.push((g,q)));
         let mut bids=vec![];
         let mut asks=vec![];
         for o in self.posted(speaker).filter(|o|o.expires>self.minute){
@@ -247,11 +255,25 @@ impl Game{
         }).collect()
     }
 
+    fn heard_kin<'a,'b>(&'a self,c:&'b County,me:Person,present:&'b [Person])->impl Iterator<Item=&'a Kin>+use<'a,'b>{
+        self.actors()[me].recall.kin.iter().filter(move |r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
+            self.actors()[r.id].shares_household(&self.actors()[me]))
+    }
+
+    // 销缺只用清单。与当面和离家报告共享同一来源，不重算家人的身体、出价与求购。
+    pub(crate) fn known_inventory(&self,c:&County,id:&str,mut add:impl FnMut(Good,i128)){
+        let (lots,recalled)=self.known_stores(c,id);
+        crate::view::SubjectiveView::count_inventory(c,self.minute,&lots,&recalled,&mut add);
+        let me=self.actors().id(id);
+        let present=self.housemates(me);
+        for r in self.heard_kin(c,me,&present){for &(g,q) in &r.carried{add(g,q);}}
+        for peer in present{self.report_stock(c,peer,&mut add);}
+    }
+
     pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<std::borrow::Cow<'a,Kin>>{
         let me=self.actors().id(id);
         let present=self.housemates(me);
-        let heard=self.actors()[me].recall.kin.iter().filter(|r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
-            self.actors()[r.id].shares_household(&self.actors()[me]));
+        let heard=self.heard_kin(c,me,&present);
         let mut reports=Vec::with_capacity(self.actors()[me].recall.kin.len()+present.len());
         reports.extend(heard.map(std::borrow::Cow::Borrowed));
         reports.extend(present.into_iter().map(|peer|std::borrow::Cow::Owned(self.report(c,me,peer))));

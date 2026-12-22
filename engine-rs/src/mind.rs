@@ -56,6 +56,7 @@ struct Belief<'a>{
     trips:Vec<Trip<'a>>,
     hours:(i64,Option<i64>),
     market_active:bool,
+    order_active:bool,
     itinerary:Option<(Site,i64,Cell)>,
     market_only:Option<Trip<'a>>,
     free:Vec<crate::index::Good>,
@@ -233,7 +234,7 @@ impl Belief<'_>{
 
     fn requires_route(&self)->bool{
         let v=&self.view;
-        (self.recall.job.is_some()||!self.recall.orders.is_empty()||self.market_active||
+        (self.recall.job.is_some()||self.order_active||self.market_active||
             self.recall.wants.iter().any(|&(g,_)|self.products.fuel[g.0]))
             && !v.offers.iter().any(|o|o.mine&&o.reply)
             && !v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
@@ -342,7 +343,7 @@ impl Belief<'_>{
             if let Some(step)=self.replenish(){return Some(step);}
         }
         let (_,close)=self.hours;
-        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||!self.recall.orders.is_empty(){
+        if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
             if !self.routes_ready{return None;}
             if may_earn{
                 let safe=|step:&Plan|!broke||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
@@ -354,7 +355,7 @@ impl Belief<'_>{
                 let waiting=close.is_some()&&self.has_money()&&materials.iter().any(|(g,_)|
                     intent.listings.iter().any(|(_,s)|s.want==self.products.name(*g)));
                 // 眼前有人收手里的货，不为备别的货中途离场。
-                let serving=at_market&&close.is_some()&&!self.recall.orders.is_empty()&&v.offers.iter().any(|o|
+                let serving=at_market&&close.is_some()&&self.order_active&&v.offers.iter().any(|o|
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
@@ -396,7 +397,8 @@ impl Game{
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||a.recall.remembers_market(&c.parameters,self.minute);
-        let orders=a.recall.job.is_some()||a.recall.orders.iter().any(|(_,_,t)|t.fresh(&c.parameters,self.minute));
+        let order_active=a.recall.orders.iter().any(|&(g,_,t)|t.fresh(&c.parameters,self.minute)&&work::current(&c.products,&v,c.day,hours.1,g,t));
+        let orders=a.recall.job.is_some()||order_active;
         let commerce=visit||orders||!v.offers.is_empty()||a.recall.market==Some(a.location());
         let mut pantry:Vec<(crate::index::Good,i128)>=Vec::new();
         // 第一次求购也要看家人的报告，不能等自己挂过单才计全户日需。
@@ -469,8 +471,10 @@ impl Game{
             if s.available<=0 || !orders&&food.is_some_and(|v|!v[g.0])&&
                 !(c.products.fuel[g.0]&&a.recall.wants.iter().any(|&(k,_)|g==k))
                 &&!assigned{continue;}
+            // 在手清单已包含全部可支用的随身器具。没有盛器时取液余量必为零。
+            if row.vessel&&!v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|k|c.products.container[k.0])){continue;}
             let mut qty=match self.limit_at(c,id,row,s.available,||(v.motion,mass())){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
-            if row.vessel&&!a.recall.orders.is_empty(){
+            if row.vessel&&order_active{
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));
                 if qty<=0{continue;}
             }
@@ -498,7 +502,7 @@ impl Game{
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
-            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,itinerary:route,market_only:None,free:vec![],
+            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
             routes_ready:false,can_gather:false,harvest})
     }
 
@@ -508,7 +512,7 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||!belief.recall.orders.is_empty();
+        let commerce=belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||belief.order_active;
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
         let journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
@@ -527,15 +531,15 @@ impl Game{
         let edible=c.products.nourishing.get(&v.body.species);
         belief.trips.reserve(v.known.len());
         for &site in &v.known{
+            let taps=&c.geo.direct[site.0];
+            let shop_site=commerce&&(Some(site)==belief.recall.market||
+                belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
+            if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
             let common=familiar.peek()==Some(&site);
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
-            let taps=&c.geo.direct[site.0];
-            let shop_site=commerce&&(Some(site)==belief.recall.market||
-                belief.recall.job.is_some_and(|j|j.site==site)||!belief.craft.is_empty()&&c.geo.equipped[site.0]);
-            if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，
             // 这时不会为自己算去井的路，但仍然知道能免费取水。
             let mut products=Supplies::List(Vec::new());

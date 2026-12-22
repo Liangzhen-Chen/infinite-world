@@ -46,10 +46,16 @@ impl Game{
         let mut wants=std::mem::take(&mut self.recall_mut(id).wants);
         // 合并同一时刻的家人自述，逐项与同一份主观库存比较。
         let mut totals=vec![0i128;wants.len()];
-        let (lots,recalled)=self.known_stores(c,id);
-        crate::view::SubjectiveView::count_inventory(c,self.minute,&lots,&recalled,&self.household(c,id),|item,q|{
+        self.known_inventory(c,id,|item,q|{
             for (i,&(g,_)) in wants.iter().enumerate(){if item==g{totals[i]+=q;}}
         });
+        #[cfg(test)] {
+            let mut check=vec![0i128;wants.len()];
+            self.local_goods(c,id).inventory(c,&self.household(c,id),|item,q|{
+                for (i,&(g,_)) in wants.iter().enumerate(){if item==g{check[i]+=q;}}
+            });
+            assert_eq!(totals,check,"stock and live household reports differ");
+        }
         let mut counts=totals.into_iter();
         wants.retain(|&(_,n)|counts.next().unwrap()<i128::from(n));
         self.recall_mut(id).wants=wants;
@@ -57,10 +63,9 @@ impl Game{
 
     // 器具碎裂前只问本人知道的数量，家中的旧观察和家人口述均可能失效。
     pub(crate) fn known_count(&self,c:&County,id:&str,resource:&str)->i128{
-        let v=self.local_goods(c,id);
         let g=c.products.id[resource];
         let mut total=0;
-        v.inventory(c,&self.household(c,id),|k,q|if g==k{total+=q;});
+        self.known_inventory(c,id,|k,q|if g==k{total+=q;});
         total
     }
 
