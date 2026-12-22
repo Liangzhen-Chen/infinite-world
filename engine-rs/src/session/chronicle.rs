@@ -58,6 +58,47 @@ fn household_heat_is_witnessed_at_payment_not_inferred_from_balance(){
 }
 
 #[test]
+fn private_reply_waits_for_hearing_and_never_becomes_a_public_price(){
+    let mut s=session();
+    let sample=crate::samples::order();
+    let speaker=sample["seller"].as_str().unwrap();
+    let listener=sample["buyer"].as_str().unwrap();
+    let coin=sample["coin"].as_str().unwrap();
+    let raw=sample["resource"].as_str().unwrap();
+    let house=sample["house"].as_str().unwrap();
+    s.configure(&json!({"seats":[speaker,listener]})).unwrap();
+    let key=s.game.ledger().held(house).find(|(_,l)|l.resource==raw).unwrap().0.clone();
+    let end=s.game.minute+s.data.parameters.stow_minutes;
+    s.game.begin(&s.data,listener,Action::Stow{direction:crate::data::Direction::Pick,
+        owner:house.into(),key,qty:1,to:None},end).unwrap();
+    s.game.advance(&s.data,end,None).unwrap();
+    let mut post=crate::view::Selection::default();
+    post.lot=Some((listener.into(),s.game.payment(listener,raw,1).unwrap()));
+    post.targets.insert("want".into(),coin.into());
+    post.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),s.data.parameters.expiry)]);
+    s.game.trade(&s.data,listener,"offer.post",&post).unwrap();
+    let key=s.game.posted(s.game.actors().id(listener)).next().unwrap().id.clone();
+    let mut reply=crate::view::Selection::default();
+    reply.targets.insert("offer".into(),key);
+    reply.lot=Some((speaker.into(),s.game.payment(speaker,coin,1).unwrap()));
+    reply.numbers.extend([("qty".into(),1),("wantQty".into(),1)]);
+    s.game.trade(&s.data,speaker,"offer.counter",&reply).unwrap();
+    let heard=|v:&Value|v["source"]=="heard"&&v["event"]["actor"]==speaker;
+    assert!(!memory(&mut s,listener).iter().any(heard));
+    let due=s.game.minute+s.data.parameters.turn;
+    s.game.advance(&s.data,due,None).unwrap();
+    let rows=memory(&mut s,listener);
+    let replies=rows.iter().filter(|v|heard(v)).collect::<Vec<_>>();
+    assert_eq!(replies.len(),1);
+    assert_eq!(replies[0]["at"]["minute"],due);
+    assert_eq!(replies[0]["event"]["type"],"negotiate");
+    assert!(!rows.iter().any(|r|r["kind"]=="price"&&r["item"]==raw));
+    let bytes=s.encode(&s.game,0).unwrap();
+    s.game=s.restore(&bytes).unwrap();
+    assert_eq!(memory(&mut s,listener),rows);
+}
+
+#[test]
 fn terms_use_acceptance_deadline_and_reject_late_delivery(){
     let mut s=session();
     let order=crate::samples::order();

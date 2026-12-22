@@ -1,6 +1,7 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 
-/** @typedef {Readonly<Record<string, string | Readonly<{label: string}>>> | import('./labels.mjs').Labels} Dictionary */
+/** @typedef {import('./labels.mjs').Labels & {amountOf?:(key:string, qty:string)=>{text:string,unit:string|null}}} DisplayLabels */
+/** @typedef {Readonly<Record<string, string | Readonly<{label: string}>>> | DisplayLabels} Dictionary */
 /** @typedef {'travel' | 'trade' | 'work' | 'sights'} EventCategory */
 /** @typedef {{type?: string} & Readonly<Record<string, unknown>>} ChronicleEvent */
 /** @typedef {{code: string, type?: string, field?: string, id?: string, label?: string}} ChronicleWarning */
@@ -241,6 +242,21 @@ export function formatChronicle(event, labels, copy = zh) {
     text += fillCopy(copy.location, { place: resolver.name(event.location, 'place', 'location') });
   }
   return { text, category, warnings };
+}
+
+/** @param {Dictionary} labels @param {string} op @param {Record<string,any>} reply */
+export function formatReceipt(labels, op, reply) {
+  const action = displayLabel(labels, op);
+  let result = reply.stoppedByWatch ? zh.stopped : reply.result === 'ok' ? zh.done : zh.unsuccessful;
+  if (reply.save?.previous) result = zh.recovered;
+  if (reply.result === 'rejected') result = displayLabel(labels, reply.facts?.reason) ?? result;
+  if (reply.result === null) return action ?? zh.unknownEvent;
+  return action ? fillCopy(zh.receipt, { action, result }) : result;
+}
+
+/** @param {number} minute */
+export function minuteCount(minute) {
+  return fillCopy(zh.minuteCount, { minute });
 }
 
 /** @param {{day:number,minuteOfDay:number,rollbackMinutes?:number}} save */

@@ -86,7 +86,7 @@ impl Game{
     // 只看本人刚过期的委托。下一次开集、现场新见闻或重新走完一趟的时间才可能改变供求。
     pub(crate) fn previously_unfilled(&self,id:&str,place:&str,point:&str,good:&str,since:i64)->bool{
         self.obligations.history.iter().rev().take_while(|r|r.closed_at_minute.is_some_and(|m|m>since))
-            .any(|r|r.issuer==id&&r.place==place&&r.status=="cancelled"&&r.closed_at_minute==Some(r.expires_at_minute)&&
+            .any(|r|r.issuer==id&&r.place==place&&r.expired&&
                 r.deliver.source.as_deref()==Some(point)&&r.deliver.resource==good)
     }
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
@@ -94,8 +94,11 @@ impl Game{
         self.obligations.live.values().chain(&self.obligations.history).filter(move |r|r.party(id))
     }
     pub(super) fn check_delivery_time(&self,id:&str,key:&str)->Result<(),Refusal>{
-        if self.personal_agreements(id).any(|r|r.id==key&&(r.expired||r.status=="breached"||
-            r.closed_at_minute.is_none()&&r.due()<=self.minute)){return Err("why_delivery_expired");}
+        let expired=match self.obligations.live.get(key){
+            Some(r)=>r.party(id)&&r.due()<=self.minute,
+            None=>self.obligations.history.iter().rev().any(|r|r.id==key&&r.party(id)&&(r.expired||r.status=="breached")),
+        };
+        if expired{return Err("why_delivery_expired");}
         Ok(())
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
@@ -359,7 +362,14 @@ impl Game{
                 if lot.purpose==c.parameters.escrow&&(lot.spendable||locks.remove(&(holder,key))!=Some((&lot.resource,lot.qty))){return Err("orphan escrow".into());}
             }
         }
-        if !locks.is_empty()||self.obligations.history.iter().any(|r|r.remaining!=0||r.closed_at_minute.is_none()){return Err("missing escrow or outstanding grant".into());}
+        if !locks.is_empty()||self.obligations.history.iter().any(|r|r.remaining!=0||
+            r.closed_at_minute.is_none_or(|t|t<r.created_at_minute||t>self.minute)||
+            !matches!(r.status.as_str(),"fulfilled"|"cancelled"|"breached")||
+            r.expired&&(r.status!="cancelled"||r.counterparty.is_some()||r.closed_at_minute.is_none_or(|t|t<r.due()))||
+            !c.places.contains_key(&r.place)||!c.items.contains_key(&r.deliver.resource)||!c.items.contains_key(&r.reward.resource)||
+            r.deliver.qty<=0||r.reward.qty<=0||self.actors.find(&r.issuer).is_none()||
+            r.counterparty.as_ref().is_some_and(|p|p==&r.issuer||self.actors.find(p).is_none())
+        ){return Err("invalid closed agreement or missing escrow".into());}
         Ok(())
     }
 }

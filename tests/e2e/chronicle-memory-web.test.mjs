@@ -6,9 +6,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { express } from '../support/express.mjs';
-import { startHost } from '../support/wire-host.mjs';
+import { installByteConstants } from '../../tools/host/transport/bytes.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { connect } from '../../engine-rs/bridge.mjs';
+import { connect, initRust } from '../../engine-rs/bridge.mjs';
 import { mountClient } from '../../tools/host/transport/client-route.mjs';
 import { createRouterCaps, routes } from '../../tools/host/transport/router.mjs';
 
@@ -111,9 +111,9 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   assert.ok(remote);
   const seats=[worker,maker,remote];
   const rpc=connect(root);
-  const {wire,maxBodyBytes,saveSlotCount}=await rpc.call('createSession',{seats});
+  const {wire,maxBodyBytes,saveSlotCount,kernelConstants}=await rpc.call('createSession',{seats});
+  installByteConstants(kernelConstants);
   const app=express();
-  app.use(express.json());
   for(const seat of seats){
     const router=express.Router();
     router.use((req,res,next)=>{res.set('Save-Slot-Count',String(saveSlotCount));next();});
@@ -232,9 +232,14 @@ function kitchen(){
 
 test('从存粮加工、取水、采柴到开火，回退只读已核验的存档时间',async t=>{
   const {browser,root}=await launch(t);
-  const host=await startHost({saveRoot:root});
-  t.after(()=>host.close());
-  const p=await player(browser,host.base);
+  const app=express(),router=express.Router();
+  const host=await initRust(router,root,route);
+  app.use((req,res,next)=>{res.set('Save-Slot-Count',String(host.saveSlotCount));next();});
+  app.use(router);
+  const server=app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();host.close();});
+  const p=await player(browser,'http://127.0.0.1:'+server.address().port);
   const plan=kitchen();
   assert.ok(plan);
   const {town,home,species,origin,station,first,second,materials,well,water,vessel,raw:ingredient,wood,fuel,need}=plan;

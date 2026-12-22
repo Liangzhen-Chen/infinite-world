@@ -21,7 +21,7 @@ import {
 /** @typedef {FactKey & {kind: 'event', event: Event}} EventFact */
 /** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event}} Encounter */
 /** @typedef {FactKey & {kind: 'visit', place: string}} Visit */
-/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string}} Price */
+/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string, bid?: boolean}} Price */
 /** @typedef {FactKey & {kind: 'agreement', agreement: Agreement}} AgreementFact */
 /** @typedef {EventFact | Encounter | Visit | Price | AgreementFact} ProjectedFact */
 
@@ -122,7 +122,9 @@ function normalize(fact, observerId) {
   if (source !== 'firsthand') fail('FIELD', 'source', id);
   const place = key(fact.place, 'place', id);
   if (kind === 'visit') return { ...base, kind, place };
+  if (kind === 'price' && fact.bid !== undefined && typeof fact.bid !== 'boolean') fail('FIELD', 'bid', id);
   if (kind === 'price') return {
+    ...(fact.bid === undefined ? {} : {bid: /** @type {boolean} */ (fact.bid)}),
     ...base, kind, place, item: key(fact.item, 'item', id),
     quantity: quantity(fact.quantity, 'quantity', id), unit: key(fact.unit, 'unit', id),
     amount: quantity(fact.amount, 'amount', id), currency: key(fact.currency, 'currency', id),
@@ -296,7 +298,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
     const text = resolver(row);
     const values = { time: formatGameTime(row.at, copy), place: text.name(row.place, 'place') };
     if (row.kind === 'visit') return fillCopy(words.visit, values);
-    return fillCopy(words.price, {
+    return fillCopy(row.bid ? words.bid : words.price, {
       ...values, item: text.name(row.item, 'item'),
       quantity: text.amount(row.quantity, row.unit, 'quantity'),
       amount: text.amount(row.amount, row.currency, 'amount'),

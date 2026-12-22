@@ -18,7 +18,7 @@ struct Stamp { minute:i64, sequence:u64 }
 
 #[derive(Serialize,Deserialize)]
 enum Quote {
-    Price { item:String, quantity:i64, currency:String, amount:i64 },
+    Price { item:String, quantity:i64, currency:String, amount:i64, bid:bool },
     Heard { speaker:String, give:String, qty:i64, want:String, count:i64 },
 }
 
@@ -146,7 +146,7 @@ impl Game {
             }else{
                 if o.goods.gives_money==o.goods.wants_money{return None;}
                 let (item,quantity,currency,amount)=if o.goods.gives_money{(o.want,o.want_qty,o.give,o.qty)}else{(o.give,o.qty,o.want,o.want_qty)};
-                Quote::Price{item:item.into(),quantity,currency:currency.into(),amount}
+                Quote::Price{item:item.into(),quantity,currency:currency.into(),amount,bid:o.goods.gives_money}
             };
             Some((o.seq,q))
         }).collect();
@@ -218,7 +218,7 @@ impl Game {
             }
             for (seq,(s,t,q)) in &j.quotes{
                 let ok=match q{
-                    Quote::Price{item,quantity,currency,amount}=>*quantity>0&&*amount>0&&c.items.get(item).is_some_and(|i|!i.medium)
+                    Quote::Price{item,quantity,currency,amount,..}=>*quantity>0&&*amount>0&&c.items.get(item).is_some_and(|i|!i.medium)
                         &&c.items.get(currency).is_some_and(|i|i.medium),
                     Quote::Heard{speaker,give,qty,want,count}=>speaker!=id&&person(speaker)&&goods(give)&&goods(want)&&*qty>0&&*count>0,
                 };
@@ -260,7 +260,7 @@ impl Game {
         for (site,at,q) in j.quotes.values(){
             let place=c.geo.name(*site);
             rows.push(match q{
-                Quote::Price{item,quantity,currency,amount}=>at.row(c,"price","firsthand",json!({
+                Quote::Price{item,quantity,currency,amount,bid}=>at.row(c,"price","firsthand",json!({"bid":bid,
                     "place":place,"item":item,"unit":item,"quantity":quantity.to_string(),"currency":currency,"amount":amount.to_string()})),
                 Quote::Heard{speaker,give,qty,want,count}=>at.row(c,"event","heard",json!({
                     "event":exchange(speaker,Some(id),give,*qty,want,*count,false)})),
