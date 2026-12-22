@@ -60,7 +60,7 @@ struct Belief<'a>{
     focus:bool,
     flow:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
-    repair_bids:Vec<(crate::index::Good,i128)>,
+    house_bids:Vec<(crate::index::Good,i128)>,
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:Vec<i64>,
     next_need:std::cell::OnceCell<Option<i64>>,
@@ -500,15 +500,15 @@ impl Game{
             kin
         }else{vec![]};
         // 离家后只补眼前同户公开单超出旧报的部分。私议、未听见的单及别户需求不入账。
-        let mut repair_bids=vec![];
+        let mut house_bids=vec![];
         if !v.offers.is_empty(){
             let me=self.actors().id(id);
             for peer in self.family_here(me).filter(|&p|p!=me){
                 let mut seen=Vec::<(crate::index::Good,i128)>::new();
                 for o in self.posted(peer).filter(|o|o.party.is_none()&&o.visible(id,v.site,self.minute)){
                     let g=o.goods().want;
-                    if !a.recall.wants.iter().chain(kin.iter().flat_map(|k|&k.wants)).any(|&(k,_)|k==g){continue;}
-                    if !c.recipes.values().any(|r|r.mend.is_some()&&r.inputs.iter().flatten()
+                    let repair=a.recall.wants.iter().chain(kin.iter().flat_map(|k|&k.wants)).any(|&(k,_)|k==g);
+                    if !c.recipes.values().any(|r|(repair&&r.mend.is_some()||order_active&&!r.outputs.is_empty())&&r.inputs.iter().flatten()
                         .any(|i|i.consumed&&i.items.contains(&c.products.item[g.0]))){continue;}
                     if let Some((_,n))=seen.iter_mut().find(|(k,_)|*k==g){*n+=i128::from(o.want_qty);}
                     else{seen.push((g,i128::from(o.want_qty)));}
@@ -516,7 +516,7 @@ impl Game{
                 for (g,n) in seen{
                     let reported=kin.iter().filter(|k|k.id==peer).flat_map(|k|&k.bids)
                         .filter(|(k,_)|*k==g).map(|&(_,q)|i128::from(q)).sum::<i128>();
-                    if n>reported{repair_bids.push((g,n-reported));}
+                    if n>reported{house_bids.push((g,n-reported));}
                 }
             }
         }
@@ -601,7 +601,7 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),meal_wait:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,repair_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),meal_wait:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,

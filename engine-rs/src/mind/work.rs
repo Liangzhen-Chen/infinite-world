@@ -364,10 +364,18 @@ impl<'a> Belief<'a>{
 
     pub(super) fn procurement_gap(&self,g:Good,count:i128)->i128{
         let available=self.stock(g)+self.sought(g);
-        if self.repair_bids.is_empty(){return count-available;}
+        if self.house_bids.is_empty(){return count-available;}
         // 同户为修补挂出的量最多冲抵修补目标，不截走另一份加工用料。
-        let covered=self.repair_bids.iter().filter(|(k,_)|*k==g).map(|&(_,q)|q).sum::<i128>();
+        let covered=self.house_bids.iter().filter(|(k,_)|*k==g).map(|&(_,q)|q).sum::<i128>();
         count-available-covered.min((self.wants(g)-available).max(0))
+    }
+
+    // 同户每笔明单最多抵一次。本人刚挂的公开单由对账原位续挂，私下议价时不会再发起采购。
+    pub(super) fn batch_gap(&self,g:Good,units:i128)->i128{
+        if units<=0{return self.lacks(g);}
+        let bids=self.house_bids.iter().filter(|(k,_)|*k==g).map(|(_,n)|*n).sum::<i128>();
+        let available=(self.stock(g)-self.pledged(g)).max(0);
+        (self.wants(g)+units-available-self.sought(g)-bids).max(0)
     }
 
     pub(super) fn may_sell(&self,o:Order,delta:&[(Good,i128)],minutes:i64)->bool{
@@ -721,10 +729,72 @@ impl<'a> Belief<'a>{
         self.heap(g)||self.products.made[g.0]&&self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
     }
 
-    // 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，求购时再减库存。
+    // 只为本人最近成交过、如今仍有买方且赶得及的整批补料。每笔净缺额须有眼前报价。
+    fn restock(&self)->Option<Vec<(Good,i128)>>{
+        let v=&self.view;
+        if !self.has_money()||self.recall.deals.is_empty()||self.recall.job.is_some(){return None;}
+        let mut best=None;
+        let mut seen=std::collections::BTreeSet::new();
+        for d in self.recall.deals.iter().rev().filter(|d|d.sold&&d.site==self.location&&self.recent(d)){
+            let g=self.products.id[&d.item];
+            let coin=self.products.id[&d.currency];
+            if !self.products.made[g.0]||!seen.insert((g,coin))||self.ready_to_sell(g)>0{continue;}
+            let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.expected(r,*s,g))else{continue;};
+            let Some(station)=self.station(r,self.local_town)else{continue;};
+            let Some(out)=r.outputs.iter().find(|o|o.resource==d.item)else{continue;};
+            let Some(run)=self.parameters.production(self.scale,r,*s,out.qty,1)else{continue;};
+            let minutes=run.minutes+2*station.map_or(0,|t|t.minutes);
+            if !self.affords(minutes)||self.hours.1.is_none_or(|close|close-v.minute<=minutes){continue;}
+            let live=self.recall.cash_orders.iter().filter(|(o,t)|o.want==g&&o.give==coin&&o.expires-v.minute>minutes
+                &&self.actionable(g,*t)&&v.offers.iter().any(|q|!q.mine&&!q.reply&&!q.busy&&Order::seen(self,q)==*o));
+            let mut quantity=0;
+            let mut gross=0;
+            for (o,_) in live{
+                if i128::from(o.count)+quantity>run.expected{continue;}
+                quantity+=i128::from(o.count);
+                gross+=i128::from(o.qty);
+            }
+            if quantity==0{continue;}
+            gross=gross.min(i128::from(d.amount)*quantity/i128::from(d.pieces));
+            let mut parts=Vec::<(Good,i128)>::new();
+            let known=r.inputs.iter().filter(|group|group.iter().all(|o|o.consumed)).all(|group|{
+                let mut choices=group.iter().flat_map(|o|o.items.iter().filter_map(|it|
+                    self.products.physical.get(it).map(|&k|(k,i128::from(o.qty)))));
+                let Some((k,n))=choices.clone().find(|(k,n)|self.surplus_of(*k)>=*n).or_else(||choices.find(|(k,_)|
+                    v.offers.iter().any(|q|!q.mine&&!q.busy&&!q.reply&&q.goods.give==*k&&q.goods.want==coin)))else{return false;};
+                if let Some((_,qty))=parts.iter_mut().find(|(key,_)|*key==k){*qty+=n;}else{parts.push((k,n));}
+                true
+            });
+            if !known{continue;}
+            let mut cost=0;
+            let mut bill=0;
+            let mut load=self.carried_mass();
+            let viable=parts.iter().all(|&(k,n)|{
+                if self.job_uses(k)||self.feeling(self.products.name(k)){return false;}
+                let gap=self.batch_gap(k,n);
+                let retained=n.min(self.stock(k));
+                if retained>0&&self.surplus_of(k)-self.pledged(k)<retained{return false;}
+                let Some((price,units))=self.reference(self.products.name(k),&d.currency)else{return false;};
+                cost+=((n-gap).max(0)*price+units-1)/units;
+                if gap==0{return true;}
+                let Some(total)=self.visible_bill(k,coin,gap)else{return false;};
+                bill+=total;
+                cost+=total;
+                load+=gap*i128::from(self.products.mass[k.0]);
+                true
+            });
+            if !viable||bill==0||gross<=cost||load>i128::from(v.motion.capacity)||self.free_cash(coin,&parts)<bill{continue;}
+            let rank=Margin{coin,net:gross-cost,minutes,product:g,seq:0};
+            if best.as_ref().is_none_or(|(old,_)|rank.better(old)){best=Some((rank,parts));}
+        }
+        best.map(|(_,parts)|parts)
+    }
+
+    // 当前当面接活依旧可以易货。已成交过的现金货，先核整批预算。
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
         if self.craft.is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
+        if let Some(batch)=self.restock(){return batch;}
         for &(g,n,t) in &self.recall.orders{
             if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
@@ -737,6 +807,7 @@ impl<'a> Belief<'a>{
             let Some(batches)=self.view.offers.iter().find_map(|o|{
                 let qty=i128::from(o.want_qty);
                 if o.mine||o.reply||o.busy||o.goods.want!=g||qty<=have{return None;}
+                if o.goods.gives_money&&self.recall.deals.iter().any(|d|d.sold&&d.item==name&&self.recent(d)){return None;}
                 let run=self.parameters.production(self.scale,r,*s,out.qty,qty-have)?;
                 if travel+i128::from(run.minutes)>=i128::from(o.expires-self.view.minute){return None;}
                 self.may_sell(Order::seen(self,o),&[(g,run.expected-qty)],run.minutes).then_some(run.batches)
