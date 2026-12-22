@@ -396,6 +396,29 @@ jobs:
                       food.append(kg)
                   print(side,day,kind,json.dumps(dict(live=len(live),lost=len(ids)-len(live),hungry=hungry,
                       coins=distribution(cash),foodKg=distribution(food),bothZero=sum(x==y==0 for x,y in zip(cash,food)))))
+              # 只读已保存的账本。保留持有人、分区和原计量，便于和逐笔成交、托管及遗产对账。
+              from csv import writer
+              lots=Counter()
+              for owner,batches in s['ledger']['goods'].items():
+                  for lot in batches.values():
+                      lots[owner,lot['resource'],lot['purpose'],lot['spendable']]+=int(lot['qty'])
+              with Path(f'proof/{side}-{day}-inventory.csv').open('w',newline='') as f:
+                  rows=writer(f)
+                  rows.writerow(['owner','resource','purpose','spendable','qty'])
+                  rows.writerows([*key,n] for key,n in sorted(lots.items()))
+              suppliers=defaultdict(set)
+              for filename in ('baseline','residents'):
+                  for person in json.loads(Path(f'{side}/world/people/{filename}.json').read_bytes()):
+                      if 'genesisSupplyDays' not in person or person['id'] not in county['residents']: continue
+                      resident=county['residents'][person['id']]
+                      for h in resident['body']['household'] or [person['id']]:
+                          suppliers[h].update(person['genesisSupplyDays'])
+              for h,goods in sorted(suppliers.items()):
+                  family={h}|{i for i,r in county['residents'].items() if h in r['body']['household']}
+                  for good in sorted(goods):
+                      opening=sum(int(l['qty']) for l in county['inventory'] if l['owner'] in family and l['resource']==good)
+                      remaining=sum(n for (o,g,_,_),n in lots.items() if o in family and g==good)
+                      print(side,day,'supplier',h,good,'opening',opening,'remaining',remaining)
               print(side,day,'production',s['ledger']['production'])
               print(side,day,'border',[(k,a['visit']) for k,a in s['actors'].items() if a.get('visit')])
 
