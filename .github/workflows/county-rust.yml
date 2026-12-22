@@ -342,6 +342,170 @@ jobs:
           assert len(inputs)==1
           print('change %',*[100*(n/b-1) for n,b in zip(grouped['candidate'],grouped['base'])])
           PY
+      - name: 同机两版 140 日普查，核对城乡存量、成交、履约和实际耗时
+        shell: bash
+        run: |
+          set -euo pipefail
+          for side in base candidate; do
+            log="$PWD/proof/$side-140.log"
+            (cd "$side/engine-rs" && COUNTY_CENSUS=45,90,140 COUNTY_FLOW=1 node offline/cloud.mjs --days 140) > "$log" 2>&1 || { tail -12 "$log"; exit 1; }
+            tail -2 "$log"
+          done
+          python - <<'PY' | tee proof/economy.txt
+          from collections import Counter, defaultdict
+          from pathlib import Path
+          from statistics import mean, median
+          import json
+
+          def distribution(values):
+              return dict(mean=round(mean(values),4), median=median(values), zero=values.count(0),
+                          min=min(values), max=max(values)) if values else {}
+
+          def snapshot(side, county, root, slot, day):
+              pack=json.loads((Path(root)/'county'/f'{slot}.json').read_bytes())
+              s=json.loads(pack['shards'][pack['manifest']['shardDigests']['state']])
+              need=county['usage']['home']['energyNeed']
+              groups=defaultdict(list)
+              for key,r in county['residents'].items():
+                  groups[r['settlement']].append(key)
+              for kind,ids in groups.items():
+                  live=[k for k in ids if not s['actors'][k]['lost']]
+                  # 每户实存先合计再按同户存活人数分摊，仅作统计，个人财产不重复计入。
+                  homes=Counter()
+                  people=[]
+                  hungry=0
+                  for k in live:
+                      body=s['actors'][k]['body']
+                      household=body['household']
+                      homes.update(household)
+                      people.append((k,household,body['species']))
+                      n=next(n for n in body['needs'] if n['id']==need)
+                      hungry+=int(n['feel'] is not None and n['severity']>=n['feel'])
+                  cash,food=[],[]
+                  for k,household,sp in people:
+                      coins=kg=0
+                      for owner in [k]+household:
+                          for lot in s['ledger']['goods'].get(owner,{}).values():
+                              if not lot['spendable']: continue
+                              it=county['items'].get(lot['resource'])
+                              if not it: continue
+                              qty=int(lot['qty'])/(1 if owner==k else homes[owner])
+                              if it['medium']: coins+=qty
+                              if it['supply'][sp].get(need,0)>0: kg+=qty*it['mass']/county['scale']
+                      cash.append(coins)
+                      food.append(kg)
+                  print(side,day,kind,json.dumps(dict(live=len(live),lost=len(ids)-len(live),hungry=hungry,
+                      coins=distribution(cash),foodKg=distribution(food),bothZero=sum(x==y==0 for x,y in zip(cash,food)))))
+              # 只读已保存的账本。保留持有人、分区和原计量，便于和逐笔成交、托管及遗产对账。
+              from csv import writer
+              # 同一份已解码内存快照，逐人计数后去掉可选明细。存档文件不变。
+              compact=lambda obj:len(json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode())
+              start=compact(s)
+              per_house=Counter()
+              for key,a in s['actors'].items():
+                  house=(county['residents'].get(key,{}).get('body',{}).get('household') or [key])[0]
+                  per_house[house]+=len(a.get('recall',{}).pop('cash_orders',[]))
+              end=compact(s)
+              with Path(f'proof/{side}-{day}-memory.csv').open('w',newline='') as f:
+                  rows=writer(f)
+                  rows.writerow(['house','orders','stateBytes','withoutOrdersBytes','deltaBytes'])
+                  rows.writerows([k,n,start,end,start-end] for k,n in sorted(per_house.items()))
+              marks=sum(len(a.get('recall',{}).pop('seen_empty',[])) for a in s['actors'].values())
+              print(side,day,'seen_empty',marks,'deltaBytes',end-compact(s))
+              lots=Counter()
+              for owner,batches in s['ledger']['goods'].items():
+                  for lot in batches.values():
+                      lots[owner,lot['resource'],lot['purpose'],lot['spendable']]+=int(lot['qty'])
+              with Path(f'proof/{side}-{day}-inventory.csv').open('w',newline='') as f:
+                  rows=writer(f)
+                  rows.writerow(['owner','resource','purpose','spendable','qty'])
+                  rows.writerows([*key,n] for key,n in sorted(lots.items()))
+              suppliers=defaultdict(set)
+              for filename in ('baseline','residents'):
+                  for person in json.loads(Path(f'{side}/world/people/{filename}.json').read_bytes()):
+                      if 'genesisSupplyDays' not in person or person['id'] not in county['residents']: continue
+                      resident=county['residents'][person['id']]
+                      for h in resident['body']['household'] or [person['id']]:
+                          suppliers[h].update(person['genesisSupplyDays'])
+              for h,goods in sorted(suppliers.items()):
+                  family={h}|{i for i,r in county['residents'].items() if h in r['body']['household']}
+                  for good in sorted(goods):
+                      opening=sum(int(l['qty']) for l in county['inventory'] if l['owner'] in family and l['resource']==good)
+                      remaining=sum(n for (o,g,_,_),n in lots.items() if o in family and g==good)
+                      print(side,day,'supplier',h,good,'opening',opening,'remaining',remaining)
+              print(side,day,'production',s['ledger']['production'])
+              print(side,day,'border',[(k,a['visit']) for k,a in s['actors'].items() if a.get('visit')])
+
+          for side in ('base','candidate'):
+              c=json.loads(Path(f'{side}/engine-rs/target/day0/state.json').read_bytes())['county']
+              root90=json.loads(next(l for l in Path(f'proof/{side}-1.log').open() if l.startswith('{"manifest":')))['root']
+              deals,units,external,paid,counts=Counter(),Counter(),Counter(),Counter(),Counter()
+              rpc=0
+              for line in Path(f'proof/{side}-140.log').open():
+                  if line.startswith('{"manifest":'): root=json.loads(line)['root']
+                  elif line.startswith('{"phase":'): rpc+=json.loads(line)['seconds']
+                  elif line.startswith('INVARIANTS '): print(side,line.strip())
+                  elif line.startswith('COUNTY '):
+                      row=json.loads(line[7:])['counts']
+                      counts.update({k:row[k] for k in ('accept','repairs','craft_posted','broken','fires')})
+                  elif line.startswith('EXCHANGE '):
+                      x=json.loads(line[9:])
+                      if x[2]!='offer.accept': continue
+                      for item,n in ((x[5],x[6]),(x[7],x[8])):
+                          if c['items'][item]['medium']: continue
+                          deals[item]+=1
+                          units[item]+=n
+                          if x[1] in c['visitors'] or x[4] in c['visitors']: external[item]+=1
+                  elif line.startswith('OBLIGATION '):
+                      _,r=json.loads(line[11:])
+                      if r['status']=='fulfilled':
+                          paid[('visitor' if r['issuer'] in c['visitors'] else 'local',r['deliver']['resource'])]+=1
+                  elif line.startswith('{"census":'):
+                      census=json.loads(line)
+                      day=census['census']
+                      with Path(f'proof/{side}-{day}-sources.csv').open('w',newline='') as f:
+                          from csv import writer
+                          rows=writer(f)
+                          rows.writerow(['unit','stock','product','credited','pieces','points'])
+                          for unit,plot in sorted(census['source'].items()):
+                              rows.writerow([unit,plot['stock'],plot['product'],plot['credited'],plot['pieces'],json.dumps(plot['points'])])
+                      print(side,day,'RPC seconds with flow',round(rpc,3),dict(counts),'fulfilled',dict(paid))
+                      print(side,day,'goods legs',dict(deals),'units',dict(units),'visitor legs',dict(external))
+              snapshot(side,c,root,1,45)
+              snapshot(side,c,root90,0,90)
+              snapshot(side,c,root,0,140)
+          PY
+      - name: 计时后只读核查上轮渴亡、补料、熟食与衣物生产相关当事人的决策
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 上轮账本中的个人样本。只筛日志，既不指定动作也不改变初始条件。
+          ids=npc_wt_lvxin,npc_sb_heyang,npc_bs_047_2,npc_bs_061_2,npc_lq_minghe,npc_bs_024_1,npc_wt_duke,npc_hw_hedi,npc_hw_zhengshuisheng,npc_yp_caozhen,npc_bs_051_2,npc_bs_065_2,npc_bs_071_2,npc_bs_065_1,npc_yp_qinwei,npc_bs_086_1,npc_bs_052_1,npc_bs_005_1,npc_bs_026_3,npc_wt_liuchan,npc_yp_jiangna,npc_sb_baishu,npc_sb_fujing,npc_wt_leizhi,npc_yp_gengfei,npc_yp_fengjia,npc_lq_nanhui,npc_wt_qilu,npc_wt_rushu,npc_hw_shenhe,npc_yp_wenxu,npc_sb_jieying
+          # TRACE 由 cloud.mjs 追加同户和无户者。FLOW 只含显式样本，分文件保存且不覆盖失败。
+          record_focus() {
+            local mode=$1 output=$2
+            local raw="$RUNNER_TEMP/$output.raw" node_status=0 awk_status=0
+            (cd candidate/engine-rs && env RUST_BACKTRACE=1 "$mode=1" COUNTY_FOCUS="$ids" node offline/cloud.mjs --days 140) > "$raw" 2>&1 || node_status=$?
+              LC_ALL=C awk -v people="${ids//,/|}" '
+                /^DECISION / {
+                  split($2, fields, ",")
+                  stamp=substr(fields[1],2)+0
+                  if ((stamp>125280 && stamp<=126720) || (stamp>128160 && stamp<=129600)) {print; next}
+                }
+                /^(DECISION|PROPOSAL|HARVEST|USE|CREDIT|BALANCE|JOB|HOME|BARTER-BASIS|REST|TERMS|EXCHANGE|ASSIGNMENT-MEAL|ASSIGNMENT|NEED-BID|DEFERRED-BID|PIECE|OBLIGATION|DRAW|MAKER-ACT) / && $0 !~ people {next}
+                {print}
+              ' "$raw" > "proof/$output.log" || awk_status=$?
+            echo "$mode node=$node_status awk=$awk_status" | tee -a proof/focus-status.txt
+            if (( awk_status )); then return "$awk_status"; fi
+            return "$node_status"
+          }
+          if record_focus COUNTY_TRACE candidate-focus; then
+            exit 0
+          else
+            failed=$?
+            record_focus COUNTY_FLOW candidate-flow-focus || echo "FLOW failed ($?)"
+            exit "$failed"
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

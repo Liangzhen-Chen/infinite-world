@@ -23,6 +23,8 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub(crate) fn always_conscious(&self)->bool{self.all_awake&&self.blocking.is_empty()}
+
     pub fn matches(&self,b:&Body,scale:i64)->bool{
         self.axes.iter().all(|a|b.needs.get(a.index).is_some_and(|n|n.status==a.status))
             && self.axes.iter().try_fold(1usize,|n,a|n.checked_mul(a.floors.len()+1))==Some(self.values.len())
@@ -142,4 +144,15 @@ impl Motion {
         }
         lo
     }
+}
+
+#[test]
+fn passive_wait_requires_unconditional_consciousness(){
+    let mut p=Profile{axes:vec![],values:vec![],skills:Table::new(),floor:0,consciousness:0,
+        awake_min:0,all_awake:false,sleep_blocks:false,blocking:vec![]};
+    assert!(!p.always_conscious());
+    p.all_awake=true;
+    assert!(p.always_conscious());
+    p.blocking.push(0);
+    assert!(!p.always_conscious());
 }

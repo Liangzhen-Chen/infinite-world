@@ -98565,6 +98565,8 @@
   },
   {
     "id": "npc_bs_001_4",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。船具修补按本地陶工已练手艺的同档起步。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_craft_woodwork":600},
     "name": "贺砺",
     "aliases": [],
     "tier": "full",
@@ -99930,6 +99932,8 @@
   },
   {
     "id": "npc_bs_017_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。货栈交接。货栈留一捆窄幅布和一捆分包补片，分别重一点六和一点二公斤。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":4},
     "name": "邢绵",
     "aliases": [],
     "tier": "full",
@@ -100840,6 +100844,8 @@
   },
   {
     "id": "npc_bs_018_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。货栈交接。货栈留一捆窄幅布和一捆分包补片，分别重一点六和一点二公斤。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":4},
     "name": "钟澄",
     "aliases": [],
     "tier": "full",
@@ -101295,6 +101301,8 @@
   },
   {
     "id": "npc_bs_002_3",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。船具修补按本地陶工已练手艺的同档起步。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_craft_woodwork":600},
     "name": "顾笙",
     "aliases": [],
     "tier": "full",
@@ -103115,6 +103123,8 @@
   },
   {
     "id": "npc_bs_003_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。船具修补按本地陶工已练手艺的同档起步。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_craft_woodwork":600},
     "name": "邵绵",
     "aliases": [],
     "tier": "full",
@@ -104935,6 +104945,8 @@
   },
   {
     "id": "npc_bs_004_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。船具修补按本地陶工已练手艺的同档起步。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_craft_woodwork":600},
     "name": "傅澄",
     "aliases": [],
     "tier": "full",
@@ -105390,6 +105402,8 @@
   },
   {
     "id": "npc_bs_020_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。货栈交接。货栈留一捆窄幅布和一捆分包补片，分别重一点六和一点二公斤。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":4},
     "name": "薛绵",
     "aliases": [],
     "tier": "full",
@@ -106300,6 +106314,8 @@
   },
   {
     "id": "npc_bs_021_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。货栈交接。货栈留一捆窄幅布和一捆分包补片，分别重一点六和一点二公斤。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":4},
     "name": "石澄",
     "aliases": [],
     "tier": "full",
@@ -109485,6 +109501,8 @@
   },
   {
     "id": "npc_bs_005_3",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。船具修补按本地陶工已练手艺的同档起步。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_craft_woodwork":600},
     "name": "罗笙",
     "aliases": [],
     "tier": "full",
@@ -110850,6 +110868,8 @@
   },
   {
     "id": "npc_bs_023_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。货栈交接。货栈留一捆窄幅布和一捆分包补片，分别重一点六和一点二公斤。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":4},
     "name": "乔绵",
     "aliases": [],
     "tier": "full",
@@ -111305,6 +111325,8 @@
   },
   {
     "id": "npc_bs_006_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。船具修补按本地陶工已练手艺的同档起步。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_craft_woodwork":600},
     "name": "夏绵",
     "aliases": [],
     "tier": "full",
@@ -112215,6 +112237,8 @@
   },
   {
     "id": "npc_bs_046_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。摊位整理。摊布裁边留下的一包补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "白澄",
     "aliases": [],
     "tier": "full",
@@ -113124,6 +113148,8 @@
   },
   {
     "id": "npc_bs_046_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。客舍洗晒。家中留一包补片缝补寝具。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "白绵",
     "aliases": [],
     "tier": "full",
@@ -114033,6 +114059,8 @@
   },
   {
     "id": "npc_bs_047_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。客舍洗晒。家中留一包补片缝补寝具。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "马澄",
     "aliases": [],
     "tier": "full",
@@ -114942,6 +114970,8 @@
   },
   {
     "id": "npc_bs_047_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。麦饼烘制按本地陶工已练手艺的同档起步，兼做舂磨取入门档。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_life_0_core":300,"skill_life_3_core":600},
     "name": "马绵",
     "aliases": [],
     "tier": "full",
@@ -115851,6 +115881,8 @@
   },
   {
     "id": "npc_bs_048_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。麦饼烘制按本地陶工已练手艺的同档起步，兼做舂磨取入门档。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_life_0_core":300,"skill_life_3_core":600},
     "name": "龚澄",
     "aliases": [],
     "tier": "full",
@@ -116760,6 +116792,8 @@
   },
   {
     "id": "npc_bs_048_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。摊位整理。摊布裁边留下的一包补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "龚绵",
     "aliases": [],
     "tier": "full",
@@ -117670,6 +117704,8 @@
   },
   {
     "id": "npc_bs_049_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。摊位整理。摊布裁边留下的一包补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "汤澄",
     "aliases": [],
     "tier": "full",
@@ -118579,6 +118615,8 @@
   },
   {
     "id": "npc_bs_049_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。客舍洗晒。家中留一包补片缝补寝具。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "汤绵",
     "aliases": [],
     "tier": "full",
@@ -119488,6 +119526,8 @@
   },
   {
     "id": "npc_bs_050_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。客舍洗晒。家中留一包补片缝补寝具。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "于澄",
     "aliases": [],
     "tier": "full",
@@ -120397,6 +120437,8 @@
   },
   {
     "id": "npc_bs_050_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。麦饼烘制按本地陶工已练手艺的同档起步，兼做舂磨取入门档。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_life_0_core":300,"skill_life_3_core":600},
     "name": "于绵",
     "aliases": [],
     "tier": "full",
@@ -121306,6 +121348,8 @@
   },
   {
     "id": "npc_bs_051_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。麦饼烘制按本地陶工已练手艺的同档起步，兼做舂磨取入门档。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_life_0_core":300,"skill_life_3_core":600},
     "name": "段澄",
     "aliases": [],
     "tier": "full",
@@ -122215,6 +122259,8 @@
   },
   {
     "id": "npc_bs_051_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。摊位整理。摊布裁边留下的一包补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "段绵",
     "aliases": [],
     "tier": "full",
@@ -123123,6 +123169,8 @@
   },
   {
     "id": "npc_bs_052_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。摊位整理。摊布裁边留下的一包补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "朱澄",
     "aliases": [],
     "tier": "full",
@@ -124031,6 +124079,8 @@
   },
   {
     "id": "npc_bs_052_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。客舍洗晒。家中留一包补片缝补寝具。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "朱绵",
     "aliases": [],
     "tier": "full",
@@ -124939,6 +124989,8 @@
   },
   {
     "id": "npc_bs_053_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。客舍洗晒。家中留一包补片缝补寝具。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_patch_bundle":1},
     "name": "金澄",
     "aliases": [],
     "tier": "full",
@@ -125847,6 +125899,8 @@
   },
   {
     "id": "npc_bs_053_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。麦饼烘制按本地陶工已练手艺的同档起步，兼做舂磨取入门档。按家计估计，非史料逐户实录。",
+    "startingSkills": {"skill_life_0_core":300,"skill_life_3_core":600},
     "name": "金绵",
     "aliases": [],
     "tier": "full",
@@ -127210,6 +127264,9 @@
   },
   {
     "id": "npc_bs_061_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。衣物缝补按本地陶工已练手艺的同档起步。针线筐留一捆四幅布和一包裁余补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":1},
+    "startingSkills": {"skill_craft_tailoring":600},
     "name": "阎绵",
     "aliases": [],
     "tier": "full",
@@ -127664,6 +127721,9 @@
   },
   {
     "id": "npc_bs_062_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。衣物缝补按本地陶工已练手艺的同档起步。针线筐留一捆四幅布和一包裁余补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":1},
+    "startingSkills": {"skill_craft_tailoring":600},
     "name": "陶澄",
     "aliases": [],
     "tier": "full",
@@ -128118,6 +128178,9 @@
   },
   {
     "id": "npc_bs_062_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。铁件修补按本地陶工已练手艺的同档起步。铁作家存一锭铁、三公斤木炭和五支待装短柄。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_iron":1,"res_charcoal":12,"res_tool_handle":5},
+    "startingSkills": {"skill_craft_smithing":600},
     "name": "陶绵",
     "aliases": [],
     "tier": "full",
@@ -128572,6 +128635,9 @@
   },
   {
     "id": "npc_bs_063_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。铁件修补按本地陶工已练手艺的同档起步。铁作家存一锭铁、三公斤木炭和五支待装短柄。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_iron":1,"res_charcoal":12,"res_tool_handle":5},
+    "startingSkills": {"skill_craft_smithing":600},
     "name": "邝澄",
     "aliases": [],
     "tier": "full",
@@ -129936,6 +130002,9 @@
   },
   {
     "id": "npc_bs_064_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。衣物缝补按本地陶工已练手艺的同档起步。针线筐留一捆四幅布和一包裁余补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":1},
+    "startingSkills": {"skill_craft_tailoring":600},
     "name": "崔绵",
     "aliases": [],
     "tier": "full",
@@ -130390,6 +130459,9 @@
   },
   {
     "id": "npc_bs_065_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。衣物缝补按本地陶工已练手艺的同档起步。针线筐留一捆四幅布和一包裁余补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":1},
+    "startingSkills": {"skill_craft_tailoring":600},
     "name": "武澄",
     "aliases": [],
     "tier": "full",
@@ -130844,6 +130916,9 @@
   },
   {
     "id": "npc_bs_065_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。铁件修补按本地陶工已练手艺的同档起步。铁作家存一锭铁、三公斤木炭和五支待装短柄。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_iron":1,"res_charcoal":12,"res_tool_handle":5},
+    "startingSkills": {"skill_craft_smithing":600},
     "name": "武绵",
     "aliases": [],
     "tier": "full",
@@ -131298,6 +131373,9 @@
   },
   {
     "id": "npc_bs_066_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。铁件修补按本地陶工已练手艺的同档起步。铁作家存一锭铁、三公斤木炭和五支待装短柄。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_iron":1,"res_charcoal":12,"res_tool_handle":5},
+    "startingSkills": {"skill_craft_smithing":600},
     "name": "费澄",
     "aliases": [],
     "tier": "full",
@@ -132662,6 +132740,9 @@
   },
   {
     "id": "npc_bs_067_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。衣物缝补按本地陶工已练手艺的同档起步。针线筐留一捆四幅布和一包裁余补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":1},
+    "startingSkills": {"skill_craft_tailoring":600},
     "name": "高绵",
     "aliases": [],
     "tier": "full",
@@ -133116,6 +133197,9 @@
   },
   {
     "id": "npc_bs_068_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。衣物缝补按本地陶工已练手艺的同档起步。针线筐留一捆四幅布和一包裁余补片。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_linen_cloth":4,"res_patch_bundle":1},
+    "startingSkills": {"skill_craft_tailoring":600},
     "name": "郭澄",
     "aliases": [],
     "tier": "full",
@@ -133570,6 +133654,9 @@
   },
   {
     "id": "npc_bs_068_2",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。铁件修补按本地陶工已练手艺的同档起步。铁作家存一锭铁、三公斤木炭和五支待装短柄。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_iron":1,"res_charcoal":12,"res_tool_handle":5},
+    "startingSkills": {"skill_craft_smithing":600},
     "name": "郭绵",
     "aliases": [],
     "tier": "full",
@@ -134024,6 +134111,9 @@
   },
   {
     "id": "npc_bs_069_1",
+    "basis": "design_spec。参照嘉庆《珠里小志》卷二所记店伙、雇工及清史研究所所引嘉定农工商混居结构。铁件修补按本地陶工已练手艺的同档起步。铁作家存一锭铁、三公斤木炭和五支待装短柄。按家计估计，非史料逐户实录。",
+    "genesisStock": {"res_iron":1,"res_charcoal":12,"res_tool_handle":5},
+    "startingSkills": {"skill_craft_smithing":600},
     "name": "翁澄",
     "aliases": [],
     "tier": "full",

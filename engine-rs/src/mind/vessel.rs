@@ -15,7 +15,8 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Pro
         let Some(it)=items.get(&l.resource) else{continue};
         let per=holds(it,product);
         if per<=0{continue;}
-        if l.loose&&r.orders.iter().any(|&(g,_,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute))&&
+        if l.loose&&r.orders.iter().any(|&(g,n,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute)
+            &&r.remaining_orders(g,n,p,v.minute)>0)&&
             v.lots.iter().any(|(_,k)|k.place.is_none()&&!k.loose&&k.resource==l.resource){continue;}
         room+=per*l.qty;
     }
@@ -23,13 +24,14 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Pro
 }
 
 impl Belief<'_>{
-    pub(super) fn spare(&self,name:&str)->i128{
+    pub(super) fn spare(&self,name:&str)->i128{self.spare_with_load(name,0)}
+    fn spare_with_load(&self,name:&str,extra:i128)->i128{
         let v=&self.view;
         if self.products.needs_vessel(name){return free(v,self.items,self.recall,self.products,self.parameters,name);}
         let mass=self.items[name].mass;
         if mass<=0{return 0;}
         let max=ceiling(v.motion.capacity as i128,mass) as i128+1;
-        v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,max)
+        v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass()+extra,mass,max)
     }
 
     fn memory_at(&self,site:Site,index:usize)->Option<&Experience>{
@@ -51,7 +53,7 @@ impl Belief<'_>{
         t.products.iter().copied().find(|name|t.common&&helps(name))
     }
 
-    pub(super) fn journey(&self,idx:usize,n:&Need,left:i64)->Option<Choice>{
+    pub(super) fn journey(&self,idx:usize,n:&Need,left:i64,extra:i128)->Option<Choice>{
         let v=&self.view;
         let mut options=Vec::new();
         // 同一次择路中，同种供给的摄入份量与本人空余容量不随取用点改变。
@@ -69,7 +71,7 @@ impl Belief<'_>{
                 }else{
                     let Some(item)=self.items.get(name) else{continue};
                     let Some((_,meal,benefit))=self.portion(idx,item,i128::MAX) else{continue};
-                    let room=if draw{self.spare(name)}else{0};
+                    let room=if draw{self.spare_with_load(name,extra)}else{0};
                     let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
                     let value=(meal,benefit,piece,room);
                     previous=Some((name,draw,value));

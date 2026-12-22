@@ -27004,7 +27004,10 @@
    "terrain": "terrain_marsh"
   },
   "loc_site_w5_old_mill": {
-   "basis": "旧 world/geo/locations.json（旧 id site_w5_old_mill）；terrain 取旧文本\"河滩平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 3801 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "classes": ["comp_tract"],
+   "crop": "mat_fresh_greens",
+   "ledgerHolder": true,
+   "basis": "design_spec。南河废水车坊河滩平地，沿现有镇外道路约四公里。沿水取一公顷旧坊地作菜园，约合九十户每户一百一十平方米。按实地采收扣账，未熟无产出，不占住户所在街坊薪场和土坑。旧 world/geo/locations.json（旧 id site_w5_old_mill）；terrain 取旧文本\"河滩平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 3801 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
    "coord": {
     "x": 26300,
     "y": -3100

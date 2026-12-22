@@ -110,6 +110,8 @@ impl Session {
                 ||a.recall.market.is_some_and(|k|k.0>=site_count)
                 ||a.recall.currencies.iter().any(|g|c.products.medium.get(g.0)!=Some(&true))
                 ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq())
+                ||!a.recall.valid_empty()
+                ||!a.recall.cash_valid(c,now,point.offer_seq())
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())

@@ -16,6 +16,7 @@ pub struct Usage{
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Household{
+    pub hearth_types:BTreeSet<String>,
     pub fuels:Table<i64>,pub energy_need:String,pub cold_fraction:f64,pub clothing:f64,pub heat_kj:i64,pub comfort:f64,pub efficiency:f64,
 }
 
@@ -25,6 +26,21 @@ pub struct Rule{
     pub salvage:Option<String>,pub mend:Option<String>,#[serde(default)] pub threshold:i64,
     #[serde(default)] pub days:bool,
     #[serde(default)] pub methods:Vec<String>,
+}
+
+impl Usage{
+    // 新作器物与首次装水拆批共用持有人流水号。仅整笔过账成功才提交游标。
+    pub(crate) fn issue(&self,rule:&Rule,id:&str,created:&serde_json::Value,issued:&mut u64)->Result<(String,String),Refusal>{
+        let stem=self.stems.get(id).ok_or(UNKNOWN)?;
+        loop{
+            let name=format!("{}{stem}_{issued}",rule.infix);
+            *issued=issued.checked_add(1).ok_or(UNKNOWN)?;
+            if !self.taken.contains(&name)&&created.get(&name).is_none(){
+                let key=format!("{}{name}",self.prefix);
+                return Ok((name,key));
+            }
+        }
+    }
 }
 
 // 拆批只由上述磨损规则产生。调用方不能构造任意批次交给账本。
@@ -70,10 +86,14 @@ impl Game{
         total
     }
 
+    pub(crate) fn trace_harvest(&self,id:&str,leg:&Leg){
+        eprintln!("HARVEST {}",serde_json::json!([self.minute,id,leg.from,leg.resource,leg.qty]));
+    }
+
     pub fn write_take(&mut self,c:&County,id:&str,leg:Leg)->Result<(i128,usize),Refusal>{
         if !c.products.needs_vessel(&leg.resource){
             self.post(c,std::slice::from_ref(&leg))?;
-            if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("HARVEST {}",serde_json::json!([self.minute,id,leg.from,leg.resource,leg.qty]));}
+            if self.metrics.trace.is_some()||self.metrics.flow{self.trace_harvest(id,&leg);}
             return Ok((0,0));
         }
         #[cfg(test)]
@@ -115,19 +135,14 @@ impl Game{
                     legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
                     legs.push(Leg{from:Source::Craft,resource:rule.into.clone(),qty:rule.qty as i128,to:Some((id.into(),Some(actor.site().clone())))});
                 }else if l.loose{
-                    let stem=c.usage.stems.get(id).ok_or(UNKNOWN)?;
-                    let inst=loop{
-                        let name=format!("{}{stem}_{issued}",rule.infix);
-                        issued+=1;
-                        if !c.usage.taken.contains(&name)&&self.created.get(&name).is_none(){break name;}
-                    };
+                    let (inst,lot_key)=c.usage.issue(rule,id,&self.created,&mut issued)?;
                     let mut lot=l.clone();
                     lot.qty=1;
                     lot.loose=false;
                     lot.instance=Some(inst);
                     lot.holding=Some(c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?.into());
                     lot.wear=Some((left,self.minute/c.day));
-                    lot.key=format!("{}{}",c.usage.prefix,lot.instance.as_ref().unwrap());
+                    lot.key=lot_key;
                     let dest=format!("{}/{}/{}",lot.purpose,lot.resource,lot.key);
                     if self.ledger().goods()[id].contains_key(&dest){return Err(UNKNOWN);}
                     split.push((key.clone(),dest,lot));
@@ -196,7 +211,7 @@ impl Game{
         }
         Ok(())
     }
-    // 日界与调度器同步，按穿着边计日，取暖只结算住处实际睡过的时间。
+    // 日界与调度器同步，按穿着边计日。
     pub(crate) fn domestic(&mut self,c:&County)->Result<(),Refusal>{
         let day=self.minute/c.day;
         let names=self.names().clone();
@@ -218,8 +233,9 @@ impl Game{
     // 只由取走待结算活动的写口调用。按实际睡眠与炉火区间的交集共享余热。
     pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
         let a=&self.actors()[id];
-        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()||elapsed<=0{return Ok(());}
-        let Some(town)=c.places[a.site()].town.as_deref() else{return Ok(())};
+        if elapsed<=0{return Ok(());}
+        let place=&c.places[a.site()];
+        let town=place.town.as_deref().ok_or(UNKNOWN)?;
         let h=&c.usage.home;
         let warmth=c.season(town,start/c.day).and_then(|(_,s)|s["warmth"].as_f64()).ok_or(UNKNOWN)?;
         let cold=(1.-warmth/h.comfort).clamp(0.,1.);
@@ -230,6 +246,13 @@ impl Game{
             &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
         let extra=(rate as f64*h.cold_fraction*cold*if dressed{1.-h.clothing}else{1.}*elapsed as f64/c.day as f64).round() as i64;
         if extra<=0{return Ok(());}
+        // 离家时不能借用自家余火，也不能消耗借宿处的柴或替主人派采买。
+        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()
+            ||!place.facility.as_ref().is_some_and(|kind|h.hearth_types.contains(kind)){
+            self.chill(c,id,index,extra);
+            self.notice(c,id,"notice_cold","",0);
+            return Ok(());
+        }
         let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
         let end=start+elapsed;
         let (from,until)=self.hearth(&owner).unwrap_or((start,start));
@@ -300,6 +323,130 @@ impl Household{
 
 #[cfg(test)]
 #[test]
+fn recipe_mass_and_service_intervals(){
+    use serde_json::Value;
+    let read=|path:&str|serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
+    let items=read("../world/ontology/dimensions/item.json");
+    let recipes=read("../world/ontology/dimensions/recipe.json");
+    let rules=read("../world/rules/tables/economy/ledger.json");
+    let usage=&rules["rows"].as_array().unwrap().iter().find(|r|r["key"]=="householdUse").unwrap()["value"];
+    let mass=|item:&Value|items["rows"][item.as_str().unwrap()]["massKg"].as_f64().unwrap();
+    for (key,r) in recipes["rows"].as_object().unwrap(){
+        let mut raw=0.;
+        for group in r["inputs"]["groups"].as_array().unwrap(){
+            let input=&group[0];
+            if input["consumed"]==true{raw+=mass(&input["items"][0])*input["qty"].as_f64().unwrap();}
+        }
+        let made=r["outputs"].as_array().unwrap().iter().map(|p|mass(&p["item"])*p["qty"]["value"].as_f64().unwrap()).sum::<f64>();
+        assert!(raw>0.&&made<=raw+1e-9&&(raw*r["yield"].as_f64().unwrap()-made).abs()<1e-9,"{key}");
+    }
+    for (key,r) in usage["service"].as_object().unwrap(){
+        let life=1./items["rows"][key]["wearPerUse"].as_f64().unwrap();
+        assert!(life>=180.,"{key}");
+        if let Some(name)=r["mend"].as_str(){
+            let repair=&recipes["rows"][name];
+            assert!(repair["outputs"].as_array().unwrap().is_empty());
+            assert!(repair["inputs"]["groups"].as_array().unwrap().iter().any(|g|
+                g[0]["consumed"]==false&&g[0]["items"][0]==*key));
+            assert!(r["restore"].as_f64().unwrap()+r["threshold"].as_f64().unwrap()<=1.);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn crafted_pieces_keep_identity_through_use_and_sale(){
+    use crate::{day0::Day0,game::Action,view::Selection,data::Direction};
+    use std::path::Path;
+    let mut d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut tested=BTreeSet::new();
+    for (name,r) in &c.recipes{
+        let Some((out,rule))=r.outputs.iter().find_map(|o|{
+            let service=c.usage.rules.get(&o.resource)?;
+            (o.qty>1&&service.mend.is_some()).then_some((o,service))
+        }) else{continue};
+        let mut g=Game::new(&c);
+        g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let totals=g.ledger().opening_totals(&c).unwrap();
+        let (id,person)=c.residents.iter().filter(|(id,p)|{
+            p.body.skills.contains_key(&r.skill)&&g.actors()[*id].able(&c)&&r.inputs.iter().flatten().filter(|o|o.consumed)
+                .all(|o|g.known_count(&c,id,c.products.name(c.products.physical[&o.items[0]]))>=o.qty.into())
+        }).max_by_key(|(_,p)|p.body.capacity).unwrap();
+        let shop=person.known.iter().find(|p|r.inputs.iter().flatten().filter(|o|!o.consumed)
+            .all(|o|o.items.iter().any(|k|c.places[*p].tools.contains(k)))).unwrap();
+        let home=&person.body.household[0];
+        for input in r.inputs.iter().flatten().filter(|o|o.consumed){
+            let good=c.products.name(c.products.physical[&input.items[0]]);
+            let key=g.ledger().held(home).find(|(_,l)|l.resource==good&&l.qty>=input.qty.into()).unwrap().0.clone();
+            g.post(&c,&[Leg{from:Source::Lot(home.clone(),key),resource:good.into(),qty:input.qty.into(),to:Some((id.clone(),None))}]).unwrap();
+        }
+        g.land(&c,id,shop.clone(),c.arrive(id,shop,g.minute).unwrap(),None);
+        let plan=g.craft_plan(&c,id,name,1,g.minute,None).unwrap();
+        assert_eq!(plan.failure,0);
+        let mut invalid=plan.legs.clone();
+        invalid.extend(plan.legs.iter().filter(|l|l.to.is_none()).cloned());
+        let before=serde_json::to_vec(&g).unwrap();
+        assert!(g.use_pieces(&c,id,invalid,&[]).is_err());
+        assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+        let end=g.minute+plan.minutes;
+        g.begin(&c,id,Action::Craft{recipe:name.clone(),batches:1,skill:plan.skill},end).unwrap();
+        g.advance(&c,end,Some(id)).unwrap();
+        let made:Vec<_>=g.ledger().held(id).filter(|(_,l)|l.resource==out.resource&&l.wear==Some((c.scale,g.minute/c.day)))
+            .map(|(k,l)|(k.clone(),l.instance.clone().unwrap())).collect();
+        assert_eq!(made.len(),out.qty as usize);
+        assert_eq!(made.iter().map(|(_,i)|i).collect::<BTreeSet<_>>().len(),made.len());
+        g.verify_invariants(&c).unwrap();
+        let (key,instance)=&made[0];
+        if rule.days{
+            let lot=&g.ledger().goods()[id][key];
+            assert!(c.can_stow(Direction::Wear,lot,id,shop,true));
+            let worn=c.wearable(lot).unwrap().to_owned();
+            let carry=lot.holding.clone();
+            g.set_holding(&c,id,id,key,Some(worn)).unwrap();
+            g.advance(&c,(g.minute/c.day+1)*c.day,None).unwrap();
+            assert_eq!(g.ledger().goods()[id][key].wear.unwrap().0,c.scale-rule.per);
+            g.set_holding(&c,id,id,key,carry).unwrap();
+        }else{
+            let uses=(c.scale-rule.threshold+rule.per-1)/rule.per;
+            g.use_pieces(&c,id,vec![],&[(id.clone(),key.clone(),uses)]).unwrap();
+            assert_eq!(g.ledger().goods()[id][key].wear.unwrap().0,c.scale-uses*rule.per);
+        }
+        let wear=g.ledger().goods()[id][key].wear;
+        let recipe=rule.mend.as_ref().unwrap();
+        let input=c.recipes[recipe].inputs.iter().flatten().find(|i|i.consumed).unwrap();
+        let mat=c.products.name(c.products.physical[&input.items[0]]);
+        let coin=c.items.iter().find(|(_,it)|it.medium&&it.trade).unwrap().0;
+        let (buyer,b)=c.residents.iter().find(|(who,b)|*who!=id&&g.actors()[*who].able(&c)&&
+            c.places[&b.place].town==c.places[shop].town&&g.payment(who,coin,1).is_some()&&g.known_count(&c,who,mat)>=input.qty.into()).unwrap();
+        g.land(&c,buyer,shop.clone(),c.arrive(buyer,shop,g.minute).unwrap(),None);
+        let mut offer=Selection::default();
+        offer.lot=Some((id.clone(),key.clone()));
+        offer.targets.insert("want".into(),coin.clone());
+        offer.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),c.day)]);
+        g.trade(&c,id,"offer.post",&offer).unwrap();
+        let mut take=Selection::default();
+        take.targets.insert("offer".into(),g.offers().values().find(|o|o.maker==*id).unwrap().id.clone());
+        g.trade(&c,buyer,"offer.accept",&take).unwrap();
+        assert_eq!(g.ledger().goods()[buyer][key].wear,wear);
+        if !rule.days{
+            g.land(&c,buyer,b.place.clone(),b.pos.clone(),None);
+            let repair=g.craft_plan(&c,buyer,recipe,1,g.minute,None).unwrap();
+            let end=g.minute+repair.minutes;
+            g.begin(&c,buyer,Action::Craft{recipe:recipe.clone(),batches:1,skill:repair.skill},end).unwrap();
+            g.advance(&c,end,Some(buyer)).unwrap();
+            assert_eq!(g.ledger().goods()[buyer][key].wear.unwrap().0,wear.unwrap().0+c.recipes[recipe].mend.unwrap());
+        }
+        assert_eq!(g.ledger().goods()[buyer][key].instance.as_ref(),Some(instance));
+        assert_eq!(g.ledger().opening_totals(&c).unwrap(),totals);
+        g.verify_invariants(&c).unwrap();
+        tested.insert(rule.days);
+    }
+    assert_eq!(tested,BTreeSet::from([true,false]));
+}
+
+#[cfg(test)]
+#[test]
 fn refused_fuel_and_duplicate_wear_leave_real_inventory_untouched(){
     use crate::day0::Day0;
     use std::path::Path;
@@ -353,6 +500,50 @@ fn actual_fire_must_reconcile_with_county_outflow(){
     let actual=g.ledger().outflow().get(res).copied().unwrap_or(0)-before;
     assert_eq!(actual,g.metrics.combustion.iter().map(|x|x.3).sum::<i128>(),"fire versus outflow");
     g.verify_invariants(&c).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn cold_sleep_away_cannot_draw_from_the_home_fire(){
+    use crate::{day0::Day0,game::Action};
+    use std::path::Path;
+    let mut d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut d).unwrap();
+    let (id,r)=c.residents.iter().find(|(_,r)|!r.body.household.is_empty()&&
+        c.places[&r.place].facility.as_ref().is_some_and(|f|c.usage.home.hearth_types.contains(f))).unwrap();
+    let home=&r.place;
+    let owner=&r.body.household[0];
+    let outdoors=c.places[home].town.as_ref().unwrap();
+    let guest=&c.residents.values().find(|other|other.place!=*home&&c.places[&other.place].town.as_ref()==Some(outdoors)
+        &&c.places[&other.place].structure.as_ref().is_some_and(|s|s.roofed)).unwrap().place;
+    let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
+    let span=c.usage.home.minutes(&c,&src.product).unwrap();
+    let night=|c:&County,site:&str,fuel:bool|{
+        let mut g=Game::new(c);
+        g.resident_start(c,c.residents.keys().cloned().collect()).unwrap();
+        if fuel{
+            g.post(c,&[Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:src.product.clone(),
+                qty:1,to:Some((owner.clone(),Some(home.clone())))}]).unwrap();
+        }
+        if site!=home{g.land(c,id,site.into(),c.arrive(id,site,g.minute).unwrap(),None);}
+        let end=g.minute+span;
+        g.begin(c,id,Action::Sleep,end).unwrap();
+        g.advance(c,end,Some(id)).unwrap();
+        g.verify_invariants(c).unwrap();
+        let debt=g.actors()[id].body.needs.iter().find(|n|n.id==c.usage.home.energy_need).unwrap().severity;
+        let burnt=g.ledger().outflow().get(&src.product).copied().unwrap_or(0);
+        assert_eq!(g.ledger().held(owner).filter(|(_,l)|l.resource==src.product).map(|(_,l)|l.qty).sum::<i128>()+burnt,i128::from(fuel));
+        (debt,burnt)
+    };
+    c.usage.home.comfort=c.season(outdoors,c.at/c.day).unwrap().1["warmth"].as_f64().unwrap();
+    let warm=night(&c,home,true);
+    c.usage.home.comfort=1.;
+    let unheated=night(&c,home,false);
+    assert_eq!(night(&c,outdoors,true),unheated);
+    assert_eq!(night(&c,guest,true),unheated);
+    assert_eq!((warm.1,unheated.1),(0,0));
+    assert!(unheated.0>warm.0);
+    assert_eq!(night(&c,home,true),(warm.0,1));
 }
 
 #[cfg(test)]

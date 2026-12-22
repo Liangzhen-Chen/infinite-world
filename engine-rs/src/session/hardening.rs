@@ -36,7 +36,7 @@ fn pick(s:&mut Session,id:&str,owner:&str,key:&str,qty:i64){
 #[test]
 fn market_escrow_is_paid_for_food_without_a_source(){
     let mut s=open("market");
-    let sample=crate::samples::order();
+    let sample=crate::samples::market_order(&s.data);
     let buyer=sample["buyer"].as_str().unwrap();
     let coin=sample["coin"].as_str().unwrap();
     let food=sample["resource"].as_str().unwrap();

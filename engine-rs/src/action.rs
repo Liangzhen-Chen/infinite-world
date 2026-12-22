@@ -11,6 +11,19 @@ impl crate::data::Parameters {
     }
 }
 
+impl crate::data::Recipe {
+    // 原件先验过且只有一种必需耗材时，缺料拒因才足以指明该买哪一种。
+    pub(crate) fn repair_shortage<'a>(&self,c:&'a County,reason:Refusal)->Option<(&'a str,i64)>{
+        if self.mend.is_none()||reason!="why_missing_input"{return None;}
+        let (materials,targets)=self.inputs.split_last()?;
+        if targets.is_empty()||targets.iter().flatten().any(|i|i.consumed){return None;}
+        let [input]=materials.as_slice() else{return None};
+        let [item]=input.items.as_slice() else{return None};
+        if !input.consumed{return None;}
+        Some((c.products.name(*c.products.physical.get(item)?),input.qty))
+    }
+}
+
 impl County {
     pub fn direction(&self,p:&Value)->Option<Direction>{
         self.parameters.directions.get(p["paramsRX"]["direction"].as_str()?).copied()
@@ -86,8 +99,16 @@ pub struct Craft {
     pub facts:Value,
 }
 
+impl Craft {
+    pub(crate) fn repair_target<'a>(&self,g:&'a Game)->Option<(&'a str,&'a str)>{
+        let [(owner,key,_)]=self.tools.as_slice() else{return None};
+        let lot=g.ledger().goods().get(owner)?.get(key)?;
+        Some((&lot.owner,lot.instance.as_deref()?))
+    }
+}
+
 #[derive(Clone,Copy)]
-enum Tools { Required, VerifiedUntilStop }
+enum Tools<'a> { Required, VerifiedUntilStop, Repair(&'a (String,String)) }
 
 impl Game {
     // 与 planStow 的 pick 核对相同。开工按请求量，到期按此刻能实际交出的量重查。
@@ -187,12 +208,14 @@ impl Game {
 
     // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
     pub(crate) fn craft_inputs(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
-        self.inputs_for(c,id,recipe,batches,Tools::Required,&mut Vec::new())
+        let target=self.actors()[id].activity().as_ref().and_then(|a|a.mend_instance.as_ref());
+        self.inputs_for(c,id,recipe,batches,target.map_or(Tools::Required,Tools::Repair),&mut Vec::new())
     }
 
     fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
         let actor=&self.actors()[id];
         let mut legs=Vec::new();
+        if matches!(check,Tools::Repair(_))&&recipe.mend.is_none(){return Err("why_durable");}
         if recipe.mend.is_some()&&batches!=1{return Err("why_too_long");}
         let mut pool=self.ledger().reachable(id,&actor.body,actor.site(),actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
@@ -208,6 +231,7 @@ impl Game {
                 for it in &option.items {
                     if !consume&&recipe.mend.is_some(){
                         if let Some(&(key,l))=pool.iter().find(|(_,l)|l.spendable&&l.instance.is_some()&&
+                            !matches!(check,Tools::Repair((owner,instance)) if &l.owner!=owner||l.instance.as_ref()!=Some(instance))&&
                             c.items.get(&l.resource).is_some_and(|r|it==&r.item)&&l.wear.is_some_and(|(left,_)|
                             c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
                             used.push((l.owner.clone(),key.clone(),1));
@@ -344,7 +368,7 @@ impl Game {
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra,precise,audience,obligation}=pending.into_activity();
+        let Activity{started,due,action,extra,precise,audience,obligation,mend_instance}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -494,7 +518,8 @@ impl Game {
                 }
             }
             Action::Craft{recipe,batches,skill}=>{
-                let check=if interrupted{Tools::VerifiedUntilStop}else{Tools::Required};
+                let check=if let Some(pair)=&mend_instance{Tools::Repair(pair)}
+                    else if interrupted{Tools::VerifiedUntilStop}else{Tools::Required};
                 let achievable=|n|self.craft_for(c,id,&recipe,n,started,Some(skill),check);
                 let mut done=whole(batches);
                 if done==0{return Ok(Value::Null);}
@@ -560,4 +585,48 @@ impl Game {
         }
         Ok(if receipt && facts.is_null(){json!({})}else{facts})
     }
+}
+
+#[cfg(test)]
+#[test]
+fn visible_household_repairs_do_not_double_book_a_piece(){
+    use crate::day0::Day0;
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let row=&day.initial.opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    let mut g=Game::new(&c);
+    let action=json!({"payload":"act","act":row["act"],"slots":{"place":0,"species":0,"origin":0,"lodge":lodge}});
+    assert_eq!(g.act(&c,&day.initial.opening,&action)["result"],"ok");
+    let mut active=std::collections::BTreeMap::<String,(String,String,String,i64)>::new();
+    let mut clashes=vec![];
+    for _ in 0..c.day{
+        let now=g.minute;
+        for id in c.residents.keys(){
+            let a=&g.actors()[id];
+            let Some(x)=a.activity().as_ref().filter(|x|x.started==now) else{continue};
+            let Action::Craft{recipe,..}=&x.action else{continue};
+            if c.recipes[recipe].mend.is_none(){continue;}
+            let (owner,instance)=x.mend_instance.clone().unwrap();
+            let (key,lot)=g.ledger().held(&owner).find(|(_,l)|l.instance.as_ref()==Some(&instance)).unwrap();
+            println!("START {now} {id} site={} home={:?} owner={owner} piece={instance} wear={:?} due={} recipe={recipe}",a.site(),a.home,lot.wear,x.due);
+            if let Some((other,_,_,_))=active.values().find(|(_,_,k,_)|k==key){
+                println!("SHARED {now} {other} {id} same_site={} household={} visible={}",
+                    g.actors()[other].site()==a.site(),a.body.household.contains(&owner),
+                    g.perceive(&c,id).lots.iter().any(|(k,l)|*k==key&&l.instance.as_ref()==Some(&instance)));
+                clashes.push((now,instance));
+            }
+            active.insert(id.clone(),(id.clone(),owner.clone(),key.clone(),x.due));
+        }
+        assert_eq!(g.step(&c,1)["result"],"ok");
+        active.retain(|id,(_,owner,key,due)|{
+            if *due>g.minute{return true;}
+            let after=g.ledger().goods().get(owner).and_then(|m|m.get(key)).map(|l|(&l.instance,l.wear));
+            println!("END {} {id} after={after:?} event={:?}",g.minute,g.events.iter().find(|e|e["actor"]==id.as_str()));
+            false
+        });
+    }
+    assert!(clashes.is_empty(),"{clashes:?}");
 }
