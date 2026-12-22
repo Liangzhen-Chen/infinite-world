@@ -11,7 +11,8 @@ impl Session {
             ||point.offset>0&&point.inputs.len()!=c.day as usize+1
             ||point.events.len()>c.day as usize
             ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false&&!(e["ok"]==true&&
-                e["actor"].as_str().is_some_and(|id|point.seats.contains(id))&&
+                // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色或本局化身。
+                e["actor"].as_str().is_some_and(|id|c.residents.contains_key(id)||point.birth.as_ref().and_then(|choice|c.birth(choice)).is_some_and(|t|t.subject==id))&&
                 e["minute"].as_i64().is_some_and(|t|(c.at..=now).contains(&t))&&
                 e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
                     Some("notice_firing"|"notice_heating")=>c.usage.home.fuels.contains_key(r)&&e["qty"].as_i64().is_some_and(|q|q>0),

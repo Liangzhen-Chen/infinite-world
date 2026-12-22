@@ -379,7 +379,7 @@ impl Belief<'_>{
 impl Game{
     fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
-        c.recipes.iter().filter_map(|(name,r)|{
+        c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
             let skill=a.score(c,&r.skill,self.minute).1?;
             c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
             r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
@@ -469,7 +469,8 @@ impl Game{
             let g=c.products.tap_good[s.tap.0];
             // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
             if s.available<=0 || !orders&&food.is_some_and(|v|!v[g.0])&&
-                !(c.products.fuel[g.0]&&a.recall.wants.iter().any(|&(k,_)|g==k))
+                !(c.products.fuel[g.0]&&(a.recall.wants.iter().any(|&(k,_)|g==k)||
+                     v.lots.iter().any(|(_,l)|l.good.is_some_and(|k|c.products.made[k.0])&&l.place.is_none())))
                 &&!assigned{continue;}
             // 在手清单已包含全部可支用的随身器具。没有盛器时取液余量必为零。
             if row.vessel&&!v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|k|c.products.container[k.0])){continue;}
@@ -691,8 +692,8 @@ impl Game{
             }
             // 只在自己能见到修料和磨薄的实物时才试做。与玩家共用配方和交付复查。
             if sold.is_none()&&belief.view.site==belief.home&&belief.agreements.is_empty()
-                &&belief.view.lots.iter().any(|(_,l)|l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold)))
-                &&belief.view.body.needs.iter().all(|n|n.feel.is_none_or(|line|n.severity<line)){
+                &&belief.view.body.needs.iter().all(|n|n.feel.is_none_or(|line|n.severity<line))
+                &&belief.view.lots.iter().any(|(_,l)|l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
                 for (key,_) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
                     if let Ok(plan)=self.craft_plan(c,id,key,1,self.minute,None){
                         if belief.affords(plan.minutes){

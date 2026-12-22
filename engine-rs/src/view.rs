@@ -226,7 +226,7 @@ impl Game {
                 } else {
                     if c.items.contains_key(&lot.resource){
                         let mut piece=row.clone();
-                        if let Some((left,_))=lot.wear{piece["durability"]=json!(left as f64/c.scale as f64);}
+                        if let Some(left)=lot.durability(c){piece["durability"]=json!(left);}
                         carried.push(piece);
                     }
                     accounts.push(row);

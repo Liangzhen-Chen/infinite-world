@@ -32,6 +32,13 @@ pub struct Lot {
     pub qty: i128,
 }
 
+impl Lot{
+    pub(crate) fn durability(&self,c:&County)->Option<f64>{
+        c.usage.rules.get(&self.resource)?;
+        Some(self.wear.map_or(c.scale,|(left,_)|left) as f64/c.scale as f64)
+    }
+}
+
 mod quantity {
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i128, D::Error> {
