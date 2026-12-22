@@ -231,6 +231,14 @@ impl Game{
             match op{
                 "obligation.accept" if r.status=="open"&&r.issuer!=id&&self.actors[id].site==r.place=>{
                     if r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){return Err(REFUSED);}
+                    #[cfg(test)]
+                    if r.share_due().is_some(){
+                        let maker=&self.actors[&r.issuer];
+                        let visible=self.occupants().get(&r.place).is_some_and(|people|people.contains(&r.issuer))
+                            &&!maker.lost&&maker.on_road().is_none();
+                        eprintln!("SIGN {} {}",r.id,json!([self.minute,id,self.actors[id].site(),self.actors[id].on_road().is_none(),
+                            r.issuer,maker.site(),visible,maker.activity(),r.place,self.known_agreements(id).any(|x|x.id==r.id)]));
+                    }
                     r.counterparty=Some(id.into());
                     r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
                     r.status="active".into();

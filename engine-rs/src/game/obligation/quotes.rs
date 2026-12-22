@@ -18,11 +18,24 @@ fn residents_vary_payment_and_deadlines(){
         "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
     let mut records=BTreeMap::new();
     let mut walks=BTreeMap::<String,Vec<_>>::new();
+    let mut meetings=BTreeMap::<String,Vec<_>>::new();
     for day in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
-            for r in g.obligations.live.values().filter(|r|r.remaining==0){
+            for r in g.obligations.live.values(){
+                let accepted=r.deadline_minute==Some(g.minute+r.duration);
+                for who in std::iter::once(r.issuer.as_str()).chain(r.counterparty.as_deref()){
+                    let actor=&g.actors()[who];
+                    let activity=actor.activity().as_ref();
+                    if accepted||g.minute==r.created_at_minute||activity.is_some_and(|a|a.started==g.minute)||g.minute+1==r.due(){
+                        let body=actor.body_at(&c,g.minute);
+                        let needs:Vec<_>=body.needs.iter().filter(|n|n.severity>0&&n.feel.is_some_and(|f|n.severity>=f))
+                            .map(|n|(&n.id,n.severity)).collect();
+                        meetings.entry(r.id.clone()).or_default().push(json!([g.minute,who,actor.site(),activity.map(|a|(&a.action,a.due)),actor.incapacity(&c),needs,actor.alarm_time()]));
+                    }
+                }
                 let Some(worker)=r.counterparty.as_deref() else{continue};
+                if r.remaining!=0{continue;}
                 let a=&g.actors()[worker];
                 if let Some(act)=a.activity().as_ref().filter(|act|act.started==g.minute){
                     if let Action::Walk{place,..}=&act.action{
@@ -48,7 +61,10 @@ fn residents_vary_payment_and_deadlines(){
     let mut prior=BTreeMap::<_,&Agreement>::new();
     let mut duplicate=None;
     for r in rows{
-        if r.status=="breached"{println!("BREACH {} {}",json!(r),json!(walks.get(&r.id)));}
+        if r.status=="breached"{
+            println!("BREACH {} {}",json!(r),json!(walks.get(&r.id)));
+            for row in &meetings[&r.id]{println!("MEETING {} {}",r.id,row);}
+        }
         let mode=if r.reward.account.is_none(){"split"}else if c.items[&r.reward.resource].medium{"cash"}else{"goods"};
         let group=kind.get(&r.issuer).map_or("visitor",String::as_str);
         let reason=if r.status=="cancelled"{
@@ -77,13 +93,15 @@ fn residents_vary_payment_and_deadlines(){
     if let Some((key,path))=walks.iter().max_by_key(|(_,p)|p.len()){
         println!("RETURN {} {}",json!(records[key]),json!(path));
     }
-    for (id,path) in walks{
-        let place=&records[&id].place;
+    for (id,path) in &walks{
+        let place=&records[id].place;
         // 连续三次从交接点冲向同一补给地，再折返时对方都已换位。
         assert!(!path.windows(6).any(|legs|[0,2,4].into_iter().all(|i|
             legs[i][1]==*place&&legs[i][2]==legs[0][2]&&legs[i+1][2]==*place&&
             legs[i][3]!=*place&&legs[i+1][3]==*place)),"missed rendezvous {id} {path:?}");
     }
     assert!(split&&cash&&deadlines.len()>1,"split={split} cash={cash} deadlines={deadlines:?}");
+    assert!(records.values().all(|r|r.status!="breached"||r.share_due().is_none()||!walks.contains_key(&r.id)),
+        "collected share missed its meeting");
     assert_eq!(duplicate,None,"unchanged contract reposted at its own expiry");
 }
