@@ -225,7 +225,7 @@ impl<'a> Belief<'a>{
         b.needs.iter().enumerate().any(|(i,n)|n.severity>0&&n.feel.is_some_and(|t|n.severity>=t)
             &&self.nutrition_at(i,resource)>0)
     }
-    fn piece(&self,g:Good,i:usize)->i128{
+    pub(super) fn piece(&self,g:Good,i:usize)->i128{
         let b=&self.view.body;
         let need=&b.needs[i];
         if let Some((_,units))=self.nutrition.get(i).filter(|(id,_)|*id==need.id){

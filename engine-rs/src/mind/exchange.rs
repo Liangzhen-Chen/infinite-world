@@ -1,6 +1,10 @@
 use super::{Belief,Plan,Selection,Need,UNIT,ratio};
 use crate::{trade::{Listing,Quote,quantity},memory::Order,index::Good};
 
+fn household_gap(target:i128,reported:i128,bids:i128)->Option<i64>{
+    i64::try_from(target.checked_sub(reported)?.checked_sub(bids)?).ok().filter(|&n|n>0)
+}
+
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 
 // 只在本轮感知里按支付物和交付物合并最低公开单价，保留同价时第一张单的分子分母。
@@ -93,10 +97,53 @@ impl Belief<'_>{
             self.view.here.iter().any(|x|x.available>0&&x.row.product==name)
     }
 
+    fn family_market(&self)->bool{
+        self.hours.1.is_some()&&self.recall.market==Some(self.location)&&
+            self.kin.iter().any(|k|!k.medium)&&self.view.recalled.iter().any(|(site,o)|
+                Some(*site)==self.residence&&o.goods_seen.fresh(self.parameters,self.view.minute))
+    }
+
+    // 到集后看距下次开集还有多久。亲属的自报只算尚未能自己支付者，按身体储备换算。
+    fn family_gap(&self,i:usize)->Option<i64>{
+        let n=&self.view.body.needs[i];
+        if n.reserve<=0||self.daily(i)<=0{return None;}
+        let days=ratio(self.hours.0-self.view.minute,UNIT,self.day).min(self.recall.buffer?);
+        if days<=0{return None;}
+        let mut demand=0i128;
+        for k in self.kin.iter().filter(|k|!k.medium){
+            let a=k.courses[i];
+            if a.reserve<=0||a.awake<=0{continue;}
+            let projected=ratio(a.awake,days,UNIT);
+            demand+=i128::from(ratio(a.severity.saturating_add(projected),a.reserve,n.reserve));
+        }
+        if demand<=0{return None;}
+        let name=self.known_item(i)?;
+        let g=self.products.id[name];
+        if !self.items[name].trade||self.free_at_source(name)||self.piece(g,i)<=0{return None;}
+        let have=self.pantry.iter().map(|&(k,q)|self.piece(k,i)*q).sum::<i128>();
+        let bids=self.kin.iter().flat_map(|r|&r.bids).map(|&(k,q)|self.piece(k,i)*i128::from(q))
+            .chain(self.house_bids.iter().map(|&(k,q)|self.piece(k,i)*q)).sum::<i128>();
+        let target=i128::from(ratio(self.daily(i),days,UNIT));
+        household_gap(demand.min(target),have,bids)
+    }
+
+    pub(super) fn family_delivery(&self)->bool{
+        if !self.family_market()||self.view.site==self.home{return false;}
+        let Some(Plan::Start(crate::game::Action::Stow{key,..},_))=self.deliver()else{return false;};
+        self.view.lots.iter().any(|(k,l)|**k==key&&l.owner==self.view.id&&self.kin.iter().any(|r|!r.medium&&
+            r.courses.iter().enumerate().any(|(i,n)|n.felt&&self.nutrition_at(i,&l.resource)>0)))
+    }
+
     // 同户代买只用本人听到的自报。按对方实际缺口向上取整，再折回本人单位。
     pub(super) fn shopping(&self,mut needs:Vec<(usize,i64)>)->Vec<(usize,i64)>{
         let b=&self.view.body;
-        if self.has_money()||self.recall.market==Some(self.location){
+        if self.family_market()&&self.has_money(){
+            for i in 0..b.needs.len(){
+                let Some(extra)=self.family_gap(i)else{continue;};
+                if let Some((_,s))=needs.iter_mut().find(|(idx,_)|*idx==i){*s=s.saturating_add(extra);}
+                else{needs.push((i,extra));}
+            }
+        }else if self.has_money()||self.recall.market==Some(self.location){
             for k in self.kin.iter().filter(|k|!k.medium){
                 for (i,course) in k.courses.iter().enumerate().filter(|(_,n)|n.felt){
                     let n=&b.needs[i];
@@ -481,7 +528,9 @@ impl Belief<'_>{
         let purse=self.allowance(index,name,count,coin,wallet);
         let good=self.products.id[name];
         let room=count-self.stock(good)-self.sought(good);
-        let qty=ceil(severity.into(),piece.into()).max((count/purse).min(room));
+        let gap=ceil(severity.into(),piece.into());
+        let qty=if self.family_market()&&n.feel.is_some_and(|f|n.severity<f){gap}
+            else{gap.max((count/purse).min(room))};
         // 同户几人的普通缺口相加不代表有一人已越警。
         let bounded=self.items[coin].medium&&!self.deadly(n)&&b.gravity(index)==0
             &&!n.marks.first().is_some_and(|&m|self.kin.iter().any(|k|{
@@ -808,4 +857,59 @@ fn living_cash_respects_whole_bill_and_deliverable_prices(){
         assert_eq!(t.counter(qty,t.severity,None),(1,1));
     }
     assert!(t.accepts(95,1,t.willing(95,t.severity)));
+}
+
+#[test]
+fn household_gap_counts_residual_stock_and_only_the_outstanding_balance(){
+    assert_eq!(household_gap(120,1,0),Some(119));
+    assert_eq!(household_gap(120,120,0),None);
+    assert_eq!(household_gap(120,30,90),None);
+    assert_eq!(household_gap(120,60,90),None);
+    assert_eq!(household_gap(120,30,40),Some(50));
+    assert_eq!(household_gap(120,120,40),None);
+}
+
+#[test]
+fn joint_purchase_needs_a_personal_report_and_a_fresh_view_of_home(){
+    use crate::{day0::Day0,data::County,game::{Game,Experience,Observation},memory::Trace};
+    let mut d=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let mut b=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        (b.has_money()&&b.recall.market.is_some()&&b.recall.buffer.is_some()&&
+            b.residence==Some(b.view.site)&&b.kin.iter().any(|k|!k.medium)).then_some(b)
+    }).unwrap();
+    let (i,g)=b.view.body.needs.iter().enumerate().find_map(|(i,n)|{
+        if b.deadly(n)||n.awake<=0{return None;}
+        c.products.id.values().copied().find(|&g|b.piece(g,i)>0&&c.items[c.products.name(g)].trade)
+            .map(|g|(i,g))
+    }).unwrap();
+    let seen=Trace{minute:b.view.minute,repeats:0};
+    let home=Observation{minute:b.view.minute,encounters:1,goods_seen:seen,site:b.location,
+        stored:vec![],household:vec![],opening:None,sequence:None};
+    let trips=[Experience{seen,site:b.location,need:i,stuck:None,resource:c.products.name(g).into(),won:1,lost:0}];
+    b.memories=&trips;
+    b.location=b.recall.market.unwrap();
+    b.hours=(b.view.minute+c.day,Some(b.view.minute+c.day/2));
+    b.pantry.clear();
+    b.view.here.clear();
+    b.view.recalled.clear();
+    assert!(!b.family_market());
+    b.view.recalled.push((b.residence.unwrap(),&home));
+    assert!(b.family_market());
+    let gap=b.family_gap(i).unwrap();
+    b.pantry.push((g,1));
+    assert!(b.family_gap(i).is_none_or(|q|q<gap));
+    b.pantry.clear();
+    b.house_bids.push((g,ceil(gap.into(),b.piece(g,i))));
+    assert!(b.family_gap(i).is_none());
+    b.house_bids.clear();
+    let coin=c.items.iter().find(|(_,it)|it.medium).unwrap().0;
+    let t=b.purchase(i,gap,c.products.name(g),coin,1).unwrap();
+    assert!(t.bounded&&!t.accepts(t.qty,2,2));
+    b.kin.clear();
+    assert!(!b.family_market());
+    assert!(!b.family_delivery());
 }

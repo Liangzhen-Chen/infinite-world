@@ -533,6 +533,12 @@ impl Belief<'_>{
             intent.goal=step.goal;
             return Some(step.plan);
         }
+        if at_market&&self.recall.job.is_none()&&self.family_delivery(){
+            if !self.routes_ready{return None;}
+            if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
+                return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
+            }
+        }
         if !felt&&self.recall.job.is_none(){
             if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|self.fuel_for_home(g))){
                 if !self.routes_ready{return None;}
@@ -645,7 +651,9 @@ impl Game{
                 for o in self.posted(peer).filter(|o|o.party.is_none()&&o.visible(id,v.site,self.minute)){
                     let g=o.goods().want;
                     let repair=a.recall.wants.iter().chain(kin.iter().flat_map(|k|&k.wants)).any(|&(k,_)|k==g);
-                    if !c.recipes.values().any(|r|(repair&&r.mend.is_some()||order_active&&!r.outputs.is_empty())&&r.inputs.iter().flatten()
+                    let food=hours.1.is_some()&&a.recall.market==Some(a.location())&&
+                        c.products.nourishing.get(&v.body.species).is_some_and(|row|row[g.0]);
+                    if !food&&!c.recipes.values().any(|r|(repair&&r.mend.is_some()||order_active&&!r.outputs.is_empty())&&r.inputs.iter().flatten()
                         .any(|i|i.consumed&&i.items.contains(&c.products.item[g.0]))){continue;}
                     if let Some((_,n))=seen.iter_mut().find(|(k,_)|*k==g){*n+=i128::from(o.want_qty);}
                     else{seen.push((g,i128::from(o.want_qty)));}
