@@ -164,6 +164,20 @@ impl Game{
         Ok(())
     }
 
+    // 托管的报酬仍在本人行囊，每份未结约只预留交割净增重。兑现这份约时不能再算一次。
+    pub(crate) fn accepts_load(&self,c:&County,id:&str,extra:i128,settling:Option<&str>)->bool{
+        if extra<=0{return true;}
+        let a=&self.actors[id];
+        let motion=if a.settled==self.minute{a.motion(c,&a.body)}else{a.motion(c,&a.body_at(c,self.minute))};
+        let after=self.ledger.mass(c,id)+extra;
+        if a.visit.is_some(){
+            let reserved=self.known_agreements(id).filter(|r|r.issuer==id&&Some(r.id.as_str())!=settling)
+                .map(|r|r.freight(c).max(0)).sum::<i128>();
+            if after+reserved>i128::from(motion.capacity){return false;}
+        }
+        motion.load(&c.parameters.speed,c.scale,after).1>0
+    }
+
     // 同一趟货只招一次工。报酬用一包在售实物或回售价扣最小币单位的现钱，全额托管，
     // 按商路表分配剩余集时，最迟散集退场前结清。
     fn hire_porter(&mut self,c:&County,id:&str,r:&Route,close:i64)->Result<(),Refusal>{
@@ -176,7 +190,7 @@ impl Game{
             if &point==self.actors[id].site(){continue;}
             for item in items{
                 let Some(&[price,qty])=r.demand.get(&item) else{continue};
-                if price<=1||!self.can_receive_share(c,id,&item,qty){continue;}
+                if price<=1{continue;}
                 let wage=r.party.iter().find(|p|p.id==id).ok_or(UNKNOWN)?.wage.as_deref();
                 let (pay,n)=if let Some(cargo)=wage{
                     let [cost,n]=r.supply[cargo];
@@ -184,7 +198,8 @@ impl Game{
                         <i128::from(n)+i128::from(r.equipment.get(cargo).copied().unwrap_or(0)){continue;}
                     (cargo,n)
                 }else{(r.currency.as_str(),price-1)};
-                let Some(key)=self.payment(id,pay,n) else{continue};
+                if !self.accepts_load(c,id,c.exchange_mass(pay,n,&item,qty),None){continue;}
+                let Some(key)=self.payment(id,pay,n) else{continue;};
                 let mut s=Selection::default();
                 s.targets.extend([("source".into(),point.clone()),("want".into(),item)]);
                 s.numbers.extend([("qty".into(),qty),("reward".into(),n),("minutes".into(),span),("duration".into(),duration)]);
@@ -268,7 +283,7 @@ impl Game{
                     }
                 }else if l.resource==r.currency{
                     for (good,&[price,n]) in &r.demand{
-                        if price>1&&l.qty>=i128::from(price-1){
+                        if price>1&&l.qty>=i128::from(price-1)&&self.accepts_load(c,id,c.exchange_mass(&r.currency,price-1,good,n),None){
                             offers.push((true,Listing::new(k,good,price-1,n)));
                         }
                     }
@@ -344,4 +359,86 @@ impl Game{
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn return_load_is_reserved_before_a_porter_accepts_and_rechecked_at_delivery(){
+    use crate::{day0::Day0,ledger::Leg};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    g.minute=c.routes.iter().map(|r|r.arrival(&c,c.at)).min().unwrap();
+    g.crossings(&c).unwrap();
+    let buyer=c.visitors.keys().filter(|id|g.actors.find(id).is_some()).min_by_key(|id|g.actors[*id].body.capacity).unwrap();
+    let a=&g.actors[buyer];
+    let coin=&c.routes[c.visitors[buyer].route.unwrap()].currency;
+    let left=i128::from(a.motion(&c,&a.body).capacity)-g.ledger.mass(&c,buyer);
+    let (seller,house,key,name,fit,extra)=c.residents.keys().find_map(|seller|{
+        let b=&g.actors[seller];
+        let h=b.body.household.first()?;
+        if !b.able(&c)||g.payment(seller,coin,1).is_none(){return None;}
+        g.ledger.held(h).find_map(|(key,l)|{
+            let it=&c.items[&l.resource];
+            if !l.loose||!l.spendable||!it.trade||it.medium||it.mass<=0||c.products.needs_vessel(&l.resource){return None;}
+            let fit=left/i128::from(it.mass);
+            let extra=i128::from(c.items[coin].mass/it.mass+2);
+            (fit>extra&&l.qty>=fit+extra*2&&g.payment(buyer,&l.resource,1).is_none())
+                .then(||(seller,h.clone(),key.clone(),l.resource.clone(),fit as i64,extra as i64))
+        })
+    }).unwrap();
+    g.land(&c,seller,a.site().clone(),a.pos().clone(),None);
+    let take=|to:&str,n:i64|Leg{from:Source::Lot(house.clone(),key.clone()),resource:name.clone(),qty:n.into(),to:Some((to.into(),None))};
+    g.post(&c,&[take(seller,fit+extra)]).unwrap();
+    let offer=|g:&Game,who:&str,give:&str,n:i64,want:&str,m:i64|{
+        let mut s=Selection::default();
+        s.lot=Some((who.into(),g.payment(who,give,n).unwrap()));
+        s.targets.insert("want".into(),want.into());
+        s.numbers.extend([("minutes".into(),c.parameters.expiry),("qty".into(),n),("wantQty".into(),m)]);
+        s
+    };
+    let accept=|g:&Game,maker:&str|{
+        let mut s=Selection::default();
+        s.targets.insert("offer".into(),g.posted(g.actors.id(maker)).next().unwrap().id.clone());
+        s
+    };
+    let balances=|g:&Game|serde_json::to_vec(&g.ledger).unwrap();
+    let ask=offer(&g,seller,&name,fit+extra,coin,1);
+    g.trade(&c,seller,"offer.post",&ask).unwrap();
+    let pay=accept(&g,seller);
+    let before=balances(&g);
+    assert_eq!(g.trade(&c,buyer,"offer.accept",&pay),Err("why_too_heavy"));
+    g.withdraw(seller);
+    let mut bid=offer(&g,buyer,coin,1,&name,fit+extra);
+    assert_eq!(g.trade(&c,buyer,"offer.post",&bid),Err("why_too_heavy"));
+    let mut terms=offer(&g,buyer,coin,1,&name,fit+extra);
+    terms.numbers.extend([("reward".into(),1),("duration".into(),c.day),("qty".into(),fit+extra)]);
+    assert_eq!(g.mutate_obligation(&c,buyer,"obligation.post",&terms),Err("why_too_heavy"));
+    assert_eq!(before,balances(&g));
+    bid.numbers.insert("wantQty".into(),fit);
+    g.trade(&c,buyer,"offer.post",&bid).unwrap();
+    let sale=accept(&g,buyer);
+    terms.numbers.insert("qty".into(),fit);
+    let row=g.mutate_obligation(&c,buyer,"obligation.post",&terms).unwrap();
+    let mut hand=Selection::default();
+    hand.targets.insert("id".into(),row["id"].as_str().unwrap().into());
+    hand.lot=Some((seller.clone(),g.payment(seller,&name,fit).unwrap()));
+    let before=balances(&g);
+    assert_eq!(g.trade(&c,seller,"offer.accept",&sale),Err("why_maker_too_heavy"));
+    assert_eq!(before,balances(&g));
+    g.mutate_obligation(&c,seller,"obligation.accept",&hand).unwrap();
+    assert_eq!(g.trade(&c,seller,"offer.accept",&sale),Err("why_maker_too_heavy"));
+    g.withdraw(buyer);
+    // 另行装货后不能沿用发约时的余量。减负后再交割，预留只计一次。
+    g.post(&c,&[take(buyer,extra)]).unwrap();
+    let before=balances(&g);
+    assert_eq!(g.mutate_obligation(&c,seller,"obligation.fulfill",&hand),Err("why_maker_too_heavy"));
+    assert_eq!(before,balances(&g));
+    let unload=offer(&g,buyer,&name,extra,coin,1);
+    g.trade(&c,buyer,"offer.post",&unload).unwrap();
+    let buy=accept(&g,buyer);
+    g.trade(&c,seller,"offer.accept",&buy).unwrap();
+    g.mutate_obligation(&c,seller,"obligation.fulfill",&hand).unwrap();
+    assert!(g.ledger.mass(&c,buyer)<=i128::from(g.actors[buyer].motion(&c,&g.actors[buyer].body).capacity));
 }

@@ -10,6 +10,13 @@ pub(crate) fn quantity(value:i128)->Option<i64>{
     i64::try_from(value).ok().filter(|q|(1..=MAX_SAFE).contains(q))
 }
 
+impl County{
+    pub(crate) fn exchange_mass(&self,give:&str,qty:i64,take:&str,n:i64)->i128{
+        let mass=|name:&str|self.items.get(name).map_or(0,|it|i128::from(it.mass));
+        mass(take)*i128::from(n)-mass(give)*i128::from(qty)
+    }
+}
+
 // 区域和谈话索引决定遍历次序。热路径只按单号取单，避免每次看单在全县树上反复比较共同前缀。
 // 快照和完整遍历仍按单号字典序，散列表的桶序不进入存档或决策。
 #[derive(Default,serde::Deserialize)]
@@ -451,28 +458,25 @@ impl Game {
                 return Err(if maker{"why_maker_container_given_away"}else{"why_container_given_away"});
             }
         }
-        Ok(())
-    }
-    pub(crate) fn mobile_exchange(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
-        let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(INVALID)?;
-        let extra=self.net_mass(c,lot,qty,take,n);
-        if extra>0{
-            let actor=&self.actors()[who];
-            let motion=if actor.settled==self.minute{actor.motion(c,&actor.body)}else{actor.motion(c,&actor.body_at(c,self.minute))};
-            if motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,who)+extra).1<=0{
-                return Err(if maker{"why_maker_too_heavy"}else{"why_too_heavy"});
-            }
+        if self.actors()[who].first_arrival().is_some(){
+            self.mobile_exchange(c,who,&lot.resource,qty,take,n,maker,None)?;
         }
         Ok(())
     }
-    fn net_mass(&self,c:&County,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64)->i128{
-        let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
-        mass(take)*i128::from(n)-mass(&lot.resource)*i128::from(qty)
+    pub(crate) fn mobile_exchange(&self,c:&County,who:&str,give:&str,qty:i64,take:&str,n:i64,maker:bool,settling:Option<&str>)->Result<(),Refusal>{
+        if !self.accepts_load(c,who,c.exchange_mass(give,qty,take,n),settling){
+            return Err(if maker{"why_maker_too_heavy"}else{"why_too_heavy"});
+        }
+        Ok(())
     }
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
         // 缓存只为散货建立。先验持有人版本，再查可能已经移走的批次。
+        // 行商的负重上限和待履约量可在货批未动时变化。
+        if self.actors()[o.publisher.expect("indexed offer")].first_arrival().is_some(){
+            return self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);
+        }
         if let Some((slot,version,out))=o.checked.get(){
             if version==self.ledger().version(slot){
                 #[cfg(test)]
@@ -688,8 +692,8 @@ impl Game {
                         .ok_or("why_not_enough")?.0.clone();
                     self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
-                    self.mobile_exchange(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
-                    self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
+                    self.mobile_exchange(c,id,&o.want,o.want_qty,&o.give,o.qty,false,None)?;
+                    self.mobile_exchange(c,&o.maker,&o.give,o.qty,&o.want,o.want_qty,true,None)?;
                     let legs=[
                         Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
                         Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
@@ -759,6 +763,7 @@ impl Game {
         self.give_lot(c,holder,key,lot,qty)?;
         if lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
+        if actor.first_arrival().is_some(){self.mobile_exchange(c,id,&lot.resource,qty,&want,want_qty,false,None)?;}
         let give=lot.resource.clone();
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
         let seq=self.offer_seq()+1;

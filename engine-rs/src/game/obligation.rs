@@ -37,6 +37,9 @@ pub(crate) struct Reward {
     pub resource:String,pub qty:i64,account:Option<String>,purpose:Option<String>,
 }
 impl Agreement {
+    pub(super) fn freight(&self,c:&County)->i128{
+        c.exchange_mass(&self.reward.resource,self.reward.qty,&self.deliver.resource,self.deliver.qty)
+    }
     pub(crate) fn share_due(&self)->Option<i64>{
         self.reward.account.is_none().then(||self.deliver.qty-self.reward.qty)
     }
@@ -117,6 +120,9 @@ impl Game{
             if owner!=id{return Err(REFUSED);}
             self.handover(c,id,key,reward)?;
             let lot=&self.ledger.goods()[id][key];
+            if self.actors[id].visit.is_some(){
+                self.mobile_exchange(c,id,&lot.resource,reward,good,qty,false,None)?;
+            }
             pay.resource=lot.resource.clone();
             pay.purpose=Some(lot.purpose.clone());
             let lot_key=if lot.loose{format!("obligation_{seq}")}else{lot.key.clone()};
@@ -125,6 +131,9 @@ impl Game{
             let leg=Leg{from:Source::Lot(id.into(),key.clone()),resource:pay.resource.clone(),qty:reward.into(),to:Some((id.into(),None))};
             self.ledger.post_partition(c,&[leg],Some(lock))?;
         }else if reward>=qty{return Err(REFUSED);}
+        else if self.actors[id].visit.is_some(){
+            self.mobile_exchange(c,id,good,reward,good,qty,false,None)?;
+        }
         self.obligations.next=seq;
         Ok(Agreement{id:format!("obligation_{seq}"),issuer:id.into(),counterparty:None,place:self.actors[id].site.clone(),
             remaining:if source.is_some(){qty}else{0},deliver:Delivery{resource:good.clone(),qty,source,receiver:id.into()},reward:pay,
@@ -167,13 +176,13 @@ impl Game{
         let mut legs=Vec::new();
         let mut partition=None;
         if let Some((payment,change))=self.release_reward(r,id){
-            self.mobile_exchange(c,id,key,n,&r.reward.resource,r.reward.qty,false)?;
-            self.mobile_exchange(c,maker,&change.key,r.reward.qty,good,n,true)?;
+            self.mobile_exchange(c,id,good,n,&r.reward.resource,r.reward.qty,false,None)?;
+            self.mobile_exchange(c,maker,&r.reward.resource,r.reward.qty,good,n,true,Some(&r.id))?;
             legs.push(payment);
             partition=Some(change);
         }else{
             n=r.share_due().ok_or(REFUSED)?;
-            if !self.can_receive_share(c,maker,good,n){return Err("why_maker_too_heavy");}
+            if !self.accepts_load(c,maker,r.freight(c),Some(&r.id)){return Err("why_maker_too_heavy");}
         }
         legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:good.clone(),qty:n.into(),to:Some((maker.clone(),None))});
         let balances=|g:&Game|{
@@ -212,6 +221,9 @@ impl Game{
             match op{
                 "obligation.accept" if r.status=="open"&&r.issuer!=id&&self.actors[id].site==r.place=>{
                     if r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){return Err(REFUSED);}
+                    if self.actors[&r.issuer].visit.is_some()&&!self.accepts_load(c,&r.issuer,r.freight(c),Some(&r.id)){
+                        return Err("why_maker_too_heavy");
+                    }
                     r.counterparty=Some(id.into());
                     r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
                     r.status="active".into();
