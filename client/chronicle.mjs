@@ -268,7 +268,12 @@ export function rollbackText(save) {
 
 /** @param {{source:string,event:ChronicleEvent}} row @param {Dictionary} labels @param {typeof zh} [copy] */
 export function formatObservation(row, labels, copy = zh) {
-  const result = formatChronicle(row.event, labels, copy);
+  const { location, ...event } = row.event;
+  const result = formatChronicle(event, labels, copy);
+  if (location !== undefined && event.place !== location && events.has(event.type)) {
+    const text = chronicleText(labels, copy, warning => result.warnings.push({ ...warning, type: event.type }));
+    result.text = fillCopy(copy.memory.atPlace, { place: text.name(location, 'place', 'location'), event: result.text });
+  }
   if (row.source === 'heard') result.text = fillCopy(copy.memory.heardEvent, { event: result.text });
   return result;
 }

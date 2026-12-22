@@ -99,6 +99,35 @@ fn private_reply_waits_for_hearing_and_never_becomes_a_public_price(){
 }
 
 #[test]
+fn rollback_ignores_corrupt_header_and_unrelated_live_clock(){
+    let mut s=session();
+    let seats=json!({"seats":[crate::samples::order()["buyer"]]});
+    s.configure(&seats).unwrap();
+    let request=|op:&str|json!({"payload":"act","save":op,"saveSlot":0});
+    let start=s.game.minute;
+    s.storage("menu",&request("save")).unwrap();
+    assert_eq!(s.game.step(&s.data,1)["result"],"ok");
+    s.storage("menu",&request("save")).unwrap();
+    let path=s.root.join("0.json");
+    let mut damaged:Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    damaged["manifest"]["clockMinute"]=json!(start+s.data.day);
+    fs::write(&path,damaged.to_string()).unwrap();
+    assert_eq!(s.game.step(&s.data,1)["result"],"ok");
+    let warm=s.storage("menu",&request("load")).unwrap();
+    assert_eq!(warm["save"]["clockMinute"],start);
+    assert_eq!(warm["save"]["rollbackMinutes"],1);
+    let mut cold=session();
+    cold.configure(&seats).unwrap();
+    let restored=cold.storage("menu",&request("load")).unwrap();
+    assert_eq!(restored["save"]["previous"],true);
+    assert_eq!(restored["save"]["day"],start/cold.data.day);
+    assert_eq!(restored["save"]["minuteOfDay"],start%cold.data.day);
+    assert!(restored["save"].get("rollbackMinutes").is_none());
+    fs::remove_file(path.with_extension("prev")).unwrap();
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn terms_use_acceptance_deadline_and_reject_late_delivery(){
     let mut s=session();
     let order=crate::samples::order();

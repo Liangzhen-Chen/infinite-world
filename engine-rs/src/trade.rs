@@ -730,11 +730,7 @@ impl Game {
                     }
                     if self.metrics.trace.is_some()||self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,op,o.id,o.maker,o.give,o.qty,o.want,o.want_qty]));}
                     self.exchange_news(c,id,&o.maker);
-                    self.remember_exchange(id,o,true);
-                    if self.seats.contains(&o.maker){
-                        self.remember(&o.maker,crate::game::Event::Exchange{peer:Some(id.into()),give:o.give.clone(),
-                            qty:o.qty,want:o.want.clone(),count:o.want_qty,deal:true});
-                    }
+                    self.remember_exchange(o,Some(id));
                     for who in [id,o.maker.as_str()] {
                         let recall=self.recall_mut(who);
                         recall.haggle.clear();
@@ -790,7 +786,7 @@ impl Game {
         if offer.goods().wants_money{
             self.recall_mut(id).currencies.insert(offer.goods().want);
         }
-        self.remember_exchange(id,&offer,false);
+        self.remember_exchange(&offer,None);
         self.apply_listing(Change(Edit::Publish(offer)));
         self.metrics.peak_open=self.metrics.peak_open.max(self.offers().len());
         if party.is_some(){self.metrics.counter+=1;}else{self.metrics.post+=1;}

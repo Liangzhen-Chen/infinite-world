@@ -5932,6 +5932,7 @@
   "label": "温果醋饮"
  },
  "res_water": {
+  "chronicle": "清水",
   "label": "清水一份"
  },
  "res_wax_candle": {
@@ -6274,15 +6275,19 @@
   "label": "此地有人挂着的"
  },
  "uitok_unit_g": {
+  "chronicle": "克",
   "label": "g"
  },
  "uitok_unit_kg": {
+  "chronicle": "千克",
   "label": "kg"
  },
  "uitok_unit_l": {
+  "chronicle": "升",
   "label": "L"
  },
  "uitok_unit_ml": {
+  "chronicle": "毫升",
   "label": "mL"
  },
  "uitok_unit_piece": {

@@ -39,6 +39,8 @@ pub(crate) enum Change { PostAgreement, AcceptAgreement, FulfillAgreement, Cance
 
 impl Journal {
     pub(crate) fn empty(&self)->bool{self.next==0}
+    // 遗忘清掉内容，后续事实仍不能复用旧序号。
+    pub(in crate::game) fn cleared(&self)->Self{Self{next:self.next,..Self::default()}}
     fn stamp(&mut self,minute:i64)->Stamp {
         self.next+=1;
         Stamp{minute,sequence:self.next}
@@ -107,12 +109,15 @@ impl Game {
         journal.events.push_back((a.location,at,event));
     }
 
-    pub(crate) fn remember_exchange(&mut self,id:&str,o:&Offer,deal:bool) {
-        if !self.seats.contains(id){return;}
-        let maker=o.maker==id;
-        let (give,qty,want,count)=if maker{(&o.give,o.qty,&o.want,o.want_qty)}else{(&o.want,o.want_qty,&o.give,o.qty)};
-        let peer=if maker{o.party.clone()}else{Some(o.maker.clone())};
-        self.remember(id,Event::Exchange{peer,give:give.clone(),qty,want:want.clone(),count,deal});
+    pub(crate) fn remember_exchange(&mut self,o:&Offer,taker:Option<&str>) {
+        if self.seats.contains(&o.maker){
+            self.remember(&o.maker,Event::Exchange{peer:taker.or(o.party.as_deref()).map(str::to_owned),
+                give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty,deal:taker.is_some()});
+        }
+        if let Some(id)=taker.filter(|id|self.seats.contains(*id)){
+            self.remember(id,Event::Exchange{peer:Some(o.maker.clone()),
+                give:o.want.clone(),qty:o.want_qty,want:o.give.clone(),count:o.qty,deal:true});
+        }
     }
 
     pub(crate) fn remember_terms(&mut self,r:&Agreement) {
@@ -302,6 +307,7 @@ mod tests{
         let bytes=serde_json::to_string(&journal).unwrap();
         let mut restored:Journal=serde_json::from_str(&bytes).unwrap();
         assert!(restored.stamp(first.minute).sequence>first.sequence);
+        assert!(restored.cleared().stamp(first.minute).sequence>restored.next);
         assert_eq!(serde_json::to_string(&restored).unwrap(),{
             journal.stamp(time);
             serde_json::to_string(&journal).unwrap()

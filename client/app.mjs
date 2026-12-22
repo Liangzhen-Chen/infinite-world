@@ -1,10 +1,9 @@
 // 摆放（S1-4 草案 §3.2；卷二十九 R29-7.1 前端只做三件事）：按 layout.json 的块与行把 view 回复摆成画面，把点选变成代号与候选 id 上行。
 // 稳定线（PLAY1 李白 12-02 全甲）：动作带菜单条目的 actionId、所选候选 id（targets）与上次 view 的 stateSeq 上行（旧的 act 与候选编号照带，服务端核两者一致）；
 // 画面过期即被拒（E-ACT-STALE），重画后亮「画面可能已过期」。
-// 不含规则、不做判定、不拼文字、不缓存菜单与世界状态：每次动作之后重发 view 整页重画；唯一的内存是本次打开页面以来的回复记录（只用来显示）。
+// 每次动作之后重发 view 整页重画。操作回执只留在本页显示，见闻随当前视图投影。
 // 本文件不碰宿主全局（window、document、fetch 只在 bootstrap.mjs，卷二:1035）；字面量只有 wire 结构键与枚举值、layout 的 kind、DOM 标签名与类名。
 // 显示名一律经 labels.mjs#labelOf；DOM 元素挂 data-code（代号）与 data-value（数值、候选编号）。
-
 
 import { loadLabels } from './labels.mjs';
 
@@ -56,6 +55,11 @@ export async function mount(caps) {
   let stage;
   /** @type {typeof import('./chronicle.mjs')} */
   let chronicle;
+  /** @type {typeof import('./desktop.mjs').desktop} */
+  let desktop;
+  const loadDisplay = async () => {
+    [chronicle, { desktop }] = await Promise.all([import('./chronicle.mjs'), import('./desktop.mjs')]);
+  };
 
   /** 一个元素：标签名、类名、代号与数值属性。 @param {string} tag @param {{cls?: string, code?: string, value?: string | number}} [o] */
   const el = (tag, o = {}) => {
@@ -93,6 +97,8 @@ export async function mount(caps) {
 
   // 外壳：页头（图标与提示）+ 三栏，每块一个容器，id 与 data-code 都是块代号。
   const root = dom.root();
+  // 正式桌面先装好语言包与视图。首个菜单响应到达后即可同步绘制和接收操作。
+  if (root.dataset.desktop !== undefined) await loadDisplay();
   root.replaceChildren();
   dom.setTitle(labels.labelOf(layout.title).text);
   const head = el('header');
@@ -275,7 +281,7 @@ export async function mount(caps) {
     return out;
   };
 
-  /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
+  /** 显示当前回执和本页操作记录。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
     stage?.receipt(op,reply);
@@ -811,7 +817,7 @@ export async function mount(caps) {
     if (raw === null) return null;
     const view = json(raw);
     // 纯菜单宿主只提供动作表。世界视图和故障恢复页才需要时钟及其语言包。
-    if (view.visual || view.now || view.result !== RESULT_OK) chronicle ??= await import('./chronicle.mjs');
+    if (!chronicle && (view.visual || view.now || view.result !== RESULT_OK)) await loadDisplay();
     travellingTo = view.spatial?.county?.travel?.to;
     for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
@@ -830,7 +836,6 @@ export async function mount(caps) {
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
-      const { desktop } = await import('./desktop.mjs');
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
         perform: async (a,params) => {
           if(params.stop&&inFlight){

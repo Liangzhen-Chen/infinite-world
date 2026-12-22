@@ -105,7 +105,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
   function showMemory(){
     const id=view.self.subject;
-    const words={amountOf,labelOf:key=>key===id?{text:copy.memory.self,translated:true}:labels.labelOf(key)};
+    const words={amountOf,labelOf:key=>key===id?{text:copy.memory.self,translated:true}:labels.labelOf(key,'chronicle')};
     try{
       const book=projectMemoryBook(id,view.memory);
       const keep=layout.blocks.find(b=>b.kind==='log').keep;
@@ -458,6 +458,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     // Newly visible arrivals start at this building's own threshold.
     arrivals=null;
     if(view?.self?.subject!==next.self?.subject){
+      if(view?.self)panel('log')?.querySelector('ul')?.replaceChildren();
       notebook.close();pages.replaceChildren();turn(0);
       lastReply=focus=traded=pendingTrade=lastTown=lastSite=trail=destination=null;
       running=false;held.clear();

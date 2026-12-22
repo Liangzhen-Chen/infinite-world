@@ -145,7 +145,9 @@ impl Actor{
         self.memory=json!({});
         self.known.clear();
         self.trials.clear();
+        let journal=self.recall.journal.cleared();
         self.recall=Default::default();
+        self.recall.journal=journal;
         self.familiar.clear();
     }
 

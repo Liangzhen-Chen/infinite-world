@@ -1,4 +1,4 @@
-// 同一 Rust 世界，宿主按路径固定席位。所有动作均通过真实表单提交。
+// 同一 Rust 世界，宿主按路径分配席位。所有动作均通过真实表单提交。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -114,17 +114,19 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   const {wire,maxBodyBytes,saveSlotCount,kernelConstants}=await rpc.call('createSession',{seats});
   installByteConstants(kernelConstants);
   const app=express();
-  for(const seat of seats){
+  const controls=new Map(seats.map(seat=>[seat,seat]));
+  for(const path of seats){
     const router=express.Router();
     router.use((req,res,next)=>{res.set('Save-Slot-Count',String(saveSlotCount));next();});
     const {requestCap,replyCap}=createRouterCaps(router);
     requestCap.on(routes.menu,async(raw,reply)=>{
       /** @type {{payload:string}} */
       const body=requestCap.narrow(wire,'wire-up-menu-v1',raw);
+      const seat=controls.get(path);
       replyCap.postReply(reply,await rpc.call(body.payload==='ui'?'snapshot':'act',{route:'menu',seat,body}));
     },()=>({wire,maxBodyBytes}));
     mountClient(router,route,path=>{try{return readFileSync(new URL(path,repo));}catch{return null;}});
-    app.use('/'+seat,router);
+    app.use('/'+path,router);
   }
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -191,6 +193,16 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   assert.equal(terms(a)[0].agreement.status,'active');
   await outsider.reload();
   assert.equal(terms(outsider).length,0);
+  // 由宿主改派同一页，浏览器不开新标签、不重载脚本。
+  controls.set(maker,remote);
+  await b.slot('load');
+  assert.equal(b.v.self.subject,remote);
+  assert.deepEqual(b.v.memory,outsider.v.memory);
+  assert.deepEqual(await b.book(),await outsider.book());
+  assert.equal(await b.page.locator('#'+layout.blocks.find(x=>x.kind==='log').block+' li').count(),0);
+  controls.set(maker,maker);
+  await b.slot('load');
+  assert.deepEqual(await b.book(),pages);
   t.diagnostic('存读逐条一致 '+records.records.length+' '+packed.manifest.shardDigests.state);
 });
 
@@ -283,6 +295,8 @@ test('从存粮加工、取水、采柴到开火，回退只读已核验的存�
   const dom=await p.book();
   assert.match(dom[0],/烧掉了/);
   assert.match(dom[0],/采到了/);
+  assert.doesNotMatch(dom[0],/单位不详|单位没有记下/);
+  assert.match(dom[0],/毫升|升/);
   const rows=p.v.memory;
   const saved=await p.slot('save');
   await p.act('time',{},{minutes:1});
