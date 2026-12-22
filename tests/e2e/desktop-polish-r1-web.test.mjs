@@ -109,7 +109,7 @@ test('R1 真实词表与引擎不可达拒因，展开引导避开人物和地�
   assert.equal(refusal.facts.busyCanStop,true);
   await page.goto(url+'/'+route.mount+'/');
   await page.waitForFunction(()=>document.body.dataset.state==='');
-  assert.match(await page.locator('#uitok_blk_unavailable').innerText(),/正在赶路.*预计.*结束.*中止/s);
+  assert.match(await page.locator('#uitok_blk_unavailable').innerText(),/正在赶路.*预计.*结束.*赶路栏停下/s);
   const save=await rpc.call('act',{route:'menu',seat,body:{payload:'act',save:'save',saveSlot:1}});
   assert.equal(save.result,'ok');
   const load=await rpc.call('act',{route:'menu',seat,body:{payload:'act',save:'load',saveSlot:1}});

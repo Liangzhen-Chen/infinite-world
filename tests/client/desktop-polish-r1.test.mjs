@@ -13,7 +13,7 @@ test('拒因只有引擎当次事实可补充主体与结束时刻，过期视�
   const reply = {code:'E-ACT-BUSY',facts};
   assert.match(formatRefusal(labels,reply,stale),/正在采集.*第3天 · 01:05.*不能中止/);
   assert.doesNotMatch(formatRefusal(labels,reply,stale),/正在睡觉/);
-  assert.match(formatRefusal(labels,{...reply,facts:{...facts,busyActivity:'walking',busyCanStop:true}}),/正在赶路.*中止.*实际结算/);
+  assert.match(formatRefusal(labels,{...reply,facts:{...facts,busyActivity:'walking',busyCanStop:true}}),/正在赶路.*赶路栏停下.*实际结算/);
   assert.match(formatRefusal(labels,{...reply,code:'future_busy_reason'}),/正在采集/);
   assert.equal(formatRefusal(labels,{code:'E-ACT-PRECONDITION',facts:{reason:'why_overloaded'}}),labels.why_overloaded.label);
 });

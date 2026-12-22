@@ -121,10 +121,13 @@ fn desktop_r1_travelling_is_self_visible_and_stoppable_without_remote_leak(){
     let other=snapshot(&mut s,worker);
     assert!(!other["scene"]["people"].as_array().unwrap().iter().any(|p|p["id"]==maker));
     assert!(!other.to_string().contains(&format!("\"busySubject\":\"{maker}\"")));
-    assert_eq!(other["offers"].as_array().unwrap().iter().find(|o|o["id"]==away_offer).unwrap()["makerCannot"]["facts"],
-        json!({"reason":"why_maker_away"}));
+    assert!(s.game.offers().get(&away_offer).is_none());
+    assert!(!other["offers"].as_array().unwrap().iter().any(|o|o["id"]==away_offer));
     let hidden=act(&mut s,worker,"offer.accept",json!({"offer":away_offer}));
-    assert_eq!(hidden["facts"],json!({"reason":"why_maker_away"}));assert_eq!(hidden["advancedMinutes"],0);
+    assert_eq!(hidden["result"],"rejected");assert_eq!(hidden["advancedMinutes"],0);
+    for key in ["busySubject","busyActivity","busyUntilDay","busyUntilMinuteOfDay","busyMine","busyCanStop"]{
+        assert!(hidden["facts"].get(key).is_none(),"{hidden}");
+    }
     let bytes=s.encode(&s.game,0).unwrap();s.game=s.restore(&bytes).unwrap();
     assert_eq!(snapshot(&mut s,maker)["unavailable"],own["unavailable"]);
     let action=op(&s,"walk");
