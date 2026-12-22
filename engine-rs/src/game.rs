@@ -764,6 +764,7 @@ impl Game {
         a.reshape=None;
         a.lost=false;
         self.occupants.entry(a.site.clone()).or_default().insert(id.to_owned());
+        c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
         a.settled=self.minute;
         for n in &mut a.body.needs{n.severity=n.revive.unwrap_or(0);}
         if clear{self.clear_audience(id);}

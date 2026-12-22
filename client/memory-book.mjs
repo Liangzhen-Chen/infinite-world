@@ -1,7 +1,7 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 import {
   amountText, chronicleText, fillCopy, formatChronicle, formatObservation, formatGameDay,
-  formatGameDuration, formatGameTime, isGameMinute, projectChronicleEvent,
+  formatGameDuration, formatGameTime, isGameMinute, projectChronicleEvent, formatAgreement,
 } from './chronicle.mjs';
 
 /** @typedef {import('./chronicle.mjs').Dictionary} Dictionary */
@@ -94,7 +94,8 @@ function agreementFact(row, factId) {
     deliver: goods(row.deliver, 'agreement.deliver', factId),
     reward: row.reward.locked
       ? { locked: true, ...goods(row.reward, 'agreement.reward', factId) }
-      : { locked: false },
+      : { locked: false, ...(row.reward.resource === undefined && row.reward.qty === undefined
+        ? {} : goods(row.reward, 'agreement.reward', factId)) },
   };
 }
 
@@ -345,24 +346,13 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
     const records = view.agreements.filter(row => agreementGroups[row.agreement.status] === group)
       .sort((a,b) => group === 'ongoing' ? a.agreement.expiresIn - b.agreement.expiresIn : newest(a,b));
     const rows = records.map(row => {
-      const { issuer, counterparty, place, status, expiresIn, deliver, reward } = row.agreement;
+      const { status, expiresIn } = row.agreement;
       const text = resolver(row);
-      /** @param {Goods} goods @param {string} field */
-      const amount = (goods, field) => goods.unit === undefined ? amountText(goods.qty) : text.amount(goods.qty, goods.unit, field);
-      const values = {
-        issuer: text.name(issuer, 'person', 'issuer'), place: text.name(place, 'place'),
-        item: text.name(deliver.resource, 'item'), quantity: amount(deliver, 'deliver'),
-      };
-      const promise = counterparty === null
-        ? fillCopy(status === 'open' ? words.agreementOpen : words.agreementPending, values)
-        : fillCopy(words.agreementAccepted, { ...values, counterparty: text.name(counterparty, 'person', 'counterparty') });
-      const escrow = reward.locked ? fillCopy(status === 'expired' ? words.escrowRefunded : words.escrow, {
-        item: text.name(reward.resource, 'item', 'reward.resource'), amount: amount(/** @type {Goods} */ (reward), 'reward'),
-      }) : words.noEscrow;
+      const promise = formatAgreement(row.agreement, labels, context ?? view, copy, text);
       const remaining = group !== 'ongoing' ? '' : expiresIn === 0 ? words.timeReached
         : fillCopy(words.remaining, { duration: formatGameDuration(expiresIn, copy) });
       return [fillCopy(words.agreementSeen, { time: formatGameTime(row.at, copy) }),
-        promise, escrow, words.agreementOutcomes[status], remaining].filter(Boolean).join(' ');
+        promise, words.agreementOutcomes[status], remaining].filter(Boolean).join(' ');
     });
     const links = records.map(row => {
       const id = row.agreement.id;

@@ -195,15 +195,27 @@ impl Products{
         let packing_input=container.iter().zip(&contents).map(|(a,b)|*a||*b).collect();
         let mut supply=Table::new();
         let mut nourishing=Table::new();
-        for r in c.residents.values(){
-            let species=&r.body.species;
-            if supply.contains_key(species){continue;}
-            nourishing.insert(species.clone(),c.items.values().map(|it|it.supply[species].values().any(|&q|q>0)).collect());
-            let rows=r.body.needs.iter().map(|n|{
-                let qty=c.items.values().map(|it|it.supply[species].get(&n.id).copied().unwrap_or(0)).collect();
-                (n.id.clone(),qty)
+        let mut species_needs=Table::new();
+        for b in c.residents.values().chain(c.visitors.values()).map(|r|&r.body)
+            .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|&t.body))){
+            species_needs.entry(b.species.clone()).or_insert_with(||b.needs.iter().map(|n|n.id.clone()).collect::<Vec<_>>());
+        }
+        for it in c.items.values(){
+            for species in it.supply.keys(){
+                if !species_needs.contains_key(species){
+                    let keys=c.items.values().filter_map(|it|it.supply.get(species))
+                        .flat_map(|row|row.keys().cloned()).collect::<std::collections::BTreeSet<_>>();
+                    species_needs.insert(species.clone(),keys.into_iter().collect());
+                }
+            }
+        }
+        for (species,needs) in species_needs{
+            nourishing.insert(species.clone(),c.items.values().map(|it|it.supply.get(&species).is_some_and(|row|row.values().any(|&q|q>0))).collect());
+            let rows=needs.into_iter().map(|need|{
+                let qty=c.items.values().map(|it|it.supply.get(&species).and_then(|row|row.get(&need)).copied().unwrap_or(0)).collect();
+                (need,qty)
             }).collect();
-            supply.insert(species.clone(),rows);
+            supply.insert(species,rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
         Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}

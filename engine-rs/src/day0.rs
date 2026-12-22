@@ -12,7 +12,7 @@ mod physiology;
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap,BTreeSet}, fs, path::Path};
+use std::{collections::{BTreeMap,BTreeSet}, fs, path::{Path,PathBuf}};
 
 pub fn digest(input: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(input))
@@ -47,22 +47,33 @@ pub struct Day0 {
     pub wire: Value,
 }
 
-// 按路径顺序校验原始字节，包含未列入规则表的显示与烘焙数据。
-fn collect(root: &Path, dir: &Path, files: &mut BTreeMap<String, String>) -> Result<(), Error> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let path = entry.path();
-        if kind.is_dir() {
-            collect(root, &path, files)?;
-        } else if kind.is_file() {
-            let name = path.strip_prefix(root)?.to_str().ok_or("invalid world path")?;
-            files.insert(name.replace('\\', "/"), digest(fs::read(path)?));
-        } else {
-            return Err("non-regular world file".into());
-        }
+fn json_files(dir:&Path)->Result<Vec<PathBuf>,Error>{
+    let mut files=Vec::new();
+    for entry in fs::read_dir(dir)?{
+        let path=entry?.path();
+        if path.extension().is_some_and(|e|e=="json"){files.push(path);}
     }
-    Ok(())
+    files.sort();
+    Ok(files)
+}
+
+// 与加载入口共用文件枚举。离线源件和展示词表不参与模拟身份。
+fn world_digest(root:&Path)->Result<String,Error>{
+    let mut paths=json_files(&root.join("ontology/dimensions"))?;
+    paths.extend(json_files(&root.join("actions"))?);
+    paths.extend(["schema/wire-v1.json","rules/registry.json","bake/grid-w0.json",
+        "geo/biomes.json","ontology/state-owners.d/social.json","ontology/state-owners.d/act.json"]
+        .map(|p|root.join(p)));
+    let registry=json(&root.join("rules/registry.json"))?;
+    for row in registry["rows"].as_array().ok_or("missing registry")?{
+        paths.push(root.join("rules").join(row["file"].as_str().ok_or("missing file")?));
+    }
+    let mut files=BTreeMap::new();
+    for path in paths{
+        let name=path.strip_prefix(root)?.to_str().ok_or("invalid world path")?.replace('\\',"/");
+        files.insert(name,digest(fs::read(path)?));
+    }
+    Ok(digest(files.iter().map(|(path,hash)|format!("{hash}  {path}\n")).collect::<String>()))
 }
 
 fn json(path: &Path) -> Result<Value, Error> {
@@ -92,10 +103,7 @@ impl Day0 {
 
     fn read(root:&Path,snapshot:Option<&Path>)->Result<Self,Error>{
         let wire = json(&root.join("schema/wire-v1.json"))?;
-        let mut files = BTreeMap::new();
-        collect(root, root, &mut files)?;
-        let listing: String = files.iter().map(|(path, hash)| format!("{hash}  {path}\n")).collect();
-        let world_digest=digest(listing);
+        let world_digest=world_digest(root)?;
         let (registry,rules)=load_rules(root)?;
         let (manifest,initial)=if let Some(snapshot)=snapshot{
             let manifest:Manifest=serde_json::from_slice(&fs::read(snapshot.join("manifest.json"))?)?;

@@ -90,7 +90,8 @@ export async function initRust(router, saveRoot, client) {
     recovering = true;
     try {
       await next.call('createSession', creation);
-      const result = await next.call(restart?'snapshot':'act', {route,body});
+      const {panel,...fresh} = body;
+      const result = await next.call(restart?'snapshot':'act', {route,body:restart?fresh:body});
       // 导入只写目标槽。没有健康会话时，仍须明确读档或建人才能接管。
       if (route === routes.save_import) return result;
       if (stopped) throw Error('宿主已关闭');
@@ -135,7 +136,7 @@ export async function initRust(router, saveRoot, client) {
         try {
           const restart = route === routes.menu && method === 'snapshot' && body.panel === 'restart';
           if (recovering) return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
-          if (rpc.closed || fault) {
+          if (restart || rpc.closed || fault) {
             const create = !creation.seats && !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
             const resume = route === routes.menu && body.payload === 'act' && (body.save === 'load' || create);
             if (stopped || !(restart || resume || route === routes.save_import)) {
@@ -150,6 +151,8 @@ export async function initRust(router, saveRoot, client) {
         } catch (error) {
           console.error('Rust RPC',method,error.message);
           const code = rpc.closed ? 'E-ENGINE-LOST' : 'E-ENGINE-FAULT';
+          fault = true;
+          rpc.close();
           return replyCap.postReply(reply, { result:'error', code });
         }
         if (route === routes.save_export && typeof result.bytes === 'string') {

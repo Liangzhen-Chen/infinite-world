@@ -1,5 +1,7 @@
 {
   "unknownEvent": "发生了一件事，细节没有记下。",
+  "agreementDue": "截止时刻为{time}。",
+  "agreementDuration": "预计耗时{duration}。",
   "quantity": "{amount}{item}",
   "location": "这件事发生在{place}。",
   "events": {
@@ -94,6 +96,11 @@
     "agreementSeen": "这项约定记于{time}。",
     "escrow": "当时托管了{item}作报酬，数量为{amount}。",
     "noEscrow": "当时没有托管报酬。",
+    "splitReward": "报酬从产出中分取{item}，数量为{amount}。",
+    "agreementOutput": "{issuer}在{place}发起约定，要求产出{item}，总量为{quantity}。",
+    "agreementOutputAccepted": "{counterparty}接下了{issuer}在{place}发起的约定，要求产出{item}，总量为{quantity}。",
+    "netDelivery": "扣除报酬后，净交付{item}，数量为{quantity}。",
+    "takeLeft": "可取用的余量为{amount}。",
     "escrowRefunded": "原托管的{amount}{item}已退还发约人。",
     "remaining": "距截止还有{duration}。",
     "lastInteraction": "上次记下的互动在{time}。{interaction}",
