@@ -22,6 +22,7 @@ pub struct Household{
 #[derive(Deserialize)]
 pub struct Rule{
     pub per:i64,#[serde(default)] pub into:String,#[serde(default)] pub qty:i64,infix:String,
+    pub salvage:Option<String>,#[serde(default)] pub threshold:i64,
     #[serde(default)] pub days:bool,
     #[serde(default)] pub methods:Vec<String>,
 }

@@ -34,6 +34,7 @@ pub struct Counts {
     #[serde(skip)]
     pub transformed:Vec<(String,String,i128)>,
     pub fires:u64,
+    pub repairs:u64,
     pub dressed:u64,
     pub used_tools:u64,
     pub craft_interrupted:u64,

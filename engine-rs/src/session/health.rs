@@ -66,6 +66,7 @@ fn real_county_140_days(){
     let mut worst=0;
     let mut household=0;
     let mut cooking=0;
+    let mut repairs=0;
     let mut charges=Vec::new();
     let mut previous=std::collections::BTreeMap::new();
     let mut peak=0;
@@ -145,6 +146,7 @@ fn real_county_140_days(){
         let (entries,exits)=g.caravan_audit(c);
         tools+=g.metrics.used_tools;
         worn+=g.metrics.dressed;
+        repairs+=g.metrics.repairs;
         cloth_lost+=g.metrics.losses.iter().filter(|(name,_)|c.usage.rules[*name].days).map(|(_,q)|*q).sum::<usize>();
         for (id,res) in &g.metrics.lost_pieces{
             if c.usage.rules[res].days{missing_clothes.insert((id.clone(),res.clone()));}
@@ -230,6 +232,8 @@ fn real_county_140_days(){
             println!("ECONOMY day={day} trips={entries}/{exits} imports={inward} exports={outward} fires={household} fuelSales={fuel} wearDays={worn} clothingLost={cloth_lost} clothingSales={garments} toolUses={tools} peakStow={peak}");
         }
         if day==140{
+            println!("REPAIR total={repairs}");
+            assert!(repairs>0);
             println!("REPLACED lost, bought and wearing at day's end {}",replaced.len());
             assert!(!replaced.is_empty());
             assert!(entries>0&&exits>0&&inward>0&&outward>0);

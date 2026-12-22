@@ -213,6 +213,7 @@ mod tests{
             .filter(|(_,l)|l.purpose==c.parameters.escrow).map(|(id,l)|(id,&l.resource,l.qty)).collect();
         println!("MARKET-SAVE 45 09:00 present={present} visitor_locked={locked} county={county:?}");
         assert!(present>0);
+        let mut continuous=std::mem::replace(&mut s.game,Game::new(c));
         let replay=|game:&mut Game|{
         game.verify_invariants(c).unwrap();
         let bytes=s.encode(game,0).unwrap();
@@ -229,7 +230,7 @@ mod tests{
         }
         assert_eq!(restored.minute,c.at+50*c.day);
         };
-        replay(&mut s.game);
+        replay(&mut continuous);
         let open=c.parameters.market.hours(base,c.day).0;
         assert_eq!(probe.step(c,open-base)["result"],"ok");
         let close=c.parameters.market.hours(probe.minute,c.day).1.unwrap();

@@ -582,7 +582,10 @@ impl Game {
     }
     pub(crate) fn use_pieces(&mut self,c:&County,id:&str,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
         if used.is_empty(){return self.post(c,&legs);}
-        let losses=self.ledger.post_use(c,legs,self.minute/c.day,used)?;
+        let a=&self.actors[id];
+        let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
+            .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
+        let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
@@ -593,6 +596,13 @@ impl Game {
             let target=self.known_count(c,id,&name)+1;
             self.replacement(c,id,&name,target);
         }
+        Ok(())
+    }
+
+    pub(crate) fn mend(&mut self,c:&County,id:&str,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<(),Refusal>{
+        let name=self.ledger.mend(c,legs,piece,restore)?;
+        self.notice(c,id,"notice_mended",&name,1);
+        self.metrics.repairs+=1;
         Ok(())
     }
 

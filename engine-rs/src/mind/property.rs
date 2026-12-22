@@ -304,3 +304,49 @@ fn overloaded_issuer_unloads_before_receiving_the_share(){
     for id in [&maker,&worker]{assert_eq!(g.ledger().carried(id).filter(|l|l.resource==name).map(|l|l.qty).sum::<i128>(),1);}
     g.verify_invariants(&c).unwrap();
 }
+
+#[test]
+fn submit_requires_enough_time_to_survive_a_rejected_delivery(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (maker,worker,house,key,name,load)=g.actors().ids().find_map(|i|{
+        let maker=g.actors().name(i);
+        let worker=g.family_here(i).find(|&j|j!=i)?;
+        let house=g.actors()[i].body.household.first()?;
+        let (key,l)=g.ledger().held(house).find(|(_,l)|l.loose&&l.spendable&&l.qty>3&&l.place.as_ref()==Some(g.actors()[i].site())&&
+            c.items[&l.resource].trade&&!c.products.needs_vessel(&l.resource)&&!c.items[&l.resource].medium&&
+            g.can_receive_share(&c,maker,&l.resource,1)&&!g.can_receive_share(&c,maker,&l.resource,(l.qty-2) as i64))?;
+        Some((maker.to_owned(),g.actors().name(worker).to_owned(),house.clone(),key.clone(),l.resource.clone(),(l.qty-2) as i64))
+    }).expect("shared heavy provisions");
+    let run=|g:&mut Game,id:&str,action,dt|{
+        let end=g.minute+dt;
+        g.begin(&c,id,action,end).unwrap();
+        g.advance(&c,end,Some(id)).unwrap();
+    };
+    for (id,n) in [(&maker,load),(&worker,2)]{
+        run(&mut g,id,Action::Stow{direction:Direction::Pick,owner:house.clone(),key:key.clone(),qty:n,to:None},c.parameters.stow_minutes);
+    }
+    let mut s=Selection::default();
+    s.targets.insert("want".into(),name.clone());
+    s.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+    let row=g.mutate_obligation(&c,&maker,"obligation.post",&s).unwrap();
+    let mut hand=Selection::default();
+    hand.targets.insert("id".into(),row["id"].as_str().unwrap().into());
+    g.mutate_obligation(&c,&worker,"obligation.accept",&hand).unwrap();
+    hand.lot=Some((worker.clone(),g.ledger().held(&worker).find(|(_,l)|l.resource==name).unwrap().0.clone()));
+    assert_eq!(g.mutate_obligation(&c,&worker,"obligation.fulfill",&hand),Err("why_maker_too_heavy"));
+    let mut b=g.projected(&c,&worker).unwrap();
+    let Some(agreements::Step::Submit(_,retry))=g.agreement_step(&c,&worker,&b) else{panic!("safe submit unavailable")};
+    assert!(retry>g.minute&&b.affords(retry-g.minute));
+    // 保留同一实物、约号和超载委托人，只把主观储备投影到最后一道危险线。
+    let n=b.view.body.to_mut().needs.iter_mut().find(|n|n.lethal.is_some()&&
+        c.items.values().all(|it|it.supply.values().all(|s|!s.contains_key(&n.id)))).unwrap();
+    let end=n.lethal.unwrap();
+    n.severity=n.marks.iter().copied().filter(|&m|m<end).next_back().unwrap();
+    assert!(!b.affords(1));
+    assert!(g.agreement_step(&c,&worker,&b).is_none(),"unaffordable submit");
+    println!("AFFORDS refusing retry after actual overweight rejection at {}",g.minute);
+    g.verify_invariants(&c).unwrap();
+}

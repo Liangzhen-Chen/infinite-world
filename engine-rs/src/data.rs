@@ -135,6 +135,7 @@ pub struct Product {
 
 #[derive(Deserialize)]
 pub struct Recipe {
+    pub mend:Option<i64>,
     pub inputs: Vec<Vec<Ingredient>>,
     pub outputs: Vec<Product>,
     pub skill: String,
@@ -290,6 +291,8 @@ impl County {
             return Err("invalid household heating".into());
         }
         for (name,r) in &c.usage.rules{
+            if r.salvage.as_ref().is_some_and(|s|c.items.get(s).is_none_or(|out|out.mass<=0||out.mass>c.items[name].mass))
+                ||!(0..c.scale).contains(&r.threshold){return Err("invalid salvaged material".into());}
             if r.into.is_empty(){
                 if r.per<=0||r.per>c.scale||r.methods.iter().any(|m|!c.parameters.methods.contains_key(m)){return Err("invalid service interval".into());}
                 continue;

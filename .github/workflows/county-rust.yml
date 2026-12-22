@@ -40,6 +40,48 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  mutations:
+    if: github.event_name == 'workflow_dispatch' && !inputs.compare_release
+    needs: county
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        defect: [imports, affords, missing, doubled]
+    defaults:
+      run:
+        working-directory: engine-rs
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-host
+          path: engine-rs/target
+      - name: 生产写口和交付安全条件逐项变异
+        run: |
+          set -eu
+          case "${{ matrix.defect }}" in
+            imports)
+              target=arrivals_and_departures_are_real_accounts
+              sed -i '/\*register.entry(leg.resource.clone())/s/.*/if !enter { & }/' src/game/caravan.rs ;;
+            affords)
+              target=submit_requires_enough_time_to_survive_a_rejected_delivery
+              sed -i 's/return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));/return Some(Step::Submit(s,retry));/' src/mind/agreements.rs ;;
+            missing|doubled)
+              target=actual_fire_must_reconcile_with_county_outflow
+              factor=0
+              if [ "${{ matrix.defect }}" = doubled ]; then factor=2; fi
+              sed -i "/let total=self.outflow.get(resource)/s/checked_add(\*qty)/checked_add(if c.usage.home.fuels.contains_key(resource) { *qty * $factor } else { *qty })/" src/ledger.rs ;;
+          esac
+          git diff --exit-code && exit 1
+          if cargo test --release --locked "$target" > target/mutation.log 2>&1; then
+            cat target/mutation.log
+            exit 1
+          fi
+          tail -n 42 target/mutation.log
+          grep "$target .* FAILED" target/mutation.log
+
   native:
     needs: county
     runs-on: ubuntu-latest

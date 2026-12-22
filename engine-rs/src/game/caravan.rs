@@ -11,17 +11,17 @@ pub(crate) struct Member{pub(crate) id:String,wage:Option<String>}
 pub(crate) struct Route{
     node:String,gate:String,currency:String,pub(crate) journey_days:i64,recruit_share:[i64;2],
     warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
-    supply:Table<[i64;2]>,demand:Table<[i64;2]>,
+    loads:Table<i64>,supply:Table<[i64;2]>,demand:Table<[i64;2]>,
 }
 impl Route{
     fn loadout(&self)->Option<Table<i64>>{
         let mut wanted=self.equipment.clone();
-        // 每种货带一笔样品和一笔收购金。与开局验仓、负重校验共用清单。
+        // 按货单带整份货，未指定份数时只带一笔。与开局验仓、负重校验共用清单。
         let cash=self.demand.values().try_fold(0i64,|total,[p,_]|total.checked_add(*p))?;
         if cash>0{wanted.insert(self.currency.clone(),cash);}
         for (name,[_,n]) in &self.supply{
             let q=wanted.entry(name.clone()).or_default();
-            *q=q.checked_add(*n)?;
+            *q=q.checked_add(n.checked_mul(self.loads.get(name).copied().unwrap_or(1))?)?;
         }
         Some(wanted)
     }
@@ -43,6 +43,7 @@ impl County{
                 ||r.party.iter().any(|p|self.visitors.get(&p.id).and_then(|v|v.route)!=Some(i))
                 ||r.supply.iter().chain(&r.demand).any(|(n,[p,q])|*p<=0||*q<=0||self.items.get(n).is_none_or(|it|!it.trade||it.medium))
                 ||r.equipment.iter().any(|(n,q)|*q<=0||!r.warehouse.contains_key(n))
+                ||r.loads.iter().any(|(k,n)|*n<1||!r.supply.contains_key(k))
                 ||r.supply.keys().any(|n|r.demand.contains_key(n)||!r.warehouse.contains_key(n)){
                 return Err("invalid external market".into());
             }
@@ -246,12 +247,17 @@ impl Game{
             }
             self.hire_porter(c,id,r,close)?;
             let mut offers=vec![];
+            let mut free=Table::new();
+            for l in self.ledger.carried(id).filter(|l|l.spendable){
+                *free.entry(l.resource.as_str()).or_insert(0i128)+=l.qty;
+            }
+            let mut listed=BTreeSet::new();
             for (k,l) in self.ledger.held(id){
                 if !l.spendable{continue;}
                 if let Some(&[price,n])=r.supply.get(&l.resource){
-                    if self.can_pay(c,id,k,l)&&l.qty>=i128::from(n)&&
-                        self.ledger.carried(id).filter(|s|s.spendable&&s.resource==l.resource).map(|s|s.qty).sum::<i128>()
-                            >=i128::from(n)+i128::from(r.equipment.get(&l.resource).copied().unwrap_or(0)){
+                    if !listed.contains(&l.resource)&&self.can_pay(c,id,k,l)&&l.qty>=i128::from(n)&&
+                        free[l.resource.as_str()]>=i128::from(n)+i128::from(r.equipment.get(&l.resource).copied().unwrap_or(0)){
+                        listed.insert(l.resource.clone());
                         offers.push((false,Listing::new(k,&r.currency,n,price+1)));
                     }
                 }else if l.resource==r.currency{

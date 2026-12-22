@@ -689,6 +689,18 @@ impl Game{
                 }
                 return self.caravan_step(c,id,belief.idle_delay());
             }
+            // 只在自己能见到修料和磨薄的实物时才试做。与玩家共用配方和交付复查。
+            if sold.is_none()&&belief.view.site==belief.home&&belief.agreements.is_empty()
+                &&belief.view.lots.iter().any(|(_,l)|l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold)))
+                &&belief.view.body.needs.iter().all(|n|n.feel.is_none_or(|line|n.severity<line)){
+                for (key,_) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
+                    if let Ok(plan)=self.craft_plan(c,id,key,1,self.minute,None){
+                        if belief.affords(plan.minutes){
+                            return self.begin(c,id,Action::Craft{recipe:key.clone(),batches:1,skill:plan.skill},self.minute+plan.minutes);
+                        }
+                    }
+                }
+            }
             let spoke=sold.is_some();
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
             // 在第一遍估价前准备它，避免先生成一份随即丢弃的挂单计划。

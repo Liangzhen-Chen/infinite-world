@@ -168,17 +168,18 @@ impl World<'_>{
                 usage["rules"][name]=json!({"per":fixed(per),"into":into,"qty":qty,"infix":infix});
             }else if let Some(life)=home["service"].get(item){
                 let days=life["daily"]==true;
-                usage["rules"][name]=json!({"per":fixed(&it["wearPerUse"]),"days":days,
+                usage["rules"][name]=json!({"per":fixed(&it["wearPerUse"]),"days":days,"salvage":life["salvage"],"threshold":life.get("threshold").map_or(0,fixed),
                     "methods":life.get("methods").cloned().unwrap_or(json!([])),"infix":infix});
             }
         }
-        let recipes=rows(self.table("recipe"),|_,r|{
+        let recipes=rows(self.table("recipe"),|key,r|{
+            let mend=obj(&home["service"]).values().find(|life|life["mend"]==key).map(|life|fixed(&life["restore"]));
             let outputs:Vec<_>=list(&r["outputs"]).iter().map(|v|{
                 let item=text(&v["item"]);
                 assert_eq!(v["qty"]["dist"],"fixed");
                 json!({"resource":resources[item],"qty":v["qty"]["value"],"broken":broken(&self.table("item")[item])})
             }).collect();
-            json!({"skill":r["skill"],"minimum":fixed(&r["skillMin"]),"minutes":r["minutes"],"outputs":outputs,"inputs":r["inputs"]["groups"]})
+            json!({"mend":mend,"skill":r["skill"],"minimum":fixed(&r["skillMin"]),"minutes":r["minutes"],"outputs":outputs,"inputs":r["inputs"]["groups"]})
         });
         Catalog{items,measures,recipes,usage,resources,pairs}
     }

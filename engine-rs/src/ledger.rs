@@ -135,7 +135,7 @@ impl Ledger {
     }
 
     // 用损与同次加工、采收的分录共同提交。任何一腿被拒，耐久与持有边均未写入。
-    pub(crate) fn post_use(&mut self,c:&County,mut legs:Vec<Leg>,day:i64,used:&[(String,String,i64)])
+    pub(crate) fn post_use(&mut self,c:&County,mut legs:Vec<Leg>,day:i64,used:&[(String,String,i64)],home:Option<(&str,&str)>)
         ->Result<Vec<(String,String,String)>,Refusal>{
         let mut changes=Vec::new();
         let mut losses=Vec::new();
@@ -150,6 +150,10 @@ impl Ledger {
             if left>0{changes.push((owner,key,left));}
             else{
                 losses.push((owner.clone(),id.clone(),l.resource.clone()));
+                if let Some(scrap)=&rule.salvage{
+                    let to=home.map_or_else(||(owner.clone(),None),|(holder,at)|(holder.to_owned(),Some(at.to_owned())));
+                    legs.push(Leg{from:Source::Craft,resource:scrap.clone(),qty:1,to:Some(to)});
+                }
                 legs.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
             }
         }
@@ -159,6 +163,21 @@ impl Ledger {
             self.changed(c,owner,false);
         }
         Ok(losses)
+    }
+
+    // 修补不另造一件。先预核原件和实料，再一次过账；保留上次实际磨损日。
+    pub(crate) fn mend(&mut self,c:&County,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<String,Refusal>{
+        let (owner,key,_)=piece;
+        let l=self.goods.get(owner).and_then(|r|r.get(key)).ok_or(DENIED)?;
+        let name=l.resource.clone();
+        let (left,day)=l.wear.ok_or(DENIED)?;
+        if !l.spendable||l.instance.is_none()||restore<=0||left>c.usage.rules[&name].threshold||legs.is_empty()
+            ||legs.iter().any(|leg|leg.to.is_some()||!matches!(&leg.from,Source::Lot(o,k) if o!=owner||k!=key)){return Err(DENIED);}
+        let next=left.checked_add(restore).filter(|n|*n<=c.scale).ok_or(INVALID)?;
+        self.post(c,legs)?;
+        Self::set_durability(self.goods.get_mut(owner).unwrap(),key,next,day);
+        self.changed(c,owner,false);
+        Ok(name)
     }
 
     pub(crate) fn is_pristine(&self)->bool{

@@ -193,18 +193,29 @@ impl Game {
     fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
         let actor=&self.actors()[id];
         let mut legs=Vec::new();
+        if recipe.mend.is_some()&&batches!=1{return Err("why_too_long");}
         let mut pool=self.ledger().reachable(id,&actor.body,actor.site(),actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
         let tools=&c.places[actor.site()].tools;
         let mut rest:Vec<i128>=pool.iter().map(|(_,l)|l.qty).collect();
         for group in &recipe.inputs{
             // 只结算停手前做完的整批。工具不消耗，材料仍按当前余量逐笔扣除。
-            let released=matches!(check,Tools::VerifiedUntilStop)&&!group.is_empty()&&group.iter().all(|o|!o.consumed);
+            let released=recipe.mend.is_none()&&matches!(check,Tools::VerifiedUntilStop)&&!group.is_empty()&&group.iter().all(|o|!o.consumed);
             let mut found=false;
             'option: for option in group {
                 let consume=option.consumed;
                 let qty=option.qty as i128 * if consume {batches as i128} else {1};
                 for it in &option.items {
+                    if !consume&&recipe.mend.is_some(){
+                        if let Some(&(key,l))=pool.iter().find(|(_,l)|l.spendable&&l.instance.is_some()&&
+                            c.items.get(&l.resource).is_some_and(|r|it==&r.item)&&l.wear.is_some_and(|(left,_)|
+                            c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
+                            used.push((l.owner.clone(),key.clone(),1));
+                            found=true;
+                            break 'option;
+                        }
+                        continue;
+                    }
                     if !consume && qty==1 && tools.contains(it){found=true;break 'option;}
                     let matches=|i:usize|c.items.get(&pool[i].1.resource).is_some_and(|r|it==&r.item);
                     if (0..pool.len()).filter(|i|matches(*i)).map(|i|if consume{rest[i]}else{pool[i].1.qty}).sum::<i128>()<qty {continue;}
@@ -235,6 +246,7 @@ impl Game {
                     break 'option;
                 }
             }
+            if !found&&recipe.mend.is_some()&&group.iter().all(|o|!o.consumed){return Err("why_durable");}
             if !found&&!released&&group.iter().any(|o|o.consumed&&o.items.iter().any(|k|c.products.physical.get(k).is_some_and(|g|c.products.fuel[g.0]))){
                 return Err("why_missing_fuel");
             }
@@ -487,7 +499,11 @@ impl Game {
                 let inputs=plan.legs.iter().filter(|l|l.to.is_none()).map(|l|(recipe.clone(),l.resource.clone(),l.qty)).collect::<Vec<_>>();
                 let fuel:Vec<_>=plan.legs.iter().filter(|l|l.to.is_none()&&c.usage.home.fuels.contains_key(&l.resource))
                     .map(|l|(l.resource.clone(),l.qty)).collect();
-                self.use_pieces(c,id,plan.legs,&plan.tools)?;
+                if let Some(restore)=c.recipes[&recipe].mend{
+                    let [piece]=plan.tools.as_slice() else{return Err(UNKNOWN)};
+                    if plan.facts["failed"]==0{self.mend(c,id,&plan.legs,piece,restore)?;}
+                    else{self.post(c,&plan.legs)?;}
+                }else{self.use_pieces(c,id,plan.legs,&plan.tools)?;}
                 for (resource,n) in fuel{self.notice(c,id,"notice_firing",&resource,n);}
                 self.metrics.used_tools+=plan.tools.len() as u64;
                 #[cfg(test)]

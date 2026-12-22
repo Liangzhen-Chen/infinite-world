@@ -531,12 +531,33 @@
  "recipe_pound_oat_meal": {
   "label": "舂燕麦全麦粉"
  },
- "why_missing_fuel": {"label":"缺烧火的柴。去林地拾柴，带回灶边再做。"},
- "notice_heating": {"label":"家中生火取暖，用去"},
- "notice_firing": {"label":"加工生火，用去"},
- "notice_cold": {"label":"家里火力不足，受寒更容易饿。备柴放在住处可取暖。"},
- "notice_broken": {"label":"用坏了，需要换新"},
- "notice_mended": {"label":"已用材料修补"},
+ "why_missing_fuel": {
+  "label": "缺烧火的柴。去林地拾柴，带回灶边再做。"
+ },
+ "notice_heating": {
+  "label": "家中生火取暖，用去"
+ },
+ "notice_firing": {
+  "label": "加工生火，用去"
+ },
+ "notice_cold": {
+  "label": "家里火力不足，受寒更容易饿。备柴放在住处可取暖。"
+ },
+ "notice_broken": {
+  "label": "用坏了，需要换新"
+ },
+ "notice_mended": {
+  "label": "已用材料修补"
+ },
+ "why_durable": {
+  "label": "这件还很结实，暂时不用补。"
+ },
+ "recipe_repair_clothes": {
+  "label": "缝补衣物"
+ },
+ "recipe_repair_handle": {
+  "label": "重新绑牢工具柄"
+ },
  "why_missing_input": {
   "label": "手边原料不够"
  },
