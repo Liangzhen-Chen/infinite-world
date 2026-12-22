@@ -136,16 +136,34 @@ impl Belief<'_>{
     }
 
     pub(super) fn ask_listings(&self,intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
-        if self.recall.deals.is_empty(){return;}
         let v=&self.view;
+        let demand=|o:&Quote<'_>|!o.mine&&!o.reply&&!o.busy&&o.cannot.is_none()&&o.goods.gives_money&&!o.goods.wants_money;
+        if self.recall.deals.is_empty()&&!v.offers.iter().any(demand){return;}
         for (key,l) in &v.lots{
             if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|**k==s.from&&a.resource==l.resource)){continue;}
-            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
-            if l.qty<deal.pieces.into()||self.ready_to_sell(good)-committed<deal.pieces.into(){continue;}
-            intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
+            if let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)){
+                if l.qty>=deal.pieces.into()&&self.ready_to_sell(good)-committed>=deal.pieces.into(){
+                    intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
+                }
+                continue;
+            }
+            // 没有本地成交价时，只对眼前能交割的现金求购试挂。公开旧单由对账入口原位续挂。
+            if !self.products.made[good.0]||self.feeling(&l.resource){continue;}
+            let mut available=None;
+            for bid in v.offers.iter().filter(|o|o.goods.want==good&&demand(o)){
+                let qty=i128::from(bid.want_qty);
+                if l.qty<qty{continue;}
+                let spare=*available.get_or_insert_with(||self.ready_to_sell(good)-committed-
+                    v.offers.iter().filter(|o|o.mine&&o.reply&&o.goods.give==good).map(|o|i128::from(o.qty)).sum::<i128>());
+                if spare<qty{continue;}
+                let Some(cost)=self.input_cost(&l.resource,bid.give,qty,true).filter(|&n|n>0) else{continue;};
+                let Some(price)=self.ask(&l.resource,bid.give,qty).and_then(|p|quantity(p.max(cost))) else{continue;};
+                intent.listings.push((false,Listing::new(key,bid.give,bid.want_qty,price)));
+                break;
+            }
         }
     }
 
@@ -197,8 +215,9 @@ impl Belief<'_>{
         }.then(a.seq.cmp(&b.seq))
     }
 
-    fn material_cost(&self,name:&str,coin:&str,qty:i128)->i128{
-        if !self.products.made[self.products.id[name].0]{return 0;}
+    // 试挂不能用未知原料的零估值。直接应单和还价沿用原有的部分估值。
+    fn input_cost(&self,name:&str,coin:&str,qty:i128,complete:bool)->Option<i128>{
+        if !self.products.made[self.products.id[name].0]{return None;}
         self.recipes.values().filter_map(|r|{
             let out=r.outputs.iter().find(|p|p.resource==name)?;
             let mut batch=0;
@@ -213,10 +232,11 @@ impl Belief<'_>{
                         }
                     }
                 }
+                if complete&&group.iter().all(|i|i.consumed)&&least.is_none(){return None;}
                 batch+=least.unwrap_or(0);
             }
             Some(ceil(batch*qty,out.qty.into()))
-        }).min().unwrap_or(0)
+        }).min()
     }
 
     pub(super) fn deadly(&self,n:&Need)->bool{
@@ -276,7 +296,7 @@ impl Belief<'_>{
     // 一口价守保留价。当面还价另计开口和底价。
     fn reserve(&self,name:&str,coin:&str,qty:i128)->Option<(i128,i128,i128)>{
         let seen=self.prior(name,coin,qty,true);
-        let material=self.material_cost(name,coin,qty);
+        let material=self.input_cost(name,coin,qty,false).unwrap_or(0);
         let price=seen.or_else(||self.buy_back(name,coin,qty))?.max(material);
         let floor=if seen.is_some(){price}else{material.max(1)};
         let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin&&self.recent(d))
@@ -551,4 +571,72 @@ fn seller_does_not_wrap_a_scaled_counteroffer(){
         game.trade(&c,seller,"offer.counter",&s).unwrap();
     }
     game.verify_invariants(&c).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn first_ask_needs_a_live_bid_spare_stock_and_costed_inputs(){
+    use crate::{day0::Day0,data::County,game::Game,ledger::{Leg,Source}};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let coin=c.items.iter().find(|(_,it)|it.medium&&it.trade).unwrap().0;
+    // 选开局家里同时有成品和其单一原料的真实手艺户。
+    let (seller,buyer,house,product,raw,per,batch)=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        if !a.able(&c)||a.home.as_ref()!=Some(a.site()){return None;}
+        let h=a.body.household.first()?;
+        let buyer=g.family_here(g.actors().id(id)).map(|p|g.actors().name(p))
+            .find(|p|*p!=id&&g.actors()[*p].able(&c)&&g.payment(p,coin,1).is_some())?;
+        let stocked=|name:&str|g.ledger().held(h).any(|(_,l)|l.resource==name&&l.spendable&&l.place.is_some()&&l.loose);
+        c.recipes.values().find_map(|r|{
+            let [out]=r.outputs.as_slice() else{return None;};
+            let mut consumed=r.inputs.iter().flatten().filter(|i|i.consumed);
+            let input=consumed.next()?;
+            if consumed.next().is_some()||input.items.len()!=1{return None;}
+            let raw=c.products.name(*c.products.physical.get(&input.items[0])?);
+            if !stocked(raw)||!stocked(&out.resource)||!c.items[&out.resource].supply[&a.body.species].is_empty(){return None;}
+            Some((id,buyer.to_owned(),h.clone(),out.resource.clone(),raw,input.qty,out.qty))
+        })
+    }).expect("有原料和成品的手艺户");
+    for name in [product.as_str(),raw]{
+        let key=g.ledger().held(&house).find(|(_,l)|l.resource==name&&l.spendable&&l.loose).unwrap().0.clone();
+        g.post(&c,&[Leg{from:Source::Lot(house.clone(),key),qty:1,resource:name.into(),to:Some((seller.clone(),None))}]).unwrap();
+    }
+    let post=|g:&mut Game,who:&str,give:&str,want:&str,n:i64|{
+        let mut s=Selection::default();
+        s.lot=Some((who.into(),g.payment(who,give,1).unwrap()));
+        s.targets.insert("want".into(),want.into());
+        s.numbers.insert("qty".into(),1);
+        s.numbers.insert("wantQty".into(),n);
+        s.numbers.insert("minutes".into(),c.parameters.expiry);
+        g.trade(&c,who,"offer.post",&s).unwrap();
+    };
+    let asks=|g:&Game|{
+        let b=g.projected(&c,seller).unwrap();
+        let mut intent=super::work::Intent::default();
+        b.ask_listings(&mut intent,&[]);
+        b.ask_listings(&mut intent,&[]);
+        intent.listings.into_iter().filter(|(_,s)|s.want==*coin&&g.ledger().goods()[seller][&s.from].resource==product)
+            .map(|(_,s)|(s.qty,s.want_qty)).collect::<Vec<_>>()
+    };
+    post(&mut g,&buyer,coin,&product,1);
+    assert!(asks(&g).is_empty(),"缺原料行情");
+    let supplier=c.residents.keys().find(|p|*p!=seller&&**p!=buyer&&g.actors()[*p].able(&c)&&g.payment(p,coin,1).is_some()).unwrap();
+    let site=g.actors()[seller].site().clone();
+    g.land(&c,supplier,site,g.actors()[seller].pos().clone(),None);
+    let key=g.payment(seller,raw,1).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(seller.clone(),key),qty:1,resource:raw.into(),to:Some((supplier.clone(),None))}]).unwrap();
+    post(&mut g,supplier,raw,coin,batch);
+    assert!(matches!(&asks(&g)[..],[(1,price)] if *price>=per),"同货只挂一单并覆盖可核成本");
+    g.withdraw(&buyer);
+    assert!(asks(&g).is_empty(),"无求购");
+    post(&mut g,&buyer,coin,&product,2);
+    assert!(asks(&g).is_empty(),"手中货批不足");
+    g.withdraw(&buyer);
+    post(&mut g,&buyer,coin,&product,1);
+    let owned=g.known_count(&c,seller,&product);
+    g.replacement(&c,seller,&product,owned);
+    assert!(asks(&g).is_empty(),"必须自留");
 }
