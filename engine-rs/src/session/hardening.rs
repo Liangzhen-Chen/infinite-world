@@ -92,7 +92,8 @@ fn human_barter_wakes_idle_seller(){
     assert_eq!(s.game.actors()[&a].alarm_time(),Some(s.game.minute+1));
 }
 
-fn delivery(busy:bool){
+fn delivery(block:Option<&str>){
+    let busy=block==Some("why_delivery_busy");
     let mut s=open("delivery");
     let sample=crate::samples::order();
     let maker=sample["seller"].as_str().unwrap();
@@ -118,15 +119,31 @@ fn delivery(busy:bool){
         let plan=s.game.craft_plan(c,maker,recipe,1,s.game.minute,None).unwrap();
         s.game.begin(c,maker,Action::Craft{recipe:recipe.into(),batches:1,skill:plan.skill},s.game.minute+plan.minutes).unwrap();
     }
+    if block==Some("why_delivery_absent"){
+        walk(&mut s,maker,station);
+    }
+    let c=&s.data;
+    if matches!(block,Some("why_delivery_asleep"|"why_delivery_absent")){
+        s.game.begin(c,maker,Action::Sleep,s.game.minute+c.day).unwrap();
+    }
     let balance=|g:&Game,id:&str|g.ledger().carried(id).filter(|l|l.resource==food).map(|l|l.qty).sum::<i128>();
     let before=balance(&s.game,maker);
     choice.lot=Some((worker.into(),s.game.payment(worker,food,1).unwrap()));
     let menu=s.game.menu(c,&[],Some(worker));
     let visible=menu.rows.iter().any(|a|a["op"]=="obligation.fulfill"&&a["slots"]["id"].as_array().unwrap().contains(&r["id"]));
+    let action=c.actions.keys().find(|a|c.primitive(a).is_some_and(|p|p["op"]=="obligation.fulfill")).unwrap();
+    if let Some(reason)=block{
+        let refused=menu.unavailable.iter().find(|a|a["act"]==*action);
+        assert_eq!(refused.map(|a|&a["facts"]),Some(&json!({"reason":reason})),"{reason}");
+        let reply=s.game.act_as(c,&[],&json!({"payload":"act","act":action,
+            "targets":{"id":r["id"],"goods":food}}),Some(worker));
+        assert_eq!(reply["facts"],json!({"reason":reason}),"{reply}");
+        assert_eq!(reply["advancedMinutes"],0);
+    }
     let result=s.game.mutate_obligation(c,worker,"obligation.fulfill",&choice);
-    assert_eq!(visible,!busy,"menu should match delivery readiness, got {result:?}");
-    if busy{
-        assert_eq!(result,Err("why_obligation"));
+    assert_eq!(visible,block.is_none(),"menu should match delivery readiness, got {result:?}");
+    if let Some(reason)=block{
+        assert_eq!(result,Err(reason));
         assert_eq!(balance(&s.game,maker),before);
     }else{
         assert_eq!(result.unwrap()["status"],"fulfilled");
@@ -135,8 +152,10 @@ fn delivery(busy:bool){
     }
     s.game.verify_invariants(c).unwrap();
 }
-#[test] fn craft_blocks_delivery(){delivery(true);}
-#[test] fn split_only_transfers_due(){delivery(false);}
+#[test] fn craft_blocks_delivery(){delivery(Some("why_delivery_busy"));}
+#[test] fn visible_sleep_blocks_delivery(){delivery(Some("why_delivery_asleep"));}
+#[test] fn absent_maker_hides_sleep(){delivery(Some("why_delivery_absent"));}
+#[test] fn split_only_transfers_due(){delivery(None);}
 
 #[test]
 fn avatar_ages_across_life_stages(){
@@ -187,6 +206,10 @@ fn round_stops_on_first_panic(){
     }
     assert!(s.game.advance(&s.data,end,None).is_err());
     assert!(s.game.panicked);
+    let failures:Vec<_>=s.game.events.iter().filter(|e|e["cause"]=="Panic").collect();
+    assert_eq!(failures.len(),1,"second settlement after panic: {failures:?}");
+    assert_eq!(failures[0]["phase"],"settle");
+    assert!(s.game.actors()[failures[0]["actor"].as_str().unwrap()].activity().is_none());
     assert_eq!(ids.iter().filter(|id|s.game.actors()[*id].activity().is_some()).count(),1);
 }
 
@@ -220,6 +243,56 @@ fn sleeping_does_not_hide_a_second_seats_needs(){
     s.game.advance(&s.data,before+480,Some(a)).unwrap();
     assert!(s.game.stopped&&s.game.minute<before+480&&!s.game.actors()[b].lost);
     assert!(s.game.actors()[a].activity().is_none());
+    let wait=s.game.menu(&s.data,&[],Some(a)).rows.into_iter().find(|r|r["op"]=="time").unwrap();
+    let need=s.data.residents.get_mut(b).unwrap().body.needs.iter_mut().find(|n|n.lethal.is_some()).unwrap();
+    need.awake=need.awake.max(s.data.day*2);
+    need.severity=need.lethal.unwrap()-1;
+    let mut fresh=Game::new(&s.data);
+    fresh.resident_start(&s.data,[a.to_owned(),b.to_owned()].into()).unwrap();
+    s.game=fresh;
+    let reply=s.dispatch("act",json!({"route":"menu","seat":a,"body":{"payload":"act","act":wait["act"],
+        "numbers":{"minutes":wait["numbers"]["minutes"]["min"]}}})).unwrap();
+    assert_eq!(reply["stoppedByWatch"],true,"{reply}");
+    assert_eq!(reply["advancedMinutes"],0);
+    assert_eq!(reply["watchSeat"],b);
+    assert!(s.dispatch("snapshot",json!({"seat":b,"route":"menu","body":{"payload":"ui","command":"view"}})).unwrap()["self"].is_object());
+}
+
+#[test]
+fn weather_distinguishes_site_phase_in_one_cell(){
+    let mut s=open("phase");
+    let c=&mut s.data;
+    let mut groups=std::collections::BTreeMap::<String,std::collections::BTreeSet<String>>::new();
+    for p in c.places.values(){
+        if let (Some(site),Some(cell))=(&p.town,&p.cell){
+            if c.phases.contains_key(site){groups.entry(cell.clone()).or_default().insert(site.clone());}
+        }
+    }
+    for (cell,sites) in &groups{
+        let phases:std::collections::BTreeSet<_>=sites.iter().map(|site|c.phases[site]["value"].to_string()).collect();
+        println!("CLIMATE {cell} sites={} phases={}",sites.len(),phases.len());
+    }
+    let sites=groups.values().max_by_key(|v|v.len()).unwrap();
+    let mut pair=sites.iter();
+    let a=pair.next().unwrap();
+    let b=pair.next().unwrap();
+    let places=[a,b].map(|id|c.places.iter().find(|(_,p)|p.town.as_ref()==Some(id)&&p.cell.is_some()).unwrap().0.clone());
+    c.phases.get_mut(a).unwrap()["value"]=json!({"num":0,"den":1});
+    c.phases.get_mut(b).unwrap()["value"]=json!({"num":1,"den":2});
+    let pos=&c.residents.values().next().unwrap().pos;
+    let weather=|i:usize,d:i64|c.now(&places[i],pos,None,d*c.day,(0,0))["weather"].clone();
+    let year=&c.parameters.year;
+    for d in 0..year["num"].as_i64().unwrap()/year["den"].as_i64().unwrap(){
+        let left=weather(0,d);
+        weather(1,d+1);
+        let right=weather(1,d);
+        if left==right{continue;}
+        println!("WEATHER distinct on day {d}");
+        assert_eq!(weather(0,d),left);
+        assert_eq!(weather(1,d),right);
+        return;
+    }
+    panic!("no phase-sensitive day sampled");
 }
 
 #[test]
@@ -255,17 +328,48 @@ fn corrupt_overwrite_recovers_verified_previous_slot(){
     let mut s=avatar();
     s.root.push("backup");
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
+    let minute=s.game.minute;
     let old=s.encode(&s.game,0).unwrap();
     s.dispatch("step",json!({"minutes":1})).unwrap();
     assert_ne!(s.encode(&s.game,0).unwrap(),old);
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
     fs::write(s.root.join("0.json"),b"partial").unwrap();
-    assert_eq!(s.dispatch("act",save(0,"load")).unwrap()["result"],"ok");
+    let fallback=s.dispatch("act",save(0,"load")).unwrap();
+    assert_eq!(fallback["result"],"ok");
+    assert_eq!(fallback["save"]["clockMinute"],minute);
     assert_eq!(s.encode(&s.game,0).unwrap(),old);
+    let export=s.dispatch("act",json!({"route":"save_export","body":{"slot":0}})).unwrap();
+    s.dispatch("step",json!({"minutes":1})).unwrap();
+    assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
+    assert_eq!(fs::read_to_string(s.root.join("0.prev")).unwrap(),old);
+    fs::write(s.root.join("0.json"),b"partial").unwrap();
+    fs::write(s.root.join("0.prev"),b"partial").unwrap();
+    let live=s.encode(&s.game,0).unwrap();
+    assert_eq!(s.dispatch("act",save(0,"load")).unwrap()["code"],CORRUPT);
+    assert_eq!(s.encode(&s.game,0).unwrap(),live);
+    assert_eq!(fallback["save"]["previous"],true,"{fallback}");
+    assert_eq!(export["code"],CORRUPT);
 }
 
 #[test]
-fn two_vessels_unload_two_purposes_once(){
+fn compare_fresh_and_overwrite_save(){
+    let mut s=avatar();
+    s.root.push("timing");
+    let mut times=[vec![],vec![]];
+    for slot in 0..s.slots.min(3){
+        for row in &mut times{
+            let start=std::time::Instant::now();
+            let result=s.dispatch("act",save(slot,"save")).unwrap();
+            row.push(start.elapsed().as_secs_f64()*1000.);
+            assert_eq!(result["result"],"ok");
+        }
+        assert!(s.root.join(format!("{slot}.prev")).is_file());
+    }
+    println!("saveMs fresh={:?} overwrite={:?}",times[0],times[1]);
+}
+
+#[test]
+fn two_vessels_unload_real_batches_once(){
     let mut s=open("liquid");
     let c=&s.data;
     let (id,house,keys,point,row,method)=c.residents.iter().find_map(|(id,a)|{
@@ -292,27 +396,43 @@ fn two_vessels_unload_two_purposes_once(){
     let dt=(1..=c.parameters.work_limit).find(|&t|s.game.harvest(c,&id,&point,&row.stock,&method,t).is_ok_and(|l|l.qty>=qty.into())).unwrap();
     run(&mut s,&id,Action::Work{point,stock:row.stock,method,asked:qty},dt);
     let c=&s.data;
-    let key=s.game.payment(&id,product,qty).unwrap();
-    // 对同一份实收液体作等量分区，保留真实器物、负重、储量和守恒账。
-    let mut state=json!(&s.game);
-    let lots=&mut state["ledger"]["goods"][&id];
-    let mut part=lots[&key].clone();
-    // 当前词表仅有一个可支付用途。按开放用途族派生第二个同权限分区。
-    let other=format!("{}_second",part["purpose"].as_str().unwrap());
-    let another=format!("{}/{}/{}",other,product,part["key"].as_str().unwrap());
-    part["purpose"]=json!(other);
-    part["qty"]=json!((qty/2).to_string());
-    lots[&key]["qty"]=json!((qty-qty/2).to_string());
-    lots[another]=part;
-    let mut g:Game=serde_json::from_value(state).unwrap();
-    g.restore_indexes(c).unwrap();
-    g.verify_invariants(c).unwrap();
+    let g=&mut s.game;
+    let vessels=keys.iter().map(|k|g.ledger().goods()[&id][k].clone()).collect::<Vec<_>>();
+    let mut batches=vec![];
+    // 实际卸下一只，留一只在身上。两个批号都由过账生成，合计等于现场采集量。
+    let put=Action::Stow{direction:Direction::Put,owner:id.clone(),key:keys[0].clone(),qty:1,to:None};
+    let end=g.minute+c.parameters.stow_minutes;
+    g.begin(c,&id,put,end).unwrap();
+    g.advance(c,end,Some(&id)).unwrap();
+    for (_,lot) in g.ledger().held(&id).filter(|(_,l)|l.resource==*product){
+        assert!(lot.spendable&&lot.qty>0);
+        batches.push(lot.clone());
+    }
+    assert_eq!(batches.len(),2);
+    assert_eq!(batches.iter().map(|l|l.qty).sum::<i128>(),i128::from(qty));
+    // 拾回时同用途散货自动并批。另用开账接口保留两个实收批号，逐腿核对无重复扣款。
+    let mut opening=vessels;
+    for mut lot in batches{
+        lot.place=None;
+        opening.push(lot);
+    }
+    let book=Ledger::open(c,&opening).unwrap();
+    let moves=book.contents_batch(c,&id,&[(&keys[0],1),(&keys[1],1)]).unwrap();
+    for (key,l) in book.held(&id).filter(|(_,l)|l.resource==*product){
+        let used=moves.iter().filter(|leg|matches!(&leg.from,Source::Lot(owner,k) if owner==&id&&k==key))
+            .map(|leg|leg.qty).sum::<i128>();
+        assert_eq!(used,l.qty);
+    }
+    pick(&mut s,&id,&id,&keys[0],1);
+    let c=&s.data;
+    let g=&mut s.game;
+    assert!(g.payment(&id,product,qty).is_some());
     let put=Action::Stow{direction:Direction::Put,owner:id.clone(),key:keys[0].clone(),qty:1,to:None};
     let end=g.minute+c.parameters.stow_minutes;
     g.begin_with(c,&id,put,end,vec![(keys[1].clone(),1)]).unwrap();
     g.advance(c,end,Some(&id)).unwrap();
     let ground:Vec<_>=g.ledger().held(&id).filter(|(_,l)|l.resource==*product&&l.place.is_some()).collect();
-    assert_eq!(ground.len(),2);
+    assert_eq!(ground.len(),1);
     assert_eq!(ground.iter().map(|(_,l)|l.qty).sum::<i128>(),i128::from(qty));
     assert!(keys.iter().all(|k|g.ledger().goods()[&id][k].place.is_some()));
     g.verify_invariants(c).unwrap();

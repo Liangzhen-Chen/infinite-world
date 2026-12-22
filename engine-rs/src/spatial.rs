@@ -39,6 +39,63 @@ fn separated_dry_banks_do_not_expand(){
     assert!(EXPANDED.get()>0);
 }
 
+#[test]
+fn remote_bridge_and_real_town_pairs(){
+    use std::path::Path;
+    let mut day=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let n=c.side();
+    let mut g=Game::new(&c);
+    let ids:Vec<_>=c.residents.keys().cloned().collect();
+    g.resident_start(&c,ids.iter().cloned().collect()).unwrap();
+    let mut towns=BTreeSet::new();
+    let mut rejected=0;
+    for id in &ids{
+        let v=g.perceive(&c,id);
+        let Some(town)=&c.places[v.site].town else{continue};
+        if !towns.insert(town.clone()){continue;}
+        let mut cells=vec![];
+        for (&[w,x,y],&site) in &c.outdoors.regions{
+            if c.places[c.geo.name(site)].town.as_ref()!=Some(town){continue;}
+            let [x,y]=[x*n+n/2,y*n+n/2];
+            if !c.outdoors.footprints.contains_key(&[w,x,y]){cells.push(Cell{w,x,y});}
+        }
+        let (mut pairs,mut peak)=(0,0);
+        for p in &cells{
+            if pairs==3{break;}
+            let Some(q)=cells.iter().rev().find(|q|p.w==q.w&&(p.x!=q.x||p.y!=q.y)&&
+                c.outdoors.connected(n,p.w,[p.x,p.y],[q.x,q.y],None,None)) else{continue};
+            EXPANDED.set(0);
+            pairs+=1;
+            rejected+=usize::from(c.footpath(&v,p,&json!({"x":q.x,"y":q.y}),1).is_err());
+            peak=peak.max(EXPANDED.get());
+        }
+        assert!(pairs>0);
+        println!("PATH {town} regions={} pairs={pairs} peak={peak}",cells.len());
+    }
+    // 取县界外的空白格铺两条长岸，只在北端接一座桥。
+    let id=&ids[0];
+    let site=g.actors()[id].site().clone();
+    let w=g.actors()[id].pos().w;
+    let x=c.outdoors.regions.keys().map(|p|p[1]).max().unwrap()+n;
+    let p=c.places.get_mut(&site).unwrap();
+    for y in 0..=3{p.dry.extend([[w,x,y],[w,x+2,y]]);}
+    p.dry.push([w,x+1,3]);
+    c.outdoors=crate::travel::Ground::compile(&mut c);
+    let v=g.perceive(&c,id);
+    let from=Cell{w,x:x*n,y:0};
+    let goal=[(x+2)*n,0];
+    assert!(c.outdoors.connected(n,w,[from.x,0],goal,None,None));
+    EXPANDED.set(0);
+    let result=c.footpath(&v,&from,&json!({"x":goal[0],"y":0}),usize::MAX);
+    println!("BRIDGE expanded={} other_rejections={rejected}",EXPANDED.get());
+    let (_,path,done)=result.unwrap();
+    assert!(done&&path.iter().any(|p|p.y==3*n));
+    assert_eq!(path.len(),(8*n) as usize);
+    assert!(EXPANDED.get()<=c.outdoors.regions.len()*(n*n) as usize);
+    assert_eq!(rejected,0);
+}
+
 impl County {
     pub(crate) fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
 

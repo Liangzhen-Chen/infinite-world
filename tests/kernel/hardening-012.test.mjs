@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { connect } from 'node:net';
 import { once } from 'node:events';
 import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,14 +16,15 @@ const lodge=first.slots.lodge.indexOf(county.homes[first.slots.place[0]][0]);
 const create={payload:'act',act:first.act,slots:{place:0,lodge,species:0,origin:0}};
 
 async function launch(t,root=repo){
+  const save=testTempRoot('hardening-host-');
   const host=spawn(process.execPath,[join(root,'tools/host/serve.mjs')],{
-    env:{...process.env,PORT:'0',IF_SAVE_ROOT:testTempRoot('hardening-host-')},stdio:['ignore','pipe','inherit']});
+    env:{...process.env,PORT:'0',IF_SAVE_ROOT:save},stdio:['ignore','pipe','inherit']});
   t.after(()=>{host.kill();});
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(([code])=>{throw Error('host exited '+code);})]);
   const {ready}=JSON.parse(line.toString());
   const send=async body=>(await fetch(new URL('../menu',ready),{method:'POST',body:JSON.stringify(body)})).json();
   assert.equal((await send(create)).result,'ok');
-  return {ready,send,host};
+  return {ready,send,host,save};
 }
 
 test('write panic followed directly by create recovers in a fresh process',async t=>{
@@ -40,6 +42,15 @@ test('write panic followed directly by create recovers in a fresh process',async
   writeFileSync(file,source.replace(marker,'if params["body"]["save"]=="save" {panic!("write fault");}\n'+marker));
   execFileSync('cargo',['build','--release','--locked'],{cwd:crate,stdio:'inherit'});
   symlinkSync(join(repo,'engine-rs/target/day0'),join(crate,'target/day0'),'dir');
+  // 仅在试验副本里删掉调度层早返。要求第二次同刻结算确实被反证捕获。
+  const scheduler=join(crate,'src/scheduler.rs');
+  const round=readFileSync(scheduler,'utf8'), early='if cause=="Panic"{return Err(cause);}';
+  assert.equal(round.split(early).length,2);
+  writeFileSync(scheduler,round.replace(early,''));
+  const mutation=spawnSync('cargo',['test','--release','--locked','--lib','round_stops_on_first_panic'],{cwd:crate,encoding:'utf8'});
+  assert.notEqual(mutation.status,0);
+  assert.match(mutation.stdout,/second settlement after panic/,mutation.stderr);
+  console.log(mutation.stdout.split('\n').find(line=>line.includes('second settlement after panic')));
   const {send}=await launch(t,root);
   assert.equal((await send({payload:'act',save:'save',saveSlot:0})).code,'E-ENGINE-FAULT');
   assert.equal((await send({payload:'ui',command:'view'})).code,'E-ENGINE-FAULT');
@@ -48,15 +59,89 @@ test('write panic followed directly by create recovers in a fresh process',async
 });
 
 async function pageFor(t){
-  const {ready,send}=await launch(t);
+  const {ready,send,host,save}=await launch(t);
   const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:1500,height:920}});
   page.setDefaultTimeout(15000);
   await page.goto(ready);
   await page.locator('.world').waitFor();
-  return {page,send};
+  return {page,send,host,save};
 }
+
+function childOf(host){
+  const child=Number(readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim());
+  assert.ok(child>0);
+  return child;
+}
+
+test('SIGINT closes a persistent connection and its county process',{skip:process.platform!=='linux'},async t=>{
+  const {host,ready}=await launch(t);
+  const child=childOf(host), url=new URL(ready);
+  const socket=connect(Number(url.port),url.hostname);
+  t.after(()=>{socket.destroy();});
+  await once(socket,'connect');
+  const response=once(socket,'data');
+  socket.write('GET '+url.pathname+' HTTP/1.1\r\nHost: '+url.host+'\r\nConnection: keep-alive\r\n\r\n');
+  assert.match((await response)[0].toString(),/^HTTP\/1.1 200/);
+  // 复用连接，下一次请求只发到一半，不能依赖空闲超时。
+  socket.write('GET '+url.pathname+' HTTP/1.1\r\nHost: '+url.host+'\r\n');
+  await new Promise(resolve=>setTimeout(resolve,100));
+  const done=once(host,'exit');
+  host.kill('SIGINT');
+  const timeout=new Promise((_,reject)=>setTimeout(()=>reject(Error('SIGINT timeout')),4000).unref());
+  assert.deepEqual(await Promise.race([done,timeout]),[0,null]);
+  assert.throws(()=>process.kill(child,0),{code:'ESRCH'});
+});
+
+test('missing slot header is visible and cannot silently select slot zero',async t=>{
+  const {page}=await pageFor(t);
+  await page.route('**/menu',async route=>{
+    const response=await route.fetch();
+    const headers=response.headers();
+    delete headers['save-slot-count'];
+    await route.fulfill({response,headers});
+  });
+  await page.reload();
+  await page.locator('.world').waitFor();
+  const code=read('client/layout.json').notices.slots;
+  assert.ok(code);
+  assert.ok(await page.locator('[data-code="'+code+'"]').first().isVisible());
+  assert.equal(await page.locator('button[data-code="uitok_btn_save"]').count(),0);
+});
+
+test('slot rollback shows the actual earlier minute, also after process loss',async t=>{
+  const {page,send,save,host}=await pageFor(t);
+  const store={payload:'act',save:'save',saveSlot:0};
+  const old=(await send(store)).save.clockMinute;
+  const view={payload:'ui',command:'view'};
+  const wait=(await send(view)).menu.find(r=>r.op==='time');
+  assert.equal((await send({payload:'act',act:wait.act,numbers:{minutes:wait.numbers.minutes.min}})).result,'ok');
+  assert.ok((await send(store)).save.clockMinute>old);
+  const slot=join(save,'county','0.json');
+  writeFileSync(slot,'partial');
+  const load=async selector=>{
+    const done=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().save==='load');
+    await page.locator(selector+'button[data-code="uitok_btn_load"]').evaluate(e=>{if(e instanceof HTMLButtonElement)e.click();});
+    const result=await (await done).json();
+    assert.equal(result.save.clockMinute,old);
+    assert.equal(result.save.previous,true);
+    const alert=page.locator('.feedback [data-code="'+read('client/layout.json').notices.previous+'"]');
+    await alert.waitFor();
+    assert.ok((await alert.innerText()).includes(String(old)));
+    assert.equal((await send(view)).now.minute,old);
+  };
+  await load('');
+  if(process.platform==='linux'){
+    process.kill(childOf(host),'SIGKILL');
+    await page.reload();
+    await page.locator('.recovery:visible').waitFor();
+    await load('.recovery ');
+  }
+  writeFileSync(join(save,'county','0.prev'),'partial');
+  assert.equal((await send({...store,save:'load'})).code,'E-SAVE-SHARD-DIGEST');
+});
+
 
 test('stop pressed during a real leg is sent after that leg settles',async t=>{
   const {page,send}=await pageFor(t);
@@ -87,7 +172,7 @@ test('stop pressed during a real leg is sent after that leg settles',async t=>{
   assert.equal((await send({payload:'ui',command:'view'})).spatial.county.travel,null);
 });
 
-for(const reason of ['watch','stale','batch']){
+for(const reason of ['watch','stale','batch','refusals']){
   test('desktop unit preserves '+reason,async t=>{
     const {page,send}=await pageFor(t);
     const v=await send({payload:'ui',command:'view'});
@@ -99,9 +184,25 @@ for(const reason of ['watch','stale','batch']){
       root.append(main);
       document.body.replaceChildren(root);
       const el=(tag,{cls}={cls:''})=>Object.assign(document.createElement(tag),{className:cls});
-      const reply=reason==='watch'?{result:'ok',stoppedByWatch:true}:{result:'rejected',code:'E-ACT-STALE'};
+      /** @type {any} */
+      let reply=reason==='watch'?{result:'ok',stoppedByWatch:true}:{result:'rejected',code:'E-ACT-STALE'};
       const stage=desktop({root,main,el,layout,viewport:window,notice:el('div'),show:()=>{},
-        labels:{labelOf:k=>({translated:true,text:k})},amountNode:()=>el('span'),perform:async()=>({view:v,reply})});
+        labels:{labelOf:k=>({translated:true,text:k==='atlas_peerStop'?'peer {0}':k})},amountNode:()=>el('span'),perform:async()=>({view:v,reply})});
+      if(reason==='refusals'){
+        stage.update(v);
+        const hints=[];
+        for(const r of [{result:'rejected',code:'E-ACT-PRECONDITION'},
+          {result:'rejected',code:'E-ACT-PRECONDITION',facts:{reason:'why_overloaded'}},
+          {result:'rejected',code:'E-ACT-CAPACITY',facts:{reason:'why_unconscious'}},
+          {result:'rejected',code:'E-ACT-BUSY'},{result:'ok',stoppedByWatch:true,watchSeat:v.self.subject}]){
+          reply=r;
+          document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',bubbles:true}));
+          document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}));
+          await new Promise(resolve=>setTimeout(resolve,0));
+          hints.push(root.querySelector('.hint').textContent);
+        }
+        return hints;
+      }
       if(reason==='batch'){
         // 两个同名批次按相反的菜单顺序排列，点第二条必须选中其对应的批次。
         const put=v.menu.find(a=>a.direction==='put');
@@ -130,6 +231,7 @@ for(const reason of ['watch','stale','batch']){
       await new Promise(resolve=>setTimeout(resolve,0));
       return root.querySelector('.hint').textContent;
     },{v,reason});
+    if(reason==='refusals')return assert.deepEqual(hint,['atlas_unreachable','why_overloaded','why_unconscious','E-ACT-BUSY','peer '+v.self.subject]);
     if(reason==='batch')return assert.deepEqual(hint,['1','0']);
     assert.equal(hint,read('client/layout.json').notices[reason==='watch'?'interrupted':'stale']);
   });
