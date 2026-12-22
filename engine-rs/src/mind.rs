@@ -67,6 +67,7 @@ struct Belief<'a>{
     daily:Vec<i64>,
     next_need:std::cell::OnceCell<Option<i64>>,
     meal_wait:std::cell::Cell<Option<(usize,i64)>>,
+    waiting_food:std::cell::Cell<Option<crate::index::Good>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
     prices:std::cell::OnceCell<exchange::Prices>,
@@ -248,6 +249,10 @@ impl Belief<'_>{
         }
         if hi<=0||self.left(n)<=hi||!self.can_wait_for_room(idx,hi){return portion;}
         let delay=self.meal_wait.get().map_or(hi,|(_,prior)|hi.min(prior));
+        // 多种需要或食物共用等待时刻时，不据其中一项推断另一项可以继续等。
+        let good=self.products.physical.get(&item.item).copied();
+        let certain=self.meal_wait.get().is_none_or(|old|old==(idx,hi)&&self.waiting_food.get()==good);
+        self.waiting_food.set(if certain{good}else{None});
         self.meal_wait.set(Some((idx,delay)));
         None
     }
@@ -312,9 +317,25 @@ impl Belief<'_>{
         *self.next_need.get_or_init(||self.view.body.alarm(self.day,false,true))
     }
 
+    // 只延后自己随身、独占且够一整份的食物。家中共仓可能在折点前被家人取尽。
+    fn carried_wait(&self)->Option<(usize,&str,i64)>{
+        let (i,dt)=self.meal_wait.get()?;
+        let g=self.waiting_food.get()?;
+        let name=self.products.name(g);
+        let target=self.full_portion(&self.items[name])?;
+        let mut enough=false;
+        for (_,l) in &self.view.lots{
+            if l.resource!=name{continue;}
+            if l.owner!=self.view.id||l.place.is_some(){return None;}
+            enough|=l.spendable&&l.qty>=i128::from(target);
+        }
+        enough.then_some((i,name,dt))
+    }
+
     fn idle_delay(&self)->Option<i64>{
         let v=&self.view;
         let market=self.recall.market.map(|_|self.hours.0-v.minute);
+        let held=self.carried_wait();
         let mut next=self.next_need().into_iter().chain(market).chain(self.meal_wait.get().map(|(_,dt)|dt)).min();
         for (i,n) in v.body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             let mut check=|name:&str|{
@@ -322,6 +343,9 @@ impl Belief<'_>{
                 if supply<=0{return;}
                 let piece=ratio(supply,UNIT,n.reserve);
                 if let Some(dt)=v.body.usable_in(i,piece,self.day,v.minute,&self.parameters.emptying){
+                    // usable_in 在缺口已足时只给下一折点。身体、约定和外部事件的唤醒仍独立保留。
+                    if held.is_some_and(|(idx,food,ready)|idx==i&&food==name&&dt<ready)
+                        &&piece<=v.body.takes(i)&&self.next_need()!=Some(dt){return;}
                     next=Some(next.map_or(dt,|old|old.min(dt)));
                 }
             };
@@ -643,7 +667,7 @@ impl Game{
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         let focus=self.metrics.focus.contains(id);
-        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),waiting_food:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus,trace_focus:focus&&self.metrics.trace.is_some(),
             flow:self.metrics.flow,
@@ -1366,4 +1390,65 @@ fn same_site_wait_stays_below_fatal_overflow_and_never_displaces_sleep(){
     assert!(b.redundant_draw(name,q-1)&&!b.redundant_draw(name,q));
     b.view.lots=vec![(key,&tail)];
     assert!(!b.redundant_draw(name,q-1));
+}
+
+
+#[cfg(test)]
+#[test]
+fn only_personal_food_can_skip_an_early_emptying_knot(){
+    use crate::{body::Meal,day0::Day0};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().find(|k|game.actors()[*k].able(&c)&&game.actors()[*k].home.is_some()).unwrap();
+    let mut b=game.projected(&c,id).unwrap();
+    let v=&mut b.view;
+    let body=v.body.to_mut();
+    let i=body.needs.iter().position(|n|n.overflow.is_some()&&n.feel.is_some()).unwrap();
+    let (site,src)=c.sources.iter().flat_map(|(k,rows)|rows.iter().map(move|row|(k,row)))
+        .filter(|(k,row)|*k!=v.site&&!row.vessel&&c.items[&row.product].supply[&body.species]
+            .get(&body.needs[i].id).is_some_and(|x|*x>0))
+        .min_by_key(|(_,row)|c.items[&row.product].supply[&body.species][&body.needs[i].id]).unwrap();
+    let item=&c.items[&src.product];
+    let mut lot=v.lots[0].1.clone();
+    lot.place=None;
+    lot.owner=id.clone();
+    lot.spendable=true;
+    lot.good=Some(c.products.id[&src.product]);
+    lot.resource=src.product.clone();
+    lot.qty=i128::from(c.parameters.pace[item.volumes.keys().next().unwrap()]/item.mass);
+    let mut shared=lot.clone();
+    shared.place=Some(v.site.into());
+    shared.owner=body.household[0].clone();
+    v.lots=vec![(&lot.key,&lot)];
+    v.here.clear();
+    for n in &mut body.needs{n.severity=0;}
+    body.needs[i].severity=body.needs[i].feel.unwrap();
+    let matter=item.volumes.keys().next().unwrap().clone();
+    let curve=&c.parameters.emptying;
+    body.meals=vec![Meal{at:v.minute,liters:body.stomach,matter:matter.clone()}];
+    let knot=curve.next(&body.meals,v.minute).unwrap();
+    body.meals.push(Meal{at:v.minute-knot+1,liters:1,matter});
+    b.room=body.room(v.minute,curve);
+    b.memories=&[];
+    assert!(b.relief(i,&b.view.body.needs[i],1).is_none());
+    let (_,dt)=b.meal_wait.get().unwrap();
+    assert!(dt>1);
+    assert_eq!(b.idle_delay(),Some(dt));
+    b.next_need=std::cell::OnceCell::from(Some(1));
+    assert_eq!(b.idle_delay(),Some(1),"身体阈值提前唤醒");
+    b.next_need=Default::default();
+    b.view.lots=vec![(&shared.key,&shared)];
+    assert_eq!(b.idle_delay(),Some(1),"共仓保留折点");
+    // 同户吃尽后，下一次感知已无原批次。按原可见取用点重新择路。
+    b.view.lots.clear();
+    b.view.minute+=1;
+    b.room=b.view.body.room(b.view.minute,curve);
+    b.meal_wait.set(None);
+    b.waiting_food.set(None);
+    b.trips=vec![Trip{place:site,site:c.geo.by_name[site],minutes:1,landing:game.actors()[id].pos().clone(),
+        products:Supplies::Single([&src.product]),common:true,hidden:false,town:b.town,tools:&[]}];
+    let need=&b.view.body.needs[i];
+    assert!(matches!(b.journey(i,need,b.left(need)).unwrap().plan,Plan::Start(Action::Walk{..},_)));
 }
