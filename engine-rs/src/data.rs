@@ -138,9 +138,21 @@ pub struct Recipe {
     pub mend:Option<i64>,
     pub inputs: Vec<Vec<Ingredient>>,
     pub outputs: Vec<Product>,
+    #[serde(skip)]
+    pub output_by_good:Vec<Option<usize>>,
     pub skill: String,
     pub minimum: i64,
     pub minutes: i64,
+}
+
+impl Recipe{
+    pub(crate) fn output(&self,good:crate::index::Good,_products:&crate::index::Products)->Option<&Product>{
+        let result=self.output_by_good.get(good.0).copied().flatten().map(|index|&self.outputs[index]);
+        #[cfg(test)]
+        assert_eq!(result.map(std::ptr::from_ref),
+            self.outputs.iter().find(|out|out.resource==_products.name(good)).map(std::ptr::from_ref),"stale recipe output");
+        result
+    }
 }
 
 #[derive(Deserialize)]
@@ -176,6 +188,8 @@ pub struct Parameters {
     #[serde(skip)]
     pub work_limit:i64,
     pub stow: Value,
+    #[serde(skip)]
+    pub carry_kind:Option<String>,
     #[serde(skip)]
     pub stow_minutes:i64,
     pub outfit: Value,
@@ -321,6 +335,14 @@ impl County {
         }
         c.geo=crate::index::Geography::compile(&c);
         c.products=crate::index::Products::compile(&c);
+        for recipe in c.recipes.values_mut(){
+            recipe.output_by_good=vec![None;c.products.names.len()];
+            for (index,output) in recipe.outputs.iter().enumerate(){
+                if let Some(good)=c.products.id.get(&output.resource){
+                    recipe.output_by_good[good.0].get_or_insert(index);
+                }
+            }
+        }
         c.outdoors=crate::travel::Ground::compile(&mut c);
         c.validate_routes()?;
         let mut names:Vec<_>=c.residents.keys().chain(c.visitors.keys()).cloned().chain(c.births.values().flat_map(|homes|homes.values())
@@ -329,6 +351,7 @@ impl County {
         names.dedup();
         c.agent_names=names.into_iter().enumerate().map(|(i,name)|(name,i)).collect();
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
+        c.parameters.carry_kind=c.parameters.stow["carryKind"].as_str().map(str::to_owned);
         let mut limits=std::collections::BTreeSet::new();
         for op in ["take","craft"]{
             let mut found=false;

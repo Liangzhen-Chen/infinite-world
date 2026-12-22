@@ -1,4 +1,7 @@
 use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling};
+#[cfg(test)]
+#[path="engine_hot_loops_013c.rs"]
+mod engine_hot_loops_013c;
 use crate::trade::Listing;
 use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
 
@@ -196,7 +199,7 @@ impl<'a> Belief<'a>{
         if self.recall.job.is_none()&&!self.products.container[g.0]{return wanted;}
         let item=&self.items[self.products.name(g)];
         if let Some(job)=self.recall.job.filter(|j|j.expires>self.view.minute&&j.want!=g){
-            for r in self.recipes.values().filter(|r|r.outputs.iter().any(|o|o.resource==self.products.name(job.want))){
+            for r in self.recipes.values().filter(|r|r.output(job.want,self.products).is_some()){
                 for tool in r.inputs.iter().flatten().filter(|o|!o.consumed&&o.items.contains(&item.item)){
                     wanted=wanted.max(i128::from(tool.qty));
                 }
@@ -350,7 +353,7 @@ impl<'a> Belief<'a>{
 
     pub(super) fn job_uses(&self,g:Good)->bool{
         let Some(j)=self.recall.job.filter(|j|j.expires>self.view.minute) else{return false};
-        j.want==g||self.recipes.values().any(|r|r.outputs.iter().any(|o|o.resource==self.products.name(j.want))
+        j.want==g||self.recipes.values().any(|r|r.output(j.want,self.products).is_some()
             &&r.inputs.iter().flatten().any(|o|o.items.contains(&self.items[self.products.name(g)].item)))
     }
 
@@ -444,7 +447,7 @@ impl<'a> Belief<'a>{
     pub(super) fn replenish(&self)->Option<Plan>{
         let v=&self.view;
         for &(key,l) in &v.lots{
-            if l.instance.is_none()||l.place.is_some()||l.holding.as_deref()!=self.parameters.stow["carryKind"].as_str(){continue;}
+            if l.instance.is_none()||l.place.is_some()||l.holding.as_deref()!=self.parameters.carry_kind.as_deref(){continue;}
             if self.usage.rules.get(&l.resource).is_some_and(|r|r.days)&&
                 !v.lots.iter().any(|(_,p)|p.resource==l.resource&&p.holding!=l.holding&&p.place.is_none()){
                 return Some(Plan::Start(Action::Stow{direction:Direction::Wear,owner:v.id.into(),key:key.clone(),qty:1,to:None},self.minutes()));
@@ -484,6 +487,22 @@ impl<'a> Belief<'a>{
     }
 
     fn station(&self,recipe:&Recipe,workplace:Option<Site>)->Option<Option<&Trip<'a>>>{
+        // 配方地址只在此感知借用的 County 内标识配方；路线补齐前后分别记账。
+        let key=(std::ptr::from_ref(recipe) as usize,workplace,self.routes_ready);
+        let calculate=||self.station_uncached(recipe,workplace).map(|station|
+            station.map(|trip|self.trips.iter().position(|t|std::ptr::eq(t,trip)).expect("station trip")));
+        let cached=self.stations.borrow().get(&key).copied();
+        let result=cached.unwrap_or_else(||{
+            let value=calculate();
+            self.stations.borrow_mut().insert(key,value);
+            value
+        });
+        #[cfg(test)]
+        assert_eq!(result,calculate(),"stale station across route phases");
+        result.map(|station|station.map(|index|&self.trips[index]))
+    }
+
+    fn station_uncached(&self,recipe:&Recipe,workplace:Option<Site>)->Option<Option<&Trip<'a>>>{
         let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
             g.iter().any(|o|o.items.iter().any(|it|o.qty==1&&tools.contains(it)||
                 self.view.lots.iter().filter(|(_,l)|(!away||l.place.is_none())&&l.good.is_some_and(|g|self.products.item[g.0]==*it))
@@ -498,8 +517,8 @@ impl<'a> Belief<'a>{
     }
 
     fn make(&self,name:&str,recipe:&Recipe,skill:i64,product:&str,job:Option<Order>,path:&mut Vec<Good>)->Option<(Plan,i64)>{
-        let output=recipe.outputs.iter().find(|out|out.resource==product)?;
-        let target=self.products.id[product];
+        let target=*self.products.id.get(product)?;
+        let output=recipe.output(target,self.products)?;
         if path.contains(&target){return None;}
         path.push(target);
         let p=self.parameters;
@@ -609,17 +628,35 @@ impl<'a> Belief<'a>{
     pub(super) fn work_order(&self)->Option<(Plan,Order)>{
         if self.recall.job.is_none()&&self.craft.is_empty(){return None;}
         let v=&self.view;
-        let orders=self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
+        let orders=||self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
             self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
             .map(|o|Order::seen(self,o)));
-        let mut coin=None;
-        let jobs:Vec<_>=orders.filter_map(|o|{
-            let (step,dt)=self.work_step(o)?;
-            if o.expires-v.minute<=dt{return None;}
-            if self.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
-            Some((step,o,dt))
-        }).collect();
-        jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
+        let terms=|o:Order|(o.site,o.want,o.count,o.give,o.qty,o.expires);
+        let mut first=std::collections::BTreeMap::new();
+        for o in orders(){
+            let seq=first.entry(terms(o)).or_insert(o.seq);
+            *seq=(*seq).min(o.seq);
+        }
+        let select=|deduplicate:bool|{
+            let mut coin=None;
+            let jobs:Vec<_>=orders().filter(|o|!deduplicate||first[&terms(*o)]==o.seq).filter_map(|o|{
+                let (step,dt)=self.work_step(o)?;
+                if o.expires-v.minute<=dt{return None;}
+                if self.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
+                Some((step,o,dt))
+            }).collect();
+            jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
+        };
+        let result=select(true);
+        #[cfg(test)]
+        {
+            let describe=|value:&Option<(Plan,Order)>|value.as_ref().map(|(plan,order)|{
+                let Plan::Start(action,dt)=plan else{panic!("unexpected work plan")};
+                serde_json::json!([order,action,dt])
+            });
+            assert_eq!(describe(&result),describe(&select(false)),"deduplicated work order changed winner");
+        }
+        result
     }
 
     pub(super) fn heap(&self,g:Good)->bool{
@@ -630,7 +667,7 @@ impl<'a> Belief<'a>{
     }
 
     fn expected(&self,r:&Recipe,skill:i64,product:Good)->bool{
-        let Some(o)=r.outputs.iter().find(|o|self.products.name(product)==o.resource) else{return false;};
+        let Some(o)=r.output(product,self.products) else{return false;};
         yield_per_batch(self.parameters,self.scale,r,skill,o.qty)>0
     }
 
@@ -680,7 +717,7 @@ impl<'a> Belief<'a>{
             let Some(station)=self.station(r,self.local_town) else{continue;};
             let travel=station.map_or(0,|t|t.minutes as i128*2);
             let name=self.products.name(g);
-            let Some(out)=r.outputs.iter().find(|o|o.resource==name) else{continue;};
+            let Some(out)=r.output(g,self.products) else{continue;};
             let have=self.carried(name);
             let Some(batches)=self.view.offers.iter().find_map(|o|{
                 let qty=i128::from(o.want_qty);
@@ -707,7 +744,7 @@ impl<'a> Belief<'a>{
         let short=n-self.stock(g);
         if short>0&&!self.heap(g)&&!self.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.give==g&&o.goods.wants_money){
             if let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))){
-                let qty=r.outputs.iter().find(|o|o.resource==self.products.name(g)).unwrap().qty;
+                let qty=r.output(g,self.products).unwrap().qty;
                 if let Some(run)=self.parameters.production(self.scale,r,*s,qty,short){
                     path.push(g);
                     for group in &r.inputs{
@@ -752,7 +789,7 @@ impl<'a> Belief<'a>{
                 if self.heap(g){return true;}
                 path.push(g);
                 let make=self.craft.iter().any(|(_,recipe,skill)|{
-                    let Some(out)=recipe.outputs.iter().find(|v|v.resource==name) else{return false};
+                    let Some(out)=recipe.output(g,self.products) else{return false};
                     let Some(run)=self.parameters.production(self.scale,recipe,*skill,out.qty,required-self.carried(name)) else{return false};
                     self.provisioned(recipe,run.batches,path)
                 });
