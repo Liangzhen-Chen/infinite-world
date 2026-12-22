@@ -218,8 +218,16 @@ impl<'a> Belief<'a>{
         self.hand_limit(g,self.surplus_of(g))
     }
 
+    // 熟食只凭本集亲耳听到的需求备货。闭集后保留行情记忆，
+    // 不再拿家中口粮反复做无人收取的批次。已经接下的工单按自身期限处理。
+    fn actionable(&self,g:Good,t:Trace)->bool{
+        if !t.fresh(self.parameters,self.view.minute){return false;}
+        if !self.products.made[g.0]||!self.products.nourishing[&self.view.body.species][g.0]{return true;}
+        self.hours.1.is_some()&&t.minute/self.day==self.view.minute/self.day
+    }
+
     pub(super) fn order_qty(&self,g:Good)->i128{
-        self.recall.orders.iter().find(|&&(k,_,t)|k==g&&t.fresh(self.parameters,self.view.minute)).map_or(0,|&(_,qty,_)|qty)
+        self.recall.orders.iter().find(|&&(k,_,t)|k==g&&self.actionable(g,t)).map_or(0,|&(_,qty,_)|qty)
     }
 
     pub(super) fn sale_stock(&self,index:usize)->bool{
@@ -736,7 +744,7 @@ impl<'a> Belief<'a>{
 
     pub(super) fn supply(&self)->Option<Plan>{
         for &(key,qty,t) in &self.recall.orders{
-            if !t.fresh(self.parameters,self.view.minute){continue;}
+            if !self.actionable(key,t){continue;}
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty-bulk.min(self.stock(key)-self.reserve_goods(key));
