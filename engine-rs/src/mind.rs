@@ -56,7 +56,6 @@ struct Belief<'a>{
     products:&'a crate::index::Products,
     usage:&'a crate::wear::Usage,
     nutrition:&'a [(String,Vec<i64>)],
-    arrived:Option<usize>,
     payer:bool,
     supply_contract:bool,
     focus:bool,
@@ -413,21 +412,14 @@ impl Belief<'_>{
         }
         // 只在同一份感知内从首次缺少本地方案的需要接着选。前面各项均有
         // 本地方案，按原有优先级不会再试异地。仍按需要原序逐一比较。
-        let mut here=None;
-        let current=resume.map(|(idx,left,prior,meal)|{choice=prior;here=meal;(idx,left)});
+        let current=resume.map(|(idx,left,prior)|{choice=prior;(idx,left)});
         for (idx,n) in v.body.needs.iter().enumerate().skip(current.map_or(0,|p|p.0)).filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){
             let left=if let Some((_,left))=current.filter(|p|p.0==idx){left}else{
                 let left=self.left(n);
-                if let Some(step)=self.relief(idx,n,left){
-                    if self.arrived==Some(idx){
-                        if let Plan::Start(a@Action::Ingest{..},dt)=&step.plan{here=Some((a.clone(),*dt));}
-                    }
-                    step.consider(&mut choice);
-                    continue;
-                }
+                if let Some(step)=self.relief(idx,n,left){step.consider(&mut choice);continue;}
                 if self.awaiting_meal(idx){continue;}
                 if !self.routes_ready{
-                    intent.resume=Some((idx,left,choice,here));
+                    intent.resume=Some((idx,left,choice));
                     return None;
                 }
                 left
@@ -441,14 +433,6 @@ impl Belief<'_>{
                     v.here.iter().any(|s|s.available>0&&helps(&s.row.product))||
                     self.trips.iter().any(|t|!t.hidden&&self.known_at(t,idx).is_some()){continue;}
                 unmet.push((idx,n.severity));
-            }
-        }
-        // 抵达之刻只保留真实可入口的一份。别处的记忆不能挤掉它，除非那项需要已急或途中会越线。
-        if let (Some((a,dt)),Some(Choice{goal:Some((_,other)),plan:Plan::Start(Action::Walk{..},walk),..}))=(here,choice.as_ref()){
-            if self.arrived!=Some(*other)&&self.safe_first_meal(*other,dt,*walk){
-                let winner=choice.as_mut().unwrap();
-                winner.goal=None;
-                winner.plan=Plan::Start(a,dt);
             }
         }
         // 已到可采食物的地点且手中尚有饮水，趁手收下一批再喝。
@@ -484,15 +468,6 @@ impl Belief<'_>{
             }
         }
         self.after_talk(intent,AfterSale{choice,shopping,felt,broke})
-    }
-
-    fn safe_first_meal(&self,other:usize,meal:i64,walk:i64)->bool{
-        let body=&self.view.body;
-        let Some(span)=meal.checked_add(walk)else{return false};
-        body.gravity(other)==0&&self.affords(span)&&self.left(&body.needs[other])>span&&
-            body.needs.iter().enumerate().all(|(i,n)|Some(i)==self.arrived||n.awake<=0||
-                self.left(n)>meal&&!(n.asleep<0&&n.feel.is_some_and(|f|n.severity>=f)))&&
-            body.crisis(self.day,false).is_none_or(|t|t>meal)
     }
 
     fn recheck_trip(&self,intent:&mut work::Intent,pick:Plan,mass:i128)->Option<Plan>{
@@ -738,7 +713,7 @@ impl Game{
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         let focus=self.metrics.focus.contains(id);
-        Ok(Belief{arrived:None,unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),gastric:Default::default(),waiting_food:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),gastric:Default::default(),waiting_food:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus,trace_focus:focus&&self.metrics.trace.is_some(),
             flow:self.metrics.flow,
@@ -867,7 +842,6 @@ impl Game{
         }
         if !c.places.contains_key(self.actors()[id].site()){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
-        let arrival=self.actors()[id].recall.goal;
         self.check_goal(c,id);
         self.report_empty(c,id);
         let now=self.minute;
@@ -997,7 +971,6 @@ impl Game{
                 let _span=Phase::Travel.start();
                 self.routes(c,id,&mut belief);
             }
-            belief.arrived=arrival.filter(|&(site,_)|site==belief.location).map(|(_,i)|i);
             let local=Phase::LocalChoice.start();
             let choice=match sold.take(){
                 Some(state)=>belief.after_talk(&mut intent,state),
@@ -1625,40 +1598,4 @@ fn gastric_projection_matches_uncached_knots_and_distinct_volumes(){
             }
         }
     }
-}
-
-#[test]
-fn an_arrival_uses_only_an_edible_portion_before_a_safe_detour(){
-    use std::path::Path;
-    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
-    let c=County::take(&mut d).unwrap();
-    let mut g=Game::new(&c);
-    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
-    let (id,i,j,k)=c.residents.keys().find_map(|id|{
-        let a=&g.actors()[id];
-        if !a.able(&c){return None;}
-        let i=a.body.needs.iter().position(|n|n.overflow.is_some())?;
-        let j=a.body.needs.iter().position(|n|n.lethal.is_some()&&n.feel.is_some()&&n.awake>0)?;
-        let k=a.body.needs.iter().position(|n|n.asleep<0&&n.feel.is_some())?;
-        Some((id,i,j,k))
-    }).unwrap();
-    let mut b=g.projected(&c,id).unwrap();
-    b.arrived=Some(i);
-    let body=b.view.body.to_mut();
-    for n in &mut body.needs{n.severity=0;}
-    body.needs[i].severity=UNIT;
-    let item=c.items.values().find(|it|it.mass>0&&it.supply[&body.species].get(&body.needs[i].id)
-        .is_some_and(|&u|ratio(u,UNIT,body.needs[i].reserve)>0)&&!it.volumes.is_empty()).unwrap();
-    b.room=0;
-    assert!(b.portion(i,item,1).is_none());
-    b.room=b.view.body.stomach;
-    let (_,dt,_)=b.portion(i,item,1).unwrap();
-    assert!(b.safe_first_meal(j,dt,1));
-    let body=b.view.body.to_mut();
-    body.needs[j].severity=body.needs[j].lethal.unwrap()-1;
-    assert!(!b.safe_first_meal(j,dt,1));
-    let body=b.view.body.to_mut();
-    body.needs[j].severity=0;
-    body.needs[k].severity=body.needs[k].feel.unwrap();
-    assert!(!b.safe_first_meal(j,dt,1));
 }
