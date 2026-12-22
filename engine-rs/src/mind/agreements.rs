@@ -653,18 +653,18 @@ fn meeting_detour_requires_room_and_a_return_strictly_before_due(){
     g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
     for id in c.residents.keys(){
         if !g.actors()[id].able(&c){continue;}
-        let mut b=g.projected(&c,id).unwrap();
-        let body=b.view.body.to_mut();
-        for n in &mut body.needs{n.severity=0;}
-        body.meals.clear();
-        b.room=body.stomach;
-        g.routes(&c,id,&mut b);
-        let place=b.view.site;
-        let now=b.view.minute;
-        for i in 0..b.view.body.needs.len(){
-            let n=&b.view.body.needs[i];
+        for (i,n) in g.actors()[id].body.needs.iter().enumerate(){
             let Some(level)=n.feel.filter(|_|n.lethal.is_some())else{continue;};
-            b.view.body.to_mut().needs[i].severity=level.max(1);
+            // 路线只保留当次需要可用的补给点，不沿用上一个需求的候选。
+            let mut b=g.projected(&c,id).unwrap();
+            let body=b.view.body.to_mut();
+            for need in &mut body.needs{need.severity=0;}
+            body.meals.clear();
+            body.needs[i].severity=level.max(1);
+            b.room=body.stomach;
+            g.routes(&c,id,&mut b);
+            let place=b.view.site;
+            let now=b.view.minute;
             if let Some(step)=b.meeting_break(&c,place,now+c.day){
                 assert!(matches!(step,Step::Meet(_)|Step::Seek(..)));
                 b.room=0;
@@ -685,7 +685,6 @@ fn meeting_detour_requires_room_and_a_return_strictly_before_due(){
                 assert!(b.meeting_break(&c,place,now+cost+1).is_some());
                 return;
             }
-            b.view.body.to_mut().needs[i].severity=0;
         }
     }
     panic!("未找到能往返补给的约定现场");
