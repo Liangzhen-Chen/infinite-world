@@ -74,7 +74,10 @@ test('stop pressed during a real leg is sent after that leg settles',async t=>{
     if(body.leg&&calls.length===2)await gate;
     await route.continue();
   });
+  const map=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().panel==='county');
   await page.locator('[data-level="county"]').click();
+  await (await map).finished();
+  await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
   await page.locator('.town[data-place="'+dest.id+'"]').click();
   await waiting;
   const stop=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().stop===true);
@@ -84,8 +87,8 @@ test('stop pressed during a real leg is sent after that leg settles',async t=>{
   assert.equal((await send({payload:'ui',command:'view'})).spatial.county.travel,null);
 });
 
-for(const reason of ['watch','stale']){
-  test('desktop unit preserves '+reason+' instead of reporting blocked terrain',async t=>{
+for(const reason of ['watch','stale','batch']){
+  test('desktop unit preserves '+reason,async t=>{
     const {page,send}=await pageFor(t);
     const v=await send({payload:'ui',command:'view'});
     const hint=await page.evaluate(async ({v,reason})=>{
@@ -99,6 +102,26 @@ for(const reason of ['watch','stale']){
       const reply=reason==='watch'?{result:'ok',stoppedByWatch:true}:{result:'rejected',code:'E-ACT-STALE'};
       const stage=desktop({root,main,el,layout,viewport:window,notice:el('div'),show:()=>{},
         labels:{labelOf:k=>({translated:true,text:k})},amountNode:()=>el('span'),perform:async()=>({view:v,reply})});
+      if(reason==='batch'){
+        // 两个同名批次按相反的菜单顺序排列，点第二条必须选中其对应的批次。
+        const put=v.menu.find(a=>a.direction==='put');
+        const item=v.self.carried.find(l=>put.slots.goods.includes(l.resource));
+        v.self.carried=[item,{...item}];
+        put.slots.goods=[item.resource,item.resource];
+        put.notes.goods=[{carried:true,carriedIndex:1},{carried:true,carriedIndex:0}];
+        v.menu=[put];
+        const form=document.createElement('form'),select=document.createElement('select');
+        form.dataset.action=put.actionId;
+        select.dataset.code='goods';
+        select.append(new Option('0','0'),new Option('1','1'));
+        form.append(select);main.append(form);
+        stage.update(v);
+        return Array.from(root.querySelectorAll('.kit .item button'),button=>{
+          select.selectedIndex=-1;
+          button.click();
+          return select.value;
+        });
+      }
       stage.update(v);
       const event=new KeyboardEvent('keydown',{code:'KeyW',bubbles:true});
       document.body.dispatchEvent(event);
@@ -106,6 +129,7 @@ for(const reason of ['watch','stale']){
       await new Promise(resolve=>setTimeout(resolve,0));
       return root.querySelector('.hint').textContent;
     },{v,reason});
+    if(reason==='batch')return assert.deepEqual(hint,['1','0']);
     assert.equal(hint,read('client/layout.json').notices[reason==='watch'?'interrupted':'stale']);
   });
 }

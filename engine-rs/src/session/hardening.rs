@@ -70,8 +70,11 @@ fn market_escrow_is_paid_for_food_without_a_source(){
 fn residents_vary_payment_and_deadlines(){
     let mut s=avatar();
     let c=&s.data;
-    s.game.advance(c,c.at+c.day*45,None).unwrap();
-    s.game.verify_invariants(c).unwrap();
+    for day in [45,140]{
+        s.game.advance(c,c.at+c.day*day,None).unwrap();
+        s.game.verify_invariants(c).unwrap();
+        println!("INVARIANTS day={day} verified");
+    }
     let state=json!(&s.game);
     let book=&state["obligations"];
     let terms=book["history"].as_array().unwrap().iter().chain(book["live"].as_object().unwrap().values());
@@ -144,7 +147,10 @@ fn delivery(busy:bool){
     let balance=|g:&Game,id:&str|g.ledger().carried(id).filter(|l|l.resource==food).map(|l|l.qty).sum::<i128>();
     let before=balance(&s.game,maker);
     choice.lot=Some((worker.into(),s.game.payment(worker,food,1).unwrap()));
+    let menu=s.game.menu(c,&[],Some(worker));
+    let visible=menu.rows.iter().any(|a|a["op"]=="obligation.fulfill"&&a["slots"]["id"].as_array().unwrap().contains(&r["id"]));
     let result=s.game.mutate_obligation(c,worker,"obligation.fulfill",&choice);
+    assert_eq!(visible,!busy,"menu should match delivery readiness, got {result:?}");
     if busy{
         assert_eq!(result,Err("why_obligation"));
         assert_eq!(balance(&s.game,maker),before);
@@ -176,8 +182,8 @@ fn avatar_ages_across_life_stages(){
 fn skill_bands_follow_display_scores(){
     let mut s=open("skill");
     let actor=s.data.residents.keys().find(|id|{
-        let a=&s.game.actors()[*id];
-        a.body.skills.keys().any(|k|a.score(&s.data,k,s.game.minute).1.is_some())
+        let b=&s.data.residents[*id].body;
+        b.skills.keys().any(|k|b.score(&s.data,k,s.data.at,None).1.is_some())
     }).unwrap().clone();
     s.configure(&json!({"seats":[actor]})).unwrap();
     let vocab:Value=serde_json::from_str(&fs::read_to_string("../world/ontology/dimensions/_vocab.json").unwrap()).unwrap();
