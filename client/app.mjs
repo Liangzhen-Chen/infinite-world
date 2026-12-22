@@ -682,7 +682,8 @@ export async function mount(caps) {
     save(block, view) {
       const panel = bodies[block.block];
       const valid = Number.isSafeInteger(view.saveSlotCount) && view.saveSlotCount > 0;
-      if (!valid) setNotice('slots');
+      // 槽配置错误不占用请求状态，其他菜单动作仍可正常结束。
+      if (!valid) notice.replaceChildren(named('span', layout.notices.slots));
       if (valid && panel.dataset.count === String(view.saveSlotCount)) return;
       panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });

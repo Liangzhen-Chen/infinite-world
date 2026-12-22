@@ -405,32 +405,30 @@ fn two_vessels_unload_real_batches_once(){
     run(&mut s,&id,Action::Work{point,stock:row.stock,method,asked:qty},dt);
     let c=&s.data;
     let g=&mut s.game;
-    let vessels=keys.iter().map(|k|g.ledger().goods()[&id][k].clone()).collect::<Vec<_>>();
-    let mut batches=vec![];
     // 实际卸下一只，留一只在身上。两个批号都由过账生成，合计等于现场采集量。
     let put=Action::Stow{direction:Direction::Put,owner:id.clone(),key:keys[0].clone(),qty:1,to:None};
     let end=g.minute+c.parameters.stow_minutes;
     g.begin(c,&id,put,end).unwrap();
     g.advance(c,end,Some(&id)).unwrap();
-    for (_,lot) in g.ledger().held(&id).filter(|(_,l)|l.resource==*product){
-        assert!(lot.spendable&&lot.qty>0);
-        batches.push(lot.clone());
-    }
+    let batches:Vec<_>=s.game.ledger().held(&id).filter(|(_,l)|l.resource==*product).collect();
     assert_eq!(batches.len(),2);
-    assert_eq!(batches.iter().map(|l|l.qty).sum::<i128>(),i128::from(qty));
-    // 拾回时同用途散货自动并批。另用开账接口保留两个实收批号，逐腿核对无重复扣款。
-    let mut opening=vessels;
-    for mut lot in batches{
-        lot.place=None;
-        opening.push(lot);
-    }
-    let book=Ledger::open(c,&opening).unwrap();
-    let moves=book.contents_batch(c,&id,&[(&keys[0],1),(&keys[1],1)]).unwrap();
-    for (key,l) in book.held(&id).filter(|(_,l)|l.resource==*product){
-        let used=moves.iter().filter(|leg|matches!(&leg.from,Source::Lot(owner,k) if owner==&id&&k==key))
+    assert_eq!(batches.iter().filter(|(_,l)|l.place.is_some()).count(),1);
+    assert_eq!(batches.iter().map(|(_,l)|l.qty).sum::<i128>(),i128::from(qty));
+    // 拾回会自动并批。在读档分支按真实遗物移交保留两个批号，落在同一点后逐腿核账。
+    let mut other=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    other.terminate(c,&id).unwrap();
+    let owner=other.abandoned.difference(&s.game.abandoned).next().unwrap();
+    let book=other.ledger();
+    let moves=book.contents_batch(c,owner,&[(&keys[0],1),(&keys[1],1)]).unwrap();
+    for (key,lot) in batches{
+        let batch=&book.goods()[owner][key];
+        assert_eq!(batch.qty,lot.qty);
+        assert_eq!(batch.place.as_ref(),Some(s.game.actors()[&id].site()));
+        let used=moves.iter().filter(|leg|matches!(&leg.from,Source::Lot(who,k) if who==owner&&k==key))
             .map(|leg|leg.qty).sum::<i128>();
-        assert_eq!(used,l.qty);
+        assert_eq!(used,lot.qty);
     }
+    other.verify_invariants(c).unwrap();
     pick(&mut s,&id,&id,&keys[0],1);
     let c=&s.data;
     let g=&mut s.game;

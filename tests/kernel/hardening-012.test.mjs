@@ -105,10 +105,15 @@ test('missing slot header is visible and cannot silently select slot zero',async
   });
   await page.reload();
   await page.locator('.world').waitFor();
-  const code=read('client/layout.json').notices.slots;
-  assert.equal(await page.locator('button[data-code="uitok_btn_save"]').count(),0);
+  const layout=read('client/layout.json'),code=layout.notices.slots;
+  const save=layout.blocks.find(b=>b.kind==='save');
+  assert.equal(await page.locator('#'+save.block+' select').count(),0);
+  for(const action of Object.values(save.buttons)){
+    assert.equal(await page.locator('button[data-code="'+action+'"]').count(),0);
+  }
   assert.ok(code);
   assert.ok(await page.locator('.notice [data-code="'+code+'"]').isVisible());
+  assert.equal(await page.locator('body').getAttribute('data-state'),'');
 });
 
 test('slot rollback shows the actual earlier minute, also after process loss',async t=>{
