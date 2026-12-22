@@ -13,9 +13,40 @@ pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,se
     low+ceil((high-low)*severity.clamp(0,UNIT) as i128,UNIT.into())
 }
 
+// 同一次买入所见的可交割公开卖价。按原始分数比较，最后才折算目标数量。
+fn buyer_price(recent:Option<(i128,i128)>,quotes:&[Quote<'_>],site:&str,now:i64,good:Good,coin:Good)->Option<(i128,i128)>{
+    let mut best=recent;
+    for o in quotes{
+        if o.goods.give!=good||o.goods.want!=coin||o.mine||o.reply||o.busy||o.reason.is_some()||o.cannot.is_some()
+            ||o.place!=site||o.hear>now||o.expires<=now{continue;}
+        let (p,q)=(i128::from(o.want_qty),i128::from(o.qty));
+        if best.is_none_or(|(a,b)|p*b<a*q){best=Some((p,q));}
+    }
+    best
+}
+
 #[derive(Clone,Copy)]
-struct Terms{qty:i128,purse:i128,count:i128,severity:i64,reference:Option<i128>}
+struct Terms{bounded:bool,qty:i128,purse:i128,count:i128,severity:i64,reference:Option<i128>}
 impl Terms{
+    // 意愿按目标数量报价，钱袋约束的是这张单的整笔付款。
+    fn ceiling(self,total:i128)->i128{
+        if self.bounded{total.min(self.purse)}else{total}
+    }
+
+    fn accepts(self,g:i128,cost:i128,willing:i128)->bool{
+        (!self.bounded||cost<=self.purse)&&cost*self.qty<=willing*g
+    }
+
+    fn rate(self,g:i128)->(i128,i128){
+        let price=self.willing(g,self.severity);
+        if self.bounded&&price*g>self.purse*self.qty{(self.purse,g)}else{(price,self.qty)}
+    }
+
+    fn counter(self,g:i128,pressure:i64,last:Option<i128>)->(i128,i128){
+        let offer=self.willing(g,pressure)*g/self.qty;
+        (self.ceiling(last.map_or(offer,|p|offer.max(p))),self.ceiling(self.willing(g,UNIT)*g/self.qty))
+    }
+
     fn willing(self,g:i128,t:i64)->i128{
         let bid=|s|bid_total(self.purse,self.qty,self.count,self.reference,s);
         if g>self.qty||self.reference.is_none(){return bid(t);}
@@ -451,7 +482,19 @@ impl Belief<'_>{
         let good=self.products.id[name];
         let room=count-self.stock(good)-self.sought(good);
         let qty=ceil(severity.into(),piece.into()).max((count/purse).min(room));
-        Some(Terms{qty,purse,count,severity,reference:self.prior(name,coin,qty,false)})
+        // 同户几人的普通缺口相加不代表有一人已越警。
+        let bounded=self.items[coin].medium&&!self.deadly(n)&&b.gravity(index)==0
+            &&!n.marks.first().is_some_and(|&m|self.kin.iter().any(|k|{
+                let course=&k.courses[index];
+                !k.medium&&course.felt&&course.severity>=m
+            }));
+        let reference=if bounded{
+            let recent=self.recall.deals.iter().rev().find(|d|d.item==name&&d.currency==coin&&self.recent(d))
+                .map(|d|(i128::from(d.amount),i128::from(d.pieces)));
+            let v=&self.view;
+            buyer_price(recent,&v.offers,v.site,v.minute,good,self.products.id[coin]).map(|(p,q)|ceil(p*qty,q))
+        }else{self.prior(name,coin,qty,false)};
+        Some(Terms{bounded,qty,purse,count,severity,reference})
     }
 
     pub(super) fn bids(&self,needs:&[(usize,i64)],intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
@@ -503,7 +546,7 @@ impl Belief<'_>{
                 let coin=o.goods.want;
                 let available=self.free_cash(coin,materials);
                 if let Some(bill)=self.visible_bill(good,coin,qty).filter(|n|*n<=available&&*n<=wallet){
-                    terms.push(Terms{qty,count:qty,purse:bill,severity:UNIT,reference:Some(bill)});
+                    terms.push(Terms{bounded:false,qty,count:qty,purse:bill,severity:UNIT,reference:Some(bill)});
                 }
                 return terms;
             }
@@ -511,7 +554,7 @@ impl Belief<'_>{
                 let severity=(qty*UNIT as i128/count) as i64;
                 let Some(days)=self.recall.buffer else{return terms};
                 let count=qty.max(ceil(days.into(),UNIT.into()));
-                terms.push(Terms{qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
+                terms.push(Terms{bounded:false,qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
             }
         }
         terms
@@ -550,7 +593,9 @@ impl Belief<'_>{
             let terms=&budgets[budget].1;
             let g=o.qty as i128;
             let Some(t)=terms.iter().copied().reduce(|b,t|{
-                if t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty{t}else{b}
+                let (x,n)=t.rate(g);
+                let (y,m)=b.rate(g);
+                if x*m>y*n{t}else{b}
             }) else{continue;};
             let x=o.want_qty as i128;
             if materials.iter().any(|(k,_)|*k==o.goods.give)&&(g>t.qty||x>t.purse||o.expires<=v.minute){continue;}
@@ -559,13 +604,11 @@ impl Belief<'_>{
                 if self.trace_focus{
                     eprintln!("BUY-TERMS {}",serde_json::json!([v.minute,v.id,o.id,o.give,g,x,t.qty,t.count,t.purse,t.reference,t.severity,willing,lot.qty]));
                 }
-                if x*t.qty<=willing*g{return self.selection(o,None);}
+                if t.accepts(g,x,willing){return self.selection(o,None);}
             }
             if o.reply!=heard||!self.can_reply(o){continue;}
-            let offer=t.willing(g,self.concede(o,t.severity))*g/t.qty;
-            let limit=t.willing(g,UNIT)*g/t.qty;
             let last=o.replied.map(|(coins,goods)|coins as i128*g/goods as i128);
-            let price=last.map_or(offer,|p|offer.max(p));
+            let (price,limit)=t.counter(g,self.concede(o,t.severity),last);
             let moved=last.is_none_or(|p|price>p);
             let they_moved=o.previous.is_none_or(|(goods,cost)|x*(goods as i128)<(cost as i128)*g);
             if price>=x||(!moved||!they_moved)&&limit>=x{
@@ -732,4 +775,34 @@ fn batch_bid_checks_spendable_coin_expiry_and_shared_demand(){
     assert_eq!(bid(&b),[(1,1)]);
     b.house_bids.push((good,1));
     assert!(bid(&b).is_empty());
+}
+
+#[test]
+fn living_cash_respects_whole_bill_and_deliverable_prices(){
+    use crate::trade::GoodsPair;
+    let (give,want)=(Good(0),Good(1));
+    let quote=|qty,want_qty|Quote{goods:GoodsPair{give,want,gives_money:false,wants_money:true},
+        seq:0,reason:None,cannot:None,id:"",place:"here",mine:false,reply:false,give:"item",want:"coin",qty,want_qty,
+        thread:None,start:0,replied:None,previous:None,expires:11,hear:10,busy:false,answerable:true,paused:false};
+    let seen=|quotes:&[Quote<'_>]|buyer_price(Some((3,14)),quotes,"here",10,give,want);
+    for bad in [Quote{reason:Some("sold"),..quote(200,1)},Quote{cannot:Some("short"),..quote(200,1)},
+        Quote{expires:10,..quote(200,1)},Quote{hear:11,..quote(200,1)},Quote{mine:true,..quote(200,1)},
+        Quote{reply:true,..quote(200,1)},Quote{place:"away",..quote(200,1)},Quote{busy:true,..quote(200,1)}]{
+        assert_eq!(seen(&[bad]),Some((3,14)));
+    }
+    assert_eq!(seen(&[quote(28,6),quote(2,1)]),Some((3,14)));
+    let (p,q)=seen(&[quote(95,5),quote(200,2),quote(100,1)]).unwrap();
+    assert_eq!((p,q),(2,200));
+    let old=Terms{bounded:false,qty:135,purse:1,count:135,severity:39_390_340,reference:Some(29)};
+    assert!(old.accepts(95,5,old.willing(95,old.severity)));
+    let bounded=Terms{bounded:true,..old};
+    assert!(!bounded.accepts(95,5,bounded.willing(95,bounded.severity)));
+    assert_eq!(bounded.counter(95,UNIT,Some(5)),(1,1));
+    let t=Terms{reference:Some(ceil(p*old.qty,q)),..bounded};
+    assert_eq!(t.reference,Some(2));
+    for (qty,cost) in [(200,2),(95,5)]{
+        assert!(!t.accepts(qty,cost,t.willing(qty,t.severity)));
+        assert_eq!(t.counter(qty,t.severity,None),(1,1));
+    }
+    assert!(t.accepts(95,1,t.willing(95,t.severity)));
 }
