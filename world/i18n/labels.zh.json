@@ -47,9 +47,6 @@
  "uitok_gross": {
   "label": "交付总件数"
  },
- "why_obligation_busy": {
-  "label": "你还在忙，等手里的事做完再处理约定。"
- },
  "why_delivery_expired": {
   "label": "这项约定已经过了期限，不能再按这份约定交货了。"
  },
