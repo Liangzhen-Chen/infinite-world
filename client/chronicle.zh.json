@@ -85,7 +85,7 @@
     "atPlace": "在{place}，{event}",
     "encounter": "{time}，在{place}见过{person}。",
     "identity": "{time}得知的身份线索是{identity}。",
-    "noInteraction": "还没有记下和此人的互动。",
+    "noInteraction": "近期没有留下和此人的互动记录。",
     "visit": "{time}，到过{place}。",
     "price": "{time}在{place}亲眼见到{item}的报价。货物数量：{quantity}。要价：{amount}。",
     "bid": "{time}在{place}亲眼见到有人出{amount}收购{quantity}{item}。",

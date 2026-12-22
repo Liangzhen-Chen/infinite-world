@@ -157,7 +157,17 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   assert.ok(!outsider.v.memory.records.some(r=>r.place===market||r.person===worker||r.person===maker));
   assert.ok(!a.v.memory.records.some(r=>r.person===remote));
   await a.act('offer.cancel',{offer:quote.id});
+  await a.act('offer.post',{goods:food,want:coin},{qty:1,wantQty:2,minutes:30});
   await b.reload();
+  const revised=b.v.memory.records.filter(r=>r.kind==='price'&&r.merchant===worker&&r.place===market&&r.item===food&&r.currency===coin&&!r.bid);
+  assert.equal(revised.length,1);
+  assert.equal(revised[0].amount,'2');
+  assert.notEqual(revised[0].id,price.id);
+  const replacement=a.v.offers.find(o=>o.mine&&o.give.resource===food&&o.want.resource===coin);
+  assert.notEqual(replacement.id,quote.id);
+  await a.act('offer.cancel',{offer:replacement.id});
+  await b.reload();
+  assert.deepEqual(b.v.memory.records.find(r=>r.id===revised[0].id),revised[0]);
   const posted=await b.act('obligation.post',{goods:coin,want:food},{qty:2,reward:1,minutes:30,duration:60});
   await a.reload();
   const key=posted.facts.id;
