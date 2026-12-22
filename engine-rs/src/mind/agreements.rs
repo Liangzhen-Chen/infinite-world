@@ -10,6 +10,21 @@ pub(super) enum Step{
 }
 
 impl Belief<'_>{
+    // 同一地点可有多个取用点。眼前以实见为准，不把没见过或过期等同于空。
+    fn known_short(&self,c:&County,point:&str,good:&str,required:i64)->bool{
+        let Some(site)=c.geo.by_name.get(point)else{return false;};
+        let mut found=false;
+        let mut total=0i128;
+        for &tap in &c.geo.direct[site.0]{
+            if c.geo.source(tap).1.product!=good{continue;}
+            let Some(n)=self.view.here.iter().find(|s|s.tap==tap).map(|s|s.available)
+                .or_else(||self.recall.draw(tap,self.parameters,self.view.minute))else{return false;};
+            found=true;
+            total=total.saturating_add(n);
+        }
+        found&&total<i128::from(required)
+    }
+
     // 只从当下实际能吃喝的份量中选。随身交付批次的约定量不能提前吃掉。
     fn meal_before_return(&self,held:Option<(&str,i64)>,return_time:Option<i64>)->Option<Step>{
         let mut best=None;
@@ -152,7 +167,14 @@ impl Game{
                 return b.affords(retry-v.minute).then_some(Step::Meet(retry));
             }
             let point=d.source.as_deref()?;
+            if b.known_short(c,point,&d.resource,r.remaining){return None;}
             if !v.here.iter().any(|x|x.point==point){
+                // 已到补给点先取用，再回尚未采足的约定地点。预留在手的约货。
+                let held=v.lots.iter().find(|(_,l)|l.place.is_none()&&l.resource==d.resource)
+                    .map(|(k,_)|(k.as_str(),d.qty-r.remaining));
+                if let Some(step@Step::Go(Action::Ingest{from:Source::Field(..),..},_))=b.meal_before_return(held,None){
+                    return Some(step);
+                }
                 let (a,t)=trip(point)?;
                 return Some(Step::Go(a,t));
             }
@@ -205,6 +227,7 @@ impl Game{
             // 不改变公开招约的可见性或当事人自愿订立约定的资格。
             if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
             let Some(point)=&r.deliver.source else{continue};
+            if b.known_short(c,point,&r.deliver.resource,r.deliver.qty){continue;}
             let reward=c.products.id[&r.reward.resource];
             if point==v.site||!(b.needed_share(reward)>0||c.products.medium[reward.0]&&!b.payer){continue;}
             let Some((_,dt))=trip(point) else{continue};
@@ -228,7 +251,7 @@ impl Game{
             if daily<=0{continue;}
             let cap=b.unslowed(&row.product,fact.value);
             let reward=i128::from(daily).min(cap/2) as i64;
-            if reward<1||fact.value<=cap{continue;}
+            if reward<1||fact.value<=cap||b.known_short(c,point,&row.product,reward*2){continue;}
             let mut s=Selection::default();
             s.targets.extend([("source".into(),point.into()),("want".into(),row.product.clone())]);
             s.numbers.extend([("qty".into(),reward*2),("reward".into(),reward),("minutes".into(),c.day),("duration".into(),c.day)]);
@@ -291,4 +314,29 @@ fn meeting_draw_is_real_and_cannot_take_reserved_space(){
     assert_eq!(source(&g),start-i128::from(asked));
     assert!(g.ledger().carried(id).any(|l|l.resource==row.product&&l.qty>=asked.into()));
     assert!(g.projected(&c,id).unwrap().carry_for_meeting(due,1,0).is_none());
+}
+
+#[test]
+fn short_source_is_local_to_the_witness_and_expires_or_recovers(){
+    use crate::{day0::Day0,memory::witness};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().next().unwrap();
+    let b=g.projected(&c,id).unwrap();
+    let (tap,place,good)=c.geo.direct.iter().flatten().find_map(|&tap|{
+        let (point,s)=c.geo.source(tap);
+        (!b.view.here.iter().any(|v|v.point==point)&&c.geo.direct[c.geo.by_name[point].0].len()==1)
+            .then_some((tap,point,&s.product))
+    }).unwrap();
+    let now=g.minute;
+    let short=|g:&Game,n|g.projected(&c,id).unwrap().known_short(&c,place,good,n);
+    witness(&mut g.recall_mut(id).stock,tap,0,now,&c.parameters,false);
+    assert!(short(&g,1)&&short(&g,5));
+    g.minute+=c.parameters.stability+1;
+    assert!(!short(&g,1));
+    let now=g.minute;
+    witness(&mut g.recall_mut(id).stock,tap,3,now,&c.parameters,true);
+    assert!(!short(&g,3)&&short(&g,4));
 }
