@@ -236,7 +236,7 @@ export async function mount(caps) {
   /** 一条回复的显示节点：操作、结果、原因（错误码的 hint）、用时与单位、存档槽。 @param {Record<string, any>} r */
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
-    if (typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
+    if (!r.save?.previous && typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
     if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
     // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.advancedMinutes > 0) {
@@ -254,6 +254,16 @@ export async function mount(caps) {
     // 只在大于 0 时才说的事实（layout.positiveOnly，如做坏的批数）：是 0 就是没有这回事，不显示。
     for (const k of layout.positiveOnly) if (isCount(facts[k]) && !fewer(0, facts[k])) quiet.add(k);
     out.push(...factNodes(facts, quiet));
+    if (r.stoppedByWatch && r.watchSeat) {
+      const peer = named('span', layout.notices.peer);
+      peer.textContent = peer.textContent.replace('{0}', () => labels.labelOf(r.watchSeat).text);
+      out.unshift(peer);
+    }
+    if (r.save?.previous) {
+      const warning = named('strong', layout.notices.previous);
+      warning.append(' ', num('span', r.save.clockMinute), ' ', named('span', layout.timeUnit));
+      out.unshift(warning);
+    }
     if (r.save) {
       const slot = el('span');
       slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot));
@@ -269,7 +279,7 @@ export async function mount(caps) {
     stage?.receipt(op,reply);
     // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
     if (log.length > logBlock?.keep) log.pop();
-    feedback.dataset.result = String(reply.result);
+    feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
     feedback.replaceChildren(...outcome(log[0]));
     renderLog();
   };
@@ -670,7 +680,11 @@ export async function mount(caps) {
       bodies[block.block].replaceChildren(...buttons);
     },
     save(block, view) {
-      if (bodies[block.block].childElementCount > 0) return;
+      const panel = bodies[block.block];
+      const valid = Number.isSafeInteger(view.saveSlotCount) && view.saveSlotCount > 0;
+      if (!valid) setNotice('slots');
+      if (valid && panel.dataset.count === String(view.saveSlotCount)) return;
+      panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });
       const select = el('select', { code: block.slotToken });
       for (let n = 0; n < view.saveSlotCount; n++) {
@@ -692,7 +706,12 @@ export async function mount(caps) {
       const saveOp = (op) => () => exclusive(async () => {
         const raw = await send('menu', { payload: 'act', save: op, saveSlot: slot() });
         if (raw === null) return;
-        record(enumCode('save', op), json(raw));
+        const reply = json(raw);
+        record(enumCode('save', op), reply);
+        if (!recovery.hidden && reply.result !== RESULT_OK) {
+          if (reply.code) recovery.querySelector('p')?.replaceChildren(named('span', reply.code, HINT));
+          return;
+        }
         await refresh();
       });
       const doExport = () => exclusive(async () => {
@@ -736,11 +755,16 @@ export async function mount(caps) {
         const restart = button(layout.recovery.restart, async () => {
           await exclusive(() => refresh(true));
         });
-        recovery.replaceChildren(message, button(layout.recovery.import, doImport), restart, label, button(b.load, saveOp('load')));
+        if (valid) recovery.replaceChildren(message, button(layout.recovery.import, doImport), restart, label, button(b.load, saveOp('load')));
+        else recovery.replaceChildren(message, named('p', layout.notices.slots), restart);
         recovery.hidden = false;
         restart.scrollIntoView?.({block:'center'});
       };
-      bodies[block.block].replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
+      if (!valid) {
+        panel.replaceChildren(named('p', layout.notices.slots));
+        return;
+      }
+      panel.replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
     },
     /**
      * 「此刻做不了」（服务端 unavailable：与此时此地有关、写者此刻拒了的动作，带写者的原拒因）：只读、灰显，没有可点的东西。
@@ -796,14 +820,15 @@ export async function mount(caps) {
     }
     if (!recovery.hidden) {
       const block = layout.blocks.find((/** @type {any} */ b) => b.kind === 'save');
-      bodies[block.block].prepend(recovery.querySelector('label'));
+      const slot = recovery.querySelector('label');
+      if (slot && !bodies[block.block].querySelector('select') && bodies[block.block].dataset.count) bodies[block.block].prepend(slot);
       recovery.hidden = true;
       recovery.replaceChildren();
       intents.clear();
     }
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
-    for (const b of layout.blocks) draw[b.kind](b, view);
+    for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
       stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
         perform: async (a,params) => {

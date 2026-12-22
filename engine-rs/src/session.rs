@@ -32,6 +32,8 @@ pub struct Session {
     limit: u64,
     root: PathBuf,
     controls:std::collections::BTreeSet<String>,
+    // 仅记本会话写成或完整核验过的原文件摘要，不从磁盘旁证信任槽内容。
+    verified:std::collections::BTreeMap<i64,String>,
     metrics:bool,
     // 会话外的故障记录绝不进入存档。仅记录最后可信的请求边界。
     fault:Option<(i64,usize)>,
@@ -43,7 +45,7 @@ impl Session {
         let slots = rule(&d.rules, "host", "saveSlotCount")?.as_i64().ok_or(SLOT)?;
         let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
         if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
-        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,verified:Default::default(),fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
     }
 
     // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
@@ -56,6 +58,7 @@ impl Session {
             .collect::<Result<std::collections::BTreeSet<_>,_>>()?;
         if seats.len()!=ids.len(){return Err(bad);}
         self.game.resident_start(&self.data,seats.clone()).map_err(|_|bad)?;
+        self.verified.clear();
         self.controls=seats;
         Ok(())
     }
@@ -214,13 +217,16 @@ impl Session {
         v.as_i64().filter(|n| (0..self.slots).contains(n)).ok_or(SLOT)
     }
 
-    fn read_slot(&self,path:&std::path::Path,slot:i64)->Result<(String,Game),&'static str>{
+    fn slot_bytes(&self,path:&std::path::Path)->Result<String,&'static str>{
         let meta=fs::symlink_metadata(path).map_err(|_|NO_SAVE)?;
         if !meta.is_file()||meta.len()>self.limit{return Err(CORRUPT);}
-        let bytes=fs::read_to_string(path).map_err(|_|CORRUPT)?;
-        let restored=self.restore(&bytes)?;
+        fs::read_to_string(path).map_err(|_|CORRUPT)
+    }
+
+    fn verify_slot(&self,bytes:&str,slot:i64)->Result<Game,&'static str>{
+        let restored=self.restore(bytes)?;
         if serde_json::from_str::<Value>(&bytes).map_err(|_|CORRUPT)?["manifest"]["slot"]!=slot{return Err(CORRUPT);}
-        Ok((bytes,restored))
+        Ok(restored)
     }
 
     fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {
@@ -230,6 +236,7 @@ impl Session {
         } else { route };
         let slot = self.slot(&body[if route == "menu" { "saveSlot" } else { "slot" }])?;
         let path = self.root.join(format!("{slot}.json"));
+        let mut previous=false;
         let clock = match op {
             "save" | "save_import" => {
                 let loaded = if op == "save_import" {
@@ -245,10 +252,14 @@ impl Session {
                 let bytes = self.encode(source, slot)?;
                 const WRITE:&str="E-SAVE-WRITE-FAIL";
                 fs::create_dir_all(&self.root).map_err(|_| WRITE)?;
-                if let Ok((old,_))=self.read_slot(&path,slot){
-                    replace_file(&path.with_extension("prev"),&old).map_err(|_|WRITE)?;
+                if let Ok(old)=self.slot_bytes(&path){
+                    // 常规覆盖只比完整文件摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
+                    if self.verified.get(&slot).is_some_and(|v|*v==digest(&old))||self.verify_slot(&old,slot).is_ok(){
+                        replace_file(&path.with_extension("prev"),&old).map_err(|_|WRITE)?;
+                    }
                 }
                 replace_file(&path,&bytes).map_err(|_|WRITE)?;
+                self.verified.insert(slot,digest(&bytes));
                 let minute=source.minute;
                 // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
                 if self.fault.is_some(){
@@ -257,17 +268,28 @@ impl Session {
                 minute
             }
             "load" | "save_export" => {
-                let (bytes,restored)=match self.read_slot(&path,slot){
-                    Err(CORRUPT)=>self.read_slot(&path.with_extension("prev"),slot).map_err(|_|CORRUPT)?,
+                let read=|path:&std::path::Path|{
+                    let bytes=self.slot_bytes(path)?;
+                    let game=self.verify_slot(&bytes,slot)?;
+                    Ok((bytes,game))
+                };
+                let (bytes,restored)=match read(&path){
+                    Err(CORRUPT) if op=="load"=>{
+                        previous=true;
+                        read(&path.with_extension("prev")).map_err(|_|CORRUPT)?
+                    }
                     other=>other?,
                 };
+                if !previous{self.verified.insert(slot,digest(&bytes));}
                 if op == "save_export" { return Ok(json!({"bytes":bytes})); }
                 self.game = restored;
                 self.game.minute
             }
             _ => return Err(FORMAT),
         };
-        Ok(json!({"result":"ok","save":{"slot":slot,"clockMinute":clock}}))
+        let mut save=json!({"slot":slot,"clockMinute":clock});
+        if previous{save["previous"]=json!(true);}
+        Ok(json!({"result":"ok","save":save}))
     }
 }
 

@@ -9,6 +9,12 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     return label.translated?label.text:fallback;
   };
   const t=(key,...args)=>name('atlas_'+key).replace(/\{(\d+)\}/g,(_,i)=>args[i]);
+  const interruption=r=>r.watchSeat?t('peerStop',labels.labelOf(r.watchSeat).text):name(layout.notices.interrupted);
+  const refused=(r,walking=false)=>{
+    if(r.code==='E-ACT-STALE')return name(layout.notices.stale);
+    const fallback=walking&&r.code==='E-ACT-PRECONDITION'?t('unreachable'):name(r.code,t('failed'));
+    return r.facts?.reason?name(r.facts.reason,fallback):fallback;
+  };
   const node=(tag,cls,text='')=>{
     const e=el(tag,{cls});e.textContent=text;return e;
   };
@@ -143,8 +149,8 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     if(self.notices?.length)warnings.push(usage(self.notices[0]));
     if(now.loadRatio>1)warnings.unshift(load.textContent);
     if(data.county.travel)warnings.unshift(t('onRoad',name(data.county.travel.to)));
-    if(lastReply?.stoppedByWatch)warnings.unshift(name(layout.notices.interrupted));
-    if(lastReply?.result==='rejected')warnings.unshift(name(lastReply.facts?.reason,name(lastReply.code,t('failed'))));
+    if(lastReply?.stoppedByWatch)warnings.unshift(interruption(lastReply));
+    if(lastReply?.result==='rejected')warnings.unshift(refused(lastReply));
     for(const warning of warnings.slice(0,3))news.append(node('p','',warning));
     if(!warnings.length)news.append(node('small','',t('quiet')));
   }
@@ -182,6 +188,8 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       const source=r.deliver.source?name(r.deliver.source)+' · ':'';
       facts.append(node('p','',source+name('uitok_delivery')+' '+lot(r.deliver)+' · '+
         name(r.reward.locked?'uitok_locked':'uitok_split')+' '+lot(r.reward)+' · '+name(r.place)));
+      const blocked=view.unavailable?.find(a=>a.slots?.id===r.id);
+      if(blocked)facts.append(node('p','refusal',name(blocked.act)+' · '+refused(blocked)));
       for(const a of view.menu){
         const i=a.slots.id?.indexOf(r.id)??-1;
         if(i>=0)add(a,{id:i},name(a.act)+' · '+name(r.deliver.resource),true);
@@ -288,11 +296,16 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       viewport.requestAnimationFrame(()=>{rendering=false;draw();});
     }
   }
+  function blockedWalk(){
+    const reason=view.unavailable?.find(r=>r.op==='walk');
+    hint.textContent=reason?refused(reason,true):t('unreachable');
+  }
   function go(target){
     if(!details()?.scene)return;
     if(level==='county'){
       if(row('walk')?.slots.place.includes(target.place))journey(target.place);
       else if(target.place===details().settlement.id)switchTo('street');
+      else blockedWalk();
       return;
     }
     if(level!=='street')switchTo('street');
@@ -303,15 +316,17 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   const delay=ms=>new Promise(done=>viewport.setTimeout(done,ms));
   async function advance(place,stop=false){
     const a=row('walk');
-    if(!a?.slots.place.includes(place))return;
+    if(!a?.slots.place.includes(place)){blockedWalk();return;}
     return perform(a,{targets:{place},...(stop?{stop:true}:{leg:15})});
   }
   async function journey(place){
     if(travelling)return;
     travelling=running=true;
+    let reply;
     try{
       do{
         const next=await advance(place);
+        reply=next?.reply;
         if(!running||next?.reply.result!=='ok'||next.reply.stoppedByWatch||!next.view?.spatial?.county.travel)break;
         await delay(310);
       }while(running);
@@ -322,6 +337,8 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       }finally{
         stopRequested=travelling=false;
         if(details())controls();
+        if(reply?.stoppedByWatch)hint.textContent=interruption(reply);
+        else if(reply&&reply.result!=='ok')hint.textContent=refused(reply,true);
       }
     }
   }
@@ -338,13 +355,15 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
           break;
         }
         const action=row('walk');
-        if(!action)break;
+        if(!action){
+          blockedWalk();
+          destination=null;held.clear();break;
+        }
         const {view:next,reply}=await perform(action,{cell:{x:goal.x,y:goal.y}})??{};
         if(!next?.spatial?.scene||reply?.result!=='ok'||reply.stoppedByWatch){
           destination=null;held.clear();
-          if(reply?.stoppedByWatch)hint.textContent=name(layout.notices.interrupted);
-          else if(reply?.code==='E-ACT-STALE')hint.textContent=name(layout.notices.stale);
-          else if(reply?.result==='rejected'&&reply.code==='E-ACT-PRECONDITION')hint.textContent=t('unreachable');
+          if(reply?.stoppedByWatch)hint.textContent=interruption(reply);
+          else if(reply)hint.textContent=refused(reply,true);
           break;
         }
         if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
@@ -386,7 +405,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       }
     }
     traded=null;
-    if(reply.result!=='ok'){pendingTrade=null;say(name(reply.facts?.reason,name(reply.code,t('failed'))));return;}
+    if(reply.result!=='ok'){pendingTrade=null;say(refused(reply));return;}
     if(reply.trail){
       const points=[details().scene.pos,...reply.trail];
       trail={points,start:viewport.performance.now(),dt:Math.min(83,640/points.length)};

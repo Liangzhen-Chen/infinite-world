@@ -6,8 +6,8 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(crate) struct Weather{
     curves:Table<Table<Vec<[i64;2]>>>,
-    // 每格仅留最近一天。换档倒回日期也按种子重新推算。
-    last:RefCell<Table<(i64,Value)>>,
+    // 同一气候格的不同起始相位各留最近一天。换档倒回日期也按种子重新推算。
+    last:RefCell<Table<std::collections::BTreeMap<(i128,i128),(i64,Value)>>>,
 }
 impl Weather{
     pub(crate) fn compile(env:&mut Value)->Result<Self,Box<dyn std::error::Error>>{
@@ -103,7 +103,8 @@ impl County {
     }
 
     fn weather(&self, site: &str, cell: &str, day: i64) -> Option<Value> {
-        if let Some((_,value))=self.weather.last.borrow().get(cell).filter(|(date,_)|*date==day){
+        let phase=self.phase(site,0)?;
+        if let Some((_,value))=self.weather.last.borrow().get(cell).and_then(|v|v.get(&phase)).filter(|(date,_)|*date==day){
             return Some(value.clone());
         }
         let curves=self.weather.curves.get(cell)?;
@@ -154,7 +155,7 @@ impl County {
         let value=json!({"state":previous,"cloud":r["cloud"],"humidity":r["humidity"],
           "precipMm":if r["precipPhaseFrom"]=="none" {Some(0.0)} else {qty(&r["precipMm"],"weather_precip")},
           "windMps":qty(&r["windMps"],"weather_windSpeed"),"windDirDeg":wind as f64/self.scale as f64});
-        self.weather.last.borrow_mut().insert(cell.to_owned(),(day,value.clone()));
+        self.weather.last.borrow_mut().entry(cell.to_owned()).or_default().insert(phase,(day,value.clone()));
         Some(value)
     }
 

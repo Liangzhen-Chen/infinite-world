@@ -195,7 +195,7 @@ impl Game{
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
                 let retry=b.revisit_at(due);
-                if !self.delivery_ready(c,id,r){
+                if self.delivery_ready(c,id,r).is_err(){
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     return b.affords(retry-v.minute).then_some(Step::Meet(retry));
                 }
@@ -318,15 +318,6 @@ impl Game{
                 Some(((*key).clone(),i64::try_from(amount).ok()?))
             });
             let reward=if let Some((key,pay))=cash{
-                #[cfg(test)]
-                {
-                    // 从实际见闻核对报价依据，不用报价函数自身的返回值作期望。
-                    let currency=&v.lots.iter().find(|(k,_)|**k==key).unwrap().1.resource;
-                    let recent=b.recall.deals.iter().any(|d|d.item==row.product&&&d.currency==currency&&
-                        v.minute-d.minute<c.parameters.history&&v.minute-d.minute<=c.parameters.stability);
-                    let visible=v.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==row.product&&o.want==currency);
-                    assert!(recent||visible,"cash escrow without known price at {} for {id}",v.minute);
-                }
                 s.lot=Some((id.into(),key));
                 pay
             }else{

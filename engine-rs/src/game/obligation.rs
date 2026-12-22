@@ -148,12 +148,19 @@ impl Game{
     }
     pub(crate) fn has_assignment(&self,id:&str)->bool{self.obligations.has_assignment(id)}
 
-    pub(crate) fn delivery_ready(&self,c:&County,id:&str,r:&Agreement)->bool{
-        r.status=="active"&&r.counterparty.as_deref()==Some(id)&&r.remaining==0&&r.due()>self.minute&&
-            [id,r.issuer.as_str()].iter().all(|&who|{
-                let a=&self.actors[who];
-                a.site()==&r.place&&!a.away()&&!a.busy()&&a.able(c)
-            })
+    pub(crate) fn delivery_ready(&self,c:&County,id:&str,r:&Agreement)->Result<(),Refusal>{
+        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.due()<=self.minute{return Err(REFUSED);}
+        if r.remaining!=0{return Err("why_delivery_collect");}
+        let worker=&self.actors[id];
+        if worker.away()||worker.busy()||!worker.able(c){return Err(REFUSED);}
+        if worker.site()!=&r.place{return Err("why_delivery_return");}
+        let maker=&self.actors[&r.issuer];
+        // 缺席只说明现场看不到人。不得透露异地活动、去向、病情或预计醒来的时刻。
+        if !maker.visible_at(&r.place){return Err("why_delivery_absent");}
+        if maker.activity().as_ref().is_some_and(|a|matches!(a.action,Action::Sleep)){return Err("why_delivery_asleep");}
+        if maker.away()||maker.busy(){return Err("why_delivery_busy");}
+        if !maker.able(c){return Err("why_delivery_unavailable");}
+        Ok(())
     }
     pub(crate) fn delivery_lot(&self,c:&County,id:&str,key:&str,r:&Agreement)->Result<(),Refusal>{
         self.handover(c,id,key,r.transfer_qty())?;
@@ -166,7 +173,7 @@ impl Game{
         if self.obligations.live.is_empty(){return;}
         let waiting:Vec<_>=self.obligations.receiving(id).filter_map(|r|{
             let who=r.counterparty.as_deref()?;
-            self.delivery_ready(c,who,r).then(||who.to_owned())
+            self.delivery_ready(c,who,r).is_ok().then(||who.to_owned())
         }).collect();
         for peer in waiting{self.wake(&peer,self.minute+1);}
     }
@@ -180,7 +187,8 @@ impl Game{
     fn fulfill(&mut self,c:&County,id:&str,s:&Selection,r:&Agreement)->Result<(),Refusal>{
         let maker=&r.issuer;
         let (owner,key)=s.lot.as_ref().ok_or(REFUSED)?;
-        if owner!=id||!self.delivery_ready(c,id,r){return Err(REFUSED);}
+        if owner!=id{return Err(REFUSED);}
+        self.delivery_ready(c,id,r)?;
         self.delivery_lot(c,id,key,r)?;
         let good=&r.deliver.resource;
         let n=r.transfer_qty();

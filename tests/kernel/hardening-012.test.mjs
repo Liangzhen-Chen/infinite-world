@@ -47,7 +47,8 @@ test('write panic followed directly by create recovers in a fresh process',async
   const round=readFileSync(scheduler,'utf8'), early='if cause=="Panic"{return Err(cause);}';
   assert.equal(round.split(early).length,2);
   writeFileSync(scheduler,round.replace(early,''));
-  const mutation=spawnSync('cargo',['test','--release','--locked','--lib','round_stops_on_first_panic'],{cwd:crate,encoding:'utf8'});
+  // 主机和正式原生门禁仍跑 release，临时删行副本用短单测，不重复链接发布程序。
+  const mutation=spawnSync('cargo',['test','--locked','--lib','round_stops_on_first_panic'],{cwd:crate,encoding:'utf8'});
   assert.notEqual(mutation.status,0);
   assert.match(mutation.stdout,/second settlement after panic/,mutation.stderr);
   console.log(mutation.stdout.split('\n').find(line=>line.includes('second settlement after panic')));
@@ -105,9 +106,9 @@ test('missing slot header is visible and cannot silently select slot zero',async
   await page.reload();
   await page.locator('.world').waitFor();
   const code=read('client/layout.json').notices.slots;
-  assert.ok(code);
-  assert.ok(await page.locator('[data-code="'+code+'"]').first().isVisible());
   assert.equal(await page.locator('button[data-code="uitok_btn_save"]').count(),0);
+  assert.ok(code);
+  assert.ok(await page.locator('.notice [data-code="'+code+'"]').isVisible());
 });
 
 test('slot rollback shows the actual earlier minute, also after process loss',async t=>{
@@ -128,7 +129,9 @@ test('slot rollback shows the actual earlier minute, also after process loss',as
     assert.equal(result.save.previous,true);
     const alert=page.locator('.feedback [data-code="'+read('client/layout.json').notices.previous+'"]');
     await alert.waitFor();
+    await page.locator('.recovery').waitFor({state:'hidden'});
     assert.ok((await alert.innerText()).includes(String(old)));
+    assert.equal(await alert.locator('[data-value="'+old+'"]').count(),1);
     assert.equal((await send(view)).now.minute,old);
   };
   await load('');

@@ -59,10 +59,11 @@ const server = createServer((req, raw) => {
 const port = process.env.PORT === undefined ? HOST.port : Number(process.env.PORT);
 function shutdown() {
   server.close();
+  server.closeAllConnections();
+  rust.close();
 }
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
-server.once('close', () => rust.close());
 server.once('error', () => rust.close());
 server.listen(port, HOST.bind, () => {
   const addr = server.address();

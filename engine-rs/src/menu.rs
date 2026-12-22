@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
-        let mut menu=Menu{optional:Table::new(),causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
+        let mut menu=Menu{optional:Table::new(),causes:Table::new(),blocked_targets:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
         let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
         let actor=&self.actors()[id];
         let blocked=actor.incapacity(c);
@@ -14,7 +14,7 @@ impl Game {
                     if let Some(reason)=blocked{
                         menu.causes.insert(key.clone(),"E-ACT-CAPACITY");
                         menu.unavailable.push(json!({"act":key,"actionId":key,"group":rule["menu"]["group"],
-                            "slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
+                            "op":"walk","slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
                         continue;
                     }
                     menu.rows.push(json!({"act":key,"actionId":key,"op":"walk","group":rule["menu"]["group"],
@@ -49,11 +49,28 @@ impl Game {
             if let Some(reason)=crate::motion::Phase::Menu(op).refusal(blocked){
                 menu.causes.insert(action.clone(),"E-ACT-CAPACITY");
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
-                    "slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
+                    "op":op,"slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
                 continue;
             }
             let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
             if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
+            let mut deliveries=std::collections::BTreeMap::new();
+            if op=="obligation.fulfill"{
+                for agreement in self.known_agreements(id).filter(|a|a.status=="active"&&a.counterparty.as_deref()==Some(id)){
+                    let reason=match self.delivery_ready(c,id,agreement){
+                        Err(reason)=>reason,
+                        Ok(())=>{
+                            let lots:BTreeSet<_>=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
+                                self.delivery_lot(c,id,k,agreement).is_ok()).map(|(k,_)|k.as_str()).collect();
+                            if !lots.is_empty(){deliveries.insert(agreement.id.as_str(),lots);continue;}
+                            "why_delivery_goods"
+                        }
+                    };
+                    menu.blocked_targets.entry(action.clone()).or_default().insert(agreement.id.clone(),reason);
+                    menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
+                        "slots":{"id":agreement.id},"code":DENIED,"facts":{"reason":reason}}));
+                }
+            }
             let mut usable=true;
             let mut why=None;
             if rule["resumable"]==true {r["resumable"]=json!(true);}
@@ -78,8 +95,7 @@ impl Game {
                     "id"|"obligation"=>self.known_agreements(id).filter(|r|match op{
                         "obligation.accept"=>r.status=="open"&&r.issuer!=id,
                         "obligation.cancel"=>r.status=="open"&&r.issuer==id,
-                        "obligation.fulfill"=>self.delivery_ready(c,id,r)&&v.lots.iter().any(|(k,l)|
-                            l.owner==id&&l.place.is_none()&&self.delivery_lot(c,id,k,r).is_ok()),
+                        "obligation.fulfill"=>deliveries.contains_key(r.id.as_str()),
                         "take"=>r.counterparty.as_deref()==Some(id)&&r.deliver.source.is_some()&&r.remaining>0,
                         _=>false,
                     }).map(|r|r.id.clone()).collect(),
@@ -96,8 +112,7 @@ impl Game {
                                     Ok(_)=>true, Err(e)=>{why=Some(e);false}
                                 },
                                 "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
-                                "obligation.fulfill"=>hand&&self.known_agreements(id).any(|r|
-                                    self.delivery_ready(c,id,r)&&self.delivery_lot(c,id,k,r).is_ok()),
+                                "obligation.fulfill"=>hand&&deliveries.values().any(|lots|lots.contains(k.as_str())),
                                 "obligation.post"|"offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
                                 "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
                                 _=>false,
@@ -183,6 +198,10 @@ impl Game {
                 }
                 r["slots"][key]=json!(list);
             }
+            if op=="walk"&&v.speed<=0&&v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)).1<=0{
+                usable=false;
+                why=Some("why_overloaded");
+            }
             if op=="sleep" && v.body.sleep(c.day).is_none() {usable=false;why=Some("why_not_tired");}
             if usable {
                 for (name,slot) in rule["slots"].as_object().unwrap(){
@@ -198,7 +217,7 @@ impl Game {
                 if op=="obligation.fulfill"{
                     let allow=r["slots"]["id"].as_array().unwrap().iter().map(|which|{
                         menu.keys[action].iter().enumerate().filter_map(|(i,(_,k))|
-                            self.known_agreements(id).any(|a|which==&a.id&&self.delivery_lot(c,id,k,a).is_ok()).then_some(i)
+                            deliveries[which.as_str().unwrap()].contains(k.as_str()).then_some(i)
                         ).collect::<Vec<_>>()
                     }).collect::<Vec<_>>();
                     r["cascade"]["goods"]=json!({"by":"id","allow":allow});
@@ -215,7 +234,7 @@ impl Game {
                 menu.causes.insert(action.clone(),reason);
                 let (code,facts)=if reason.starts_with("why_"){(DENIED,json!({"reason":reason}))}else{(reason,json!({}))};
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
-                    "slots":{},"code":code,"facts":facts}));
+                    "op":op,"slots":{},"code":code,"facts":facts}));
             }
         }
         menu

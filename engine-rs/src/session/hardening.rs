@@ -135,11 +135,13 @@ fn delivery(block:Option<&str>){
     if let Some(reason)=block{
         let refused=menu.unavailable.iter().find(|a|a["act"]==*action);
         assert_eq!(refused.map(|a|&a["facts"]),Some(&json!({"reason":reason})),"{reason}");
-        let reply=s.game.act_as(c,&[],&json!({"payload":"act","act":action,
-            "targets":{"id":r["id"],"goods":food}}),Some(worker));
+        let body=json!({"payload":"act","act":action,"targets":{"id":r["id"],"goods":food}});
+        assert_eq!(menu.choose(action,&body).err(),Some(reason));
+        let reply=s.dispatch("act",json!({"seat":worker,"route":"menu","body":body})).unwrap();
         assert_eq!(reply["facts"],json!({"reason":reason}),"{reply}");
         assert_eq!(reply["advancedMinutes"],0);
     }
+    let c=&s.data;
     let result=s.game.mutate_obligation(c,worker,"obligation.fulfill",&choice);
     assert_eq!(visible,block.is_none(),"menu should match delivery readiness, got {result:?}");
     if let Some(reason)=block{
@@ -340,6 +342,12 @@ fn corrupt_overwrite_recovers_verified_previous_slot(){
     assert_eq!(s.encode(&s.game,0).unwrap(),old);
     let export=s.dispatch("act",json!({"route":"save_export","body":{"slot":0}})).unwrap();
     s.dispatch("step",json!({"minutes":1})).unwrap();
+    assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
+    assert_eq!(fs::read_to_string(s.root.join("0.prev")).unwrap(),old);
+    // 分片和摘要仍然配对，外部只改清单时间。不能把这份伪档当作已核验文件轮转。
+    let mut pack:Value=serde_json::from_str(&s.encode(&s.game,0).unwrap()).unwrap();
+    pack["manifest"]["clockMinute"]=json!(minute);
+    fs::write(s.root.join("0.json"),pack.to_string()).unwrap();
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
     assert_eq!(fs::read_to_string(s.root.join("0.prev")).unwrap(),old);
     fs::write(s.root.join("0.json"),b"partial").unwrap();

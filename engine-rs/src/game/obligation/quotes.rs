@@ -17,12 +17,21 @@ fn residents_vary_payment_and_deadlines(){
     assert_eq!(g.act(&c,opening,&json!({"payload":"act","act":row["act"],
         "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
     let mut records=BTreeMap::new();
+    let mut priced=BTreeSet::new();
     let mut walks=BTreeMap::<String,Vec<_>>::new();
     let mut meetings=BTreeMap::<String,Vec<_>>::new();
     for day in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
             for r in g.obligations.live.values(){
+                // 发约当分钟按本人近期成交和现场可见报价独立核对，不调用估价函数。
+                if r.created_at_minute==g.minute&&r.reward.account.is_some()&&c.items[&r.reward.resource].medium&&c.residents.contains_key(&r.issuer){
+                    let recent=g.actors()[&r.issuer].recall.deals.iter().any(|d|d.item==r.deliver.resource&&d.currency==r.reward.resource&&
+                        g.minute-d.minute<c.parameters.history&&g.minute-d.minute<=c.parameters.stability);
+                    let visible=g.local(&c,&r.issuer).offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==r.deliver.resource&&o.want==r.reward.resource);
+                    assert!(recent||visible,"cash escrow without known price {} at {}",r.id,g.minute);
+                    priced.insert(r.id.clone());
+                }
                 let accepted=r.deadline_minute==Some(g.minute+r.duration);
                 for who in std::iter::once(r.issuer.as_str()).chain(r.counterparty.as_deref()){
                     let actor=&g.actors()[who];
@@ -76,6 +85,7 @@ fn residents_vary_payment_and_deadlines(){
         if !c.residents.contains_key(&r.issuer){continue;}
         deadlines.insert((r.expires_at_minute-r.created_at_minute,r.duration));
         split|=mode=="split"&&r.reward.qty*2!=r.deliver.qty;
+        if mode=="cash"{assert!(priced.contains(&r.id),"unobserved cash escrow {}",r.id);}
         cash|=mode=="cash";
         let key=(&r.issuer,&r.place,&r.deliver.source,&r.deliver.resource);
         if let Some(old)=prior.insert(key,r){
@@ -89,6 +99,7 @@ fn residents_vary_payment_and_deadlines(){
             }
         }
     }
+    println!("RESIDENT CASH observed={}",priced.len());
     println!("COMMISSIONS count/refundedUnits/immediate/identical {}",json!(summary));
     if let Some((key,path))=walks.iter().max_by_key(|(_,p)|p.len()){
         println!("RETURN {} {}",json!(records[key]),json!(path));

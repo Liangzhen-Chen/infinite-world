@@ -202,6 +202,7 @@ impl Game{
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
             let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
             let mut teammate_alarm=None;
+            let mut teammate=None;
             let shared=watch.is_some()&&self.seats.len()>1;
             if shared{
                 let resting=watch.is_some_and(|id|self.actors()[id].activity().as_ref().is_some_and(|a|
@@ -217,7 +218,10 @@ impl Game{
                     if let Some(t)=delay.filter(|&t|t<=end-start){
                         // 若下一档就是致死线，必须留出切换席位的机会，不能等节拍结算后才提醒。
                         let at=start+t-i64::from(actor.body_at(c,start+t).fatal());
-                        teammate_alarm=Some(teammate_alarm.map_or(at,|prior:i64|prior.min(at)));
+                        if teammate_alarm.is_none_or(|prior|at<prior){
+                            teammate_alarm=Some(at);
+                            teammate=Some(self.actors().id(peer));
+                        }
                     }
                 }
             }
@@ -234,6 +238,7 @@ impl Game{
                 }
             }
             if let Some(id)=watch.filter(|_|teammate_alarm==Some(start)&&start<end){
+                self.watch_seat=teammate.map(|i|self.actors().name(i).to_owned());
                 self.stopped=true;
                 if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
                 return Ok(());
@@ -267,9 +272,14 @@ impl Game{
                     tick_in_progress=false;
                 }
                 self.round(c,watch,&mut settled)?;
-                let peer_stop=teammate_alarm==Some(at)||shared&&self.seats.iter().any(|peer|
-                    Some(peer.as_str())!=watch&&self.talks(peer).any(|o|o.party.as_ref()==Some(peer)&&
-                        o.hear>start&&o.hear<=at&&self.actors()[peer].site()==&o.place&&self.actors()[&o.maker].site()==&o.place));
+                let peer=if teammate_alarm==Some(at){
+                    teammate.map(|i|self.actors().name(i).to_owned())
+                }else if shared{
+                    self.seats.iter().find(|&peer|Some(peer.as_str())!=watch&&self.talks(peer).any(|o|o.party.as_ref()==Some(peer)&&
+                        o.hear>start&&o.hear<=at&&self.actors()[peer].site()==&o.place&&self.actors()[&o.maker].site()==&o.place)).cloned()
+                }else{None};
+                let peer_stop=peer.is_some();
+                if peer_stop{self.watch_seat=peer;}
                 if settled.is_some(){self.stopped|=peer_stop;break;}
                 if let Some(id)=watch{
                     if previous.is_some()&&self.actors()[id].lost&&at==end{break;}

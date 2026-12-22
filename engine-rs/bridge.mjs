@@ -82,9 +82,11 @@ export async function initRust(router, saveRoot, client) {
   // 失联进程不重放任何请求。新进程先独立校验，成功后再接管。
   let fault = false;
   let recovering = false;
+  let pending;
   async function recover(route, body, restart) {
     if (recovering) return {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'};
     const next = connect(saveRoot);
+    pending = next;
     recovering = true;
     try {
       await next.call('createSession', creation);
@@ -99,6 +101,7 @@ export async function initRust(router, saveRoot, client) {
       }
       return result;
     } finally {
+      pending = undefined;
       recovering = false;
       if (rpc !== next) next.close();
     }
@@ -161,6 +164,6 @@ export async function initRust(router, saveRoot, client) {
       try { return statSync(url).isFile() ? readFileSync(url) : null; }
       catch { return null; }
     });
-    return { saveSlotCount, close() { stopped = true; rpc.close(); } };
+    return { saveSlotCount, close() { stopped = true; pending?.close(); rpc.close(); } };
   } catch (error) { rpc.close(); throw error; }
 }

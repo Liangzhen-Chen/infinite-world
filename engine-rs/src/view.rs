@@ -27,6 +27,7 @@ pub struct SubjectiveView<'a> {
 pub struct Menu {
     pub optional:Table<std::collections::BTreeSet<String>>,
     pub causes:Table<Refusal>,
+    pub blocked_targets:Table<Table<Refusal>>,
     pub rows: Vec<Value>,
     pub unavailable: Vec<Value>,
     pub keys: Table<Vec<(String,String)>>,
@@ -42,6 +43,13 @@ pub struct Selection {
 const SLOT:&str="E-ACT-SLOT";
 impl Menu {
     pub fn choose(&self,id:&str,body:&Value)->Result<Selection,Refusal>{
+        if let Some(blocked)=self.blocked_targets.get(id){
+            if let Some(target)=body["targets"]["id"].as_str(){
+                if let Some(&reason)=blocked.get(target){return Err(reason);}
+            }else if blocked.len()==1&&!self.rows.iter().any(|r|r["act"]==id){
+                return Err(*blocked.values().next().unwrap());
+            }
+        }
         let row = self.rows.iter().find(|r|r["act"]==id).ok_or(DENIED)?;
         if body.get("cell").is_some() {
             if row["op"]!="walk" || ["slots","numbers","targets","leg","stop"].iter().any(|k|body.get(k).is_some()) {return Err(SLOT);}
@@ -167,7 +175,7 @@ impl Game {
     // 看板与居民都只能在本人所在地点看见尚未离场的人。
     pub(crate) fn people_here<'a>(&'a self,v:&'a SubjectiveView<'_>)->impl Iterator<Item=&'a String>+'a{
         self.occupants().get(v.site).into_iter().flatten().filter(move |other|
-            *other!=v.id&&!self.actors()[*other].lost&&self.actors()[*other].on_road().is_none())
+            *other!=v.id&&self.actors()[*other].visible_at(v.site))
     }
 
     pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
