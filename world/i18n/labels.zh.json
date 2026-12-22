@@ -627,6 +627,9 @@
  "why_not_enough": {
   "label": "这类东西的数量还不够"
  },
+ "why_single_lot_limit": {
+  "label": "同类物品分在不同批次，挂单或还价只能用选中的这一批，请按这批的实际数量填写"
+ },
  "why_not_physical": {
   "label": "这不是实物，不能放下或拿起"
  },

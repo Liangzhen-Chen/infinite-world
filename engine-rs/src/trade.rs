@@ -834,6 +834,12 @@ impl Game {
         let lot=self.ledger().goods().get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
         let qty=quantity(s.qty.ok_or(INVALID)?.into()).ok_or(INVALID)?;
         let want_qty=quantity(s.want_qty.ok_or(INVALID)?.into()).ok_or(INVALID)?;
+        if lot.qty<i128::from(qty){
+            // 与 PaymentStock.total 同口径，只在选中批次不足时盘点本人随身同类物品。
+            let total=self.ledger().held(holder).filter(|(_,l)|l.resource==lot.resource&&payment_eligible(holder,l))
+                .fold(0i128,|total,(_,l)|total.saturating_add(l.qty));
+            if total>=i128::from(qty){return Err("why_single_lot_limit");}
+        }
         self.give_lot(c,holder,key,lot,qty)?;
         if lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}

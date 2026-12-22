@@ -71,6 +71,38 @@ fn balance(g:&Game,id:&str,good:&str)->i128{
 }
 
 #[test]
+fn posting_and_countering_worn_tools_require_the_selected_lot_quantity(){
+    for op in ["offer.post","offer.counter"]{
+        let (c,mut g,payer,maker,good)=tools();
+        together(&c,&mut g,&maker,&payer);
+        let money=coin(&c,&g,&maker);
+        let pieces:Vec<_>=g.ledger().held(&payer).filter(|(_,l)|l.resource==good&&payment_eligible(&payer,l))
+            .map(|(k,l)|{assert_eq!(l.qty,1);assert!(l.instance.is_some()&&l.wear.is_some_and(|w|w.0<c.scale));k.clone()}).collect();
+        assert_eq!(pieces.len(),2);
+        let mut s=Selection::default();
+        s.lot=Some((payer.clone(),pieces[0].clone()));
+        s.targets.insert("want".into(),money.clone());
+        s.numbers.extend([("wantQty".into(),1),("minutes".into(),c.parameters.expiry)]);
+        if op=="offer.counter"{
+            let key=post(&c,&mut g,&maker,&money,1,&good,1);
+            s.targets.insert("offer".into(),key);
+        }
+        for (qty,reason) in [(2,"why_single_lot_limit"),(3,"why_not_enough")]{
+            s.numbers.insert("qty".into(),qty);
+            let before=serde_json::to_vec(&g).unwrap();
+            assert_eq!(g.trade(&c,&payer,op,&s),Err(reason),"{op} qty={qty}");
+            assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+        }
+        s.numbers.insert("qty".into(),1);
+        g.trade(&c,&payer,op,&s).unwrap();
+        let offer=g.posted(g.actors().id(&payer)).last().unwrap();
+        assert_eq!((offer.from.as_str(),offer.qty),(pieces[0].as_str(),1));
+        assert_eq!(balance(&g,&payer,&good),2);
+        g.verify_invariants(&c).unwrap();
+    }
+}
+
+#[test]
 fn two_worn_tools_settle_once_with_instances_and_holdings_conserved(){
     let (c,mut g,payer,maker,good)=tools();
     let money=coin(&c,&g,&maker);
