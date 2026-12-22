@@ -1009,7 +1009,8 @@ fn shared_mending_tracks_the_original_piece_across_save_cancel_and_transfer(){
         let h=r.body.household.first()?;
         if !g.actors()[id].able(&c)||g.ledger().held(h).any(|(_,l)|l.resource==*good&&l.wear.is_some_and(|w|w.0<=rule.threshold))
             ||g.known_count(&c,id,material)<i128::from(input.qty)*2{return None;}
-        let other=g.family_here(g.actors().id(id)).find(|&i|g.actors()[i].able(&c))?;
+        let me=g.actors().id(id);
+        let other=g.family_here(me).find(|&i|i!=me&&g.actors()[i].able(&c))?;
         Some((id,g.actors().name(other).to_owned(),r.place.clone(),h.clone()))
     }).unwrap();
     let transfer=|key:&str,from:&str,to:&str,place:&str|Leg{from:Source::Lot(from.into(),key.into()),
