@@ -160,7 +160,8 @@ impl Game{
         match observations.binary_search_by_key(&site,|o|o.site){
             Ok(k)=>{
                 let old=&mut observations[k];
-                if personal&&(old.minute!=self.minute||old.sequence.is_none()){
+                // 交还居民控制后，既有见闻仍随观察更新，不能把新时间挂在旧序号上。
+                if old.sequence.map_or(personal,|_|old.minute!=self.minute){
                     old.sequence=Some(actor.recall.serial.stamp(self.minute).sequence);
                 }
                 let mut trace=old.trace();
