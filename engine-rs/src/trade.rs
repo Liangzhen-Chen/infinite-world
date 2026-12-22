@@ -746,7 +746,7 @@ impl Game {
                             recall.deals.push(crate::memory::Deal{site:c.geo.by_name[&site],minute:now,sold:(who==o.maker)!=payment,
                                 item:item.clone(),pieces,currency:currency.clone(),amount});
                         }
-                        if who==o.maker&&!c.items[&o.want].medium{
+                        if who==o.maker&&(!c.items[&o.want].medium||self.cash_continuation(c,who,&o.give,o.qty)){
                             self.wake(who,now+1);
                         }
                     }

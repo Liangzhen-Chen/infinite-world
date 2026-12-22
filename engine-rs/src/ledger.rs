@@ -741,6 +741,23 @@ impl Ledger {
                 piece.owner.clone_from(owner);
                 piece.place.clone_from(place);
                 let row=staged.entry(owner.as_str()).or_insert_with(||stage(&self.goods,owner));
+                if matches!(leg.from,Source::Craft)&&c.usage.rules.contains_key(good){
+                    let count=usize::try_from(piece.qty).map_err(|_|INVALID)?;
+                    for _ in 0..count{
+                        next=next.checked_add(1).ok_or(INVALID)?;
+                        let (lot_key,instance)=c.usage.crafted(good,next).ok_or(UNKNOWN)?;
+                        let mut one=piece.clone();
+                        one.qty=1;one.loose=false;one.key=lot_key;one.instance=Some(instance);
+                        one.holding=if place.is_none(){Some(c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?.into())}else{None};
+                        let key=format!("{}/{}/{}",one.purpose,one.resource,one.key);
+                        if place.is_some(){moved.push((owner.clone(),key.clone()));}
+                        match row.binary_search_by(|b|b.key.as_ref().cmp(&key)){
+                            Ok(_)=>return Err(INVALID),
+                            Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Cow::Owned(one))}),
+                        }
+                    }
+                    continue;
+                }
                 let locked=partition.as_ref().is_some_and(|change|change.apply(c,leg,&mut piece));
                 if piece.loose && !locked {
                     if let Some(lot)=row.iter_mut().filter_map(|b|b.lot.as_mut()).find(|l|l.loose&&l.resource==*good&&l.purpose==piece.purpose&&l.place==*place){

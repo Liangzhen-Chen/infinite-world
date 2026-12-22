@@ -3,6 +3,8 @@
 use super::*;
 use crate::{ledger::Source,trade::Listing};
 use serde::Deserialize;
+#[cfg(test)]
+mod baishi_town_013b;
 
 #[derive(Deserialize)]
 pub(crate) struct Member{pub(crate) id:String,wage:Option<String>}
@@ -12,12 +14,16 @@ pub(crate) struct Route{
     node:String,gate:String,currency:String,pub(crate) journey_days:i64,recruit_share:[i64;2],
     warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
     loads:Table<i64>,supply:Table<[i64;2]>,demand:Table<[i64;2]>,
+    #[serde(default)]
+    demand_loads:Option<i64>,
 }
 impl Route{
     fn loadout(&self)->Option<Table<i64>>{
         let mut wanted=self.equipment.clone();
         // 按货单带整份货，未指定份数时只带一笔。与开局验仓、负重校验共用清单。
-        let cash=self.demand.values().try_fold(0i64,|total,[p,_]|total.checked_add(*p))?;
+        let loads=self.demand_loads.unwrap_or(1);
+        if loads<1{return None;}
+        let cash=self.demand.values().try_fold(0i64,|total,[p,_]|total.checked_add(*p))?.checked_mul(loads)?;
         if cash>0{wanted.insert(self.currency.clone(),cash);}
         for (name,[_,n]) in &self.supply{
             let q=wanted.entry(name.clone()).or_default();
