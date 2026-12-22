@@ -20600,7 +20600,11 @@
    "terrain": "terrain_plain"
   },
   "loc_bs_hebu": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_bs_hebu）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
+   "classes": ["comp_tract"],
+   "crop": "mat_fresh_greens",
+   "ledgerHolder": true,
+   "originSite": "loc_bs",
+   "basis": "design_spec。河埠街临水，街后与埠头之间有菜畦，按既有地块面积 1 公顷计，约合镇上九十户每户一百一十平方米。成熟后按实际采收扣减，街坊不分配份额。旧 world/geo/locations.json（旧 id loc_bs_hebu）；terrain 取旧文本\"平地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；坊是白石镇的一部分，挂在 loc_bs 之下（区域划分先让父足迹包住全部子孙种子格，镇足迹因此包住各坊；李白 12-07 线 10 方案乙，取代 11-23 选甲对本行的改挂）",
    "coord": {
     "x": 23700,
     "y": -300

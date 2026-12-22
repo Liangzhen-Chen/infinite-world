@@ -313,6 +313,38 @@ impl Household{
 
 #[cfg(test)]
 #[test]
+fn recipe_mass_and_service_intervals(){
+    use serde_json::Value;
+    let read=|path:&str|serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
+    let items=read("../world/ontology/dimensions/item.json");
+    let recipes=read("../world/ontology/dimensions/recipe.json");
+    let rules=read("../world/rules/tables/economy/ledger.json");
+    let usage=&rules["rows"].as_array().unwrap().iter().find(|r|r["key"]=="householdUse").unwrap()["value"];
+    let mass=|item:&Value|items["rows"][item.as_str().unwrap()]["massKg"].as_f64().unwrap();
+    for (key,r) in recipes["rows"].as_object().unwrap(){
+        let mut raw=0.;
+        for group in r["inputs"]["groups"].as_array().unwrap(){
+            let input=&group[0];
+            if input["consumed"]==true{raw+=mass(&input["items"][0])*input["qty"].as_f64().unwrap();}
+        }
+        let made=r["outputs"].as_array().unwrap().iter().map(|p|mass(&p["item"])*p["qty"]["value"].as_f64().unwrap()).sum::<f64>();
+        assert!(raw>0.&&made<=raw+1e-9&&(raw*r["yield"].as_f64().unwrap()-made).abs()<1e-9,"{key}");
+    }
+    for (key,r) in usage["service"].as_object().unwrap(){
+        let life=1./items["rows"][key]["wearPerUse"].as_f64().unwrap();
+        assert!(life>=180.,"{key}");
+        if let Some(name)=r["mend"].as_str(){
+            let repair=&recipes["rows"][name];
+            assert!(repair["outputs"].as_array().unwrap().is_empty());
+            assert!(repair["inputs"]["groups"].as_array().unwrap().iter().any(|g|
+                g[0]["consumed"]==false&&g[0]["items"][0]==*key));
+            assert!(r["restore"].as_f64().unwrap()+r["threshold"].as_f64().unwrap()<=1.);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn crafted_pieces_keep_identity_through_use_and_sale(){
     use crate::{day0::Day0,game::Action,view::Selection,data::Direction};
     use std::path::Path;
