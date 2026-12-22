@@ -16,7 +16,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const refused=(r,walking=false)=>{
     if(r.code==='E-ACT-STALE')return name(layout.notices.stale);
     const fallback=walking&&r.code==='E-ACT-PRECONDITION'?t('unreachable'):name(r.code,t('failed'));
-    return r.refusalText??formatRefusal(labels,r,view)??fallback;
+    return r.refusalText??formatRefusal(labels,r,view)??(r.facts?.reason?name(r.facts.reason,fallback):fallback);
   };
   const node=(tag,cls,text='')=>{
     const e=el(tag,{cls});e.textContent=text;return e;

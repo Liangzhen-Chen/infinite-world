@@ -243,7 +243,12 @@ export async function mount(caps) {
    */
   const refusalNodes = (refusal, targets = {}, quiet = new Set()) => {
     const text = refusal.refusalText ?? chronicle?.formatRefusal(labels, refusal, displayView, targets);
-    if (text) { const line = el('span'); line.textContent = text; return [line, ...factNodes(refusal.facts, new Set([...quiet, 'reason']))]; }
+    if (text) {
+      const code = refusal.facts?.reason ?? refusal.code;
+      const line = el('span', typeof code === 'string' ? {code} : {});
+      line.textContent = text;
+      return [line, ...factNodes(refusal.facts, new Set([...quiet, 'reason']))];
+    }
     const shown = factNodes(refusal.facts, quiet);
     return shown.length === 0 && typeof refusal.code === 'string' && nameable(refusal.code) ? [named('span', refusal.code)] : shown;
   };
