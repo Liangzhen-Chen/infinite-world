@@ -253,15 +253,24 @@ impl Game{
             #[cfg(test)]
             {self.metrics.at_stall.insert(id.into());}
             // 只吃当面可兑现、扣除外埠成本仍有盈余的单。成交复查双方实物和负重。
-            let bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot.is_none()&&(
+            let mut bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot.is_none()&&(
                 o.give==r.currency&&r.supply.get(o.want).is_some_and(|[p,q]|
                     o.qty as i128*(*q as i128)>o.want_qty as i128*(*p as i128)&&
                     self.ledger.carried(id).filter(|l|l.spendable&&l.resource==o.want).map(|l|l.qty).sum::<i128>()>=
                         i128::from(o.want_qty+r.equipment.get(o.want).copied().unwrap_or(0)))||
                 o.want==r.currency&&r.demand.get(o.give).is_some_and(|[p,q]|
                     o.qty as i128*(*p as i128)>o.want_qty as i128*(*q as i128))
-            )).map(|o|o.id.to_owned()).collect();
-            for key in bids{
+            )).map(|o|{
+                let rank=r.demand.get(o.give).and_then(|&[p,q]|{
+                    let mass=c.exchange_mass(o.want,o.want_qty,o.give,o.qty);
+                    return_margin(p,q,o.qty,o.want_qty,mass)
+                });
+                (o.id.to_owned(),rank)
+            }).collect();
+            // 先售出能卸载的货。每笔回购按外埠整批回售价减本地付款，比较每份净增负重的收益。
+            // 所有单仍须经过交易入口复验，不能动用旅途装备和已留给雇约的空间。
+            bids.sort_by(|a,b|compare_margin(a.1,b.1));
+            for (key,_) in bids{
                 let mut s=Selection::default();
                 s.targets.insert("offer".into(),key);
                 let _=self.trade(c,id,"offer.accept",&s);
@@ -449,4 +458,31 @@ fn return_load_is_reserved_before_a_porter_accepts_and_rechecked_at_delivery(){
     g.trade(&c,seller,"offer.accept",&buy).unwrap();
     g.mutate_obligation(&c,seller,"obligation.fulfill",&hand).unwrap();
     assert!(g.ledger.mass(&c,buyer)<=i128::from(g.actors[buyer].motion(&c,&g.actors[buyer].body).capacity));
+}
+
+fn return_margin(price:i64,batch:i64,units:i64,paid:i64,mass:i128)->Option<(i128,i128)>{
+    let gain=i128::from(price)*i128::from(units)-i128::from(paid)*i128::from(batch);
+    if gain<=0||batch<=0{return None;}
+    Some((gain,mass.max(0).checked_mul(batch.into())?))
+}
+
+fn compare_margin(a:Option<(i128,i128)>,b:Option<(i128,i128)>)->std::cmp::Ordering{
+    match (a,b){
+        (Some((p,q)),Some((x,y)))=>match (x.checked_mul(q),p.checked_mul(y)){
+            (Some(m),Some(n))=>m.cmp(&n),
+            _=>(x as f64/y as f64).total_cmp(&(p as f64/q as f64)),
+        },
+        _=>a.is_some().cmp(&b.is_some()),
+    }
+}
+
+#[test]
+fn return_purchase_uses_net_load_and_keeps_equal_offers_in_sequence(){
+    let light=return_margin(4,2,2,2,100);
+    let heavy=return_margin(4,2,2,1,200);
+    assert!(compare_margin(light,heavy).is_lt());
+    assert_eq!(compare_margin(light,return_margin(2,1,1,1,50)),std::cmp::Ordering::Equal);
+    assert!(compare_margin(None,light).is_lt());
+    assert!(compare_margin(return_margin(4,2,2,3,-1),light).is_lt());
+    assert!(return_margin(2,2,2,2,200).is_none());
 }
