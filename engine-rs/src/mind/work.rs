@@ -163,6 +163,7 @@ impl Game{
                         if !b.routes_ready{self.routes(c,id,b);}
                         // 现金需求即使同量也须重验原料。现货、直接应单、易物仍各用原入口。
                         if priced&&!b.batch_source(g,&mut Vec::new()){
+                            b.trace_batch(g,"no_batch_source");
                             let barter=b.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&o.goods.want==g&&!o.goods.gives_money)
                                 .map(|o|i128::from(o.want_qty)).sum::<i128>();
                             cash.retain(|(o,_)|o.want!=g);
@@ -175,6 +176,7 @@ impl Game{
                         }
                         if !priced&&!b.can_supply(g){continue;}
                     }
+                    if priced{b.trace_batch(g,if available{"ready"}else{"batch_source"});}
                     if same{continue;}
                     let entry=(g,qty,Trace{minute:now,repeats:0});
                     match position{
@@ -969,6 +971,13 @@ impl<'a> Belief<'a>{
         }))
     }
 
+    // 仅记录已经执行到的判据，不为追踪另算库存、价格或路线。
+    fn trace_batch(&self,g:Good,stage:&str){
+        if self.trace_focus{
+            eprintln!("CASH-BATCH {}",serde_json::json!([self.view.minute,self.view.id,g,stage]));
+        }
+    }
+
     // 同一货种的整批只估一次。原单不能拆分，按单价与单号累计本趟能交的件数。
     fn priced_batch(&self)->Option<Plan>{
         if self.recall.cash_orders.is_empty()||self.recall.job.is_some()||self.hours.1.is_none(){return None;}
@@ -986,12 +995,12 @@ impl<'a> Belief<'a>{
         for ((g,coin),mut bids) in demand{
             let name=self.products.name(g);
             let spare=(self.ready_to_sell(g)-self.pledged(g)).max(0);
-            if spare>0&&self.stalled(g,spare)||self.feeling(name){continue;}
+            if spare>0&&self.stalled(g,spare)||self.feeling(name){self.trace_batch(g,"stalled_or_needed");continue;}
             bids.sort_unstable_by(|a,b|(i128::from(b.qty)*i128::from(a.count)).cmp(&(i128::from(a.qty)*i128::from(b.count))).then(a.seq.cmp(&b.seq)));
             let currency=self.products.name(coin);
             let mut consider=|step:Plan,minutes:i64,units:i128,cost:i128|{
                 let arrive=v.minute.checked_add(minutes)?;
-                if arrive>=self.hours.1?||!self.affords(minutes){return None;}
+                if arrive>=self.hours.1?||!self.affords(minutes){self.trace_batch(g,"return_time");return None;}
                 let mut left=units;
                 let mut gross=0i128;
                 for o in &bids{
@@ -1000,7 +1009,7 @@ impl<'a> Belief<'a>{
                     left-=i128::from(o.count);
                     if left==0{break;}
                 }
-                if gross<=cost{return None;}
+                if gross<=cost{self.trace_batch(g,"no_margin");return None;}
                 let rank=Margin{coin,net:gross-cost,minutes:minutes.max(1),product:g,seq:bids[0].seq};
                 if best.as_ref().is_none_or(|(old,_)|rank.better(old)){best=Some((rank,step));}
                 Some(())
@@ -1024,9 +1033,9 @@ impl<'a> Belief<'a>{
             for &(key,r,skill) in &self.craft{
                 let Some(out)=r.outputs.iter().find(|o|o.resource==name)else{continue;};
                 let Some(run)=self.parameters.production(self.scale,r,skill,out.qty,1)else{continue;};
-                let Some(station)=self.station(r,self.town)else{continue;};
+                let Some(station)=self.station(r,self.town)else{self.trace_batch(g,"station");continue;};
                 let floor=run.minutes+back+station.map_or(0,|t|2*t.minutes);
-                if !bids.iter().any(|o|o.expires-v.minute>floor&&i128::from(o.count)<=run.expected){continue;}
+                if !bids.iter().any(|o|o.expires-v.minute>floor&&i128::from(o.count)<=run.expected){self.trace_batch(g,"deadline_or_yield");continue;}
                 let mut load=self.carried_mass();
                 let mut spent=0;
                 let mut cost=0;
@@ -1037,8 +1046,8 @@ impl<'a> Belief<'a>{
                         .find_map(|(it,n)|{
                             let &k=self.products.physical.get(it)?;
                             let item=self.products.name(k);
-                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){return None;}
-                            let (price,units)=self.reference(item,currency)?;
+                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){self.trace_batch(g,"not_spare");return None;}
+                            let Some((price,units))=self.reference(item,currency)else{self.trace_batch(g,"input_price");return None;};
                             Some((k,n,(n*price+units-1)/units))
                         });
                     let Some((k,n,price))=selected else{return false;};
@@ -1050,10 +1059,10 @@ impl<'a> Belief<'a>{
                 });
                 let result_mass=r.outputs.iter().map(|o|i128::from(o.qty)*i128::from(self.items[&o.resource].mass)).sum::<i128>();
                 if !enough||cost<=0||load+(result_mass-spent).max(0)>i128::from(v.motion.capacity)
-                    ||!self.keeps(g,&delta)||!self.provisioned(r,1,&mut vec![g]){continue;}
+                    ||!self.keeps(g,&delta)||!self.provisioned(r,1,&mut vec![g]){self.trace_batch(g,"batch_constraints");continue;}
                 if let Some((step,dt))=self.produce(key,r,skill,name,None){
                     consider(step,dt+back+station.map_or(0,|t|t.minutes),run.expected,cost);
-                }
+                }else{self.trace_batch(g,"produce");}
             }
         }
         best.map(|(_,step)|step)

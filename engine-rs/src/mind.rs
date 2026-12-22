@@ -59,6 +59,7 @@ struct Belief<'a>{
     payer:bool,
     supply_contract:bool,
     focus:bool,
+    trace_focus:bool,
     flow:bool,
     kin:Vec<std::borrow::Cow<'a,crate::memory::Kin>>,
     house_bids:Vec<(crate::index::Good,i128)>,
@@ -641,9 +642,10 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
+        let focus=self.metrics.focus.contains(id);
         Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),meal_wait:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,house_bids,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
-            focus:self.metrics.focus.contains(id),
+            focus,trace_focus:focus&&self.metrics.trace.is_some(),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
@@ -784,6 +786,9 @@ impl Game{
                 remember=false;
                 let _memory=Phase::Memory.start();
                 if let Some((job,orders,cash))=self.order_update(c,id,&mut belief){
+                    if belief.trace_focus{
+                        eprintln!("CASH-UPDATE {}",serde_json::json!([now,id,&cash]));
+                    }
                     let r=self.recall_mut(id);
                     r.job=job;
                     r.orders=orders;
@@ -971,6 +976,9 @@ impl Game{
                 }
                 let home_trip=b.trips.iter().find(|t|t.place==b.home).map(|t|(t.common,&t.products));
                 let home_seen=v.recalled.iter().find(|(site,_)|*site==b.home).map(|(_,o)|(o.goods_seen,&o.household));
+                if b.trace_focus&&!b.recall.cash_orders.is_empty(){
+                    eprintln!("CASH-HELD {}",serde_json::json!([self.minute,id,&b.recall.cash_orders]));
+                }
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
                     "home":b.home,"homeTrip":home_trip,"homeSeen":home_seen,"own":own,"pieces":pieces,"stock":stock,"stall":b.recall.stall,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
