@@ -21,6 +21,7 @@
   {
    "key": "householdUse",
    "value": {
+    "hearthTypes": ["fac_house","fac_inn","fac_common_kitchen","fac_forge"],
     "fuels": {"res_wood": 16000},
     "heatKj": 24000, "comfort": 0.8, "energyNeed":"bneed_satiety", "coldFraction":0.25, "clothing":0.5, "efficiency": 0.22,
     "apparel": [{"item":"item_clothes","n":1}],
@@ -33,7 +34,7 @@
    },
    "source": "FAO SFM Toolbox, Wood energy (https://www.fao.org/sustainable-forest-management-toolbox/modules/wood-energy/3/en)；亮圳 12-04 使用周期与 011 范围",
    "grade": "designed",
-   "basis": "literature：风干木材低热值约 16 MJ/kg，design_spec，D5 传热估算。小火有效功率约 278 W，全天折 24 MJ，灶热效率 22%。季节温暖度按 _vocab.season 的太原月温归一，约 −5 至 25 ℃，夜间室内按 19 ℃ 舒适线折 0.8。静卧约 80 W，遮蔽后每度额外散热约 0.83 W，24 ℃ 温差下产热需求最多加四分之一，干衣将热阻加倍。仅按住处实睡时长和温差线性计额外热量，炉火仅抵这部分。粗布衫按 300 个穿用日，镰按 2000 次有效采收，臼按 1000 批舂磨。按每日 5 次采收或 2 批舂磨折合 400、500 个作业日。只给有耕地使用权的农户配农具。剩最后十分之一寿命时优先修理，约留一月穿用或 200 趟收割作准备。破衫中可裁 0.3 kg 布片，余 0.2 kg 烂去。补片最多覆盖半件，绑柄只能修护柄部约四分之一。"
+   "basis": "literature：风干木材低热值约 16 MJ/kg，design_spec，D5 传热估算。小火有效功率约 278 W，全天折 24 MJ，灶热效率 22%。季节温暖度按 _vocab.season 的太原月温归一，约 −5 至 25 ℃，夜间室内按 19 ℃ 舒适线折 0.8。静卧约 80 W，遮蔽后每度额外散热约 0.83 W，24 ℃ 温差下产热需求最多加四分之一，干衣将热阻加倍。实睡时长和温差决定额外耗能，露宿、借宿同计。民宅、客店、共灶和铁作设有固定炉灶，只有在自家住处实际烧掉的家用燃料才能供暖，余热按同户实睡时间共享。粗布衫按 300 个穿用日，镰按 2000 次有效采收，臼按 1000 批舂磨。按每日 5 次采收或 2 批舂磨折合 400、500 个作业日。只给有耕地使用权的农户配农具。剩最后十分之一寿命时优先修理，约留一月穿用或 200 趟收割作准备。破衫中可裁 0.3 kg 布片，余 0.2 kg 烂去。补片最多覆盖半件，绑柄只能修护柄部约四分之一。"
   },
   {
    "key": "obligationReason",

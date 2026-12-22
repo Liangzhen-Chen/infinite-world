@@ -16,6 +16,7 @@ pub struct Usage{
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Household{
+    pub hearth_types:BTreeSet<String>,
     pub fuels:Table<i64>,pub energy_need:String,pub cold_fraction:f64,pub clothing:f64,pub heat_kj:i64,pub comfort:f64,pub efficiency:f64,
 }
 
@@ -196,7 +197,7 @@ impl Game{
         }
         Ok(())
     }
-    // 日界与调度器同步，按穿着边计日，取暖只结算住处实际睡过的时间。
+    // 日界与调度器同步，按穿着边计日。
     pub(crate) fn domestic(&mut self,c:&County)->Result<(),Refusal>{
         let day=self.minute/c.day;
         let names=self.names().clone();
@@ -218,8 +219,9 @@ impl Game{
     // 只由取走待结算活动的写口调用。按实际睡眠与炉火区间的交集共享余热。
     pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
         let a=&self.actors()[id];
-        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()||elapsed<=0{return Ok(());}
-        let Some(town)=c.places[a.site()].town.as_deref() else{return Ok(())};
+        if elapsed<=0{return Ok(());}
+        let place=&c.places[a.site()];
+        let town=place.town.as_deref().ok_or(UNKNOWN)?;
         let h=&c.usage.home;
         let warmth=c.season(town,start/c.day).and_then(|(_,s)|s["warmth"].as_f64()).ok_or(UNKNOWN)?;
         let cold=(1.-warmth/h.comfort).clamp(0.,1.);
@@ -230,6 +232,13 @@ impl Game{
             &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
         let extra=(rate as f64*h.cold_fraction*cold*if dressed{1.-h.clothing}else{1.}*elapsed as f64/c.day as f64).round() as i64;
         if extra<=0{return Ok(());}
+        // 离家时不能借用自家余火，也不能消耗借宿处的柴或替主人派采买。
+        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()
+            ||!place.facility.as_ref().is_some_and(|kind|h.hearth_types.contains(kind)){
+            self.chill(c,id,index,extra);
+            self.notice(c,id,"notice_cold","",0);
+            return Ok(());
+        }
         let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
         let end=start+elapsed;
         let (from,until)=self.hearth(&owner).unwrap_or((start,start));
@@ -347,6 +356,50 @@ fn actual_fire_must_reconcile_with_county_outflow(){
     let actual=g.ledger().outflow().get(res).copied().unwrap_or(0)-before;
     assert_eq!(actual,g.metrics.combustion.iter().map(|x|x.3).sum::<i128>(),"fire versus outflow");
     g.verify_invariants(&c).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn cold_sleep_away_cannot_draw_from_the_home_fire(){
+    use crate::{day0::Day0,game::Action};
+    use std::path::Path;
+    let mut d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut d).unwrap();
+    let (id,r)=c.residents.iter().find(|(_,r)|!r.body.household.is_empty()&&
+        c.places[&r.place].facility.as_ref().is_some_and(|f|c.usage.home.hearth_types.contains(f))).unwrap();
+    let home=&r.place;
+    let owner=&r.body.household[0];
+    let outdoors=c.places[home].town.as_ref().unwrap();
+    let guest=&c.residents.values().find(|other|other.place!=*home&&c.places[&other.place].town.as_ref()==Some(outdoors)
+        &&c.places[&other.place].structure.as_ref().is_some_and(|s|s.roofed)).unwrap().place;
+    let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
+    let span=c.usage.home.minutes(&c,&src.product).unwrap();
+    let night=|c:&County,site:&str,fuel:bool|{
+        let mut g=Game::new(c);
+        g.resident_start(c,c.residents.keys().cloned().collect()).unwrap();
+        if fuel{
+            g.post(c,&[Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:src.product.clone(),
+                qty:1,to:Some((owner.clone(),Some(home.clone())))}]).unwrap();
+        }
+        if site!=home{g.land(c,id,site.into(),c.arrive(id,site,g.minute).unwrap(),None);}
+        let end=g.minute+span;
+        g.begin(c,id,Action::Sleep,end).unwrap();
+        g.advance(c,end,Some(id)).unwrap();
+        g.verify_invariants(c).unwrap();
+        let debt=g.actors()[id].body.needs.iter().find(|n|n.id==c.usage.home.energy_need).unwrap().severity;
+        let burnt=g.ledger().outflow().get(&src.product).copied().unwrap_or(0);
+        assert_eq!(g.ledger().held(owner).filter(|(_,l)|l.resource==src.product).map(|(_,l)|l.qty).sum::<i128>()+burnt,i128::from(fuel));
+        (debt,burnt)
+    };
+    c.usage.home.comfort=c.season(outdoors,c.at/c.day).unwrap().1["warmth"].as_f64().unwrap();
+    let warm=night(&c,home,true);
+    c.usage.home.comfort=1.;
+    let unheated=night(&c,home,false);
+    assert_eq!(night(&c,outdoors,true),unheated);
+    assert_eq!(night(&c,guest,true),unheated);
+    assert_eq!((warm.1,unheated.1),(0,0));
+    assert!(unheated.0>warm.0);
+    assert_eq!(night(&c,home,true),(warm.0,1));
 }
 
 #[cfg(test)]
