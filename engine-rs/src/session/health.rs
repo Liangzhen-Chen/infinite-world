@@ -65,6 +65,7 @@ fn real_county_140_days(){
     let mut broken=0;
     let mut worst=0;
     let mut household=0;
+    let mut cooking=0;
     let mut charges=Vec::new();
     let mut previous=std::collections::BTreeMap::new();
     let mut peak=0;
@@ -128,8 +129,13 @@ fn real_county_140_days(){
         }
         for (recipe,resource,qty) in &g.metrics.transformed{
             if resource=="res_wood"{
-                assert!(c.recipes[recipe].outputs.iter().any(|o|o.resource==pot)&&*qty>0,"unclassified wood use {recipe}");
-                kiln+=qty;
+                let out=&c.recipes[recipe].outputs;
+                assert!(*qty>0);
+                if out.iter().any(|o|o.resource==pot){kiln+=qty;}
+                else{
+                    assert!(out.iter().any(|o|c.items[&o.resource].supply.values().any(|s|s.contains_key(&c.usage.home.energy_need))),"unclassified wood use {recipe}");
+                    cooking+=qty;
+                }
             }
         }
         broken+=losses;
@@ -209,14 +215,14 @@ fn real_county_140_days(){
             assert_eq!(used["res_clay"],made[pot]/5*4);
             assert_eq!(kiln,made[pot]/5);
             assert!(household>0);
-            assert_eq!(used["res_wood"],kiln+household);
-            let reconciles=|rows:&[i128]|used["res_wood"]==kiln+rows.iter().sum::<i128>();
+            assert_eq!(used["res_wood"],kiln+cooking+household);
+            let reconciles=|rows:&[i128]|used["res_wood"]==kiln+cooking+rows.iter().sum::<i128>();
             assert!(reconciles(&charges));
             let mut duplicate=charges.clone();
             duplicate.push(charges[0]);
             assert!(!reconciles(&duplicate));
             assert!(!reconciles(&charges[1..]));
-            println!("FUEL household={household} kiln={kiln} outflow={}",used["res_wood"]);
+            println!("FUEL heating={household} cooking={cooking} kiln={kiln} outflow={}",used["res_wood"]);
             assert!(pot_export);
         }
         if day==90{assert!(replacement&&salt_export&&market>0);}

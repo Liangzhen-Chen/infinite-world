@@ -235,6 +235,9 @@ impl Game {
                     break 'option;
                 }
             }
+            if !found&&!released&&group.iter().any(|o|o.consumed&&o.items.iter().any(|k|c.products.physical.get(k).is_some_and(|g|c.products.fuel[g.0]))){
+                return Err("why_missing_fuel");
+            }
             if !found&&!released{return Err(if group.first().is_some_and(|x|x.consumed){"why_missing_input"}else{"why_missing_tool"});}
         }
         Ok(legs)
@@ -482,7 +485,10 @@ impl Game {
                 let (name,record)=self.actors()[id].body.practice(c,&recipe,done,self.minute)?;
                 #[cfg(test)]
                 let inputs=plan.legs.iter().filter(|l|l.to.is_none()).map(|l|(recipe.clone(),l.resource.clone(),l.qty)).collect::<Vec<_>>();
+                let fuel:Vec<_>=plan.legs.iter().filter(|l|l.to.is_none()&&c.usage.home.fuels.contains_key(&l.resource))
+                    .map(|l|(l.resource.clone(),l.qty)).collect();
                 self.use_pieces(c,id,plan.legs,&plan.tools)?;
+                for (resource,n) in fuel{self.notice(c,id,"notice_firing",&resource,n);}
                 self.metrics.used_tools+=plan.tools.len() as u64;
                 #[cfg(test)]
                 self.metrics.transformed.extend(inputs);
@@ -491,7 +497,8 @@ impl Game {
                 facts=plan.facts;
                 facts["asked"]=json!(batches);
             }
-            Action::Wait|Action::Sleep|Action::Await=>{}
+            Action::Sleep=>self.warm_rest(c,id,started,elapsed)?,
+            Action::Wait|Action::Await=>{}
         }
         let observation=crate::phases::Phase::Observation.start();
         // 原版 observer.onPlaced / onAway 才写取用点和市场记忆。

@@ -146,9 +146,32 @@ try{
   const [wet,r]=Object.entries(c.recipes).find(([,r])=>input(r,raw)&&input(r,plan.draw.product));
   const reachable=k=>carried(k)+v.scene.goods.filter(x=>x.mine&&x.resource===k).reduce((n,l)=>n+Number(l.qty),0);
   const required=[raw,plan.draw.product].map(k=>[k,reachable(k),input(r,k).qty]);
+  const fuel=Object.keys(c.usage.home.fuels).find(k=>input(r,k));
+  const need=input(r,fuel).qty;
+  assert.equal(reachable(fuel),0);
+  const denied=v.unavailable.find(a=>a.act===make.act);
+  assert.equal(denied?.facts?.reason,'why_missing_fuel',JSON.stringify(v.unavailable));
+  const rejected=await post({payload:'act',act:make.act,slots:{recipe:0},numbers:{batches:1},stateSeq:v.stateSeq});
+  assert.equal(rejected.facts.reason,'why_missing_fuel');
+  await show();
+  for(const [k,n] of required)assert.equal(reachable(k),n);
+  const [firewood]=sites.find(([id,p])=>p.landmark&&p.anchor&&p.town===c.places[plan.station].town&&
+    c.sources[id]?.some(s=>s.product===fuel&&Number(s.qty)>=need))??[];
+  assert.ok(firewood,JSON.stringify(Object.keys(c.sources).filter(k=>c.sources[k].some(s=>s.product===fuel))));
+  await walk(firewood);
+  const gather=find('take');
+  const tree=c.sources[firewood].find(s=>s.product===fuel);
+  const t=gather.slots.stock.indexOf(tree.stock);
+  const m=gather.cascade.method.allow[t][0];
+  const duration=Math.ceil(need*c.items[fuel].mass/c.parameters.methods[gather.slots.method[m]].rate);
+  await act(gather,{point:gather.slots.point.indexOf(firewood),stock:t,method:m},{minutes:duration});
+  assert.ok(carried(fuel)>=need);
+  await walk(plan.station);
+  required.push([fuel,reachable(fuel),need]);
   const batch=find('craft');
   const wetResult=await act(batch,{recipe:batch.slots.recipe.indexOf(wet)},{batches:1});
   assert.equal(wetResult.facts.batches,1);
+  assert.ok(v.self.notices.some(e=>e.code==='notice_firing'&&e.resource===fuel&&e.qty===need));
   for(const [k,before,n] of required)assert.equal(reachable(k),before-n);
   for(const out of r.outputs){
     const floor=v.scene.goods.filter(x=>x.mine&&x.resource===out.resource).reduce((n,l)=>n+Number(l.qty),0);

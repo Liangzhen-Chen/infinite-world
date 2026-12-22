@@ -285,7 +285,8 @@ impl County {
         }
         let h=&c.usage.home;
         if h.fuels.is_empty()||h.fuels.iter().any(|(k,v)|*v<=0||c.items.get(k).is_none_or(|it|it.mass<=0||!it.trade))||
-            h.cooking_kj<=0||h.heat_kj<0||!(0.<h.efficiency&&h.efficiency<=1.&&0.<h.comfort&&h.comfort<=1.){
+            h.heat_kj<=0||!(0.<h.cold_fraction&&h.cold_fraction<=1.&&0.<=h.clothing&&h.clothing<=1.)||
+            c.residents.values().any(|r|!r.body.needs.iter().any(|n|n.id==h.energy_need&&n.asleep>0))||!(0.<h.efficiency&&h.efficiency<=1.&&0.<h.comfort&&h.comfort<=1.){
             return Err("invalid household heating".into());
         }
         for (name,r) in &c.usage.rules{

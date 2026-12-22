@@ -128,7 +128,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     list.replaceChildren();
     for(const item of self.carried){
       const line=node('div','item');
-      line.append(node('span','',name(item.resource)),amountNode(item.resource,item.balance));
+      line.append(node('span','',name(item.resource)+(item.durability==null?'':` ${Math.round(item.durability*100)}%`)),amountNode(item.resource,item.balance));
       for(const a of view.menu){
         if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'||a.direction==='put'))continue;
         const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carried);
@@ -139,6 +139,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     if(!list.childElementCount)list.append(t('noBag'));
     news.replaceChildren(node('h2','',t('news')));
     const warnings=self.needs.filter(n=>data.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity).map(n=>name(n.status)+' '+Math.round(n.severity*100)+'%');
+    for(const e of self.notices??[])warnings.push(name(e.code)+(e.qty?' '+name(e.resource)+' ×'+e.qty:''));
     if(now.loadRatio>1)warnings.unshift(load.textContent);
     if(data.county.travel)warnings.unshift(t('onRoad',name(data.county.travel.to)));
     if(lastReply?.stoppedByWatch)warnings.unshift(name(layout.notices.interrupted));

@@ -227,6 +227,8 @@ pub struct Game {
     pub seats: BTreeSet<String>,
     pub created: Value,
     ledger: Ledger,
+    #[serde(default)]
+    hearths:Table<(i64,i64)>,
     fields:regrowth::Fields,
     pub abandoned:BTreeSet<String>,
     #[serde(default)]
@@ -259,7 +261,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
             occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),checked_inputs:BTreeMap::new(),stopped:false,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
@@ -277,6 +279,12 @@ impl Game {
         self.stopped=false;
     }
 
+    pub(crate) fn notice(&mut self,c:&County,id:&str,code:&str,name:&str,n:i128){
+        if self.metrics.flow{eprintln!("USE {} {id} {code} {name} {n}",self.minute);}
+        if self.seats.contains(id){
+            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":id,"minute":self.minute,"code":code,"resource":name,"qty":n}));
+        }
+    }
     pub fn log_event(&mut self,c:&County,event:Value){
         self.metrics.event_count+=1;
         if self.events.len()>=c.day as usize{self.events.remove(0);}
@@ -578,6 +586,7 @@ impl Game {
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
+            self.notice(c,id,"notice_broken",&name,1);
             if let Some(a)=self.actors.get_mut(&owner){a.body.holdings.retain(|h|h["subject"]!=instance);}
             #[cfg(test)]
             {*self.metrics.losses.entry(name.clone()).or_default()+=1;self.metrics.lost_pieces.push((owner,name.clone()));}
@@ -608,6 +617,13 @@ impl Game {
         Ok(())
     }
 
+    pub(crate) fn hearth(&self,owner:&str)->Option<(i64,i64)>{self.hearths.get(owner).copied()}
+    pub(crate) fn heated(&mut self,owner:String,span:(i64,i64)){self.hearths.insert(owner,span);}
+    pub(crate) fn chill(&mut self,c:&County,id:&str,index:usize,extra:i64){
+        let a=self.actors.get_mut(id).unwrap();
+        a.project_body(c,self.minute,true,true);
+        crate::body::add_need(&mut a.body.needs,index,extra);
+    }
     pub(crate) fn consume(&mut self,c:&County,id:&str,resource:&str,n:i64){
         let a=self.actors.get_mut(id).unwrap();
         let item=&c.items[resource];

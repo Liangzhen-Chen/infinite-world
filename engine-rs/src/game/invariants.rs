@@ -3,6 +3,12 @@ use super::*;
 impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
         self.verify_routes(c)?;
+        if !self.hearths.is_empty(){
+            let homes:BTreeSet<_>=self.actors.ids().map(|i|self.actors[i].body.household.first().unwrap_or(&self.names[i.0])).collect();
+            if self.hearths.iter().any(|(h,&(from,to))|!homes.contains(h)||from<c.at||from>self.minute||to<=from||to>self.minute+c.usage.home.max_burn(c)){
+                return Err("invalid hearth interval".into());
+            }
+        }
         self.verify_fields(c)?;
         self.verify_agreements(c)?;
         if self.actors.is_empty(){

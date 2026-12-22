@@ -10,7 +10,15 @@ impl Session {
         if n>=(1usize<<53)||now<c.at||now>=(1i64<<53)||point.inputs.len()>c.day as usize+1
             ||point.offset>0&&point.inputs.len()!=c.day as usize+1
             ||point.events.len()>c.day as usize
-            ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false
+            ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false&&!(e["ok"]==true&&
+                e["actor"].as_str().is_some_and(|id|point.seats.contains(id))&&
+                e["minute"].as_i64().is_some_and(|t|(c.at..=now).contains(&t))&&
+                e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
+                    Some("notice_firing"|"notice_heating")=>c.usage.home.fuels.contains_key(r)&&e["qty"].as_i64().is_some_and(|q|q>0),
+                    Some("notice_cold")=>r.is_empty()&&e["qty"]==0,
+                    Some("notice_mended"|"notice_broken")=>c.usage.rules.contains_key(r)&&e["qty"]==1,
+                    _=>false,
+                }))
                 ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
                 ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors().find(name).is_none())))
             ||point.offers().len() as u64>point.offer_seq()||point.offer_seq()>=(1u64<<53){return Err(CORRUPT);}
@@ -201,7 +209,7 @@ mod tests{
         (present,locked)
         };
         let (present,locked)=inspect(&s.game);
-        let county:Vec<_>=s.game.ledger().goods().iter().flat_map(|(id,rows)|rows.values().map(move |l|(id,l)))
+        let county:Vec<_>=s.game.ledger().goods().into_iter().flat_map(|(id,rows)|rows.values().map(move |l|(id,l)))
             .filter(|(_,l)|l.purpose==c.parameters.escrow).map(|(id,l)|(id,&l.resource,l.qty)).collect();
         println!("MARKET-SAVE 45 09:00 present={present} visitor_locked={locked} county={county:?}");
         assert!(present>0);

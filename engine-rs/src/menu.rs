@@ -132,6 +132,7 @@ impl Game {
                         let mut choices=Vec::new();
                         for name in c.recipes.keys(){
                             match self.craft_plan(c,id,name,1,self.minute,None){
+                              Err("why_missing_fuel")=>why=Some("why_missing_fuel"),
                               Err(reason)=>{why.get_or_insert(reason);}
                               Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");

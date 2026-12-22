@@ -16,7 +16,7 @@ pub struct Usage{
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Household{
-    pub fuels:Table<i64>,pub cooking_kj:i64,pub heat_kj:i64,pub comfort:f64,pub efficiency:f64,
+    pub fuels:Table<i64>,pub energy_need:String,pub cold_fraction:f64,pub clothing:f64,pub heat_kj:i64,pub comfort:f64,pub efficiency:f64,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +158,7 @@ impl Game{
         self.metrics.spilled+=spill as u64;
         let pieces=losses.len();
         for (_,g,had) in losses{
+            self.notice(c,id,"notice_broken",c.products.name(g),1);
             #[cfg(test)]
             {*self.metrics.losses.entry(c.products.names[g.0].clone()).or_default()+=1;}
             self.replacement(c,id,c.products.name(g),had.into());
@@ -187,24 +188,17 @@ impl Game{
         self.post(c,fire)?;
         self.metrics.fires+=1;
         #[cfg(test)]
-        for leg in fire{self.metrics.combustion.push((self.minute/c.day,owner.to_owned(),leg.resource.clone(),leg.qty));}
+        for leg in fire{self.metrics.combustion.push((self.minute,owner.to_owned(),leg.resource.clone(),leg.qty));}
         Ok(())
     }
-    // 日界与调度器同步，按穿着边计日，家中同灶只点一次火。无人留守时不扣远处库存。
+    // 日界与调度器同步，按穿着边计日，取暖只结算住处实际睡过的时间。
     pub(crate) fn domestic(&mut self,c:&County)->Result<(),Refusal>{
         let day=self.minute/c.day;
         let names=self.names().clone();
-        let mut cooks=Table::new();
         for i in self.actors().ids(){
             let a=&self.actors()[i];
             if a.lost||a.outside(){continue;}
             let id=&names[i.0];
-            if a.home.as_ref()==Some(a.site())&&a.on_road().is_none(){
-                let owner=a.body.household.first().unwrap_or(id);
-                let ready=(a.motion(c,&a.body).capacity,i);
-                let best=cooks.entry(owner.clone()).or_insert(ready);
-                if ready>*best{*best=ready;}
-            }
             let worn:Vec<_>=self.ledger().held(id).filter(|(_,l)|l.holding.is_some()&&l.place.is_none()&&
                 c.usage.rules.get(&l.resource).is_some_and(|r|r.days)&&l.holding.as_deref()==c.wearable(l)&&
                 l.wear.is_none_or(|(_,d)|d<day)).map(|(key,_)|(id.clone(),key.clone(),1)).collect();
@@ -213,41 +207,64 @@ impl Game{
                 self.metrics.dressed+=worn.len() as u64;
             }
         }
-        let home=&c.usage.home;
-        let mut heat=Table::new();
-        for (owner,(_,i)) in cooks{
-            let id=&names[i.0];
-            let a=&self.actors()[i];
-            let Some(town)=c.places[a.site()].town.as_deref() else{continue};
-            let need=*heat.entry(town.to_owned()).or_insert_with(||{
-                let warmth=c.season(town,day).and_then(|(_,s)|s["warmth"].as_f64()).expect("seasonal warmth");
-                let cold=(1.-warmth/home.comfort).clamp(0.,1.);
-                ((home.cooking_kj as f64+cold*home.heat_kj as f64)/home.efficiency).ceil() as i128
-            });
-            let mut left=need;
-            let mut fire=Vec::new();
-            for (key,l) in self.ledger().held(&owner){
-                if !l.spendable||l.place.as_ref()!=Some(a.site()){continue;}
-                let Some(unit)=home.energy(c,&l.resource) else{continue};
-                let qty=l.qty.min((left+unit-1)/unit);
-                fire.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:None});
-                left-=qty*unit;
-                if left<=0{break;}
-            }
-            if !fire.is_empty(){
-                self.burn(c,&owner,&fire)?;
-            }
-            if left>0{
-                let name=home.fuels.keys().max_by_key(|k|home.fuels[*k]).ok_or(UNKNOWN)?;
-                let unit=home.energy(c,name).ok_or(UNKNOWN)?;
-                let target=(need*i128::from(c.parameters.market.period_days)+unit-1)/unit;
-                self.replacement(c,id,name,target);
-            }
+        Ok(())
+    }
+
+    // 只由取走待结算活动的写口调用。按实际睡眠与炉火区间的交集共享余热。
+    pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
+        let a=&self.actors()[id];
+        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()||elapsed<=0{return Ok(());}
+        let Some(town)=c.places[a.site()].town.as_deref() else{return Ok(())};
+        let h=&c.usage.home;
+        let warmth=c.season(town,start/c.day).and_then(|(_,s)|s["warmth"].as_f64()).ok_or(UNKNOWN)?;
+        let cold=(1.-warmth/h.comfort).clamp(0.,1.);
+        if cold<=0.{return Ok(());}
+        let Some(index)=a.body.needs.iter().position(|n|n.id==h.energy_need) else{return Ok(())};
+        let rate=a.body.needs[index].asleep;
+        let dressed=self.ledger().carried(id).any(|l|l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)
+            &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
+        let extra=(rate as f64*h.cold_fraction*cold*if dressed{1.-h.clothing}else{1.}*elapsed as f64/c.day as f64).round() as i64;
+        if extra<=0{return Ok(());}
+        let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
+        let end=start+elapsed;
+        let (from,until)=self.hearth(&owner).unwrap_or((start,start));
+        let shared=(until.min(end)-from.max(start)).max(0);
+        let mut left=elapsed-shared;
+        if left==0{return Ok(());}
+        let mut fire=Vec::new();
+        for (key,l) in self.ledger().held(&owner){
+            if !l.spendable||l.place.as_ref()!=Some(a.site()){continue;}
+            let Some(unit)=h.minutes(c,&l.resource) else{continue};
+            let qty=l.qty.min(i128::from((left+unit-1)/unit));
+            fire.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:None});
+            left-=qty as i64*unit;
+            if left<=0{break;}
+        }
+        if !fire.is_empty(){
+            self.burn(c,&owner,&fire)?;
+            let origin=if shared>0{from.min(start)}else{start};
+            self.heated(owner,(origin,if shared>0{until.max(end-left)}else{end-left}));
+            for l in fire{self.notice(c,id,"notice_heating",&l.resource,l.qty);}
+        }
+        if left>0{
+            let name=h.fuels.keys().max_by_key(|k|h.fuels[*k]).ok_or(UNKNOWN)?;
+            let unit=h.minutes(c,name).ok_or(UNKNOWN)?;
+            self.replacement(c,id,name,i128::from((elapsed*c.parameters.market.period_days+unit-1)/unit));
+            let offset=crate::body::ratio(extra,elapsed-left,elapsed).clamp(0,extra);
+            self.chill(c,id,index,extra-offset);
+            self.notice(c,id,"notice_cold","",0);
         }
         Ok(())
     }
 }
 impl Household{
+    pub(crate) fn max_burn(&self,c:&County)->i64{
+        self.fuels.keys().filter_map(|name|self.minutes(c,name)).max().unwrap_or_default()
+    }
+    fn minutes(&self,c:&County,name:&str)->Option<i64>{
+        let time=(self.energy(c,name)? as f64*self.efficiency*c.day as f64/self.heat_kj as f64).floor() as i64;
+        (time>0).then_some(time)
+    }
     fn energy(&self,c:&County,name:&str)->Option<i128>{
         Some(i128::from(*self.fuels.get(name)?)*i128::from(c.items[name].mass)/i128::from(c.scale))
     }
@@ -281,5 +298,31 @@ fn refused_fuel_and_duplicate_wear_leave_real_inventory_untouched(){
     g.burn(&c,h,&[charge.clone()]).unwrap();
     assert!(g.burn(&c,h,&[charge]).is_err());
     assert_eq!(g.metrics.combustion.len(),1);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn actual_fire_must_reconcile_with_county_outflow(){
+    use crate::day0::Day0;
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (_,r)=c.residents.iter().find(|(_,r)|!r.body.household.is_empty()).unwrap();
+    let h=&r.body.household[0];
+    let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
+    let res=&src.product;
+    g.post(&c,&[Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:res.clone(),qty:2,to:Some((h.clone(),Some(r.place.clone())))}]).unwrap();
+    let (key,lot)=g.ledger().held(h).find(|(_,l)|l.resource==*res&&l.qty>=2).unwrap();
+    let (key,stock)=(key.clone(),lot.qty);
+    let before=g.ledger().outflow().get(res).copied().unwrap_or(0);
+    let use_one=Leg{from:Source::Lot(h.clone(),key.clone()),resource:res.clone(),qty:1,to:None};
+    g.burn(&c,h,&[use_one]).unwrap();
+    assert_eq!(stock-g.ledger().goods()[h][&key].qty,1);
+    assert_eq!(g.metrics.combustion,[(g.minute,h.clone(),res.clone(),1)]);
+    let actual=g.ledger().outflow().get(res).copied().unwrap_or(0)-before;
+    assert_eq!(actual,g.metrics.combustion.iter().map(|x|x.3).sum::<i128>(),"fire versus outflow");
     g.verify_invariants(&c).unwrap();
 }

@@ -224,7 +224,11 @@ impl Game {
                     row["place"]=json!(site);
                     stored.push(row);
                 } else {
-                    if c.items.contains_key(&lot.resource){carried.push(row.clone());}
+                    if c.items.contains_key(&lot.resource){
+                        let mut piece=row.clone();
+                        if let Some((left,_))=lot.wear{piece["durability"]=json!(left as f64/c.scale as f64);}
+                        carried.push(piece);
+                    }
                     accounts.push(row);
                 }
             }
@@ -259,6 +263,7 @@ impl Game {
                 out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
             }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,
+                "notices":self.events.iter().rev().filter(|e|e["ok"]==true&&e["actor"]==id&&e["minute"].as_i64().is_some_and(|t|self.minute-t<c.day)).collect::<Vec<_>>(),
                 "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
         let menu=self.menu(c,opening,id);
