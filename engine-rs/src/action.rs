@@ -11,6 +11,19 @@ impl crate::data::Parameters {
     }
 }
 
+impl crate::data::Recipe {
+    // 原件先验过且只有一种必需耗材时，缺料拒因才足以指明该买哪一种。
+    pub(crate) fn repair_shortage<'a>(&self,c:&'a County,reason:Refusal)->Option<(&'a str,i64)>{
+        if self.mend.is_none()||reason!="why_missing_input"{return None;}
+        let (materials,targets)=self.inputs.split_last()?;
+        if targets.is_empty()||targets.iter().flatten().any(|i|i.consumed){return None;}
+        let [input]=materials.as_slice() else{return None};
+        let [item]=input.items.as_slice() else{return None};
+        if !input.consumed{return None;}
+        Some((c.products.name(*c.products.physical.get(item)?),input.qty))
+    }
+}
+
 impl County {
     pub fn direction(&self,p:&Value)->Option<Direction>{
         self.parameters.directions.get(p["paramsRX"]["direction"].as_str()?).copied()

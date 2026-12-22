@@ -2,6 +2,35 @@ use crate::{body::Table,data::County,game::Game,ledger::DENIED,view::{Menu,Subje
 use serde_json::{json,Value};
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+#[test]
+fn mend_shortage_is_visible_but_not_selectable(){
+    use std::path::Path;
+    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let act=c.actions.keys().find(|key|c.primitive(key).is_some_and(|p|p["op"]=="craft")).unwrap();
+    let (id,name,material)=c.residents.keys().find_map(|id|g.ledger().held(id).find_map(|(_,lot)|{
+        let service=c.usage.rules.get(&lot.resource)?;
+        let name=service.mend.as_ref()?;
+        if lot.wear?.0>service.threshold{return None;}
+        let rule=&c.recipes[name];
+        let input=rule.inputs.iter().flatten().find(|i|i.consumed)?;
+        let material=c.products.name(c.products.physical[&input.items[0]]);
+        (g.known_count(&c,id,material)==0).then_some((id,name,material))
+    })).unwrap();
+    assert_eq!(g.craft_plan(&c,id,name,1,g.minute,None).err(),Some("why_missing_input"));
+    let menu=g.menu(&c,&[],Some(id));
+    assert!(menu.unavailable.iter().any(|r|r["act"]==*act&&r["slots"]["recipe"]==*name&&
+        r["slots"]["goods"]==material&&r["facts"]["reason"]=="why_missing_input"));
+    assert!(menu.choose(act,&json!({"targets":{"recipe":name},"numbers":{"batches":1}})).is_err());
+    for (key,_) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
+        let can=g.craft_plan(&c,id,key,1,g.minute,None).is_ok();
+        assert_eq!(can,menu.choose(act,&json!({"targets":{"recipe":key},"numbers":{"batches":1}})).is_ok());
+    }
+}
+
 impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
         let mut menu=Menu{optional:Table::new(),causes:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
@@ -130,16 +159,31 @@ impl Game {
                     "recipe"=>{
                         let mut notes=Vec::new();
                         let mut choices=Vec::new();
-                        for name in c.recipes.keys(){
+                        let mut missing=Vec::new();
+                        for (name,recipe) in &c.recipes{
                             match self.craft_plan(c,id,name,1,self.minute,None){
                               Err("why_missing_fuel")=>why=Some("why_missing_fuel"),
-                              Err(reason)=>{why.get_or_insert(reason);}
+                              Err(reason)=>{
+                                if let Some((good,n))=recipe.repair_shortage(c,reason){
+                                    missing.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
+                                        "slots":{"recipe":name,"goods":good},"code":DENIED,"facts":{"reason":reason,"want":n}}));
+                                }
+                                why.get_or_insert(reason);
+                              }
                               Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
                                 notes.push(json!({"minutes":plan.minutes,"sure":label}));
                                 choices.push(name.clone());
                               }
                             }
+                        }
+                        // 只读缺料行不参与可执行槽位，也不能封掉同一动作下能做的配方。
+                        if !missing.is_empty(){
+                            if choices.is_empty()&&why!=Some("why_missing_fuel"){
+                                menu.causes.insert(action.clone(),"why_missing_input");
+                                why=None;
+                            }
+                            menu.unavailable.extend(missing);
                         }
                         r["notes"]["recipe"]=Value::Array(notes);
                         choices
