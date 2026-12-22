@@ -11,11 +11,17 @@ pub(super) enum Step{
 
 impl Belief<'_>{
     // 只从当下实际能吃喝的份量中选。随身交付批次的约定量不能提前吃掉。
-    fn meal_before_return(&self,held:Option<(&str,i64)>)->Option<Step>{
+    fn meal_before_return(&self,held:Option<(&str,i64)>,return_time:Option<i64>)->Option<Step>{
         let mut best=None;
         for (i,n) in self.view.body.needs.iter().enumerate(){
             if n.severity>0&&n.severity>=n.feel.unwrap_or(0){
-                if let Some(choice)=self.local_relief(i,n,self.left(n),true,held){choice.consider(&mut best);}
+                let left=self.left(n);
+                if let Some(choice)=self.local_relief(i,n,left,true,held){
+                    // 到井先饮。只有随身小份且能在身体警戒前到场时，才把这口留到交接后。
+                    if return_time.is_some_and(|t|t<left)&&n.lethal.is_none()&&matches!(&choice.plan,
+                        Plan::Start(Action::Ingest{from:Source::Lot(owner,_),..},1) if owner==self.view.id){continue;}
+                    choice.consider(&mut best);
+                }
             }
         }
         let Plan::Start(action,time)=best?.plan else{return None};
@@ -83,22 +89,21 @@ impl Game{
             if r.remaining==0{
                 let (key,_)=v.lots.iter().find(|(k,l)|l.resource==d.resource&&l.qty>=i128::from(d.qty)&&b.sale_lot(k,l))?;
                 let due=r.deadline_minute?;
-                if let Some(meal)=b.meal_before_return(Some((key,d.qty))){return Some(meal);}
-                if v.site!=r.place{
-                    if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
-                    let (a,t)=trip(&r.place)?;
-                    return (v.minute+t<due).then_some(Step::Go(a,t));
+                if v.site==r.place{
+                    let maker=&self.actors()[&r.issuer];
+                    if maker.site()==&r.place&&!maker.away()&&!maker.busy()&&maker.able(c){
+                        let mut s=Selection::default();
+                        s.targets.insert("id".into(),r.id.clone());
+                        s.lot=Some((id.to_owned(),(*key).clone()));
+                        return Some(Step::Submit(s,b.revisit_at(due)));
+                    }
                 }
-                let maker=&self.actors()[&r.issuer];
+                let back=(v.site!=r.place).then(||trip(&r.place)).flatten().filter(|(_,t)|v.minute+t<due);
+                if let Some(meal)=b.meal_before_return(Some((key,d.qty)),back.as_ref().map(|(_,t)|*t)){return Some(meal);}
+                if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
+                if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
                 let retry=b.revisit_at(due);
-                if maker.site()!=&r.place||maker.away()||maker.busy()||!maker.able(c){
-                    if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
-                    return b.affords(retry-v.minute).then_some(Step::Meet(retry));
-                }
-                let mut s=Selection::default();
-                s.targets.insert("id".into(),r.id.clone());
-                s.lot=Some((id.to_owned(),(*key).clone()));
-                return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));
+                return b.affords(retry-v.minute).then_some(Step::Meet(retry));
             }
             let point=d.source.as_deref()?;
             if !v.here.iter().any(|x|x.point==point){
@@ -113,8 +118,15 @@ impl Game{
         }
         if let Some(r)=b.agreements.iter().copied().find(|r|r.issuer==id){
             if let Some(due)=r.deadline_minute{
-                if let Some(meal)=b.meal_before_return(None){return Some(meal);}
-                if r.share_due().is_some_and(|q|!self.can_receive_share(c,id,&r.deliver.resource,q)){
+                let full=r.share_due().is_some_and(|q|!self.can_receive_share(c,id,&r.deliver.resource,q));
+                let back=(!full&&v.site!=r.place).then(||trip(&r.place)).flatten().filter(|(_,t)|v.minute+t<due);
+                let worker=&self.actors()[r.counterparty.as_deref()?];
+                if !full&&v.site==r.place&&worker.site()==&r.place&&!worker.away()&&!worker.busy()&&worker.able(c)&&r.remaining==0{
+                    let retry=b.revisit_at(due);
+                    if b.affords(retry-v.minute){return Some(Step::Meet(retry));}
+                }
+                if let Some(meal)=b.meal_before_return(None,back.as_ref().map(|(_,t)|*t)){return Some(meal);}
+                if full{
                     let home=b.residence?;
                     if home==v.site{return b.make_room();}
                     let (a,t)=trip(home)?;
@@ -123,11 +135,7 @@ impl Game{
                     let back=c.walk(home,landing,&r.place,ready,v.speed).ok()?.0;
                     return (ready+back.max(1)<due).then_some(Step::Go(a,t));
                 }
-                if v.site!=r.place{
-                    let (a,t)=trip(&r.place)?;
-                    return (v.minute+t<due).then_some(Step::Go(a,t));
-                }
-                let worker=&self.actors()[r.counterparty.as_deref()?];
+                if v.site!=r.place{return back.map(|(a,t)|Step::Go(a,t));}
                 if worker.site()!=&r.place||worker.away(){
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                 }
