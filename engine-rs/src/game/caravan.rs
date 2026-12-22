@@ -435,7 +435,15 @@ fn return_load_is_reserved_before_a_porter_accepts_and_rechecked_at_delivery(){
     let before=balances(&g);
     assert_eq!(g.mutate_obligation(&c,seller,"obligation.fulfill",&hand),Err("why_maker_too_heavy"));
     assert_eq!(before,balances(&g));
-    let unload=offer(&g,buyer,&name,extra,coin,1);
+    // 减负须真实售出一份有进价的随身商货，且收入一文后仍给交割留足重量。
+    let excess=extra*c.items[&name].mass+c.items[coin].mass;
+    let (cargo,qty)=c.routes[c.visitors[buyer].route.unwrap()].supply.iter().find_map(|(k,&[p,q])|{
+        let unit=c.items[k].mass;
+        if unit<=0{return None;}
+        let n=(excess+unit-1)/unit;
+        (n*p<q&&g.payment(buyer,k,n).is_some()).then_some((k,n))
+    }).unwrap();
+    let unload=offer(&g,buyer,cargo,qty,coin,1);
     g.trade(&c,buyer,"offer.post",&unload).unwrap();
     let buy=accept(&g,buyer);
     g.trade(&c,seller,"offer.accept",&buy).unwrap();
