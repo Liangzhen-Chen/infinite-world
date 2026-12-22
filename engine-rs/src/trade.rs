@@ -27,9 +27,12 @@ struct PaymentStock<'a>{
     available:i128,
     total:i128,
 }
+fn payment_eligible(id:&str,lot:&crate::ledger::Lot)->bool{
+    lot.owner==id&&lot.place.is_none()&&lot.spendable&&lot.qty>0
+}
 impl<'a> PaymentStock<'a>{
     fn add(&mut self,g:&Game,c:&County,id:&str,key:&'a String,lot:&'a crate::ledger::Lot){
-        if lot.owner!=id||lot.place.is_some()||!lot.spendable||lot.qty<=0{return;}
+        if !payment_eligible(id,lot){return;}
         self.total+=lot.qty;
         if g.can_pay(c,id,key,lot){
             self.available+=lot.qty;
@@ -449,9 +452,12 @@ impl Game {
                         let goods=o.goods();
                         if !prepared{
                             for &(key,l) in _lots{
+                                if !payment_eligible(id,l){continue;}
                                 let Some(g)=l.good else{continue};
                                 payment.entry(g).or_default().add(self,c,id,key,l);
                             }
+                            #[cfg(test)]
+                            assert!(payment.values().all(|stock|stock.total>0),"ineligible goods in quote payment table");
                             prepared=true;
                         }
                         let stock=payment.get(&goods.want).ok_or("why_not_enough")?;
@@ -459,9 +465,7 @@ impl Game {
                         assert_eq!(stock.free.map(|x|x.0),
                             Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
                         let pay=stock.select(self,c,id,&o.want,o.want_qty,_lots.iter().copied())?;
-                        self.side_payment(c,id,pay.pieces(),&o.give,o.qty,false)?;
-                        self.mobile_goods(c,id,&o.want,o.want_qty,&o.give,o.qty,false)?;
-                        self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)
+                        self.side_payment(c,id,pay.pieces(),&o.give,o.qty,false)
                     }).err();
                 }
             }
@@ -868,3 +872,66 @@ fn deadline(now:i64,minutes:i64)->Result<i64,Refusal>{
 
 #[cfg(test)]
 mod multi_piece;
+
+#[cfg(test)]
+#[test]
+fn quote_payment_table_excludes_ground_and_other_owners(){
+    use crate::{data::Direction,day0::Day0,game::Action};
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (viewer,money)=c.residents.keys().filter(|id|game.actors()[*id].able(&c)).find_map(|id|{
+        let (_,money)=game.ledger().held(id).find(|(k,l)|l.place.is_none()&&l.qty>0&&c.items[&l.resource].medium&&game.can_pay(&c,id,k,l))?;
+        game.ledger().held(id).find(|(_,l)|l.place.is_some()&&l.spendable&&l.qty>0&&l.good.is_some()&&l.resource!=money.resource)?;
+        Some((id.clone(),money.resource.clone()))
+    }).expect("real owner with grounded goods and carried payment");
+    let (maker,clothing)=c.residents.keys().filter(|id|**id!=viewer&&game.actors()[*id].able(&c)&&game.payment(id,&money,1).is_some())
+        .find_map(|id|game.ledger().held(id).find(|(_,l)|l.resource!=money&&l.instance.is_some()&&c.wearable(l).is_some()&&l.holding.as_deref()==c.wearable(l))
+            .map(|(k,_)|(id.clone(),k.clone()))).expect("real peer with clothing to doff");
+    let a=&game.actors()[&viewer];
+    game.land(&c,&maker,a.site().clone(),a.pos().clone(),None);
+    let end=game.minute+c.parameters.stow_minutes;
+    game.begin(&c,&maker,Action::Stow{direction:Direction::Doff,owner:maker.clone(),key:clothing.clone(),qty:1,to:None},end).unwrap();
+    game.advance(&c,end,Some(&maker)).unwrap();
+    assert!(!game.actors()[&maker].busy());
+    let lot=&game.ledger().goods()[&maker][&clothing];
+    assert!(c.items[&lot.resource].trade);
+    assert_ne!(lot.resource,money);
+    game.give_lot(&c,&maker,&clothing,lot,1).unwrap();
+    let mut selection=Selection::default();
+    selection.lot=Some((maker.clone(),clothing.clone()));
+    selection.targets.insert("want".into(),money.clone());
+    selection.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),c.parameters.expiry)]);
+    game.trade(&c,&maker,"offer.post",&selection).unwrap();
+    let offer=game.posted(game.actors().id(&maker)).last().unwrap().id.clone();
+    let payment=game.ledger().held(&viewer).find(|(k,l)|l.resource==money&&l.place.is_none()&&l.qty>=1&&game.can_pay(&c,&viewer,k,l)).unwrap();
+    assert!(payment_eligible(&viewer,payment.1));
+    let ground=game.ledger().held(&viewer).find(|(_,l)|l.place.is_some()&&l.spendable&&l.qty>0&&l.good.is_some()&&l.resource!=money).unwrap();
+    assert_eq!(ground.1.owner,viewer);
+    let foreign=game.ledger().held(&maker).find(|(k,_)|**k==clothing).unwrap();
+    assert_ne!(foreign.1.owner,viewer);
+    assert!(foreign.1.place.is_none()&&game.can_pay(&c,&maker,foreign.0,foreign.1));
+    let mut checked=[false;2];
+    for (index,(key,lot)) in [ground,foreign].into_iter().enumerate(){
+        assert!(lot.spendable&&lot.qty>0&&lot.good.is_some());
+        assert_ne!(lot.good,payment.1.good);
+        assert!(!payment_eligible(&viewer,lot));
+        let mut stock=PaymentStock::default();
+        stock.add(&game,&c,&viewer,key,lot);
+        assert_eq!((stock.total,stock.available),(0,0));
+        assert!(stock.free.is_none()&&stock.blocked.is_none());
+        stock.add(&game,&c,&viewer,payment.0,payment.1);
+        assert_eq!((stock.total,stock.available),(payment.1.qty,payment.1.qty));
+        let lots=[payment,(key,lot)];
+        let quotes=game.visible_terms(&c,&viewer,game.actors()[&viewer].site(),&lots);
+        let quote=quotes.iter().find(|q|q.id==offer).unwrap();
+        assert_eq!(quote.reason,None);
+        assert_eq!(quote.cannot,None);
+        checked[index]=true;
+        println!("QUOTE-PAYMENT case={index} owner={} place={:?} excluded={} payment={}",lot.owner,lot.place,lot.resource,payment.1.resource);
+    }
+    assert_eq!(checked,[true,true]);
+    game.verify_invariants(&c).unwrap();
+}
