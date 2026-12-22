@@ -168,10 +168,12 @@ impl World<'_>{
                 usage["rules"][name]=json!({"per":fixed(per),"into":into,"qty":qty,"infix":infix});
             }else if let Some(life)=home["service"].get(item){
                 let days=life["daily"]==true;
-                usage["rules"][name]=json!({"per":fixed(&it["wearPerUse"]),"days":days,"salvage":life["salvage"],"threshold":life.get("threshold").map_or(0,fixed),
+                usage["rules"][name]=json!({"per":fixed(&it["wearPerUse"]),"days":days,"salvage":life["salvage"],"mend":life["mend"],"threshold":life.get("threshold").map_or(0,fixed),
                     "methods":life.get("methods").cloned().unwrap_or(json!([])),"infix":infix});
             }
         }
+        let thermal:crate::wear::Household=serde_json::from_value(home.clone()).unwrap();
+        let energy=|res:&str|thermal.heat(res,int(&items[res]["mass"]),self.scale).expect("nonpositive fuel value");
         let recipes=rows(self.table("recipe"),|key,r|{
             let mend=obj(&home["service"]).values().find(|life|life["mend"]==key).map(|life|fixed(&life["restore"]));
             let outputs:Vec<_>=list(&r["outputs"]).iter().map(|v|{
@@ -179,7 +181,22 @@ impl World<'_>{
                 assert_eq!(v["qty"]["dist"],"fixed");
                 json!({"resource":resources[item],"qty":v["qty"]["value"],"broken":broken(&self.table("item")[item])})
             }).collect();
-            json!({"mend":mend,"skill":r["skill"],"minimum":fixed(&r["skillMin"]),"minutes":r["minutes"],"outputs":outputs,"inputs":r["inputs"]["groups"]})
+            // 热加工以配方的实物和件数为额定热量。其他燃料向上取整，供备料、菜单、交付共用。
+            let mut inputs=r["inputs"]["groups"].clone();
+            for group in inputs.as_array_mut().unwrap(){
+                let [reference]=list(group) else{continue};
+                if reference["consumed"]!=true{continue;}
+                let [item]=list(&reference["items"]) else{continue};
+                let res=&resources[text(item)];
+                if !thermal.fuels.contains_key(res){continue;}
+                let need=energy(res)*i128::from(int(&reference["qty"]));
+                for other in thermal.fuels.keys().filter(|&k|k!=res){
+                    let unit=energy(other);
+                    group.as_array_mut().unwrap().push(json!({"items":[items[other]["item"]],
+                        "qty":i64::try_from((need+unit-1)/unit).unwrap(),"consumed":true}));
+                }
+            }
+            json!({"mend":mend,"skill":r["skill"],"minimum":fixed(&r["skillMin"]),"minutes":r["minutes"],"outputs":outputs,"inputs":inputs})
         });
         Catalog{items,measures,recipes,usage,resources,pairs}
     }

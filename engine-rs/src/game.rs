@@ -931,7 +931,7 @@ impl Game {
             Err(Rejection(code,details)) => {
                 // 只有在途制作中断才有批次结算。开工前沿用条件拒绝和具体原因。
                 let code=match (code,details.get("batches")){
-                    ("why_missing_input",Some(_))=>"E-ACT-CRAFT-INPUT",
+                    ("why_missing_input"|"why_missing_fuel",Some(_))=>"E-ACT-CRAFT-INPUT",
                     ("why_missing_tool",Some(_))=>"E-ACT-CRAFT-TOOL",
                     _=>code,
                 };

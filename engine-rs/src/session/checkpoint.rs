@@ -68,12 +68,8 @@ impl Session {
                 if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err(CORRUPT);}
                 if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err(CORRUPT);}
             }
-            if let Some((n,d))=lot.wear{
-                let Some(piece)=&lot.instance else{return Err(CORRUPT)};
-                let rule=c.usage.rules.get(&lot.resource).ok_or(CORRUPT)?;
-                let initial=c.usage.aged.get(piece).map_or(c.scale,|x|x.0);
-                if n<=0||n>initial||(initial-n)%rule.per!=0||d<0||d>now/c.day{return Err(CORRUPT);}
-            }
+            // 耐久上限、逐次磨损同余和修补实料由下方通用账本不变量核对。
+            if lot.wear.is_some_and(|(_,d)|d<0||d>now/c.day){return Err(CORRUPT);}
         }
         let site_count=c.geo.names.len();
         let goods=c.products.names.len();

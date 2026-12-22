@@ -546,7 +546,11 @@ impl<'a> Belief<'a>{
         let mut pickup_minutes=0i64;
         let mut change=Vec::new();
         if let Some(o)=job{change.push((o.want,run.expected-o.count as i128));}
-        for group in recipe.inputs.iter().filter(|g|g.iter().all(|o|o.consumed)){
+        // 散装液体按容积取用，固体按不减速的余量。先备干料再装水，避免满罐时背不起最后一件干料。
+        let liquid=|group:&Vec<crate::data::Ingredient>|group.iter().flat_map(|o|&o.items).all(|it|
+            self.products.physical.get(it).is_some_and(|g|self.products.vessel[g.0]));
+        let materials=||recipe.inputs.iter().filter(|g|g.iter().all(|o|o.consumed));
+        for group in materials().filter(|g|!liquid(g)).chain(materials().filter(|g|liquid(g))){
             let candidates=||group.iter().flat_map(|o|o.items.iter().map(move |it|(it,o.qty as i128*batches as i128)));
             let (it,qty)=candidates().find(|(it,q)|hand(it,false)>=*q).or_else(||candidates().find(|(k,_)|
                 self.products.physical.get(*k).is_some_and(|&g|self.source_path(g,&mut path.clone()))))?;

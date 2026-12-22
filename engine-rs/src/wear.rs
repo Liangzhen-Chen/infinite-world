@@ -22,7 +22,7 @@ pub struct Household{
 #[derive(Deserialize)]
 pub struct Rule{
     pub per:i64,#[serde(default)] pub into:String,#[serde(default)] pub qty:i64,infix:String,
-    pub salvage:Option<String>,#[serde(default)] pub threshold:i64,
+    pub salvage:Option<String>,pub mend:Option<String>,#[serde(default)] pub threshold:i64,
     #[serde(default)] pub days:bool,
     #[serde(default)] pub methods:Vec<String>,
 }
@@ -189,7 +189,11 @@ impl Game{
         self.post(c,fire)?;
         self.metrics.fires+=1;
         #[cfg(test)]
-        for leg in fire{self.metrics.combustion.push((self.minute,owner.to_owned(),leg.resource.clone(),leg.qty));}
+        {
+            let mut loads=Table::new();
+            for leg in fire{*loads.entry(leg.resource.clone()).or_insert(0i128)+=leg.qty;}
+            for (res,qty) in loads{self.metrics.combustion.push((self.minute,owner.to_owned(),res,qty));}
+        }
         Ok(())
     }
     // 日界与调度器同步，按穿着边计日，取暖只结算住处实际睡过的时间。
@@ -230,10 +234,13 @@ impl Game{
         let end=start+elapsed;
         let (from,until)=self.hearth(&owner).unwrap_or((start,start));
         let shared=(until.min(end)-from.max(start)).max(0);
-        let mut left=elapsed-shared;
-        if left==0{return Ok(());}
+        if shared==elapsed{return Ok(());}
+        // 已经有家人点过火时，不为此前的冷时段补烧，也不把余火倒推至入睡时。
+        let prior=(from.min(end)-start).max(0);
+        let mut left=elapsed-shared-prior;
         let mut fire=Vec::new();
         for (key,l) in self.ledger().held(&owner){
+            if left<=0{break;}
             if !l.spendable||l.place.as_ref()!=Some(a.site()){continue;}
             let Some(unit)=h.minutes(c,&l.resource) else{continue};
             let qty=l.qty.min(i128::from((left+unit-1)/unit));
@@ -243,10 +250,11 @@ impl Game{
         }
         if !fire.is_empty(){
             self.burn(c,&owner,&fire)?;
-            let origin=if shared>0{from.min(start)}else{start};
-            self.heated(owner,(origin,if shared>0{until.max(end-left)}else{end-left}));
+            let origin=if shared>0{from}else{start};
+            self.heated(owner,(origin,end-left));
             for l in fire{self.notice(c,id,"notice_heating",&l.resource,l.qty);}
         }
+        left=prior+left.max(0);
         if left>0{
             let name=h.fuels.keys().max_by_key(|k|h.fuels[*k]).ok_or(UNKNOWN)?;
             let unit=h.minutes(c,name).ok_or(UNKNOWN)?;
@@ -266,8 +274,12 @@ impl Household{
         let time=(self.energy(c,name)? as f64*self.efficiency*c.day as f64/self.heat_kj as f64).floor() as i64;
         (time>0).then_some(time)
     }
+    pub(crate) fn heat(&self,name:&str,mass:i64,scale:i64)->Option<i128>{
+        let kj=i128::from(*self.fuels.get(name)?)*i128::from(mass)/i128::from(scale);
+        (kj>0).then_some(kj)
+    }
     fn energy(&self,c:&County,name:&str)->Option<i128>{
-        Some(i128::from(*self.fuels.get(name)?)*i128::from(c.items[name].mass)/i128::from(c.scale))
+        self.heat(name,c.items[name].mass,c.scale)
     }
 }
 

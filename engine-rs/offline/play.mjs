@@ -158,6 +158,10 @@ try{
   const [firewood]=sites.find(([id,p])=>p.landmark&&p.anchor&&p.town===c.places[plan.station].town&&
     c.sources[id]?.some(s=>s.product===fuel&&Number(s.qty)>=need))??[];
   assert.ok(firewood,JSON.stringify(Object.keys(c.sources).filter(k=>c.sources[k].some(s=>s.product===fuel))));
+  // 先把粉和盛水容器放到灶边，腾出背柴的余量。原料仍在本人落地批次上。
+  if(carried(raw)>0)await move('put',raw,carried(raw));
+  await move('put',vessel,1);
+  for(const [k,n] of required)assert.equal(reachable(k),n);
   await walk(firewood);
   const gather=find('take');
   const tree=c.sources[firewood].find(s=>s.product===fuel);
