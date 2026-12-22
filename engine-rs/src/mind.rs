@@ -743,7 +743,8 @@ impl Game{
                 }
                 if !missing.is_empty(){
                     for (material,target) in missing{self.replacement(c,id,material,target);}
-                    belief=self.projected(c,id)?;
+                    // 有严格增加的采购目标，沿用订单更新的重投影入口。
+                    continue;
                 }
             }
             let spoke=sold.is_some();
