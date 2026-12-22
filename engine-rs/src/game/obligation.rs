@@ -19,6 +19,15 @@ pub(super) struct Book {
     expiry:Option<i64>,
     #[serde(skip)]
     lookup:AgreementIndex,
+    #[cfg(test)]
+    #[serde(skip)]
+    cash_posts:Vec<CashPost>,
+}
+
+// 每局独立的测试观测，不进入生产构建或存档；保留同分钟关闭的约及重复观测。
+#[cfg(test)]
+struct CashPost{
+    id:String,minute:i64,site:String,recent:bool,visible:bool,
 }
 
 // 只存活约的键。两组都按 live 的字符串键排序，当事人读到自己的公开单也只取一次。
@@ -318,7 +327,19 @@ impl Game{
     pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
         if !self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
         if self.actors[id].away()||self.actors[id].busy(){return Err("E-ACT-BUSY");}
-        let (row,change)=if op=="obligation.post"{(self.post_terms(c,id,s)?,Change::PostAgreement)}else{
+        let (row,change)=if op=="obligation.post"{
+            let row=self.post_terms(c,id,s)?;
+            #[cfg(test)]
+            if row.reward.account.is_some()&&c.items[&row.reward.resource].medium&&c.residents.contains_key(&row.issuer){
+                // post_terms 已完成托管扣款，此后尚未继续调度或发约通知。
+                let recent=self.actors()[&row.issuer].recall.deals.iter().any(|d|d.item==row.deliver.resource&&d.currency==row.reward.resource&&
+                    self.minute-d.minute<c.parameters.history&&self.minute-d.minute<=c.parameters.stability);
+                let visible=self.local(c,&row.issuer).offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==row.deliver.resource&&o.want==row.reward.resource);
+                self.obligations.cash_posts.push(CashPost{id:row.id.clone(),minute:self.minute,
+                    site:self.actors[&row.issuer].site.clone(),recent,visible});
+            }
+            (row,Change::PostAgreement)
+        }else{
             let key=s.targets.get("id").ok_or(REFUSED)?;
             let record=self.obligations.live.get(key).or_else(||self.obligations.history.iter().rev()
                 .find(|r|r.id==*key&&r.party(id))).or_else(||
