@@ -247,7 +247,7 @@ impl Game{
             }
             self.hire_porter(c,id,r,close)?;
             let mut offers=vec![];
-            let mut free=Table::new();
+            let mut free=std::collections::BTreeMap::new();
             for l in self.ledger.carried(id).filter(|l|l.spendable){
                 *free.entry(l.resource.as_str()).or_insert(0i128)+=l.qty;
             }

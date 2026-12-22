@@ -327,3 +327,64 @@ fn actual_fire_must_reconcile_with_county_outflow(){
     assert_eq!(actual,g.metrics.combustion.iter().map(|x|x.3).sum::<i128>(),"fire versus outflow");
     g.verify_invariants(&c).unwrap();
 }
+
+#[cfg(test)]
+#[test]
+fn sleep_uses_real_hearth_and_only_offsets_cold(){
+    use crate::{day0::Day0,game::Action};
+    use std::path::Path;
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let (id,r)=c.residents.iter().filter(|(_,r)|!r.body.household.is_empty()).max_by_key(|(_,r)|r.body.capacity).unwrap();
+    let holder=r.body.household[0].clone();
+    let id=id.clone();
+    let at=r.place.clone();
+    let town=c.places[&at].town.as_deref().unwrap();
+    let ambient=c.season(town,c.at/c.day).unwrap().1["warmth"].as_f64().unwrap();
+    let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
+    let fuel=src.product.clone();
+    let field=Source::Field(src.unit.clone(),src.stock.clone());
+    // 将对照副本的一根燃料热量折合两小时，以便在同一时段覆盖半程或全程。
+    c.usage.home.heat_kj=(c.usage.home.energy(&c,&fuel).unwrap() as f64*c.usage.home.efficiency*12.).round() as i64;
+    let span=c.usage.home.minutes(&c,&fuel).unwrap();
+    let run=|c:&County,count:i128,stop:bool|{
+        let mut g=Game::new(c);
+        g.resident_start(c,c.residents.keys().cloned().collect()).unwrap();
+        assert!(!g.ledger().held(&holder).any(|(_,l)|l.resource==fuel));
+        if count>0{
+            g.post(c,&[Leg{from:field.clone(),resource:fuel.clone(),qty:count,to:Some((holder.clone(),Some(at.clone())))}]).unwrap();
+        }
+        let initial=g.ledger().opening_totals(c).unwrap();
+        let end=g.minute+2*span;
+        g.begin(c,&id,Action::Sleep,end).unwrap();
+        if stop{
+            let early=g.minute+span/2;
+            g.advance(c,early,None).unwrap();
+            g.release(c,&id,None,&mut None).unwrap();
+            assert!(g.actors()[&id].activity().is_none());
+            g.interrupt(c,&id).unwrap();
+            assert_eq!(g.metrics.fires,1);
+            let until=g.minute+span/2;
+            g.begin(c,&id,Action::Sleep,until).unwrap();
+            g.advance(c,until,Some(&id)).unwrap();
+            assert_eq!(g.metrics.fires,1);
+        }else{g.advance(c,end,Some(&id)).unwrap();}
+        let used=g.ledger().outflow().get(&fuel).copied().unwrap_or(0);
+        assert_eq!(g.events.iter().filter(|e|e["code"]=="notice_heating"&&e["actor"]==id).map(|e|i128::from(e["qty"].as_i64().unwrap())).sum::<i128>(),used);
+        assert_eq!(initial,g.ledger().opening_totals(c).unwrap());
+        g.verify_invariants(c).unwrap();
+        let debt=g.actors()[&id].body.needs.iter().find(|n|n.id==c.usage.home.energy_need).unwrap().severity;
+        (debt,used)
+    };
+    c.usage.home.comfort=ambient;
+    let baseline=run(&c,2,false);
+    assert_eq!(baseline.1,0);
+    c.usage.home.comfort=1.;
+    let none=run(&c,0,false);
+    let part=run(&c,1,false);
+    let full=run(&c,2,false);
+    let interrupted=run(&c,2,true);
+    println!("THERMAL base={baseline:?} no_fuel={none:?} partial={part:?} full={full:?} interrupted={interrupted:?}");
+    assert_eq!((none.1,part.1,full.1,interrupted.1),(0,1,2,1));
+    assert!(none.0>part.0&&part.0>full.0&&full.0==baseline.0);
+}
