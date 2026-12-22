@@ -35,6 +35,7 @@ pub struct Profile{
 }
 #[derive(Deserialize)]
 pub struct Growth{
+    #[serde(default)] pub avatars:Vec<Profile>,
     pub people:Vec<Profile>,curve:Vec<[i64;2]>,stages:Vec<[i64;4]>,
     carry:Vec<[i64;2]>,food:Vec<[i64;2]>,water:Vec<[i64;2]>,salt:Vec<[i64;2]>,needs:Vec<Course>,
 }

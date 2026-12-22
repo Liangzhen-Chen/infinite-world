@@ -2,10 +2,10 @@
 use std::{cell::RefCell,time::{Instant,Duration}};
 
 #[derive(Copy,Clone,Debug)]
-pub enum Phase{Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
+pub enum Phase{Tick,Order,Settlement,Projection,Agreements,LocalChoice,Travel,FullChoice,Start,Memory,
     Perception,Household,Equipment,Draws,Quotes,Packing,Itinerary,Skills,Arrival,Storage,Observation,Welcome}
 use Phase::*;
-const PARTS:[Phase;21]=[Tick,Order,Settlement,Projection,LocalChoice,Travel,FullChoice,Start,Memory,
+const PARTS:[Phase;22]=[Tick,Order,Settlement,Projection,Agreements,LocalChoice,Travel,FullChoice,Start,Memory,
     Perception,Household,Equipment,Draws,Quotes,Packing,Itinerary,Skills,Arrival,Storage,Observation,Welcome];
 
 thread_local!{

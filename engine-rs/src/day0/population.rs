@@ -136,6 +136,9 @@ impl World<'_>{
         }
         growth["people"]=json!(profiles);
         let g:Growth=serde_json::from_value(growth.clone()).unwrap();
+        // 可选出身不是已经在县内的居民，按模板另存，运行时共用同一套成长计算。
+        let avatars=growth["people"].as_array_mut().unwrap().split_off(people.len());
+        growth["avatars"]=Value::Array(avatars);
         let mut book=Accounts::public(self,geo,c);
         let mut usage=c.usage.clone();
         usage["stems"][avatar]=json!(self.stem(avatar));

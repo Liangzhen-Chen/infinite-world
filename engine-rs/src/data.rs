@@ -262,10 +262,12 @@ impl County {
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
         c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
         let mut profiles=std::collections::BTreeSet::new();
-        for (index,p) in c.growth.people.iter().take(c.residents.len()).enumerate(){
+        if c.growth.people.len()!=c.residents.len(){return Err("growth profile coverage".into());}
+        for (index,p) in c.growth.people.iter().enumerate(){
             let b=&mut c.residents.get_mut(&p.id).ok_or("unknown growth subject")?.body;
             if b.profile.replace(index).is_some(){return Err("duplicate growth subject".into());}
         }
+        c.growth.people.append(&mut c.growth.avatars);
         for (id,b) in c.residents.iter().map(|(id,r)|(id,&r.body))
             .chain(c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values().map(|t|(&t.subject,&t.body)))){
             let index=b.profile.ok_or("missing growth profile")?;

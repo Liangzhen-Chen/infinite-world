@@ -194,13 +194,16 @@ impl Game{
             let mut teammate_alarm=None;
             let shared=watch.is_some()&&self.seats.len()>1;
             if shared{
+                let resting=watch.is_some_and(|id|self.actors()[id].activity().as_ref().is_some_and(|a|
+                    matches!(a.action,Action::Wait|Action::Sleep)));
                 for peer in self.seats.iter().filter(|p|Some(p.as_str())!=watch){
                     let actor=&self.actors()[peer];
                     if actor.lost{continue;}
                     let body=actor.body_at(c,start);
                     let sleeping=actor.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
-                    // 同时考虑主观感知点和经上一级耗尽传递来的危机档。
-                    let delay=body.alarm(c.day,sleeping,true).into_iter().chain(body.alarm(c.day,sleeping,false)).min();
+                    // 主动等待和休息也允许被同伴的主观提醒叫醒。作业期间仅看守生理危机。
+                    let delay=body.crisis(c.day,sleeping).into_iter()
+                        .chain(resting.then(||body.alarm(c.day,sleeping,true)).flatten()).min();
                     if let Some(t)=delay.filter(|&t|t<=end-start){
                         // 若下一档就是致死线，必须留出切换席位的机会，不能等节拍结算后才提醒。
                         let at=start+t-i64::from(actor.body_at(c,start+t).fatal());

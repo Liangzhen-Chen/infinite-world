@@ -71,9 +71,10 @@ fn residents_vary_payment_and_deadlines(){
     let mut s=avatar();
     let c=&s.data;
     for day in [45,140]{
+        let timing=crate::phases::begin(true);
         s.game.advance(c,c.at+c.day*day,None).unwrap();
         s.game.verify_invariants(c).unwrap();
-        println!("INVARIANTS day={day} verified");
+        println!("INVARIANTS day={day} verified {:?}",crate::phases::finish(timing));
     }
     let state=json!(&s.game);
     let book=&state["obligations"];

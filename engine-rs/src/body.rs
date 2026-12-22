@@ -177,14 +177,27 @@ impl Body {
 
     // 一个需要达到上限以后才会驱动下一级，闹钟也要算上这段时间。
     pub fn alarm(&self, day: i64, asleep: bool, include_feeling: bool) -> Option<i64> {
+        self.next_mark(day,asleep,include_feeling,false)
+    }
+
+    // 共用时钟时，日常作业只因队友进入危险档而停手。沿溢出链继续看守下游的致死线。
+    pub(crate) fn crisis(&self,day:i64,asleep:bool)->Option<i64>{
+        self.next_mark(day,asleep,false,true)
+    }
+
+    fn next_mark(&self,day:i64,asleep:bool,include_feeling:bool,crisis:bool)->Option<i64>{
         let mut alarm = None;
         for start in &self.needs {
             let mut n = start;
             let mut rate = if asleep { n.asleep } else { n.awake };
             let mut lead = 0;
             while rate > 0 {
-                if let Some(mark) = n.marks.iter().copied().chain(n.feel.filter(|_| include_feeling))
-                    .filter(|&v| v > n.severity).min() {
+                let next=if crisis{
+                    n.revive.into_iter().chain(n.lethal).filter(|&v|v>n.severity).min()
+                }else{
+                    n.marks.iter().copied().chain(n.feel.filter(|_|include_feeling)).filter(|&v|v>n.severity).min()
+                };
+                if let Some(mark)=next{
                     let delay = lead + until(mark - n.severity, rate, day);
                     alarm = Some(alarm.map_or(delay, |a: i64| a.min(delay)));
                     break;

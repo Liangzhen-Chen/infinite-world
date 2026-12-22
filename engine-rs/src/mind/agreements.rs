@@ -161,6 +161,7 @@ impl Belief<'_>{
 impl Game{
     pub(super) fn agreement_step(&self,c:&County,id:&str,b:&Belief<'_>)->Option<Step>{
         let v=&b.view;
+        let _span=crate::phases::Phase::Agreements.start();
         let terms=self.known_agreements(id);
         let trip=|dest:&str|{
             let speed=v.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
@@ -238,8 +239,8 @@ impl Game{
         let mut candidates=Vec::new();
         let mut coin=None;
         for (seq,r) in self.known_agreements(id).filter(|r|r.status=="open"&&r.issuer!=id).enumerate(){
-            // 户内分账不能补家户缺口。已锁定的酬金仍按公开条款估价。
-            if r.share_due().is_some()&&self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
+            // 户内划拨酬金不能补家户缺口。只约束居民择单，不改变公开约定的可见范围。
+            if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
             let Some(o)=b.terms(c,r,seq) else{continue};
             let dt=if let Some(point)=&r.deliver.source{
                 if point==v.site||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}

@@ -21,9 +21,8 @@ struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
 
 #[derive(Default)]
 struct Distances{
-    day:i64,
-    // 只存静态路网的当日里程。居民的起点格、负重、认知与实际落点不共享。
-    pairs:BTreeMap<(Site,Site),Result<i64,Refusal>>,
+    // 估算跨日返程时不淘汰全县今天的路网。每条起终点只保存最近两次日期的静态里程。
+    pairs:BTreeMap<(Site,Site),[Option<(i64,Result<i64,Refusal>)>;2]>,
 }
 impl Ground {
     pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().flatten().map(|(_,v)|v.len()).sum()}
@@ -246,14 +245,13 @@ impl County{
     fn distance(&self,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
         let day=at/self.day;
         let mut cache=self.outdoors.distances.borrow_mut();
-        if day!=cache.day{
-            cache.pairs.clear();
-            cache.day=day;
-        }
-        *cache.pairs.entry((start,end)).or_insert_with(||{
-            let path=self.road(self.geo.name(start),self.geo.name(end),at)?;
-            i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN)
-        })
+        let pair=cache.pairs.entry((start,end)).or_default();
+        if let Some((_,result))=pair.iter().flatten().find(|(date,_)|*date==day){return *result;}
+        let result=self.road(self.geo.name(start),self.geo.name(end),at).and_then(|path|
+            i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN));
+        pair.rotate_right(1);
+        pair[0]=Some((day,result));
+        result
     }
 
     // 决策投影已持有地点索引。同镇步行仍用人物当前格和实际负重，跨镇共用当日路网。
