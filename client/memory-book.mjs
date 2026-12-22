@@ -1,5 +1,5 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
-import { displayLabel, fillCopy, formatChronicle, isDisplayText } from './chronicle.mjs';
+import { amountText, displayLabel, fillCopy, formatChronicle, isDisplayText } from './chronicle.mjs';
 
 /** @typedef {import('./chronicle.mjs').Dictionary} Dictionary */
 /** @typedef {import('./chronicle.mjs').ChronicleWarning} Warning */
@@ -42,12 +42,6 @@ function timeOf(stamp) {
   if (stamp.minuteOfDay !== undefined && !minute(stamp.minuteOfDay)) return;
   const { day, minute: absolute, sequence, minuteOfDay } = stamp;
   return Object.freeze({ day, minute: absolute, sequence, ...(minuteOfDay === undefined ? {} : { minuteOfDay }) });
-}
-
-/** @param {unknown} value */
-function amountText(value) {
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return String(value);
-  if (typeof value === 'string' && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return value;
 }
 
 /** @param {Stamp} at @param {typeof zh.memory} copy */

@@ -1,5 +1,7 @@
 {
   "unknownEvent": "发生了一件事，细节没有记下。",
+  "quantity": "{qty}{unit}{item}",
+  "location": "这件事发生在{place}。",
   "events": {
     "move": {
       "detail": "{actor}走到了{place}。",
@@ -8,6 +10,10 @@
     "moveBlocked": {
       "detail": "{actor}没能继续往前走。缘由是：{reason}。",
       "plain": "这段路没能走通，细节暂时不清楚。"
+    },
+    "interrupted": {
+      "detail": "{actor}停了下来，没能继续{action}。缘由是：{reason}。",
+      "plain": "有人手头的事中途停了下来。"
     },
     "gather": {
       "detail": "{actor}采到了{item}。",

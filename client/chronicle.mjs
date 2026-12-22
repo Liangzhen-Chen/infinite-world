@@ -9,6 +9,7 @@ import zh from './chronicle.zh.json' with { type: 'json' };
 const events = new Map([
   ['move', ['travel', 'actor', 'place']],
   ['moveBlocked', ['travel', 'actor', 'reason']],
+  ['interrupted', ['work', 'actor', 'action', 'reason']],
   ['gather', ['work', 'actor', 'item']],
   ['farm', ['work', 'actor', 'action', 'place']],
   ['chopWood', ['work', 'actor', 'item']],
@@ -59,6 +60,12 @@ export function displayLabel(labels, code) {
   return text !== code && isDisplayText(text) ? text : undefined;
 }
 
+/** @param {unknown} value */
+export function amountText(value) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return String(value);
+  if (typeof value === 'string' && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return value;
+}
+
 /**
  * Only the copy supplies placeholders. Substitutions are single-pass, including when a name contains braces.
  * @param {string} template @param {Readonly<Record<string, string | number>>} values
@@ -73,6 +80,8 @@ export function fillCopy(template, values) {
 /**
  * 014B supplies a normalized, already perceived fact. Its fields are dictionary keys,
  * with actor/counterparty, place, item/wanted, action, recipe, reason and weather used by type.
+ * Optional itemQuantity/wantedQuantity carry a display-unit quantity {qty, unit}.
+ * Optional location is the place where this fact was observed.
  * @param {ChronicleEvent} event @param {Dictionary} labels
  * @param {typeof zh} [copy] @returns {{text: string, category: EventCategory, warnings: ChronicleWarning[]}}
  */
@@ -87,16 +96,36 @@ export function formatChronicle(event, labels, copy = zh) {
   const warnings = [];
   /** @type {Record<string, string>} */
   const names = {};
-  for (const field of keys) {
-    const key = Object.hasOwn(event, field) ? event[field] : undefined;
+  /** @param {unknown} key @param {string} field */
+  function nameOf(key, field) {
     if (typeof key !== 'string' || !key.trim()) {
       warnings.push({ code: key == null || key === '' ? 'missing-field' : 'invalid-field', type, field });
-      continue;
+      return;
     }
     const name = displayLabel(labels, key);
     if (name === undefined) warnings.push({ code: 'missing-label', type, field, label: key });
-    else names[field] = name;
+    return name;
+  }
+  for (const field of keys) {
+    const name = nameOf(Object.hasOwn(event, field) ? event[field] : undefined, field);
+    if (name !== undefined) names[field] = name;
   }
   const message = copy.events[type];
-  return { text: warnings.length ? message.plain : fillCopy(message.detail, names), category, warnings };
+  const complete = warnings.length === 0;
+  for (const field of ['item', 'wanted']) {
+    if (!Object.hasOwn(names, field)) continue;
+    const quantityField = field + 'Quantity';
+    if (!Object.hasOwn(event, quantityField)) continue;
+    const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[quantityField]);
+    const qty = amountText(quantity?.qty);
+    const unit = nameOf(quantity?.unit, quantityField + '.unit');
+    if (qty === undefined) warnings.push({ code: quantity?.qty == null ? 'missing-field' : 'invalid-field', type, field: quantityField + '.qty' });
+    if (qty !== undefined && unit !== undefined) names[field] = fillCopy(copy.quantity, { qty, unit, item: names[field] });
+  }
+  let text = complete ? fillCopy(message.detail, names) : message.plain;
+  if (Object.hasOwn(event, 'location')) {
+    const place = nameOf(event.location, 'location');
+    if (place !== undefined) text += fillCopy(copy.location, { place });
+  }
+  return { text, category, warnings };
 }

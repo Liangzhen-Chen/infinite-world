@@ -41,6 +41,7 @@ const details = {
 const sentences = {
   move: '阿澜走到了照墨渡。',
   moveBlocked: '阿澜没能继续往前走。缘由是：雾挡住了去路。',
+  interrupted: '阿澜停了下来，没能继续下种。缘由是：雾挡住了去路。',
   gather: '阿澜采到了回音栗。',
   farm: '阿澜在照墨渡干了农活，做的是下种。',
   chopWood: '阿澜打柴时得到了回音栗。',
@@ -94,6 +95,13 @@ test('正式词条覆盖全部事件类型，实体从外部只读词典带入',
     ...dictionary, item_starloom: { label: '星络纺锤' },
   });
   assert.equal(future.text, '阿澜做出了星络纺锤。');
+  const trade = formatChronicle({
+    type: 'trade', ...details, location: 'place_ink',
+    itemQuantity: { qty: 3, unit: 'unit_basket' },
+    wantedQuantity: { qty: '9007199254740993', unit: 'unit_piece' },
+  }, { ...labels, unit_piece: '盏' });
+  assert.deepEqual(trade.warnings, []);
+  assert.equal(trade.text, '阿澜和小遥成交了，用3篮回音栗换到了9007199254740993盏引星灯。这件事发生在照墨渡。');
 });
 
 test('未知类型、缺字段、非字符串和脏标签留下结构化告警', () => {
@@ -115,6 +123,11 @@ test('未知类型、缺字段、非字符串和脏标签留下结构化告警',
   const unresolved = formatChronicle({ type: 'move', ...details }, labelLookup);
   assert.equal(unresolved.text, '有人走到了另一处地方。');
   assert.equal(unresolved.warnings.length, 2);
+  const badQuantity = formatChronicle({
+    type: 'trade', ...details, itemQuantity: { qty: Infinity, unit: 'unit_basket' },
+  }, labels);
+  assert.equal(badQuantity.text, sentences.trade);
+  assert.deepEqual(badQuantity.warnings, [{ code: 'invalid-field', type: 'trade', field: 'itemQuantity.qty' }]);
 });
 
 /** @param {number} day @param {number} minute @param {number} sequence @param {number} [minuteOfDay] */
