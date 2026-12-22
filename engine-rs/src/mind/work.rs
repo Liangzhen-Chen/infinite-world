@@ -688,6 +688,32 @@ impl<'a> Belief<'a>{
         !self.has_money()&&self.can_gather||self.buyer()||self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,None))
     }
 
+    // 离家前先核实整条链的原料。只有市集现货时仍可求购，但手头尚不能
+    // 动工，不能在每次决定时拿起一只盛器又因上游缺料而放回。
+    fn provisioned(&self,r:&Recipe,batches:i64,path:&mut Vec<Good>)->bool{
+        r.inputs.iter().filter(|g|g.iter().all(|o|o.consumed)).all(|group|group.iter().any(|o|{
+            let required=i128::from(o.qty)*i128::from(batches);
+            o.items.iter().any(|it|{
+                let Some(&g)=self.products.physical.get(it) else{return false};
+                if path.contains(&g){return false;}
+                let name=self.products.name(g);
+                if self.carried(name)>=required{return true;}
+                if self.view.lots.iter().any(|(_,l)|l.place.is_some()&&l.good==Some(g)){
+                    return self.surplus_of(g)>=required&&self.pickups(name,required-self.carried(name),Pickup::FullBatch).is_some();
+                }
+                if self.heap(g){return true;}
+                path.push(g);
+                let make=self.craft.iter().any(|(_,recipe,skill)|{
+                    let Some(out)=recipe.outputs.iter().find(|v|v.resource==name) else{return false};
+                    let Some(run)=self.parameters.production(self.scale,recipe,*skill,out.qty,required-self.carried(name)) else{return false};
+                    self.provisioned(recipe,run.batches,path)
+                });
+                path.pop();
+                make
+            })
+        }))
+    }
+
     pub(super) fn supply(&self)->Option<Plan>{
         for &(key,qty,t) in &self.recall.orders{
             if !t.fresh(self.parameters,self.view.minute){continue;}
@@ -702,6 +728,8 @@ impl<'a> Belief<'a>{
                 if let Some((step,_))=self.pickups(name,short.min(spare-bulk),Pickup::ForSale){return Some(step);}
             }
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
+                if self.stock(key)>=qty&&self.margin(key).next().is_some(){continue;}
+                if self.view.site==self.home&&!self.provisioned(r,1,&mut vec![key]){continue;}
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
             }else if let Some(step)=self.gather(name,short){return Some(step);}
         }

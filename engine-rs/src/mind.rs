@@ -74,12 +74,20 @@ impl From<Draw<'_>> for Action{
     }
 }
 
+// 通常一个取用点只有一种产物。多种时才单独分配，仍按地点表原序比较。
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Supplies<'a>{Single([&'a str;1]),List(Vec<&'a str>)}
+impl<'a> std::ops::Deref for Supplies<'a>{
+    type Target=[&'a str];
+    fn deref(&self)->&Self::Target{match self{Self::Single(s)=>s,Self::List(v)=>v}}
+}
 struct Trip<'a>{
     place:&'a str,
     site:Site,
     minutes:i64,
     landing:Cell,
-    products:Vec<&'a str>,
+    products:Supplies<'a>,
     common:bool,
     hidden:bool,
     town:Option<Site>,
@@ -523,7 +531,7 @@ impl Game{
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，
             // 这时不会为自己算去井的路，但仍然知道能免费取水。
-            let mut products=Vec::with_capacity(taps.len());
+            let mut products=Supplies::List(Vec::new());
             let remembered=common||!taps.is_empty()&&(memory.is_some()||
                 a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute)));
             for &tap in taps{
@@ -537,7 +545,8 @@ impl Game{
                 }
                 if here.map_or_else(||seen!=Some(0),|x|x.available>0){
                     let name=row.product.as_str();
-                    products.push(name);
+                    if taps.len()==1{products=Supplies::Single([name]);}
+                    else if let Supplies::List(v)=&mut products{v.push(name);}
                     if known{
                         let good=c.products.id[name];
                         if !belief.free.contains(&good){belief.free.push(good);}
@@ -547,6 +556,10 @@ impl Game{
             if site==a.location(){continue;}
             let place=c.geo.name(site);
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
+            // 外地的非食用原料不能在本地备货。只影响此处择路，已知取用点仍按原逻辑计入。
+            if !shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()
+                &&!a.trials.iter().any(|t|t.site==site)
+                &&products.iter().all(|name|c.items[*name].supply[&v.body.species].is_empty()){continue;}
             // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
             let local_supply=!commerce&&c.geo.town[site.0]==belief.town&&products.iter().any(|name|
                 c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
@@ -569,7 +582,7 @@ impl Game{
             if belief.market_active{
                 if let Ok((time,landing))=journey(site){
                     belief.market_only=Some(Trip{site,place:c.geo.name(site),minutes:time.max(1),landing,
-                        products:vec![],common:false,hidden:false,town:c.geo.town[site.0],tools:&[]});
+                        products:Supplies::List(vec![]),common:false,hidden:false,town:c.geo.town[site.0],tools:&[]});
                 }
             }
         }
