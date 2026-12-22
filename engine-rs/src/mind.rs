@@ -536,7 +536,11 @@ impl Belief<'_>{
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
                 if !waiting&&!serving{
-                    if let Some(step)=self.supply().filter(safe){self.trace_choice(&step,"supply");return Some(step);}
+                    if let Some((step,gathering))=self.supply().filter(|(step,_)|safe(step)){
+                        intent.gathering=gathering;
+                        self.trace_choice(&step,"supply");
+                        return Some(step);
+                    }
                 }
             }
             if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){self.trace_choice(&step,"market_trip");return Some(step);}
@@ -978,7 +982,7 @@ impl Game{
             };
             // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
             let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
-                let pick=belief.pack_tool(c,place);
+                let pick=belief.supply_tool(c,place,intent.gathering);
                 if self.metrics.trace.is_some()&&pick.is_some(){
                     eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,intent.goal,belief.carried_mass(),belief.view.motion.capacity]));
                 }

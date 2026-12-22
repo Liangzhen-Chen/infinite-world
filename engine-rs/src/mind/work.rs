@@ -83,6 +83,7 @@ pub(super) struct Intent{
     pub resume:Option<(usize,i64,Option<super::Choice>)>,
     pub sold:Option<super::AfterSale>,
     pub goal:Option<(Site,usize)>,
+    pub gathering:Option<Good>,
     pub job:Option<Order>,
     pub drop_job:bool,
     pub extra:Vec<(String,i64)>,
@@ -508,10 +509,14 @@ impl<'a> Belief<'a>{
 
     // sellTrip 在出发前和到家拿货时都只比较步速。容器余量由实际取用判定。
     pub(super) fn unslowed(&self,name:&str,limit:i128)->i128{
+        self.unslowed_after(name,limit,0)
+    }
+
+    fn unslowed_after(&self,name:&str,limit:i128,extra:i128)->i128{
         let v=&self.view;
         let mass=self.items[name].mass;
         if limit<=0||mass<=0{return 0;}
-        v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,limit)
+        v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass()+extra,mass,limit)
     }
 
     fn pickups(&self,name:&str,mut qty:i128,purpose:Pickup)->Option<(Plan,i64)>{
@@ -538,6 +543,13 @@ impl<'a> Belief<'a>{
     }
     fn carried(&self,name:&str)->i128{
         self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum()
+    }
+
+    // 只复核已选定的直接采收。加工会扣料，不能按成品与原料同时在手估算。
+    pub(super) fn supply_tool(&self,c:&County,place:&str,gathering:Option<Good>)->Option<(Plan,i128)>{
+        let (pick,mass)=self.pack_tool(c,place)?;
+        if gathering.is_some_and(|g|self.unslowed_after(self.products.name(g),1,mass)<1){return None;}
+        Some((pick,mass))
     }
 
     pub(super) fn pack_tool(&self,c:&County,place:&str)->Option<(Plan,i128)>{
@@ -1178,8 +1190,8 @@ impl<'a> Belief<'a>{
         best.map(|(_,step)|step)
     }
 
-    pub(super) fn supply(&self)->Option<Plan>{
-        if let Some(step)=self.priced_batch(){return Some(step);}
+    pub(super) fn supply(&self)->Option<(Plan,Option<Good>)>{
+        if let Some(step)=self.priced_batch(){return Some((step,None));}
         for &(key,qty,t) in &self.recall.orders{
             if !self.actionable(key,t){continue;}
             // 已逐单估过的现金需求不在无价的易货分支重试。
@@ -1194,13 +1206,15 @@ impl<'a> Belief<'a>{
             if spare>0&&self.stalled(key,spare){continue;}
             // 只取回卸下的非食用余货。家用口粮由 market_trip 另算。
             if spare>bulk{
-                if let Some((step,_))=self.pickups(name,short.min(spare-bulk),Pickup::ForSale){return Some(step);}
+                if let Some((step,_))=self.pickups(name,short.min(spare-bulk),Pickup::ForSale){return Some((step,None));}
             }
             if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if self.stock(key)>=qty&&self.margin(key).next().is_some(){continue;}
                 if self.view.site==self.home&&!self.provisioned(r,1,&mut vec![key]){continue;}
-                if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
-            }else if let Some(step)=self.gather(name,short){return Some(step);}
+                if let Some((step,_))=self.produce(k,r,*s,name,None){return Some((step,None));}
+            }else if let Some(step)=self.gather(name,short){
+                return Some((step,(!self.products.made[key.0]).then_some(key)));
+            }
         }
         None
     }
@@ -1561,4 +1575,37 @@ fn upstream_cost_deadline_and_shared_stock_are_checked_before_picking(){
     assert!(choose(2,false,required+1).is_none());
     assert!(choose(2,true,required).is_none());
     assert!(choose(1,true,required+1).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn selected_gathering_keeps_a_unit_of_room_after_tool_pickup(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (mut b,dest,name,weight)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        let (site,key,mass)=c.sources.iter().find_map(|(site,rows)|{
+            let (_,mass)=b.pack_tool(&c,site)?;
+            let src=rows.iter().find(|s|!s.vessel&&!b.products.made[b.products.id[&s.product].0]
+                &&b.items[&s.product].mass>0&&i128::from(b.items[&s.product].mass)<=mass)?;
+            Some((site,&src.product,mass))
+        })?;
+        Some((b,site,key,mass))
+    }).unwrap();
+    let item=b.products.id[name];
+    let mut material=c.inventory.iter().find(|l|l.instance.is_none()&&l.loose).unwrap().clone();
+    material.owner=b.view.id.into();material.good=Some(item);material.resource=name.clone();material.place=None;material.spendable=true;
+    b.view.lots.retain(|(_,l)|l.place.is_some()&&l.instance.is_some());
+    let m=b.view.motion;
+    let room=m.unslowed(&c.parameters.speed,c.scale,weight,c.items[name].mass,m.capacity.into());
+    assert!(room>1);
+    material.qty=room;
+    b.view.lots.push((&material.key,&material));
+    assert!(b.unslowed(name,1)>0);
+    assert!(b.supply_tool(&c,dest,None).is_some(),"没有直接采收目标时不按原料拦截");
+    assert!(b.supply_tool(&c,dest,Some(item)).is_none(),"能提工具但不能再带一单位原料");
+    b.view.lots.pop();
+    assert!(b.supply_tool(&c,dest,Some(item)).is_some(),"有余量仍取工具");
 }
