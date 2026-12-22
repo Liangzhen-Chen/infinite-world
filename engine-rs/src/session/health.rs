@@ -66,6 +66,8 @@ fn real_county_140_days(){
     let mut worst=0;
     let mut household=0;
     let mut charges=Vec::new();
+    let mut previous=std::collections::BTreeMap::new();
+    let mut peak=0;
     let mut kiln=0;
     let mut fires=BTreeSet::new();
     let (mut inward,mut outward,mut fuel,mut garments,mut tools,mut worn,mut cloth_lost)=(0,0,0,0,0,0,0);
@@ -108,6 +110,14 @@ fn real_county_140_days(){
                 days[usize::from(child)][usize::from(lack)]+=1;
                 if child&&funded.contains(house){days[2][usize::from(lack)]+=1;}
             }
+        }
+        for (id,good,n,put,at) in &g.metrics.moves{
+            let key=(id.clone(),good.clone(),*n);
+            let row=previous.entry(key).or_insert((*put,*at,0));
+            let consecutive=*put!=row.0&&*at-row.1==c.parameters.stow_minutes;
+            *row=(*put,*at,if consecutive{row.2+1}else{1});
+            peak=peak.max(row.2);
+            assert!(row.2<=6,"alternating storage {id} {good} {n} at {at}");
         }
         for (date,owner,res,n) in &g.metrics.combustion{
             assert!(c.usage.home.fuels.contains_key(res)&&*n>0);
@@ -189,7 +199,7 @@ fn real_county_140_days(){
         }
         if day==90{assert!(replacement&&salt_export&&market>0);}
         if matches!(day,10|45|90|140){
-            println!("ECONOMY day={day} trips={entries}/{exits} imports={inward} exports={outward} fires={household} fuelSales={fuel} wearDays={worn} clothingLost={cloth_lost} clothingSales={garments} toolUses={tools}");
+            println!("ECONOMY day={day} trips={entries}/{exits} imports={inward} exports={outward} fires={household} fuelSales={fuel} wearDays={worn} clothingLost={cloth_lost} clothingSales={garments} toolUses={tools} peakStow={peak}");
         }
         if day==140{
             assert!(entries>0&&exits>0&&inward>0&&outward>0);

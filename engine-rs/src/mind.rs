@@ -324,7 +324,7 @@ impl Belief<'_>{
             return Some(step.plan);
         }
         if !felt&&self.recall.job.is_none(){
-            if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&self.usage.home.fuels.contains_key(&l.resource)&&self.order_qty(self.products.id[&l.resource])==0){
+            if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|self.fuel_for_home(g))){
                 if !self.routes_ready{return None;}
                 if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
                     return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));

@@ -443,6 +443,8 @@ impl Game {
                         legs.push(Leg{from:Source::Lot(owner,key.clone()),resource:lot.resource.clone(),qty,to:None});
                         for leg in &mut legs{leg.to=Some(dest.clone());}
                         self.post(c,&legs)?;
+                        #[cfg(test)]
+                        if let Some(leg)=legs.last(){self.metrics.moves.push((id.into(),leg.resource.clone(),leg.qty,put,self.minute));}
                         for k in instances{self.set_holding(c,id,target,k,None)?;}
                         (!put).then(||carry.to_owned())
                     }

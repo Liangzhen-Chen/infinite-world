@@ -23,6 +23,9 @@ pub struct Counts {
     pub combustion:Vec<(i64,String,String,i128)>,
     #[cfg(test)]
     #[serde(skip)]
+    pub moves:Vec<(String,String,i128,bool,i64)>,
+    #[cfg(test)]
+    #[serde(skip)]
     pub transformed:Vec<(String,String,i128)>,
     pub fires:u64,
     pub dressed:u64,

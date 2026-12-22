@@ -335,6 +335,14 @@ impl<'a> Belief<'a>{
         self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare)
     }
 
+    // 记得要交的成品会占用燃料。例如窑料既能烧饭又能供作坊，
+    // 把备好的余料交回家，下一刻又会按同一张单取出。
+    pub(super) fn fuel_for_home(&self,g:Good)->bool{
+        if !self.usage.home.fuels.contains_key(self.products.name(g))||self.order_qty(g)>0||self.job_uses(g){return false;}
+        !self.craft.iter().any(|(_,r,_)|r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)
+            &&r.inputs.iter().flatten().any(|o|o.consumed&&o.items.contains(&self.items[self.products.name(g)].item)))
+    }
+
     pub(super) fn deliver(&self)->Option<Plan>{
         let v=&self.view;
         self.residence?;
@@ -344,7 +352,7 @@ impl<'a> Belief<'a>{
             if l.good.is_some_and(|g|self.job_uses(g)){continue;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.resource==l.resource&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
-            let qty=if self.usage.home.fuels.contains_key(&l.resource)&&self.order_qty(self.products.id[&l.resource])==0{l.qty}
+            let qty=if self.fuel_for_home(self.products.id[&l.resource]){l.qty}
                 else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
             #[cfg(test)]
             if qty>0{eprintln!("HOME {} at {} {} carried {} household {} spare {} delivery {}",
@@ -517,6 +525,10 @@ impl<'a> Belief<'a>{
             }
             let short=qty-hand(it,true);
             if short>0&&(station.is_some()||job.is_none())&&(first.is_none()||job.is_some()){
+                // 听过收购消息并不等于有保底收入。离家备货只取留足家用后
+                // 能带走的整批原料，与归户用同一个余量，否则会反复拿出又交回。
+                if job.is_none()&&self.view.site==self.home&&self.view.lots.iter().any(|(_,l)|l.place.is_some()&&l.good==Some(g))
+                    &&self.surplus_of(g)<qty{return None;}
                 if let Some((step,dt))=self.pickups(key,short,if job.is_some(){Pickup::FullBatch}else{Pickup::Ingredient}){
                     first.get_or_insert(step);
                     pickup_minutes=pickup_minutes.checked_add(dt)?;
