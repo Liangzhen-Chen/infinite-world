@@ -483,36 +483,6 @@ impl<'a> Belief<'a>{
         self.trips.iter().filter(|t|t.town==self.town&&t.products.contains(&name)).min_by_key(|t|t.minutes).map(Self::go)
     }
 
-    // 一趟整批取液按当前实载、可盛余量和亲见来源估算。
-    fn liquid_trip(&self,g:Good,count:i128)->Option<(Plan,i64)>{
-        let name=self.products.name(g);
-        if !self.products.vessel[g.0]||count<=0||self.spare(name)<count||self.unslowed(name,count)<count{return None;}
-        if let Some(&(mut draw,_,_,limit))=self.harvest.iter().find(|(_,_,product,_)|*product==name){
-            if i128::from(limit)<count{return None;}
-            draw.asked=i64::try_from(count).ok()?;
-            let dt=ceiling(count.checked_mul(self.items[name].mass.into())?,self.parameters.methods[draw.method].rate);
-            return (dt<=self.parameters.work_limit).then_some((Plan::Start(draw.into(),dt),dt));
-        }
-        let mass=count.checked_mul(self.items[name].mass.into())?;
-        self.trips.iter().filter(|t|t.town==self.town&&!t.hidden&&t.products.contains(&name)).filter_map(|t|{
-            let rate=self.known_liquid.iter().filter(|&&(site,k,have,_)|site==t.site&&g==k&&have.is_some_and(|n|n>=count)).map(|p|p.3).max()?;
-            let draw=ceiling(mass,rate);
-            if draw>self.parameters.work_limit{return None;}
-            Some((Self::go(t),t.minutes.checked_mul(2)?.checked_add(draw)?))
-        }).min_by_key(|p|p.1)
-    }
-
-    // 数量未知只安排到场观察，不预记整批可得量或制作完成时间。
-    fn inspect_liquid(&self,g:Good,count:i128)->Option<(Plan,i64)>{
-        let name=self.products.name(g);
-        if !self.products.vessel[g.0]||count<=0||self.spare(name)<count||self.unslowed(name,count)<count{return None;}
-        let mass=count.checked_mul(self.items[name].mass.into())?;
-        let trip=self.trips.iter().filter(|t|t.town==self.town&&!t.hidden&&t.products.contains(&name)&&
-            self.known_liquid.iter().any(|&(site,k,have,rate)|site==t.site&&g==k&&have.is_none()&&
-                ceiling(mass,rate)<=self.parameters.work_limit)).min_by_key(|t|t.minutes)?;
-        Some((Self::go(trip),trip.minutes))
-    }
-
     fn station(&self,recipe:&Recipe,workplace:Option<Site>)->Option<Option<&Trip<'a>>>{
         let fits=|tools:&[String],away:bool|recipe.inputs.iter().filter(|g|g.iter().all(|o|!o.consumed)).all(|g|
             g.iter().any(|o|o.items.iter().any(|it|o.qty==1&&tools.contains(it)||
@@ -611,11 +581,6 @@ impl<'a> Belief<'a>{
                     first.get_or_insert(step);
                     pickup_minutes=pickup_minutes.checked_add(dt)?;
                 }else if job.is_some(){return None;}
-                else if self.products.vessel[g.0]{
-                    return if let Some((plan,trip))=self.liquid_trip(g,short){
-                        Some((plan,duration.checked_add(trip)?))
-                    }else{self.inspect_liquid(g,short)};
-                }
                 else if let Some(plan)=self.gather(key,short){return Some((plan,duration));}
                 else{
                     return self.craft.iter().find_map(|(up,r,s)|self.make(up,r,*s,key,None,&mut path.clone()));
@@ -938,9 +903,3 @@ fn wet_chain_prepares_vessel_intermediate_and_liquid(){
     }
     panic!("cyclic preparation")
 }
-
-#[cfg(test)]
-mod engine_hardening_013a;
-
-#[cfg(test)]
-mod wet_chain_regression_013a;

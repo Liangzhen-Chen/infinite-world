@@ -86,16 +86,8 @@ pub struct Craft {
     pub facts:Value,
 }
 
-impl Craft {
-    pub(crate) fn repair_target<'a>(&self,g:&'a Game)->Option<(&'a str,&'a str)>{
-        let [(owner,key,_)]=self.tools.as_slice() else{return None};
-        let lot=g.ledger().goods().get(owner)?.get(key)?;
-        Some((&lot.owner,lot.instance.as_deref()?))
-    }
-}
-
 #[derive(Clone,Copy)]
-enum Tools<'a> { Required, VerifiedUntilStop, Repair(&'a (String,String)) }
+enum Tools { Required, VerifiedUntilStop }
 
 impl Game {
     // 与 planStow 的 pick 核对相同。开工按请求量，到期按此刻能实际交出的量重查。
@@ -195,14 +187,12 @@ impl Game {
 
     // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
     pub(crate) fn craft_inputs(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
-        let target=self.actors()[id].activity().as_ref().and_then(|a|a.mend_instance.as_ref());
-        self.inputs_for(c,id,recipe,batches,target.map_or(Tools::Required,Tools::Repair),&mut Vec::new())
+        self.inputs_for(c,id,recipe,batches,Tools::Required,&mut Vec::new())
     }
 
     fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
         let actor=&self.actors()[id];
         let mut legs=Vec::new();
-        if matches!(check,Tools::Repair(_))&&recipe.mend.is_none(){return Err("why_durable");}
         if recipe.mend.is_some()&&batches!=1{return Err("why_too_long");}
         let mut pool=self.ledger().reachable(id,&actor.body,actor.site(),actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
@@ -218,7 +208,6 @@ impl Game {
                 for it in &option.items {
                     if !consume&&recipe.mend.is_some(){
                         if let Some(&(key,l))=pool.iter().find(|(_,l)|l.spendable&&l.instance.is_some()&&
-                            !matches!(check,Tools::Repair((owner,instance)) if &l.owner!=owner||l.instance.as_ref()!=Some(instance))&&
                             c.items.get(&l.resource).is_some_and(|r|it==&r.item)&&l.wear.is_some_and(|(left,_)|
                             c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
                             used.push((l.owner.clone(),key.clone(),1));
@@ -355,7 +344,7 @@ impl Game {
     }
 
     pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
-        let Activity{started,due,action,extra,precise,audience,obligation,mend_instance}=pending.into_activity();
+        let Activity{started,due,action,extra,precise,audience,obligation}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -505,8 +494,7 @@ impl Game {
                 }
             }
             Action::Craft{recipe,batches,skill}=>{
-                let check=if let Some(pair)=&mend_instance{Tools::Repair(pair)}
-                    else if interrupted{Tools::VerifiedUntilStop}else{Tools::Required};
+                let check=if interrupted{Tools::VerifiedUntilStop}else{Tools::Required};
                 let achievable=|n|self.craft_for(c,id,&recipe,n,started,Some(skill),check);
                 let mut done=whole(batches);
                 if done==0{return Ok(Value::Null);}

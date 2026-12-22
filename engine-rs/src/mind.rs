@@ -63,7 +63,6 @@ struct Belief<'a>{
     free:Vec<crate::index::Good>,
     routes_ready:bool,
     can_gather:bool,
-    known_liquid:Vec<(Site,crate::index::Good,Option<i128>,i64)>,
     harvest:Vec<(Draw<'a>,i64,&'a str,i64)>,
 }
 
@@ -389,17 +388,6 @@ impl Game{
         }).collect()
     }
 
-    // 只避让本人看得见、且同地家人已经选中的共享原件。
-    fn repairing_here(&self,v:&crate::view::SubjectiveView<'_>,plan:&crate::action::Craft)->bool{
-        let Some((owner,instance))=plan.repair_target(self) else{return false};
-        v.body.household.iter().any(|h|h==owner)
-            &&v.lots.iter().any(|(_,l)|l.owner==owner&&l.instance.as_deref()==Some(instance))
-            &&self.family_here(self.actors().id(v.id)).any(|p|{
-                self.actors()[p].activity().as_ref().and_then(|a|a.mend_instance.as_ref())
-                    .is_some_and(|(h,i)|h==owner&&i==instance)
-            })
-    }
-
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         let a=&self.actors()[id];
@@ -518,7 +506,7 @@ impl Game{
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
-            routes_ready:false,can_gather:false,known_liquid:vec![],harvest})
+            routes_ready:false,can_gather:false,harvest})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -569,12 +557,6 @@ impl Game{
                 let row=c.geo.source(tap).1;
                 let seen=if here.is_some(){None}else{belief.recall.draw(tap,&c.parameters,v.minute)};
                 let known=here.is_some()||remembered||seen.is_some();
-                if row.vessel&&known{
-                    if let Some(rate)=c.parameters.methods.values().filter(|m|m.kinds.contains(&row.kind)).map(|m|m.rate).max(){
-                        let amount=here.map(|s|s.available).or(seen);
-                        belief.known_liquid.push((site,c.products.tap_good[tap.0],amount,rate));
-                    }
-                }
                 // canGather 只问本聚落有没有本人知道的散装取用点，不要求记得有货或已算通路线。
                 if known&&!row.vessel&&belief.town.is_some()&&c.geo.town[site.0]==belief.town{
                     belief.can_gather=true;
@@ -719,7 +701,7 @@ impl Game{
                 &&belief.view.lots.iter().any(|(_,l)|l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
                 for (key,_) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
                     if let Ok(plan)=self.craft_plan(c,id,key,1,self.minute,None){
-                        if belief.affords(plan.minutes)&&!self.repairing_here(&belief.view,&plan){
+                        if belief.affords(plan.minutes){
                             return self.begin(c,id,Action::Craft{recipe:key.clone(),batches:1,skill:plan.skill},self.minute+plan.minutes);
                         }
                     }

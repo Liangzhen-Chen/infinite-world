@@ -54,7 +54,7 @@ impl Book {
         self.expiry=self.live.values().map(Agreement::due).min();
     }
 
-    fn verify_index(&self)->Result<(),String>{
+    pub(super) fn verify_index(&self)->Result<(),String>{
         if self.lookup!=AgreementIndex::from_live(&self.live){return Err("agreement index".into());}
         Ok(())
     }
@@ -396,7 +396,6 @@ impl Game{
     pub(super) fn verify_agreements(&self,c:&County)->Result<(),String>{
         let mut locks=BTreeMap::new();
         if self.next_agreement()!=self.obligations.live.values().map(Agreement::due).min(){return Err("agreement clock".into());}
-        self.obligations.verify_index()?;
         for (id,r) in &self.obligations.live{
             let valid=|who:&str|self.actors.find(who).is_some()&&!self.actors[who].lost;
             if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.check_time(self.minute).is_err()||r.expired||!c.places.contains_key(&r.place)||

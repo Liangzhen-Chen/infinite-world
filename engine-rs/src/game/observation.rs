@@ -3,16 +3,6 @@ pub(crate) mod chronicle;
 use crate::memory::{Trace,witness};
 use crate::index::Good;
 
-// 先保留仍有实物的旧记录。多个替代品按资源键选，结果不依赖分批和枚举顺序。
-fn replacement_here<'a>(old:&str,available:impl Iterator<Item=&'a str>)->Option<&'a str>{
-    let mut best:Option<&str>=None;
-    for name in available{
-        if name==old{return None;}
-        best=Some(best.map_or(name,|prior|prior.min(name)));
-    }
-    best
-}
-
 impl Game{
     pub(crate) fn recall_mut(&mut self,id:&str)->&mut crate::memory::Recall{
         &mut self.actors.get_mut(id).unwrap().recall
@@ -28,7 +18,7 @@ impl Game{
         for &tap in &c.geo.nearby[site.0]{
             let row=c.geo.source(tap).1;
             let qty=self.ledger.reserves()[&row.unit][&row.stock];
-            r.see_stock(tap,qty,now,&c.parameters,arrived);
+            witness(&mut r.stock,tap,qty,now,&c.parameters,arrived);
         }
     }
 
@@ -84,23 +74,6 @@ impl Game{
         };
         let success=view.lots.iter().any(|(_,l)|l.qty>0&&one(&l.resource,l.good))||
             view.here.iter().any(|s|s.available>0&&one(&s.row.product,c.products.id.get(&s.row.product).copied()));
-        // 成功可能只因身上有货。纠正目的地时只认眼前能取的定点货批和取用点，
-        // 不把其他地点的库存记忆、同户随身物或本人行囊当成目的地供应。
-        let correction=previous.filter(|_|success).and_then(|i|{
-            let old=&self.actors[index].trials[i].resource;
-            let lots=view.lots.iter().filter_map(|(_,l)|{
-                (l.place.as_deref()==Some(view.site)&&l.qty>0&&one(&l.resource,l.good)).then_some(l.resource.as_str())
-            });
-            let taps=view.here.iter().filter_map(|s|{
-                let row=s.row;
-                if s.available<=0||!one(&row.product,c.products.id.get(&row.product).copied()){return None;}
-                let usable=row.facility||c.parameters.methods.iter().any(|(method,m)|m.kinds.contains(&row.kind)
-                    &&self.harvest(c,id,s.point,&row.stock,method,c.parameters.work_limit).is_ok_and(|leg|
-                        leg.resource==row.product&&leg.qty>0));
-                usable.then_some(row.product.as_str())
-            });
-            replacement_here(old,lots.chain(taps)).map(str::to_owned)
-        });
         // 以地点为单位重温尝试记录。同一份记忆里的其他需要保留原来的成败次数。
         let mut seen=self.actors[index].trials.iter().find(|t|t.site==site).map(|t|t.seen).unwrap_or(Trace{minute:self.minute,repeats:0});
         seen.revisit(&c.parameters,self.minute);
@@ -127,7 +100,6 @@ impl Game{
         let a=&mut self.actors[index];
         a.trials.extend(learned);
         let trial=a.trials.iter_mut().find(|t|t.site==site&&t.need==need).unwrap();
-        if let Some(resource)=correction{trial.resource=resource;}
         if success{trial.won+=1;trial.stuck=None;}
         else{trial.lost+=1;trial.stuck=Some(a.body.gravity(need));}
         for t in a.trials.iter_mut().filter(|t|t.site==site){t.seen=seen;}
@@ -208,7 +180,3 @@ impl Game{
     }
 
 }
-
-
-#[cfg(test)]
-mod engine_hardening_013a;

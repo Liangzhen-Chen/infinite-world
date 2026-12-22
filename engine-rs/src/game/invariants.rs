@@ -10,6 +10,7 @@ impl Game{
             }
         }
         self.verify_fields(c)?;
+        self.obligations.verify_index()?;
         self.verify_agreements(c)?;
         self.verify_memory(c)?;
         if self.actors.is_empty(){
@@ -54,7 +55,6 @@ impl Game{
         for i in self.actors.ids(){
             let id=self.actors.name(i);
             let a=&self.actors[i];
-            if !a.recall.valid_empty(){return Err(format!("empty source memory {id}"));}
             if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }
@@ -68,8 +68,6 @@ impl Game{
                 return Err(format!("inactive actor scheduled {id}"));
             }
             if let Some(x)=&a.activity{
-                let repair=matches!(&x.action,Action::Craft{recipe,..} if c.recipes.get(recipe).is_some_and(|r|r.mend.is_some()));
-                if repair!=x.mend_instance.is_some(){return Err(format!("invalid repair target {id}"));}
                 if a.wake.is_some()||matches!(x.action,Action::Await){return Err(format!("invalid activity {id}"));}
                 let duration=x.due.checked_sub(x.started).ok_or("invalid duration")?;
                 if !x.audience.is_empty(){

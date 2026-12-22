@@ -1,6 +1,9 @@
 use super::*;
 use crate::{body::UNIT,game::Action,ledger::Source};
 
+#[cfg(test)]
+mod engine_hardening_013a;
+
 impl Session {
     // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。
     pub(super) fn checked_state(&self,mut point:Game)->Result<Game,&'static str>{
@@ -100,7 +103,6 @@ impl Session {
                 ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute<c.at||o.minute>now||
                     o.goods_seen.minute<c.at||o.goods_seen.minute>o.minute||o.stored.iter().any(|l|l.balance<=0||!c.items.contains_key(&l.resource))||
                     o.household.iter().any(|(g,q)|g.0>=goods||*q<0))
-                ||!a.recall.valid_empty()
                 ||a.recall.stock.windows(2).any(|pair|pair[0].key>=pair[1].key)
                 ||a.recall.stock.iter().any(|r|r.key.0>=c.geo.sources.len()||r.time.minute>now||r.value<0)
                 ||a.recall.markets.windows(2).any(|pair|pair[0].key>=pair[1].key)

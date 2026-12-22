@@ -145,8 +145,8 @@ impl Ledger {
     }
 
     // 用损与同次加工、采收的分录共同提交。任何一腿被拒，耐久与持有边均未写入。
-    pub(crate) fn post_use(&mut self,c:&County,mut legs:Vec<Leg>,day:i64,used:&[(String,String,i64)],home:Option<(&str,&str)>,
-        maker:&str,created:&serde_json::Value)->Result<(Vec<(String,String,String)>,Vec<serde_json::Value>),Refusal>{
+    pub(crate) fn post_use(&mut self,c:&County,mut legs:Vec<Leg>,day:i64,used:&[(String,String,i64)],home:Option<(&str,&str)>)
+        ->Result<Vec<(String,String,String)>,Refusal>{
         let mut changes=Vec::new();
         let mut losses=Vec::new();
         for (index,(owner,key,times)) in used.iter().enumerate(){
@@ -167,57 +167,12 @@ impl Ledger {
                 legs.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
             }
         }
-        // 先预核编号。按入账腿的落点拆出本次新作的份额，原有散货不动。
-        let mut pieces=Vec::new();
-        let mut added=Vec::new();
-        let mut issued=self.issued.get(maker).copied().unwrap_or_default();
-        for leg in &legs{
-            let (Source::Craft,Some((to,place)))=(&leg.from,&leg.to) else{continue};
-            let Some(rule)=c.usage.rules.get(&leg.resource).filter(|r|r.into.is_empty()) else{continue};
-            if to!=maker||leg.qty<=0{return Err(INVALID);}
-            let purpose=c.parameters.outfit["purpose"].as_str().ok_or(UNKNOWN)?;
-            let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
-            for _ in 0..leg.qty{
-                let (instance,key)=c.usage.issue(rule,maker,created,&mut issued)?;
-                let dest=format!("{purpose}/{}/{key}",leg.resource);
-                if self.goods.get(maker).is_some_and(|r|r.contains_key(&dest)){return Err(INVALID);}
-                if place.is_none(){
-                    added.push(serde_json::json!({"subject":instance,"kind":carry,"template":c.items[&leg.resource].item}));
-                }
-                pieces.push((leg,dest,instance,key,carry,purpose));
-            }
-        }
         if !legs.is_empty(){self.post(c,&legs)?;}
-        if !pieces.is_empty(){
-            let row=self.goods.get_mut(maker).expect("credited maker");
-            for (leg,dest,instance,key,carry,purpose) in pieces{
-                let place=&leg.to.as_ref().unwrap().1;
-                let (src,lot)=row.iter_mut().find(|(_,l)|l.loose&&l.resource==leg.resource&&l.purpose==purpose&&l.place==*place)
-                    .expect("credited output");
-                let mut item=lot.clone();
-                item.loose=false;
-                item.qty=1;
-                item.key=key;
-                item.instance=Some(instance);
-                item.wear=Some((c.scale,day));
-                item.holding=place.is_none().then(||carry.to_owned());
-                lot.qty-=1;
-                let empty=(lot.qty==0).then(||src.clone());
-                if let Some(site)=place{
-                    let ground=self.ground.get_mut(site).expect("credited ground");
-                    if let Some(k)=&empty{ground.remove(&(maker.into(),k.clone()));}
-                    ground.insert((maker.into(),dest.clone()));
-                }
-                if let Some(k)=empty{row.remove(&k);}
-                row.insert(dest,item);
-            }
-            self.issued.insert(maker.into(),issued);
-        }
         for (owner,key,left) in changes{
             Self::set_durability(self.goods.get_mut(owner).unwrap(),key,left,day);
             self.changed(c,owner,false);
         }
-        Ok((losses,added))
+        Ok(losses)
     }
 
     // 修补不另造一件。先预核原件和实料，再一次过账；保留上次实际磨损日。

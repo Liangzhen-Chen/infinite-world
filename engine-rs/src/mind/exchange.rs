@@ -363,10 +363,6 @@ impl Belief<'_>{
                 lot
             };
             let payable=batch.filter(|(_,l)|l.qty>=o.want_qty.into());
-            #[cfg(test)]
-            assert_eq!(payable.map(|x|x.0),v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&
-                self.sale_lot(k,l)&&l.qty>=o.want_qty.into())
-                .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))).map(|x|x.0));
             if let Some((key,_))=payable{
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
                 offers.push((o,key));
@@ -391,8 +387,6 @@ impl Belief<'_>{
                     value
                 }
             };
-            #[cfg(test)]
-            assert_eq!(price,self.reserve(o.want,o.give,qty));
             let Some((reserve,opening,floor))=price else{continue;};
             let Some((_,pressure))=talk else{
                 if o.qty as i128>=reserve&&o.cannot.is_none(){return self.selection(o,None);}

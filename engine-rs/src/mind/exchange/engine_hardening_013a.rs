@@ -77,9 +77,9 @@ fn cached_quotes_match_the_original_search_for_real_listings(){
         it.trade&&it.supply.values().any(|s|s.values().any(|&n|n>0)))).unwrap().resource;
     let (maker,key)=c.residents.keys().find_map(|id|{
         if !g.actors()[id].able(&c){return None;}
-        g.payment(id,coin,3).map(|key|(id,key))
+        g.payment(id,coin,4).map(|key|(id,key))
     }).unwrap();
-    for qty in [1,2,1]{
+    for qty in [1,2,5,1]{
         let mut s=Selection::default();
         s.lot=Some((maker.clone(),key.clone()));
         s.targets.insert("want".into(),food.clone());
@@ -89,6 +89,7 @@ fn cached_quotes_match_the_original_search_for_real_listings(){
     let home=g.actors()[maker].site().clone();
     let pos=g.actors()[maker].pos().clone();
     let mut checked=0;
+    let mut refused=0;
     for id in c.residents.keys().filter(|id|*id!=maker).take(12){
         let a=&g.actors()[id];
         let supply=g.ledger().reachable(id,&a.body,a.site(),a.home.as_deref()).into_iter()
@@ -103,6 +104,17 @@ fn cached_quotes_match_the_original_search_for_real_listings(){
         for talk in [None,Some((false,UNIT)),Some((true,UNIT))]{
             assert_eq!(shown(b.sell(talk)),shown(b.original_sell(talk)));
         }
+        let denied=b.view.offers.iter().find(|o|!o.mine&&o.cannot.is_some()).map(|o|o.id.to_owned());
+        drop(b);
+        if let Some(offer)=denied{
+            let mut accept=Selection::default();
+            accept.targets.insert("offer".into(),offer);
+            let before=serde_json::to_vec(&g).unwrap();
+            assert!(g.trade(&c,id,"offer.accept",&accept).is_err());
+            assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+            refused+=1;
+        }
     }
     assert!(checked>0);
+    assert!(refused>0);
 }

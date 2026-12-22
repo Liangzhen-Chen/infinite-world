@@ -7,6 +7,9 @@ fn compare(g:&Game,c:&County){
         let scan=g.obligations.live.values().filter(|r|r.check_time(g.minute).is_ok()&&
             (r.party(id)||r.status=="open"&&!a.away()&&&r.place==a.site())).map(|r|r.id.as_str()).collect::<Vec<_>>();
         assert_eq!(g.known_agreements(id).map(|r|r.id.as_str()).collect::<Vec<_>>(),scan);
+        let personal=g.obligations.live.values().filter(|r|r.check_time(g.minute).is_ok()&&r.party(id))
+            .map(|r|r.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(g.obligations.known(id,a.site(),true,g.minute).map(|r|r.id.as_str()).collect::<Vec<_>>(),personal);
     }
     g.verify_invariants(c).unwrap();
 }

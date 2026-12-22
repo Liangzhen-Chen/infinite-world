@@ -2,33 +2,6 @@ use crate::{body::Table,data::County,game::Game,ledger::DENIED,view::{Menu,Subje
 use serde_json::{json,Value};
 use std::collections::BTreeSet;
 
-// 作坊的工具只决定灰项的说明。真实开工条件和可用配方仍完全由 craft_plan 决定。
-#[derive(Default)]
-struct CraftReasons {
-    first:Option<crate::ledger::Refusal>,
-    local:Option<crate::ledger::Refusal>,
-    fuel:bool,
-}
-
-impl CraftReasons {
-    fn record(&mut self,r:&crate::data::Recipe,tools:&[String],reason:crate::ledger::Refusal){
-        self.first.get_or_insert(reason);
-        self.fuel|=reason=="why_missing_fuel";
-        if self.fuel||self.local.is_some()||r.mend.is_some()||tools.is_empty(){return;}
-        let mut station=false;
-        for group in &r.inputs{
-            if group.iter().any(|o|o.consumed){continue;}
-            if !group.iter().any(|o|o.qty==1&&o.items.iter().any(|it|tools.contains(it))){return;}
-            station=true;
-        }
-        if station{self.local=Some(reason);}
-    }
-
-    fn reason(&self)->Option<crate::ledger::Refusal>{
-        if self.fuel{Some("why_missing_fuel")}else{self.local.or(self.first)}
-    }
-}
-
 impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
         let mut menu=Menu{optional:Table::new(),causes:Table::new(),blocked_targets:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
@@ -208,10 +181,10 @@ impl Game {
                     "recipe"=>{
                         let mut notes=Vec::new();
                         let mut choices=Vec::new();
-                        let mut reasons=CraftReasons::default();
-                        for (name,recipe) in &c.recipes{
+                        for name in c.recipes.keys(){
                             match self.craft_plan(c,id,name,1,self.minute,None){
-                              Err(reason)=>reasons.record(recipe,&c.places[v.site].tools,reason),
+                              Err("why_missing_fuel")=>why=Some("why_missing_fuel"),
+                              Err(reason)=>{why.get_or_insert(reason);}
                               Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
                                 notes.push(json!({"minutes":plan.minutes,"sure":label}));
@@ -219,7 +192,6 @@ impl Game {
                               }
                             }
                         }
-                        if choices.is_empty(){why=reasons.reason().or(why);}
                         r["notes"]["recipe"]=Value::Array(notes);
                         choices
                     },
@@ -371,6 +343,3 @@ impl SubjectiveView<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod engine_hardening_013a;

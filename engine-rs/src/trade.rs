@@ -372,11 +372,12 @@ impl Game {
         let incoming=talks.get(&me);
         let waiting=incoming.is_some()&&self.waiting(id).is_some();
         let mut rows=Vec::with_capacity(local.len().max(mine.len()));
-        // 同一货种只清点自己的随身散货一次。最大余额批不够时，别的批也不够。
+        // 一次感知只清点自己的随身散货一次。最大余额批不够时，别的批也不够。
         // 与 pay_from 同余额取最小账户键。成交仍由交易入口重新核算。
         // 付款按眼前持有的货种索引，避免为每个旁观者清空全世界的物品表。
         // 同时留存最大原批次，供不可交出的整件给出准确拒因。
-        let mut payment=Vec::<(Good,[Option<(&String,&crate::ledger::Lot)>;2])>::new();
+        let mut payment=BTreeMap::<Good,[Option<(&String,&crate::ledger::Lot)>;2]>::new();
+        let mut prepared=false;
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
         let mut append=|o:&'a Offer|{
@@ -395,20 +396,17 @@ impl Game {
                 if maker!=me&&reason.is_none(){
                     cannot=face.and_then(|_|{
                         let goods=o.goods();
-                        // 只为本人真正看见的付款种类求一次可付批和被占用批。空结果也只在本投影内有效。
-                        let [available,held]=if let Some((_,pair))=payment.iter().find(|(k,_)|*k==goods.want){*pair}else{
-                            let mut pair:[Option<(&String,&crate::ledger::Lot)>;2]=[None,None];
+                        if !prepared{
                             for &(key,l) in _lots{
-                                if l.good!=Some(goods.want)||l.owner!=id||l.place.is_some()||!l.spendable||l.qty<=0{continue;}
-                                let best=&mut pair[usize::from(!self.can_pay(c,id,key,l))];
+                                let Some(g)=l.good else{continue};
+                                if l.owner!=id||l.place.is_some()||!l.spendable||l.qty<=0{continue;}
+                                let free=self.can_pay(c,id,key,l);
+                                let best=&mut payment.entry(g).or_default()[usize::from(!free)];
                                 if best.is_none_or(|(k,b)|l.qty>b.qty||l.qty==b.qty&&key<k){*best=Some((key,l));}
                             }
-                            payment.push((goods.want,pair));
-                            pair
-                        };
-                        #[cfg(test)]
-                        assert_eq!(held.map(|x|x.0),Self::pay_from(_lots.iter().copied().filter(|(k,l)|
-                            l.owner==id&&!self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
+                            prepared=true;
+                        }
+                        let [available,held]=payment.get(&goods.want).copied().unwrap_or_default();
                         #[cfg(test)]
                         assert_eq!(available.map(|x|x.0),
                             Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
