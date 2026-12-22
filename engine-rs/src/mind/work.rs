@@ -204,6 +204,16 @@ impl Game{
     }
 }
 
+// 仅本次看单期间使用。每次试选替代原料都带上已占用的库存，失败时整个分支丢弃。
+#[derive(Clone,Default)]
+struct Batch<'a>{
+    raw:std::collections::BTreeMap<Good,i128>,
+    extra:std::collections::BTreeMap<Good,i128>,
+    first:Option<(&'a str,&'a Recipe,i64,i64)>,
+    minutes:i64,
+    added_mass:i128,
+}
+
 impl<'a> Belief<'a>{
     pub(super) fn wants(&self,g:Good)->i128{
         self.recall.wants.iter().chain(self.kin.iter()
@@ -986,6 +996,87 @@ impl<'a> Belief<'a>{
         }
     }
 
+    // 原料都能实际拿到才算成本。未取得的中间品按制成所需的整批原料计价，
+    // 多出的部分可以接着用，不把未售的副产物折成收入。
+    fn batch_steps(&self,recipe:(&'a str,&'a Recipe,i64),run:&Production,path:&mut Vec<Good>,mut plan:Batch<'a>)->Option<Batch<'a>>{
+        let (key,r,skill)=recipe;
+        let travel=self.station(r,self.town)?.map_or(0,|t|t.minutes);
+        let mut spent=0i128;
+        for group in r.inputs.iter().filter(|group|group.iter().all(|o|o.consumed)){
+            let (next,mass)=group.iter().flat_map(|o|o.items.iter().map(move |it|(it,o.qty))).find_map(|(it,n)|{
+                let &g=self.products.physical.get(it)?;
+                if path.contains(&g)||self.job_uses(g){return None;}
+                let qty=i128::from(n)*i128::from(run.batches);
+                let mass=qty.checked_mul(self.products.mass[g.0].into())?;
+                let mut next=plan.clone();
+                let extra=next.extra.entry(g).or_default();
+                let take=qty.min(*extra);
+                *extra-=take;
+                let used=next.raw.get(&g).copied().unwrap_or(0);
+                let spare=(self.surplus_of(g)-self.pledged(g)-used).max(0);
+                let raw=spare.min(qty-take);
+                if raw>0{next.raw.insert(g,used+raw);}
+                let missing=qty-take-raw;
+                if missing==0{return Some((next,mass));}
+                // 每层须对应另一种可制造的产物，递归绝不超出本人掌握的工序数。
+                if !self.products.made[g.0]||path.len()>=self.craft.len(){return None;}
+                path.push(g);
+                let made=self.craft.iter().find_map(|&up|{
+                    let (_,parent,s)=up;
+                    let out=parent.outputs.iter().find(|o|o.resource==self.products.name(g))?;
+                    let batches=self.parameters.production(self.scale,parent,s,out.qty,missing)?;
+                    let mut p=self.batch_steps(up,&batches,path,next.clone())?;
+                    *p.extra.entry(g).or_default()+=batches.expected-missing;
+                    Some((p,mass))
+                });
+                path.pop();
+                made
+            })?;
+            plan=next;
+            spent=spent.checked_add(mass)?;
+        }
+        let result=r.outputs.iter().try_fold(0i128,|m,o|m.checked_add((i128::from(o.qty)*i128::from(run.batches))
+            .checked_mul(self.items[&o.resource].mass.into())?))?;
+        plan.added_mass=plan.added_mass.checked_add((result-spent).max(0))?;
+        plan.minutes=plan.minutes.checked_add(run.minutes)?.checked_add(travel.checked_mul(2)?)?;
+        plan.first.get_or_insert((key,r,skill,run.first));
+        Some(plan)
+    }
+
+    fn upstream(&self,g:Good,recipe:(&'a str,&'a Recipe,i64),run:&Production,currency:&str,back:i64)->Option<(Plan,i64,i128)>{
+        let mut path=vec![g];
+        if !self.provisioned(recipe.1,run.batches,&mut path){return None;}
+        let plan=self.batch_steps(recipe,run,&mut path,Batch::default())?;
+        let mut minutes=plan.minutes.checked_add(back)?;
+        let mut cost=0i128;
+        let mut load=self.carried_mass().checked_add(plan.added_mass)?;
+        let mut delta=Vec::new();
+        let mut first=None;
+        for (k,n) in plan.raw{
+            let item=self.products.name(k);
+            let Some((p,q))=self.reference(item,currency)else{self.trace_input(g,k,"upstream_price");return None;};
+            if p<=0||q<=0{return None;}
+            cost=cost.checked_add(n.checked_mul(p)?.checked_add(q-1)?/q)?;
+            delta.push((k,-n));
+            let short=n-self.carried(item);
+            if short>0{
+                let (step,dt)=self.pickups(item,short,Pickup::FullBatch)?;
+                minutes=minutes.checked_add(dt)?;
+                first.get_or_insert(step);
+                load=load.checked_add(short.checked_mul(i128::from(self.products.mass[k.0]))?)?;
+            }
+        }
+        // 途中不降速才可沿用原路程估时。保守地按成品全部卖出核查家中余量。
+        let m=self.view.motion;
+        if cost==0||load>m.capacity.into()||m.speed(&self.parameters.speed,self.scale,load)<
+            m.speed(&self.parameters.speed,self.scale,self.carried_mass())||!self.keeps(g,&delta){return None;}
+        let (key,r,skill,batches)=plan.first?;
+        let step=if let Some(step)=first{step}
+            else if let Some(t)=self.station(r,self.town)?{Self::go(t)}
+            else{Plan::Start(Action::Craft{recipe:key.into(),batches,skill},self.parameters.craft_minutes(self.scale,r,skill,batches).ok()?)};
+        Some((step,minutes,cost))
+    }
+
     // 同一货种的整批只估一次。原单不能拆分，按单价与单号累计本趟能交的件数。
     fn priced_batch(&self)->Option<Plan>{
         if self.recall.cash_orders.is_empty()||self.recall.job.is_some()||self.hours.1.is_none(){return None;}
@@ -1006,13 +1097,14 @@ impl<'a> Belief<'a>{
             if spare>0&&self.stalled(g,spare)||self.feeling(name){self.trace_batch(g,"stalled_or_needed");continue;}
             bids.sort_unstable_by(|a,b|(i128::from(b.qty)*i128::from(a.count)).cmp(&(i128::from(a.qty)*i128::from(b.count))).then(a.seq.cmp(&b.seq)));
             let currency=self.products.name(coin);
-            let mut consider=|step:Plan,minutes:i64,units:i128,cost:i128|{
+            let mut consider=|step:Plan,minutes:i64,units:i128,cost:i128,upstream:bool|{
                 let arrive=v.minute.checked_add(minutes)?;
                 if arrive>=self.hours.1?||!self.affords(minutes){self.trace_batch(g,"return_time");return None;}
                 let mut left=units;
                 let mut gross=0i128;
                 for o in &bids{
                     if o.expires<=arrive||i128::from(o.count)>left{continue;}
+                    if upstream&&!self.recall.cash_orders.iter().any(|(seen,t)|seen==o&&t.fresh(self.parameters,arrive)){continue;}
                     gross+=i128::from(o.qty);
                     left-=i128::from(o.count);
                     if left==0{break;}
@@ -1034,8 +1126,8 @@ impl<'a> Belief<'a>{
                 let gross=bids.iter().find(|o|i128::from(o.count)<=ready).unwrap();
                 if price.checked_mul(gross.count.into()).is_none_or(|cost|i128::from(gross.qty)*units<cost){continue;}
                 if available>0{
-                    if let Some((step,dt))=self.pickups(name,available,Pickup::ForSale){consider(step,back+dt,ready,0);}
-                }else if let Some(step)=trip.and_then(|t|self.depart(t,&[])){consider(step,back,hand,0);}
+                    if let Some((step,dt))=self.pickups(name,available,Pickup::ForSale){consider(step,back+dt,ready,0,false);}
+                }else if let Some(step)=trip.and_then(|t|self.depart(t,&[])){consider(step,back,hand,0,false);}
                 continue;
             }
             for &(key,r,skill) in &self.craft{
@@ -1049,12 +1141,16 @@ impl<'a> Belief<'a>{
                 let mut cost=0;
                 let inputs=r.inputs.iter().filter(|group|group.iter().all(|i|i.consumed));
                 let mut delta=vec![(g,run.expected)];
+                let mut missing_input=false;
                 let enough=inputs.into_iter().all(|group|{
                     let selected=group.iter().flat_map(|o|o.items.iter().map(move |it|(it,i128::from(o.qty))))
                         .find_map(|(it,n)|{
                             let &k=self.products.physical.get(it)?;
                             let item=self.products.name(k);
-                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){self.trace_input(g,k,"not_spare");return None;}
+                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){
+                                missing_input|=self.products.made[k.0];
+                                self.trace_input(g,k,"not_spare");return None;
+                            }
                             let Some((price,units))=self.reference(item,currency)else{self.trace_input(g,k,"input_price");return None;};
                             Some((k,n,(n*price+units-1)/units))
                         });
@@ -1065,11 +1161,17 @@ impl<'a> Belief<'a>{
                     delta.push((k,-n));
                     true
                 });
+                if !enough&&missing_input{
+                    if let Some((step,time,bill))=self.upstream(g,(key,r,skill),&run,currency,back){
+                        consider(step,time,run.expected,bill,true);
+                        continue;
+                    }
+                }
                 let result_mass=r.outputs.iter().map(|o|i128::from(o.qty)*i128::from(self.items[&o.resource].mass)).sum::<i128>();
                 if !enough||cost<=0||load+(result_mass-spent).max(0)>i128::from(v.motion.capacity)
                     ||!self.keeps(g,&delta)||!self.provisioned(r,1,&mut vec![g]){self.trace_batch(g,"batch_constraints");continue;}
                 if let Some((step,dt))=self.produce(key,r,skill,name,None){
-                    consider(step,dt+back+station.map_or(0,|t|t.minutes),run.expected,cost);
+                    consider(step,dt+back+station.map_or(0,|t|t.minutes),run.expected,cost,false);
                 }else{self.trace_batch(g,"produce");}
             }
         }
@@ -1402,4 +1504,61 @@ fn goods_wage_requires_a_personal_gap_or_a_real_recent_sale(){
     assert!(test(&game));
     game.minute+=c.parameters.stability+1;
     assert!(!test(&game));
+}
+
+#[cfg(test)]
+#[test]
+fn upstream_cost_deadline_and_shared_stock_are_checked_before_picking(){
+    use crate::{data::{Ingredient,Product},memory::{Deal,Recall}};
+    let mut d=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,market)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        let market=b.recall.market?;
+        (b.location!=market&&b.affords(100)).then_some((id,market))
+    }).unwrap();
+    let products=&c.products;
+    let coin=Good(products.medium.iter().position(|&v|v).unwrap());
+    let mut goods=products.id.values().copied().filter(|&g|!products.medium[g.0]&&!products.container[g.0]&&
+        !products.vessel[g.0]&&products.mass[g.0]>0&&c.items[products.name(g)].trade&&products.physical.get(&products.item[g.0])==Some(&g)&&
+        c.items[products.name(g)].supply[&c.residents[id].body.species].is_empty()).collect::<Vec<_>>();
+    goods.sort_by_key(|g|(products.mass[g.0],*g));
+    let mut made=goods.iter().copied().filter(|g|products.made[g.0]);
+    let mid=made.next().unwrap();
+    let end=made.next().unwrap();
+    let raw=goods.iter().copied().find(|g|*g!=mid&&*g!=end).unwrap();
+    let recipe=|inputs:&[Good],output:Good|Recipe{mend:None,minimum:0,minutes:10,skill:String::new(),
+        inputs:inputs.iter().map(|g|vec![Ingredient{items:vec![products.item[g.0].clone()],qty:1,consumed:true}]).collect(),
+        outputs:vec![Product{resource:products.name(output).into(),qty:2,broken:None}]};
+    let up=recipe(&[raw],mid);
+    let down=recipe(&[mid,raw],end);
+    let time=|r:&Recipe|c.parameters.production(c.scale,r,c.scale,2,1).unwrap().minutes;
+    let required=time(&up)+time(&down)+1;
+    let choose=|units:i128,known:bool,deadline:i64|{
+        let mut lot=c.inventory.iter().find(|l|l.loose&&l.instance.is_none()).unwrap().clone();
+        lot.good=Some(raw);lot.resource=products.name(raw).into();lot.qty=units;lot.owner=id.clone();lot.place=None;lot.spendable=true;
+        let mut recall=Recall{market:Some(market),..Recall::default()};
+        let stamp=Trace{minute:game.minute,repeats:0};
+        let order=Order{seq:1,site:market,expires:game.minute+deadline,give:coin,qty:5,want:end,count:1};
+        recall.cash_orders.push((order,stamp));
+        if known{recall.deals.push(Deal{site:market,minute:game.minute,sold:false,item:lot.resource.clone(),pieces:1,currency:products.name(coin).into(),amount:1});}
+        let mut b=game.projected(&c,id).unwrap();
+        b.recall=&recall;
+        b.view.lots=vec![(&lot.key,&lot)];
+        b.pantry=vec![(raw,units)];
+        b.craft=vec![("up",&up,c.scale),("down",&down,c.scale)];
+        b.kin.clear();
+        b.view.offers.clear();
+        b.view.here.clear();
+        b.hours=(game.minute,Some(game.minute+c.day));
+        b.market_only=Some(Trip{place:c.geo.name(market),site:market,minutes:1,landing:game.actors()[id].pos().clone(),
+            products:super::Supplies::List(vec![]),common:true,hidden:false,town:b.town,tools:&[]});
+        b.priced_batch()
+    };
+    assert!(matches!(choose(2,true,required+1),Some(Plan::Start(Action::Craft{recipe,..},_))if recipe=="up"));
+    assert!(choose(2,false,required+1).is_none());
+    assert!(choose(2,true,required).is_none());
+    assert!(choose(1,true,required+1).is_none());
 }
