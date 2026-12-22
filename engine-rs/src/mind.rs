@@ -759,6 +759,7 @@ impl Game{
         if !c.places.contains_key(self.actors()[id].site()){return Err(UNKNOWN);}
         let memory=crate::phases::Phase::Memory.start();
         self.check_goal(c,id);
+        self.report_empty(c,id);
         let now=self.minute;
         if self.actors()[id].recall.cash_orders.iter().any(|(o,t)|o.expires<=now||!t.fresh(&c.parameters,now)){
             self.recall_mut(id).prune_orders(&c.parameters,now);

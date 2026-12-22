@@ -410,6 +410,8 @@ jobs:
                   rows=writer(f)
                   rows.writerow(['house','orders','stateBytes','withoutOrdersBytes','deltaBytes'])
                   rows.writerows([k,n,start,end,start-end] for k,n in sorted(per_house.items()))
+              marks=sum(len(a.get('recall',{}).pop('seen_empty',[])) for a in s['actors'].values())
+              print(side,day,'seen_empty',marks,'deltaBytes',end-compact(s))
               lots=Counter()
               for owner,batches in s['ledger']['goods'].items():
                   for lot in batches.values():

@@ -150,6 +150,9 @@ pub struct Recall{
     // knowsCoin 只需知道本人名下开过这种账户。零余额仍保留这一事实，不生成空货批。
     pub currencies:std::collections::BTreeSet<Good>,
     pub stock:Vec<Fact<Tap,i128>>,
+    // 仅标记本人确实见空的取用点。数量和日期仍以 stock 为准。
+    #[serde(default,skip_serializing_if="std::collections::BTreeSet::is_empty")]
+    pub seen_empty:std::collections::BTreeSet<Tap>,
     pub markets:Vec<Fact<Site,Tally>>,
     pub wants:Vec<(Good,i64)>,
     pub job:Option<Order>,
@@ -167,6 +170,35 @@ pub struct Recall{
 }
 
 impl Recall{
+    fn prune_stock(&mut self,p:&Parameters,now:i64){
+        self.stock.retain(|e|e.time.fresh(p,now));
+        self.seen_empty.retain(|k|self.stock.binary_search_by_key(k,|e|e.key).is_ok());
+    }
+    pub(crate) fn valid_empty(&self)->bool{
+        self.seen_empty.iter().all(|key|self.stock.binary_search_by_key(key,|f|f.key).is_ok_and(|k|self.stock[k].value==0))
+    }
+
+    pub(crate) fn see_stock(&mut self,key:Tap,value:i128,now:i64,p:&Parameters,arrived:bool){
+        // 首次目击不沿用听说的日期或重复次数。
+        let first=value==0&&self.seen_empty.insert(key);
+        if value!=0{self.seen_empty.remove(&key);}
+        witness(&mut self.stock,key,value,now,p,arrived);
+        if first{
+            let i=self.stock.binary_search_by_key(&key,|f|f.key).unwrap();
+            self.stock[i].time=Trace{minute:now,repeats:0};
+        }
+    }
+
+    fn hear_stock(&mut self,key:Tap,value:i128,minute:i64){
+        let fact=Fact{key,value,time:Trace{minute,repeats:0}};
+        match self.stock.binary_search_by_key(&key,|r|r.key){
+            Ok(i) if self.stock[i].time.minute>=minute=>return,
+            Ok(i)=>self.stock[i]=fact,
+            Err(i)=>self.stock.insert(i,fact),
+        }
+        self.seen_empty.remove(&key);
+    }
+
     pub(crate) fn cash_valid(&self,c:&County,now:i64,seq:u64)->bool{
         self.cash_orders.iter().all(|(o,_)|self.orders.iter().any(|(g,_,_)|*g==o.want))&&
         self.orders.iter().all(|(g,n,_)|*n>=self.cash_orders.iter().filter(|(o,_)|o.want==*g).map(|(o,_)|i128::from(o.count)).sum())&&
@@ -221,7 +253,7 @@ impl Actor{
     pub(crate) fn expire_memories(&mut self,p:&Parameters,now:i64){
         self.observations.retain(|o|Trace{minute:o.minute,repeats:o.encounters}.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
-        self.recall.stock.retain(|e|e.time.fresh(p,now));
+        self.recall.prune_stock(p,now);
         self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
         self.recall.deals.retain(|e|now-e.minute<p.history&&now-e.minute<=p.stability);
@@ -388,10 +420,7 @@ impl Game{
         }).cloned().collect();
         let b=self.recall_at_mut(to);
         for (key,value,minute) in stock{
-            let fact=Fact{key,value,time:Trace{minute,repeats:0}};
-            match b.stock.binary_search_by_key(&key,|r|r.key){
-                Ok(i)=>b.stock[i]=fact,Err(i)=>b.stock.insert(i,fact),
-            }
+            b.hear_stock(key,value,minute);
         }
         for mut fact in markets{
             fact.time.repeats=0;
@@ -399,6 +428,27 @@ impl Game{
                 Ok(i)=>b.markets[i]=fact,Err(i)=>b.markets.insert(i,fact),
             }
         }
+    }
+
+    // 仅当面提示已知公开招约所指的那一处。普通交谈仍走 tell 的整批见闻。
+    pub(crate) fn report_empty(&mut self,c:&County,id:&str){
+        let a=&self.actors()[id];
+        if a.recall.seen_empty.is_empty()||a.away()||self.next_agreement().is_none(){return;}
+        let mut reports=Vec::new();
+        for r in self.known_agreements(id).filter(|r|r.status=="open"&&r.issuer!=id){
+            let Some(point)=&r.deliver.source else{continue;};
+            let b=&self.actors()[&r.issuer];
+            if b.site()!=a.site()||b.away()||b.busy()||!b.able(c){continue;}
+            for &tap in &c.geo.direct[c.geo.by_name[point].0]{
+                if c.geo.source(tap).1.product!=r.deliver.resource||!a.recall.seen_empty.contains(&tap){continue;}
+                let Ok(k)=a.recall.stock.binary_search_by_key(&tap,|f|f.key)else{continue;};
+                let f=&a.recall.stock[k];
+                if f.value==0&&f.time.fresh(&c.parameters,self.minute)&&self.minute-f.time.minute<=c.parameters.stability{
+                    reports.push((self.actors().id(&r.issuer),tap,f.time.minute));
+                }
+            }
+        }
+        for (to,tap,when) in reports{self.recall_at_mut(to).hear_stock(tap,0,when);}
     }
 
     pub fn exchange_news(&mut self,c:&County,x:&str,y:&str){
@@ -472,4 +522,56 @@ fn witnessed_cash_is_part_of_the_total_until_expiry(){
     assert_eq!(r.remaining_orders(want,4,&c.parameters,c.at+2),1);
     r.prune_orders(&c.parameters,c.at+2);
     assert!(r.cash_orders.is_empty()&&r.orders[0].1==1);
+}
+
+#[test]
+fn only_direct_empty_sightings_can_warn_a_present_issuer(){
+    use crate::{day0::Day0,view::Selection};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (issuer,point,good)=c.residents.keys().find_map(|id|{
+        if !g.actors()[id].able(&c){return None;}
+        let (point,names)=g.commission_sources(&c,&g.perceive(&c,id)).into_iter().next()?;
+        Some((id,point,names[0].clone()))
+    }).unwrap();
+    let tap=*c.geo.direct[c.geo.by_name[&point].0].iter().find(|&&k|c.geo.source(k).1.product==good).unwrap();
+    let a=&g.actors()[issuer];
+    let (place,pos)=(a.site().clone(),a.pos().clone());
+    let witness=c.residents.keys().find(|id|g.actors()[*id].site()!=&place&&g.actors()[*id].able(&c)).unwrap();
+    let mut offer=Selection::default();
+    offer.targets.extend([("source".into(),point),("want".into(),good)]);
+    offer.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+    g.mutate_obligation(&c,issuer,"obligation.post",&offer).unwrap();
+    let now=g.minute+1;
+    g.minute=now;
+    let p=&c.parameters;
+    g.recall_mut(witness).see_stock(tap,0,now,p,false);
+    g.report_empty(&c,witness);
+    assert_ne!(g.actors()[issuer].recall.draw(tap,p,now),Some(0));
+    g.land(&c,witness,place,pos,None);
+    g.report_empty(&c,witness);
+    let told=&g.actors()[issuer].recall;
+    assert_eq!(told.draw(tap,p,now),Some(0));
+    assert!(!told.seen_empty.contains(&tap));
+    let mut saved=serde_json::to_value(&g.actors()[witness].recall).unwrap();
+    let mut restored:Recall=serde_json::from_value(saved.clone()).unwrap();
+    assert!(restored.valid_empty()&&restored.seen_empty.contains(&tap));
+    saved.as_object_mut().unwrap().remove("seen_empty");
+    let old:Recall=serde_json::from_value(saved).unwrap();
+    assert!(old.seen_empty.is_empty());
+    assert!(serde_json::to_value(&old).unwrap().get("seen_empty").is_none());
+    restored.hear_stock(tap,0,now+1);
+    assert!(!restored.seen_empty.contains(&tap));
+    restored.see_stock(tap,1,now+2,p,true);
+    restored.hear_stock(tap,0,now);
+    assert_eq!(restored.draw(tap,p,now+2),Some(1));
+    restored.seen_empty.insert(tap);
+    assert!(!restored.valid_empty());
+    restored.stock.clear();
+    assert!(!restored.valid_empty());
+    restored.see_stock(tap,0,now+3,p,true);
+    restored.prune_stock(p,now+4+p.stability);
+    assert!(restored.seen_empty.is_empty()&&restored.stock.is_empty());
 }

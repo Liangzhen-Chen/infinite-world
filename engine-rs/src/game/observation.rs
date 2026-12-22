@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::{Trace,witness};
+use crate::memory::Trace;
 use crate::index::Good;
 
 impl Game{
@@ -17,7 +17,7 @@ impl Game{
         for &tap in &c.geo.nearby[site.0]{
             let row=c.geo.source(tap).1;
             let qty=self.ledger.reserves()[&row.unit][&row.stock];
-            witness(&mut r.stock,tap,qty,now,&c.parameters,arrived);
+            r.see_stock(tap,qty,now,&c.parameters,arrived);
         }
     }
 
