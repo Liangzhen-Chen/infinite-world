@@ -1,8 +1,11 @@
 import { paintMap } from './landscape.mjs';
+import { formatGameTime, formatGameDuration, formatObservation } from './chronicle.mjs';
+import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
+import copy from './chronicle.zh.json' with { type: 'json' };
 
 // A module receives read-only presentation data and the same menu submitter
 // as every other panel. No module owns a clock, inventory or position.
-export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,perform,show}) {
+export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,notice,perform,show}) {
   const spec=layout.atlas;
   const name=(key,fallback='')=>{
     const label=labels.labelOf(key);
@@ -74,25 +77,65 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   register('stats',()=>scroll(panel('self')));
   register('actions',()=>scroll(panel('menu')));
   register('county',()=>switchTo('county'));
+  const notebook=node('dialog','notebook'), pages=node('div','pages'), nav=node('nav','bookmarks');
+  notebook.setAttribute('aria-label',copy.memory.title);
+  const close=button('×',()=>notebook.close(),'close');
+  close.setAttribute('aria-label',copy.memory.close);
+  notebook.append(close,nav,pages);
+  stage.append(notebook);
+  function turn(index){
+    Array.from(nav.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(index===i)));
+    pages.querySelectorAll('section').forEach((page,i)=>{page.hidden=index!==i;});
+    pages.scrollTop=0;
+  }
+  copy.memory.tabs.forEach((caption,i)=>nav.append(button(caption,()=>turn(i))));
+  register('memory',()=>{
+    held.clear();destination=null;running=false;
+    notebook.showModal();
+    showMemory();
+  });
   register('save',()=>scroll(panel('save')));
   bag.tabIndex=-1;
   const details=()=>view?.spatial;
   const row=op=>view.menu.find(a=>a.op===op);
-  const clock=n=>[Math.floor(n/60),n%60].map(i=>String(i).padStart(2,'0')).join(':');
+
   const night=()=>view.now.daylightMinutes==null?null:
     Math.abs(view.now.minuteOfDay-details().day/2)>view.now.daylightMinutes/2;
   const fmt=(key,n)=>amountNode(key,n).textContent;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
-  const usage=e=>name(e.code)+(e.qty?' '+lot(e):'');
-  const say=(text,op=null,minute=view.now.minuteOfDay)=>{
-    // Only retain the latest of consecutive waits. A fresh view supplies
-    // the clock, including any interruption during a planned wait.
-    if(op&&op===row('time')?.act&&entries.firstChild?.dataset.op===op)entries.firstChild.remove();
-    const entry=node('li','',clock(minute)+'   '+text);
-    if(op)entry.dataset.op=op;
-    entries.prepend(entry);
-    while(entries.childElementCount>layout.blocks.find(b=>b.kind==='log').keep)entries.lastChild.remove();
-  };
+  function showMemory(){
+    const id=view.self.subject;
+    const words={amountOf,labelOf:key=>key===id?{text:copy.memory.self,translated:true}:labels.labelOf(key,'chronicle')};
+    try{
+      let incomplete=false;
+      const book=projectMemoryBook(id,view.memory,error=>{
+        incomplete=true;
+        console.warn('memory',{observerId:id,code:error.code,field:error.field,id:error.id,error});
+      });
+      const keep=layout.blocks.find(b=>b.kind==='log').keep;
+      const latest=book.recent.flatMap(group=>group.events).slice(0,keep);
+      const lines=latest.map(row=>node('li','',formatGameTime(row.at)+'  '+formatObservation(row,words).text));
+      if(incomplete)lines.unshift(node('li','',copy.memory.partial));
+      entries.replaceChildren(...lines);
+      if(notebook.open){
+        renderPages(book,words);
+        if(incomplete)pages.prepend(node('p','',copy.memory.partial));
+      }
+    }catch(error){
+      console.warn('memory', {observerId:id,code:error.code,field:error.field,id:error.id,error});
+      entries.replaceChildren(node('li','',copy.memory.invalid));
+      pages.replaceChildren(node('p','',copy.memory.invalid));
+      nav.hidden=true;
+    }
+  }
+  function renderPages(book,words){
+    const selected=Array.from(nav.children).findIndex(b=>b.getAttribute('aria-pressed')==='true');
+    const filter=pages.querySelector('select')?.value;
+    const issues=renderMemoryBook(pages,book,words,{filter,withTime:true});
+    if(issues.length)console.warn('memory',issues);
+    nav.hidden=false;
+    turn(Math.max(0,selected));
+  }
   function submit(a,selected={},edit=false) {
     const form=Array.from(main.querySelectorAll('form')).find(f=>f.dataset.action===a.actionId);
     if(!form)return;
@@ -112,7 +155,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     const at=node('div','where');
     const district=here?.chain.find(id=>data.settlement?.districts.some(d=>d.id===id));
     const placeName=here?.place!==district&&district?t('position',name(district),name(here.place)):name(here?.place,t('continuing'));
-    at.append(node('b','',placeName),node('small','',t('day',now.day+1)+'  ·  '+clock(now.minuteOfDay)+'  ·  '+weather));
+    at.append(node('b','',placeName),node('small','',formatGameTime(now)+'  ·  '+weather));
     bar.replaceChildren(at);
     const eat=row('ingest');
     const carried=eat?.notes.goods??[];
@@ -146,7 +189,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     if(!list.childElementCount)list.append(t('noBag'));
     news.replaceChildren(node('h2','',t('news')));
     const warnings=self.needs.filter(n=>data.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity).map(n=>name(n.status)+' '+Math.round(n.severity*100)+'%');
-    if(self.notices?.length)warnings.push(usage(self.notices[0]));
+
     if(now.loadRatio>1)warnings.unshift(load.textContent);
     if(data.county.travel)warnings.unshift(t('onRoad',name(data.county.travel.to)));
     if(lastReply?.stoppedByWatch)warnings.unshift(interruption(lastReply));
@@ -254,7 +297,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
     if(travel){
       const progress=node('progress','');progress.max=travel.duration;progress.value=travel.elapsed;
       road.replaceChildren(node('b','',t('onRoad',name(travel.to))),progress,
-        node('small','',t('roadTime',travel.elapsed,travel.duration)),
+        node('small','',t('roadTime',formatGameDuration(travel.elapsed),formatGameDuration(travel.duration))),
         button(t(running?'pause':'resume'),()=>{if(running){running=false;controls();}else journey(travel.to);}),
         button(t('stop'),()=>{running=false;if(travelling)stopRequested=true;else advance(travel.to,true);}),node('small','',t('travelNote')));
     }
@@ -287,7 +330,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       marker.style.left=h.x+'px';marker.style.top=h.y+'px';
       const key=h.target.place??h.target.person;
       if(key)marker.dataset.place=key;
-      marker.title=[h.caption,...(view.recalled?.sources??[]).filter(r=>r.place===key).map(r=>t('fromNow',t('minutes',r.seenAgo),lot({...r,resource:r.product})))].join('\n');
+      marker.title=[h.caption,...(view.recalled?.sources??[]).filter(r=>r.place===key).map(r=>t('fromNow',formatGameDuration(r.seenAgo),lot({...r,resource:r.product})))].join('\n');
       markers.push(marker);
     }
     pins.replaceChildren(...markers);
@@ -384,7 +427,7 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
   };
   const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
   viewport.addEventListener('keydown',e=>{
-    if(!details()||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+    if(notebook.open||!details()||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
     if(stage.getBoundingClientRect().bottom<viewport.innerHeight/2&&e.code!=='Escape')return;
     if(e.code==='Escape'){running=false;switchTo('street');scroll(stage);return;}
     if(!keys[e.code]||level!=='street')return;
@@ -402,25 +445,32 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       if(op===layout.enumKeys.save+'.load'){
         lastTown=lastSite=undefined;
         entries.replaceChildren();
+        pages.replaceChildren();
+        turn(0);
+        notebook.close();
       }
     }
     traded=null;
-    if(reply.result!=='ok'){pendingTrade=null;say(refused(reply));return;}
+    if(reply.result!=='ok'){pendingTrade=null;return;}
     if(reply.trail){
       const points=[details().scene.pos,...reply.trail];
       trail={points,start:viewport.performance.now(),dt:Math.min(83,640/points.length)};
     }
     if(pendingTrade&&row('offer.accept')?.act===op){
       traded=view.scene.people.find(p=>p.listings.includes(pendingTrade.id))?.id;
-      say(t('sold',lot(pendingTrade.give),lot(pendingTrade.want)));
-    }else if(row('walk')?.act!==op&&reply.advancedMinutes)say(t('spent',name(op),reply.advancedMinutes),op);
+    }
     pendingTrade=null;
   }
   function update(next){
     // Interpolate only witnessed movement within the current scene.
     // Newly visible arrivals start at this building's own threshold.
     arrivals=null;
-    if(view?.scene&&next.scene&&view.here.place===next.here.place&&view.now.minute<next.now.minute){
+    if(view?.self?.subject!==next.self?.subject){
+      if(view?.self)panel('log')?.querySelector('ul')?.replaceChildren();
+      notebook.close();pages.replaceChildren();turn(0);
+      lastReply=focus=traded=pendingTrade=lastTown=lastSite=trail=destination=null;
+      running=false;held.clear();
+    }else if(view?.scene&&next.scene&&view.here.place===next.here.place&&view.now.minute<next.now.minute){
       const prior=new Map(view.scene.people.map(p=>[p.id,p.pos]));
       const door=next.spatial.settlement.buildings.find(b=>b.id===next.here.place)?.door;
       const from=new Map();
@@ -430,23 +480,21 @@ export function desktop({root,main,el,labels,amountNode,layout,viewport,notice,p
       }
       if(from.size)arrivals={from,start:viewport.performance.now()};
     }
-    const previous=view?.self?.subject===next.self?.subject&&lastTown?view.stateSeq:-1;
+
     view=next;
     root.classList.add('visual');
     root.classList.toggle('opening',!view.self);
     root.classList.toggle('inworld',!!details());
     stage.hidden=tools.hidden=!details();
     if(!details()){running=false;held.clear();destination=null;lastSite=lastTown=undefined;trail=focus=null;entries.replaceChildren();return;}
-    for(const e of (view.self.notices??[]).slice().reverse()){
-      if(e.seq>previous)say(usage(e),null,e.minute%details().day);
-    }
+    showMemory();
     if(!lastTown)scroll(stage);
     if(!lastTown||lastTown!==details().county.from){
       level='street';focus=null;trail=null;
     }
     if(details().county.travel)level='county';
     else if(lastSite===null)level='street';
-    if(view.here&&lastSite!==view.here.place)say(t(lastSite===undefined?'began':'arrived',name(view.here.place)));
+
     lastTown=details().county.from;lastSite=view.here?.place??null;
     status();controls();conversation();draw();
   }

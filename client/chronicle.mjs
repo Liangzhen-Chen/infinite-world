@@ -1,12 +1,34 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 
-/** @typedef {Readonly<Record<string, string | Readonly<{label: string}>>> | import('./labels.mjs').Labels} Dictionary */
+/** @typedef {import('./labels.mjs').Labels & {amountOf?:(key:string, qty:string)=>{text:string,unit:string|null}}} DisplayLabels */
+/** @typedef {Readonly<Record<string, string | Readonly<{label: string}>>> | DisplayLabels} Dictionary */
 /** @typedef {'travel' | 'trade' | 'work' | 'sights'} EventCategory */
 /** @typedef {{type?: string} & Readonly<Record<string, unknown>>} ChronicleEvent */
 /** @typedef {{code: string, type?: string, field?: string, id?: string, label?: string}} ChronicleWarning */
 
 /** @type {ReadonlyMap<string, readonly [EventCategory, ...string[]]>} */
 const events = new Map([
+  ['arrive', ['sights', 'actor', 'place']],
+  ['wait', ['work', 'actor']],
+  ['awaken', ['work', 'actor']],
+  ['waitStopped', ['work', 'actor']],
+  ['stop', ['work', 'actor']],
+  ['ground', ['work', 'actor', 'item']],
+  ['spill', ['work', 'actor', 'item']],
+  ['ingest', ['work', 'actor', 'item']],
+  ['pick', ['work', 'actor', 'item']],
+  ['put', ['work', 'actor', 'item']],
+  ['wearClothes', ['work', 'actor', 'item']],
+  ['doff', ['work', 'actor', 'item']],
+  ['takeout', ['work', 'actor', 'item']],
+  ['failed', ['work', 'actor', 'recipe']],
+  ['renewOffer', ['trade', 'actor', 'item']],
+  ['expireAgreement', ['trade', 'actor', 'item']],
+  ['notice_firing', ['work', 'actor', 'item']],
+  ['notice_heating', ['work', 'actor', 'item']],
+  ['notice_cold', ['work', 'actor']],
+  ['notice_mended', ['work', 'actor', 'item']],
+  ['notice_broken', ['work', 'actor', 'item']],
   ['move', ['travel', 'actor', 'place']],
   ['moveBlocked', ['travel', 'actor', 'reason']],
   ['interrupted', ['work', 'actor', 'action', 'reason']],
@@ -142,7 +164,14 @@ export function chronicleText(labels, copy, warn) {
     },
     /** @param {unknown} value @param {unknown} unit @param {string} field */
     amount(value, unit, field) {
-      const qty = amountText(value);
+      let qty = amountText(value);
+      // 生产批次给出库存单位键。显示单位与背包共用同一换算，钱币按币名显示。
+      if (qty !== undefined && field !== 'amount' && typeof unit === 'string'
+          && 'amountOf' in labels && typeof labels.amountOf === 'function') {
+        const amount = labels.amountOf(unit, qty);
+        unit = amount.unit;
+        qty = amount.text;
+      }
       const name = lookup(unit, field + '.unit');
       if (qty === undefined) {
         warn({ code: value == null ? 'missing-field' : 'invalid-field', field: field + '.qty' });
@@ -162,7 +191,7 @@ export function projectChronicleEvent(event) {
   const fields = events.get(type)?.slice(1) ?? [];
   /** @type {{type?: string} & Record<string, unknown>} */
   const projected = { type };
-  for (const field of [...fields, 'location']) {
+  for (const field of [...fields, 'location', 'duration', 'started']) {
     if (Object.hasOwn(event, field)) projected[field] = event[field];
   }
   for (const field of quantityFields) {
@@ -204,11 +233,54 @@ export function formatChronicle(event, labels, copy = zh) {
     if (!Object.hasOwn(event, quantityField)) continue;
     const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[quantityField]);
     const amount = resolver.amount(quantity?.qty, quantity?.unit, quantityField);
-    if (amount !== undefined) names[field] = fillCopy(copy.quantity, { amount, item: names[field] });
+    if (amount !== undefined) {
+      const missing = warnings.some(w => w.field === quantityField + '.unit');
+      names[field] = missing ? fillCopy(copy.unmeasured, { item: names[field], qty: amountText(quantity.qty) })
+        : fillCopy(copy.quantity, { amount, item: names[field] });
+    }
   }
-  let text = fillCopy(copy.events[type], names);
+  if (isGameMinute(event.duration)) names.duration = formatGameDuration(event.duration, copy);
+  let text = fillCopy(names.duration && Object.hasOwn(copy.timed, type) ? copy.timed[type] : copy.events[type], names);
+  if (event.started && typeof event.started === 'object' && 'day' in event.started && 'minuteOfDay' in event.started
+      && isGameMinute(event.started.day) && isGameMinute(event.started.minuteOfDay)) {
+    text = fillCopy(copy.since, { time: formatGameTime({day:event.started.day, minuteOfDay:event.started.minuteOfDay}, copy), event:text });
+  }
   if (Object.hasOwn(event, 'location') && !(keys.includes('place') && event.location === event.place)) {
     text += fillCopy(copy.location, { place: resolver.name(event.location, 'place', 'location') });
   }
   return { text, category, warnings };
+}
+
+/** @param {Dictionary} labels @param {string} op @param {Record<string,any>} reply */
+export function formatReceipt(labels, op, reply) {
+  const action = displayLabel(labels, op);
+  let result = reply.stoppedByWatch ? zh.stopped : reply.result === 'ok' ? zh.done : zh.unsuccessful;
+  if (reply.save?.previous) result = zh.recovered;
+  if (reply.result === 'rejected') result = displayLabel(labels, reply.facts?.reason ?? reply.code) ?? result;
+  if (reply.result === null) return action ?? zh.unknownEvent;
+  return action ? fillCopy(zh.receipt, { action, result }) : result;
+}
+
+/** @param {number} minute @param {number} dayLength */
+export function formatInstant(minute, dayLength) {
+  return formatGameTime({day:Math.floor(minute / dayLength), minuteOfDay:minute % dayLength});
+}
+
+/** @param {{day:number,minuteOfDay:number,rollbackMinutes?:number}} save */
+export function rollbackText(save) {
+  const duration = save.rollbackMinutes;
+  return formatGameTime(save) + (!isGameMinute(duration) ? zh.unknownRollback
+    : duration === 0 ? zh.sameTime : fillCopy(zh.rollback, { duration: formatGameDuration(duration) }));
+}
+
+/** @param {{source:string,event:ChronicleEvent}} row @param {Dictionary} labels @param {typeof zh} [copy] */
+export function formatObservation(row, labels, copy = zh) {
+  const { location, ...event } = row.event;
+  const result = formatChronicle(event, labels, copy);
+  if (location !== undefined && event.place !== location && events.has(event.type)) {
+    const text = chronicleText(labels, copy, warning => result.warnings.push({ ...warning, type: event.type }));
+    result.text = fillCopy(copy.memory.atPlace, { place: text.name(location, 'place', 'location'), event: result.text });
+  }
+  if (row.source === 'heard') result.text = fillCopy(copy.memory.heardEvent, { event: result.text });
+  return result;
 }

@@ -1,11 +1,10 @@
 // 摆放（S1-4 草案 §3.2；卷二十九 R29-7.1 前端只做三件事）：按 layout.json 的块与行把 view 回复摆成画面，把点选变成代号与候选 id 上行。
 // 稳定线（PLAY1 李白 12-02 全甲）：动作带菜单条目的 actionId、所选候选 id（targets）与上次 view 的 stateSeq 上行（旧的 act 与候选编号照带，服务端核两者一致）；
 // 画面过期即被拒（E-ACT-STALE），重画后亮「画面可能已过期」。
-// 不含规则、不做判定、不拼文字、不缓存菜单与世界状态：每次动作之后重发 view 整页重画；唯一的内存是本次打开页面以来的回复记录（只用来显示）。
+// 每次动作之后重发 view 整页重画。操作回执只留在本页显示，见闻随当前视图投影。
 // 本文件不碰宿主全局（window、document、fetch 只在 bootstrap.mjs，卷二:1035）；字面量只有 wire 结构键与枚举值、layout 的 kind、DOM 标签名与类名。
 // 显示名一律经 labels.mjs#labelOf；DOM 元素挂 data-code（代号）与 data-value（数值、候选编号）。
 
-import { desktop } from './desktop.mjs';
 import { loadLabels } from './labels.mjs';
 
 /** @typedef {{wireBody: string | null, bytes: Uint8Array, saveSlotCount?: number}} RawReply */
@@ -50,11 +49,17 @@ export async function mount(caps) {
   const { net, dom, files } = caps;
   const layout = await net.getJson('layout.json');
   const labels = await loadLabels(net, layout.i18n);
-  /** @type {Array<Record<string, unknown>>} 本次打开页面以来的回复记录（只显示，不回传、不存） */
-  const log = [];
+  const logBlock = layout.blocks.find((/** @type {any} */ b) => b.kind === 'log');
   /** @type {number | undefined} 上次 view 回复的世界状态序号；动作上行带它，服务端据此拒过期画面上的点选 */
   let stateSeq;
   let stage;
+  /** @type {typeof import('./chronicle.mjs')} */
+  let chronicle;
+  /** @type {typeof import('./desktop.mjs').desktop} */
+  let desktop;
+  const loadDisplay = async () => {
+    [chronicle, { desktop }] = await Promise.all([import('./chronicle.mjs'), import('./desktop.mjs')]);
+  };
 
   /** 一个元素：标签名、类名、代号与数值属性。 @param {string} tag @param {{cls?: string, code?: string, value?: string | number}} [o] */
   const el = (tag, o = {}) => {
@@ -81,7 +86,9 @@ export async function mount(caps) {
   const format = {
     int: (n) => String(Math.round(n)),
     percent: (n) => [String(Math.round(n * 100)), '%'].join(''),
-    clock: (n, row) => [Math.floor(n / row.per), n % row.per].map((x) => String(x).padStart(2, '0')).join(':'),
+    clock: n => chronicle.formatGameClock(n),
+    day: n => chronicle.formatGameDay(n),
+    duration: n => chronicle.formatGameDuration(n),
   };
   // 语言包读到了没有：读到了就不把没有显示名的代号露给玩家；读不到时全部显示代号，照样能玩（卷二十九 总则 2）。
   const packed = labels.labelOf(layout.title).translated;
@@ -92,6 +99,8 @@ export async function mount(caps) {
 
   // 外壳：页头（图标与提示）+ 三栏，每块一个容器，id 与 data-code 都是块代号。
   const root = dom.root();
+  // 正式桌面先装好语言包与视图。首个菜单响应到达后即可同步绘制和接收操作。
+  if (root.dataset.desktop !== undefined) await loadDisplay();
   root.replaceChildren();
   dom.setTitle(labels.labelOf(layout.title).text);
   const head = el('header');
@@ -218,7 +227,9 @@ export async function mount(caps) {
         const f = el('span');
         const net = Object.entries(layout.netFacts).find(([loss, labels]) => Object.hasOwn(labels, k)
           && isCount(Object(facts)[loss]) && fewer(0, Object(facts)[loss]));
-        f.append(named('span', net?.[1][k] ?? layout.facts[k]), ' ', num('span', v));
+        const value = num('span', v);
+        if (layout.durationFacts.includes(k) && chronicle) value.textContent = chronicle.formatGameDuration(Number(v));
+        f.append(named('span', net?.[1][k] ?? layout.facts[k]), ' ', value);
         out.push(f);
       }
     }
@@ -241,7 +252,8 @@ export async function mount(caps) {
     // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
-      took.append(' ', named('span', layout.timeUnit));
+      if (chronicle) took.textContent = chronicle.formatGameDuration(r.advancedMinutes);
+      else took.append(' ', named('span', layout.timeUnit));
       out.push(took);
     }
     // 拿来对比的事实（layout.shortfall：原本要的那个键 → 与它比的键，李白 12-13 裁定）：只有实际比原本要的少才说；一样多就是照常做完，这两个数都不显示。
@@ -261,7 +273,9 @@ export async function mount(caps) {
     }
     if (r.save?.previous) {
       const warning = named('strong', layout.notices.previous);
-      warning.append(' ', num('span', r.save.clockMinute), ' ', named('span', layout.timeUnit));
+      const restored = num('span', r.save.clockMinute);
+      restored.textContent = chronicle.rollbackText(r.save);
+      warning.append(restored);
       out.unshift(warning);
     }
     if (r.save) {
@@ -272,16 +286,22 @@ export async function mount(caps) {
     return out;
   };
 
-  /** 记一条回复（结果码、拒收码、事件区间、推进分钟数、存档）并重画记录栏。 @param {string} op 发起的动作或操作代号 @param {any} reply */
+  /** 显示当前回执和本页操作记录。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply) => {
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
-    log.unshift({ op, ...reply });
     stage?.receipt(op,reply);
-    // 只留最近的若干条（layout 记录块 keep）：长时间续跑时记录栏不无限变长。
-    if (log.length > logBlock?.keep) log.pop();
     feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
-    feedback.replaceChildren(...outcome(log[0]));
-    renderLog();
+    feedback.replaceChildren(...outcome({ op, ...reply }));
+    // 只保留本页操作的文字回执，不持有事件批次或历史回复。
+    if (logBlock) {
+      const panel = bodies[logBlock.block];
+      const list = panel.firstElementChild ?? el('ul');
+      const li = el('li', { code: op });
+      li.textContent = chronicle ? chronicle.formatReceipt(labels, op, reply) : labels.labelOf(op).text;
+      list.prepend(li);
+      if (!panel.firstElementChild) panel.append(list);
+      while (list.childElementCount > logBlock.keep) list.lastChild.remove();
+    }
   };
 
   /** 数的一格：列带 token 时在数前画它的显示名（如「剩余分钟 2」），不带的只画数。 @param {any} col @param {any} n 数值节点 */
@@ -343,8 +363,8 @@ export async function mount(caps) {
       out.set(row.id, [title(row.issuer), title(row.place), title('uitok_delivery') + ' ' + goods(row.deliver),
         title(row.reward.locked ? 'uitok_locked' : 'uitok_split') + ' ' + goods(row.reward),
         ...(row.deliver.source ? [title(row.deliver.source), title('uitok_take_left') + ' ' + row.remaining] : []),
-        title(row.deadlineMinute ? 'uitok_deadline' : 'uitok_expiry') + ' ' + term,
-        title('duration') + ' ' + row.duration + title(layout.timeUnit)].join(' · '));
+        title(row.deadlineMinute == null ? 'uitok_expiry' : 'uitok_deadline') + ' ' + chronicle.formatInstant(term, view.spatial.day),
+        title('duration') + ' ' + chronicle.formatGameDuration(row.duration)].join(' · '));
     }
     for (const d of block.describe ?? []) {
       const t = blockOf[d.block].tables.find((/** @type {any} */ x) => x.token === d.table);
@@ -494,7 +514,7 @@ export async function mount(caps) {
             // 同名的几批货、几件器物：加注件数与耐久，下拉里才分得清（服务端 notes 与候选逐项对应）。
             const note = a.notes?.[slot]?.[i];
             // 配方：做一批的预计分钟与把握档（服务端只给档代号，不给百分比）。
-            if (note?.sure !== undefined) opt.textContent = `${opt.textContent} · ${note.minutes} ${labels.labelOf(layout.timeUnit).text} · ${labels.labelOf(note.sure).text}`;
+            if (note?.sure !== undefined) opt.textContent = `${opt.textContent} · ${chronicle.formatGameDuration(note.minutes)} · ${labels.labelOf(note.sure).text}`;
             else if (note !== undefined && note !== null && (note.durability != null || cands.filter((/** @type {string} */ c) => c === id).length > 1)) opt.textContent = `${opt.textContent} ×${note.qty}${note.durability === null ? '' : ` ${Math.round(note.durability * 100)}%`}`;
             opt.value = String(i);
             opt.dataset.value = String(i);
@@ -795,24 +815,14 @@ export async function mount(caps) {
     log() {},
   };
 
-  const logBlock = layout.blocks.find((/** @type {any} */ b) => b.kind === 'log');
-  /** 记录栏（Q8；事件序号与存档时钟是内部数，对玩家没有意义，不显示）。 */
-  const renderLog = () => {
-    if (logBlock === undefined) return;
-    const ul = el('ul');
-    for (const r of log) {
-      const li = el('li', { code: String(r.op) });
-      li.append(...outcome(r));
-      ul.append(li);
-    }
-    bodies[logBlock.block].replaceChildren(ul);
-  };
 
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async (restart = false) => {
     const raw = await send('menu', { payload: 'ui', command: 'view', ...(restart ? {panel:'restart'} : stage?.panel()) });
     if (raw === null) return null;
     const view = json(raw);
+    // 纯菜单宿主只提供动作表。世界视图和故障恢复页才需要时钟及其语言包。
+    if (!chronicle && (view.visual || view.now || view.result !== RESULT_OK)) await loadDisplay();
     travellingTo = view.spatial?.county?.travel?.to;
     for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
@@ -831,7 +841,7 @@ export async function mount(caps) {
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
-      stage=desktop({root,main,el,labels,amountNode,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
+      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
         perform: async (a,params) => {
           if(params.stop&&inFlight){
             if(pendingStop)return null;

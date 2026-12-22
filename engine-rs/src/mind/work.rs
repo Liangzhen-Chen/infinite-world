@@ -1457,7 +1457,7 @@ fn cash_batch_requires_known_inputs_even_after_equal_renewal(){
     let now=game.minute;
     let r=&c.recipes[&recipe];
     let tools=r.inputs.iter().flatten().filter(|o|!o.consumed).flat_map(|o|o.items.clone()).collect::<Vec<_>>();
-    let observed=crate::game::Observation{minute:now,encounters:1,goods_seen:Trace{minute:now,repeats:0},
+    let observed=crate::game::Observation{minute:now,encounters:1,opening:None,sequence:None,goods_seen:Trace{minute:now,repeats:0},
         site:game.actors()[id].location(),stored:vec![],household:vec![(raw,n.into())]};
     let test=|game:&Game,local:bool,seen:bool,shop:bool|{
         let mut b=game.projected(&c,id).unwrap();

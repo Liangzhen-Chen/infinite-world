@@ -1,6 +1,6 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 import {
-  amountText, chronicleText, fillCopy, formatChronicle, formatGameDay,
+  amountText, chronicleText, fillCopy, formatChronicle, formatObservation, formatGameDay,
   formatGameDuration, formatGameTime, isGameMinute, projectChronicleEvent,
 } from './chronicle.mjs';
 
@@ -19,9 +19,9 @@ import {
  * reward: {locked: boolean, resource?: string, qty?: string | number, unit?: string}}} Agreement */
 /** @typedef {{id: string, source: string, at: Stamp}} FactKey */
 /** @typedef {FactKey & {kind: 'event', event: Event}} EventFact */
-/** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event}} Encounter */
+/** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event, interactionAt?: Stamp}} Encounter */
 /** @typedef {FactKey & {kind: 'visit', place: string}} Visit */
-/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string}} Price */
+/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string, bid?: boolean}} Price */
 /** @typedef {FactKey & {kind: 'agreement', agreement: Agreement}} AgreementFact */
 /** @typedef {EventFact | Encounter | Visit | Price | AgreementFact} ProjectedFact */
 
@@ -98,19 +98,21 @@ function agreementFact(row, factId) {
   };
 }
 
+/** @param {Stamp} value @param {string} id */
+function stamp(value, id) {
+  const day = gameMinute(value?.day, 'at.day', id);
+  if (!Number.isSafeInteger(day + 1)) fail('FIELD', 'at.day', id);
+  return { day, minute: gameMinute(value.minute, 'at.minute', id),
+    minuteOfDay: gameMinute(value.minuteOfDay, 'at.minuteOfDay', id),
+    sequence: gameMinute(value.sequence, 'at.sequence', id) };
+}
+
 /** @param {Fact} fact @param {string} observerId @returns {ProjectedFact} */
 function normalize(fact, observerId) {
   const id = key(fact?.id, 'id');
   const source = key(fact.source, 'source', id);
   if (!sources.has(source)) fail('FIELD', 'source', id);
-  const day = gameMinute(fact.at?.day, 'at.day', id);
-  if (!Number.isSafeInteger(day + 1)) fail('FIELD', 'at.day', id);
-  const at = {
-    day,
-    minute: gameMinute(fact.at?.minute, 'at.minute', id),
-    minuteOfDay: gameMinute(fact.at?.minuteOfDay, 'at.minuteOfDay', id),
-    sequence: gameMinute(fact.at?.sequence, 'at.sequence', id),
-  };
+  const at = stamp(fact.at, id);
   const base = { id, source, at };
   const kind = fact.kind;
   if (kind === 'event') return { ...base, kind, event: eventFact(/** @type {Event} */ (fact.event), 'event', id) };
@@ -122,7 +124,9 @@ function normalize(fact, observerId) {
   if (source !== 'firsthand') fail('FIELD', 'source', id);
   const place = key(fact.place, 'place', id);
   if (kind === 'visit') return { ...base, kind, place };
+  if (kind === 'price' && fact.bid !== undefined && typeof fact.bid !== 'boolean') fail('FIELD', 'bid', id);
   if (kind === 'price') return {
+    ...(fact.bid === undefined ? {} : {bid: /** @type {boolean} */ (fact.bid)}),
     ...base, kind, place, item: key(fact.item, 'item', id),
     quantity: quantity(fact.quantity, 'quantity', id), unit: key(fact.unit, 'unit', id),
     amount: quantity(fact.amount, 'amount', id), currency: key(fact.currency, 'currency', id),
@@ -133,6 +137,7 @@ function normalize(fact, observerId) {
     ...base, kind, place, person,
     identity: fact.identity == null ? undefined : key(fact.identity, 'identity', id),
     interaction: fact.interaction == null ? undefined : eventFact(/** @type {Event} */ (fact.interaction), 'interaction', id),
+    ...(fact.interactionAt == null ? {} : {interactionAt: stamp(/** @type {Stamp} */ (fact.interactionAt), id)}),
   };
 }
 
@@ -147,19 +152,30 @@ function newest(a, b) {
  * within this view and across retransmission, for example an event sequence and its fact
  * ordinal when one event projects several rows. at.sequence is engine ordering, not arrival
  * order. Never derive an ID from a name, time, translated string, or content.
- * @param {string} observerId @param {SubjectiveBatch} batch
+ * @param {string} observerId @param {SubjectiveBatch} batch @param {(error:any)=>void} [onInvalid]
  */
-export function projectMemoryBook(observerId, batch) {
+export function projectMemoryBook(observerId, batch, onInvalid) {
   key(observerId, 'observerId');
   if (batch?.observerId !== observerId) fail('OBSERVER', 'observerId');
   if (!Array.isArray(batch.records)) fail('FIELD', 'records');
   /** @type {Map<string, ProjectedFact>} */
   const unique = new Map();
+  const conflicts = new Set();
   for (const fact of batch.records) {
-    const row = normalize(fact, observerId);
-    const prior = unique.get(row.id);
-    if (prior === undefined) unique.set(row.id, row);
-    else if (JSON.stringify(prior) !== JSON.stringify(row)) fail('CONFLICT', 'id', row.id);
+    try {
+      const row = normalize(fact, observerId);
+      if (conflicts.has(row.id)) continue;
+      const prior = unique.get(row.id);
+      if (prior === undefined) unique.set(row.id, row);
+      else if (JSON.stringify(prior) !== JSON.stringify(row)) {
+        unique.delete(row.id);
+        conflicts.add(row.id);
+        fail('CONFLICT', 'id', row.id);
+      }
+    } catch (error) {
+      if (!onInvalid) throw error;
+      onInvalid(error);
+    }
   }
 
   const rows = [...unique.values()].sort(newest);
@@ -208,9 +224,9 @@ export function projectMemoryBook(observerId, batch) {
 
 /**
  * @param {HTMLElement} container @param {ReturnType<typeof projectMemoryBook>} view @param {Dictionary} labels
- * @param {{filter?: Filter, copy?: typeof zh}} [options]
+ * @param {{filter?: Filter, withTime?: boolean, copy?: typeof zh}} [options]
  */
-export function renderMemoryBook(container, view, labels, { filter = 'all', copy = zh } = {}) {
+export function renderMemoryBook(container, view, labels, { filter = 'all', withTime = false, copy = zh } = {}) {
   if (!filters.includes(filter)) fail('FIELD', 'filter');
   const words = copy.memory;
   const document = container.ownerDocument;
@@ -251,10 +267,11 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
     for (const { day, events } of view.recent) {
       const rows = [];
       for (const row of events) {
-        const result = eventText(row, row.event, report);
+        const result = formatObservation(row, labels, copy);
+        if (report) warnings.push(...result.warnings.map(warning => ({ ...warning, id: row.id })));
         const category = result.category === 'travel' ? 'sights' : result.category;
         if (selected === 'all' || category === selected) {
-          rows.push(row.source === 'heard' ? fillCopy(words.heardEvent, { event: result.text }) : result.text);
+          rows.push(withTime ? formatGameTime(row.at, copy) + '  ' + result.text : result.text);
         }
       }
       if (!rows.length) continue;
@@ -287,7 +304,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
       identity: resolver(lastIdentity).name(lastIdentity.identity, 'identity'),
     }) : '';
     const interaction = lastInteraction ? fillCopy(words.lastInteraction, {
-      time: formatGameTime(lastInteraction.at, copy), interaction: eventText(lastInteraction, lastInteraction.interaction).text,
+      time: formatGameTime(lastInteraction.interactionAt ?? lastInteraction.at, copy), interaction: eventText(lastInteraction, lastInteraction.interaction).text,
     }) : words.noInteraction;
     return [seen, identity, interaction].filter(Boolean).join(' ');
   });
@@ -295,7 +312,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
     const text = resolver(row);
     const values = { time: formatGameTime(row.at, copy), place: text.name(row.place, 'place') };
     if (row.kind === 'visit') return fillCopy(words.visit, values);
-    return fillCopy(words.price, {
+    return fillCopy(row.bid ? words.bid : words.price, {
       ...values, item: text.name(row.item, 'item'),
       quantity: text.amount(row.quantity, row.unit, 'quantity'),
       amount: text.amount(row.amount, row.currency, 'amount'),

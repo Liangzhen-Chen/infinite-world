@@ -6,6 +6,8 @@ mod digestion;
 mod negotiation;
 mod checkpoint;
 #[cfg(test)]
+mod chronicle;
+#[cfg(test)]
 mod review;
 #[cfg(test)]
 mod fault;
@@ -37,7 +39,7 @@ pub struct Session {
     root: PathBuf,
     controls:std::collections::BTreeSet<String>,
     // 仅记本会话写成或完整核验过的原文件摘要，不从磁盘旁证信任槽内容。
-    verified:std::collections::BTreeMap<i64,String>,
+    verified:std::collections::BTreeMap<i64,(String,i64)>,
     metrics:bool,
     // 会话外的故障记录绝不进入存档。仅记录最后可信的请求边界。
     fault:Option<(i64,usize)>,
@@ -258,12 +260,12 @@ impl Session {
                 fs::create_dir_all(&self.root).map_err(|_| WRITE)?;
                 if let Ok(old)=self.slot_bytes(&path){
                     // 常规覆盖只比完整文件摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
-                    if self.verified.get(&slot).is_some_and(|v|*v==digest(&old))||self.verify_slot(&old,slot).is_ok(){
+                    if self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(&old))||self.verify_slot(&old,slot).is_ok(){
                         replace_file(&path.with_extension("prev"),&old).map_err(|_|WRITE)?;
                     }
                 }
                 replace_file(&path,&bytes).map_err(|_|WRITE)?;
-                self.verified.insert(slot,digest(&bytes));
+                self.verified.insert(slot,(digest(&bytes),source.minute));
                 let minute=source.minute;
                 // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
                 if self.fault.is_some(){
@@ -284,7 +286,7 @@ impl Session {
                     }
                     other=>other?,
                 };
-                if !previous{self.verified.insert(slot,digest(&bytes));}
+                if !previous{self.verified.insert(slot,(digest(&bytes),restored.minute));}
                 if op == "save_export" { return Ok(json!({"bytes":bytes})); }
                 self.game = restored;
                 self.game.minute
@@ -292,7 +294,15 @@ impl Session {
             _ => return Err(FORMAT),
         };
         let mut save=json!({"slot":slot,"clockMinute":clock});
-        if previous{save["previous"]=json!(true);}
+        if previous{
+            save["previous"]=json!(true);
+            save["day"]=json!(clock/self.data.day);
+            save["minuteOfDay"]=json!(clock%self.data.day);
+            // 只比较同槽最后一次核验成功的时刻。损坏清单、当前游戏及进程重启后的初始钟均不能作依据。
+            if let Some((_,latest))=self.verified.get(&slot).filter(|(_,t)|*t>=clock){
+                save["rollbackMinutes"]=json!(latest-clock);
+            }
+        }
         Ok(json!({"result":"ok","save":save}))
     }
 }
