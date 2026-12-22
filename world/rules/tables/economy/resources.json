@@ -5418,6 +5418,9 @@
    "grade": "designed",
    "basis": "design_spec。柞木薪柴的有限堆：开局一次入账，不取则满；取后按 rules.growth.wild 逻辑斯蒂再生（总纲 G-09：取到 0 不再生）；其余各栏同水源行 res_mat_water。暂定·待试玩标定"
   },
+  {"key":"res_oat_porridge","value":{"counterpartRX":null,"countsAsWealth":true,"family":"resfam_goods","issuerBacked":false,"onTerminate":"successor","salvageFraction":0,"sinks":["sink_boundary","sink_consume","sink_decay","sink_depart","sink_loss","sink_seized","sink_transform"],"sources":["src_boundary","src_genesis","src_transform"],"transferable":"tr_free","unit":"piece","unitOfAccount":false},"source":"总纲 4.4、6.3，013 民生生产与采收","grade":"designed","basis":"design_spec。熟粥按份交易，食用时扣账。"},
+  {"key":"res_cloth_shoes","value":{"counterpartRX":null,"countsAsWealth":true,"family":"resfam_goods","issuerBacked":false,"onTerminate":"successor","salvageFraction":0,"sinks":["sink_boundary","sink_consume","sink_decay","sink_depart","sink_loss","sink_seized","sink_transform"],"sources":["src_boundary","src_genesis","src_transform"],"transferable":"tr_free","unit":"piece","unitOfAccount":false},"source":"总纲 4.4、6.3，013 民生生产与采收","grade":"designed","basis":"design_spec。布鞋按双记账，逐件穿用。"},
+  {"key":"res_iron_fragment","value":{"counterpartRX":null,"countsAsWealth":true,"family":"resfam_goods","issuerBacked":false,"onTerminate":"successor","salvageFraction":0,"sinks":["sink_boundary","sink_consume","sink_decay","sink_depart","sink_loss","sink_seized","sink_transform"],"sources":["src_boundary","src_genesis","src_transform"],"transferable":"tr_free","unit":"piece","unitOfAccount":false},"source":"总纲 4.4、6.3，013 民生生产与采收","grade":"designed","basis":"design_spec。破锅铁片按片回收。"},
   {
    "key": "res_mat_oat",
    "value": {

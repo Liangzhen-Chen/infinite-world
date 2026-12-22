@@ -169,7 +169,7 @@ fn real_county_140_days(){
                 first_salt.get_or_insert(day);
                 salt_sales+=1;
                 salt_export|=export;
-                if (21..=41).contains(&day)&&houses.get(seller).is_some_and(|k|merchants.contains(k)){sold[(day-21)/7]+=n;}
+                if (21..=41).contains(&day)&&!houses.get(buyer).is_some_and(|k|merchants.contains(k))&&!c.visitors.contains_key(buyer){sold[(day-21)/7]+=n;}
             }
             if res==pot{
                 replacement|=first_break.is_some();

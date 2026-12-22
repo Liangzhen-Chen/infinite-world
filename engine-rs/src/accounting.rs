@@ -94,6 +94,50 @@ fn intake_row(id:&str,a:&crate::game::Activity)->serde_json::Value{
     json!({"id":id,"op":op,"start":a.started,"due":a.due,"resource":resource,"asked":qty,"actual":null,"code":null})
 }
 
+// 李白 msg_25519fa82fb7 转亮圳 11-30 授权：仅补独立推导的同户并修零批次中断。
+// 活动、原件和阈值全取步前；不读取事件来构造期望，下面原有整表断言及统计断言保留。
+struct RepairStop{
+    actor:String,winner:String,recipe:String,owner:String,key:String,piece:String,
+    started:i64,left:i64,threshold:i64,restore:i64,
+}
+
+fn repair_stops(g:&Game,c:&County,now:i64)->Vec<RepairStop>{
+    let mut jobs=Vec::new();
+    for i in g.actors().ids(){
+        let a=&g.actors()[i];
+        let Some(x)=a.activity() else{continue};
+        let Action::Craft{recipe,batches,skill}=&x.action else{continue};
+        let r=&c.recipes[recipe];
+        let Some(restore)=r.mend else{continue};
+        if a.home.as_deref()!=Some(a.site().as_str()){continue;}
+        assert_eq!(*batches,1);
+        let inputs=r.inputs.iter().flatten().filter(|o|!o.consumed).collect::<Vec<_>>();
+        assert_eq!(inputs.len(),1,"repair target must be independently identifiable");
+        let targets=g.ledger().reachable(g.actors().name(i),&a.body,a.site(),a.home.as_deref()).into_iter()
+            .filter(|(_,l)|l.spendable&&l.instance.is_some()&&c.items.get(&l.resource).is_some_and(|it|inputs[0].items.contains(&it.item))
+                &&l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|rule|left<=rule.threshold)))
+            .collect::<Vec<_>>();
+        assert_eq!(targets.len(),1,"repair target is not unique before the step");
+        let (key,l)=targets[0];
+        jobs.push((i,x,recipe,l,key,restore,*skill>=r.minimum));
+    }
+    let mut stops=Vec::new();
+    for &(i,x,recipe,l,key,_,_) in &jobs{
+        if x.due<=now{continue;}
+        let winners=jobs.iter().filter(|&&(j,y,_,m,k,restore,sure)|i!=j&&y.due==now&&sure
+            &&g.actors()[i].home==g.actors()[j].home&&l.owner==m.owner&&key==k
+            &&m.wear.unwrap().0+restore>c.usage.rules[&l.resource].threshold).collect::<Vec<_>>();
+        if winners.is_empty(){continue;}
+        assert_eq!(winners.len(),1,"same-minute repair winner is ambiguous");
+        let &(j,_,_,_,_,restore,_)=winners[0];
+        assert!(x.started<now&&now<x.due);
+        stops.push(RepairStop{actor:g.actors().name(i).to_owned(),winner:g.actors().name(j).to_owned(),recipe:recipe.clone(),
+            owner:l.owner.clone(),key:key.clone(),piece:l.instance.clone().unwrap(),started:x.started,
+            left:l.wear.unwrap().0,threshold:c.usage.rules[&l.resource].threshold,restore});
+    }
+    stops
+}
+
 pub fn before(g:&Game,a:&crate::game::Activity)->Option<(i128,i128)>{
     if std::thread::current().name()!=Some("accounting::county_day_accounting"){return None;}
     let Action::Ingest{from,resource,..}=&a.action else{return None};
@@ -172,6 +216,9 @@ fn county_day_accounting(){
             }
             if done.is_some()||a.alarm_time().is_some_and(|t|t<=now){current_due.push((i,done.is_some()));}
         }
+        let repairs=repair_stops(&g,&c,now);
+        let next_seq=g.seq()+1;
+        let mut new_events=Vec::new();
         let outcome=g.step(&c,1);
         assert_eq!(outcome["result"],"ok","{outcome}");
         assert_eq!(g.minute,now);
@@ -186,10 +233,26 @@ fn county_day_accounting(){
             if !r["code"].is_null(){
                 assert!(refused.insert(g.actors().id(id)));
                 errors.push(json!([id,r["start"],now,r["op"],key,r["asked"],r["code"]]));
-                expected_events.push(json!({"seq":g.seq(),"kind":"event","ok":false,"actor":id,"code":r["code"],"reason":"why_not_enough"}));
+                new_events.push((id.to_owned(),0usize,json!({"seq":g.seq(),"kind":"event","ok":false,"actor":id,"code":r["code"],"reason":"why_not_enough"})));
             }
             meals.push(r);
         }
+        for repair in repairs{
+            let lot=&g.ledger().goods()[&repair.owner][&repair.key];
+            assert_eq!(lot.instance.as_ref(),Some(&repair.piece));
+            assert_eq!(lot.wear.unwrap().0,repair.left+repair.restore);
+            assert!(lot.wear.unwrap().0>repair.threshold);
+            assert!(g.actors()[&repair.actor].activity().is_none());
+            // 中途停手也结束一次活动。作为失败结束记账，不计观察或整批产出。
+            *completions.entry("craft".into()).or_default()+=1;
+            errors.push(json!([repair.actor,repair.started,now,"craft",repair.recipe,1,crate::ledger::DENIED]));
+            let index=g.actors().id(&repair.actor).0+1;
+            new_events.push((repair.winner,index,json!({"seq":next_seq,"kind":"event","ok":false,"actor":repair.actor,
+                "code":crate::ledger::DENIED,"reason":"why_durable","facts":{"asked":1,"batches":0,"failed":0,"reason":"why_durable"}})));
+        }
+        // 独立按规则规定的同刻活动顺序合并两类失败，未查看实际事件内容。
+        new_events.sort_by_cached_key(|(trigger,within,_)|(crate::day0::digest(format!("{}|activity|{trigger}|{now}|activity_tie",c.seed)),*within));
+        expected_events.extend(new_events.into_iter().map(|(_,_,event)|event));
         assert_eq!(g.events,expected_events,"unexpected, missing or repeated event at {now}");
         for &(i,was_active) in &current_due{
             let was_active=was_active&&!refused.contains(&i);
