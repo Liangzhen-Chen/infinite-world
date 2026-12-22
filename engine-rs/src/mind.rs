@@ -902,8 +902,10 @@ impl Game{
                         stock.push((&l.resource,b.owned(&l.resource),b.wants(g),b.reserve_goods(g),b.surplus(&l.resource),b.ready_to_sell(g)));
                     }
                 }
+                let home_trip=b.trips.iter().find(|t|t.place==b.home).map(|t|(t.common,&t.products));
+                let home_seen=v.recalled.iter().find(|(site,_)|*site==b.home).map(|(_,o)|(o.goods_seen,&o.household));
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
-                    "own":own,"pieces":pieces,"stock":stock,"stall":b.recall.stall,
+                    "home":b.home,"homeTrip":home_trip,"homeSeen":home_seen,"own":own,"pieces":pieces,"stock":stock,"stall":b.recall.stall,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
                     "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
