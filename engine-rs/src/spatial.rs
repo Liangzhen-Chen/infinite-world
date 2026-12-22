@@ -231,7 +231,9 @@ impl Game {
     pub(crate) fn visible_person(&self,other:&str,v:&SubjectiveView<'_>)->Value{
         let a=&self.actors()[other];
         let state=match a.activity().as_ref().map(|x|&x.action){
-            Some(Action::Work{..}|Action::Craft{..})=>"working",
+            Some(Action::Work{..})=>"gathering",
+            Some(Action::Craft{..})=>"working",
+            Some(Action::Walk{..})=>"walking",
             Some(Action::Sleep)=>"sleeping",
             Some(Action::Ingest{..})=>"eating",
             Some(Action::Stow{..})=>"packing",

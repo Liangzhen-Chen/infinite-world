@@ -8,6 +8,8 @@ mod checkpoint;
 #[cfg(test)]
 mod chronicle;
 #[cfg(test)]
+mod desktop_polish;
+#[cfg(test)]
 mod review;
 #[cfg(test)]
 mod fault;

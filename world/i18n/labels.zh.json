@@ -47,6 +47,9 @@
  "uitok_gross": {
   "label": "交付总件数"
  },
+ "why_accept_expired": {
+  "label": "已经过了接约期限，不能再接下这项约定了。"
+ },
  "why_delivery_expired": {
   "label": "这项约定已经过了期限，不能再按这份约定交货了。"
  },

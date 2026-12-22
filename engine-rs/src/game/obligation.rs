@@ -50,7 +50,7 @@ impl Agreement {
     fn remaining_time(&self,now:i64)->i64{(self.due()-now).max(0)}
     pub(crate) fn check_time(&self,now:i64)->Result<(),Refusal>{
         let expired=if self.closed_at_minute.is_some(){self.expired||self.status=="breached"}else{self.remaining_time(now)==0};
-        if expired{Err("why_delivery_expired")}else{Ok(())}
+        if expired{Err(if self.counterparty.is_none(){"why_accept_expired"}else{"why_delivery_expired"})}else{Ok(())}
     }
     pub fn shown(&self)->Value{
         let mut v=json!(self);
@@ -97,6 +97,9 @@ impl Game{
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
     pub(crate) fn personal_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         self.obligations.live.values().chain(&self.obligations.history).filter(move |r|r.party(id))
+    }
+    pub(crate) fn expired_invitations<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
+        self.obligations.history.iter().filter(move |r|r.expired&&r.issuer!=id&&r.place==*self.actors[id].site())
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let actor=&self.actors[id];
@@ -260,7 +263,8 @@ impl Game{
         let (row,change)=if op=="obligation.post"{(self.post_terms(c,id,s)?,Change::PostAgreement)}else{
             let key=s.targets.get("id").ok_or(REFUSED)?;
             let record=self.obligations.live.get(key).or_else(||self.obligations.history.iter().rev()
-                .find(|r|r.id==*key&&r.party(id))).ok_or(REFUSED)?;
+                .find(|r|r.id==*key&&r.party(id))).or_else(||
+                (op=="obligation.accept").then(||self.expired_invitations(id).find(|r|r.id==*key)).flatten()).ok_or(REFUSED)?;
             record.check_time(self.minute)?;
             if record.closed_at_minute.is_some(){return Err(REFUSED);}
             let mut r=record.clone();

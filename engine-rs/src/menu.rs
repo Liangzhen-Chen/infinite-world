@@ -55,6 +55,13 @@ impl Game {
             let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
             if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
             let mut deliveries=std::collections::BTreeMap::new();
+            if op=="obligation.accept"{
+                for agreement in self.expired_invitations(id){
+                    if let Err(reason)=agreement.check_time(self.minute){
+                        menu.blocked_targets.entry(action.clone()).or_default().insert(agreement.id.clone(),reason);
+                    }
+                }
+            }
             if op=="obligation.fulfill"{
                 // 已截止的旧卡仍按当事人自己的约定簿给出准入拒因，不把历史约定重新挂上菜单。
                 for agreement in self.personal_agreements(id){

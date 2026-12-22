@@ -104,6 +104,13 @@
 .pages ul {list-style:none;padding:0;margin:.5rem 0 1.5rem}
 .pages li {padding:.5rem 0;border-bottom:1px solid #bca37c88}
 .pages select {padding:.25rem;background:var(--ivory);color:var(--ink)}
+.pages .located {border-left:2px solid var(--gold);padding-left:.7rem}
+.memory-focus {font:inherit;font-size:.85em;color:var(--pine);background:transparent;border:1px solid #bca37c;padding:.1rem .4rem}
+.visual form:focus,[data-agreement]:focus {outline:2px solid var(--gold);outline-offset:3px}
+.operation-guide {position:absolute;z-index:3;top:72px;left:18px;max-width:min(28rem,65%);background:var(--paper);color:var(--ink);border:1px solid var(--gold);padding:5px 9px;font-size:14px}
+.operation-guide button {font:inherit;color:var(--pine);background:transparent;border:0;padding:3px}
+.guide-body {padding:5px;line-height:1.65}
+.guide-body p {margin:4px 0}
 .feedback strong small {font-weight:normal;font-size:.8em}
 .dialogue,.journey {bottom:82px;left:24px;max-width:min(475px,90%);max-height:72%;overflow:auto;background:#fbf0d9;color:#43331f;padding:21px 25px;box-shadow:0 15px 45px #20150c61;border:1px solid #764c2d;outline:1px solid #b89861;outline-offset:-6px}
 .crowd {display:flex;flex-wrap:wrap;gap:5px;max-height:28vh;overflow:auto;padding:8px 0}

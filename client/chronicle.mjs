@@ -256,9 +256,27 @@ export function formatReceipt(labels, op, reply) {
   const action = displayLabel(labels, op);
   let result = reply.stoppedByWatch ? zh.stopped : reply.result === 'ok' ? zh.done : zh.unsuccessful;
   if (reply.save?.previous) result = zh.recovered;
-  if (reply.result === 'rejected') result = displayLabel(labels, reply.facts?.reason ?? reply.code) ?? result;
+  if (reply.result === 'rejected') result = reply.refusalText ?? formatRefusal(labels, reply) ?? result;
   if (reply.result === null) return action ?? zh.unknownEvent;
   return action ? fillCopy(zh.receipt, { action, result }) : result;
+}
+
+/** 只解释引擎拒因，活动来自同次主观画面；不知道具体是谁时保留原拒因。
+ * @param {Dictionary} labels @param {any} reply @param {any} [view] @param {any} [targets]
+ */
+export function formatRefusal(labels, reply, view, targets = {}) {
+  const reason = reply.facts?.reason ?? reply.code;
+  if (Object.hasOwn(zh.rejections, reason)) return zh.rejections[reason];
+  if (reason === 'why_delivery_busy' || reason === 'why_maker_busy' || reason === 'why_delivery_asleep') {
+    const id = reply.slots?.id ?? targets.id;
+    const issuer = view?.obligations?.find(row => row.id === id)?.issuer;
+    const person = reason === 'why_maker_busy'
+      ? view?.scene?.people.find(p => p.listings.includes(targets.offer))
+      : view?.scene?.people.find(p => p.id === issuer);
+    const activity = person && zh.activity[person.activity];
+    if (activity) return fillCopy(reason === 'why_maker_busy' ? zh.busyTrade : zh.busyDelivery, { activity });
+  }
+  return displayLabel(labels, reason);
 }
 
 /** @param {number} minute @param {number} dayLength */

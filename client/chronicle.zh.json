@@ -18,7 +18,7 @@
     "takeout": "{actor}取出了{item}。",
     "failed": "{actor}做“{recipe}”时，有一部分没做成。",
     "renewOffer": "{actor}延长了{item}的挂单时间。",
-    "expireAgreement": "{actor}发起的交付{item}的约定已经过期了。",
+    "expireAgreement": "{actor}发起的交付{item}的约定已过接约期限，不能再接约了。",
     "notice_firing": "{actor}生火时烧掉了{item}。",
     "notice_heating": "{actor}生火取暖，烧掉了{item}。",
     "notice_cold": "{actor}休息时受了冻。",
@@ -102,10 +102,16 @@
       "fulfilled": "这项约定已经完成。",
       "breached": "这项约定已经违约。",
       "cancelled": "这项约定已经作废。",
-      "expired": "这项约定已经过期。"
+      "expired": "这项约定已经过期，已过接约期限。"
     },
     "timeReached": "已到截止时刻。",
-    "agreementPending": "{issuer}在{place}发起了交付{item}的约定，数量为{quantity}。接约人未记下。"
+    "agreementPending": "{issuer}在{place}发起了交付{item}的约定，数量为{quantity}。接约人未记下。",
+    "herePerson": "此刻就在同处",
+    "herePlace": "当前地点",
+    "focusPerson": "在街景中查看此人",
+    "focusPlace": "查看当前地点",
+    "dueFirst": "最先到期",
+    "focusAgreement": "查看这项约定的操作"
   },
   "amount": "{qty}{unit}",
   "amountWithoutUnit": "{qty}，单位没有记下",
@@ -141,5 +147,25 @@
     "reason": "细节没有记下",
     "weather": "未记明的天气",
     "identity": "尚未辨明"
+  },
+  "activity": {
+    "working": "做工",
+    "gathering": "采集",
+    "walking": "赶路",
+    "sleeping": "睡觉",
+    "eating": "吃喝",
+    "packing": "整理物品"
+  },
+  "busyTrade": "对方正在{activity}，暂时不能交易或答话。请等对方停下手里的事。",
+  "busyDelivery": "收货人正在{activity}。请留意交货期限，等对方停下手里的事再交货。",
+  "rejections": {
+    "why_accept_expired": "已经过了接约期限，不能再接下这项约定了。",
+    "why_delivery_expired": "已经过了交货期限，不能再按这份约定交货了。"
+  },
+  "guide": {
+    "title": "操作提示",
+    "text": "按住 WASD 或方向键连续行走；点击街景地面寻路。点下方“记事本”查看见闻与约定。拖动行囊左侧的竖分隔条调宽，也可聚焦分隔条后按左右方向键。",
+    "hide": "收起提示",
+    "show": "操作提示"
   }
 }
