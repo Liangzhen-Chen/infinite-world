@@ -789,6 +789,17 @@ impl Game{
                 self.routes(c,id,&mut belief);
             }
             if let Some(step)=self.agreement_step(c,id,&belief){
+                if self.metrics.trace.is_some()&&belief.focus{
+                    let v=&belief.view;
+                    let until=match &step{
+                        agreements::Step::Meet(t)|agreements::Step::Submit(_,t)=>Some(*t),
+                        _=>None
+                    };
+                    eprintln!("MEETING {}",serde_json::json!([self.minute,id,v.site,until,
+                        belief.next_need(),belief.meal_wait.get(),c.parameters.emptying.next(&v.body.meals,self.minute),
+                        belief.agreements.iter().map(|r|(&r.id,r.remaining,r.deadline_minute)).collect::<Vec<_>>(),
+                        v.body.needs.iter().map(|n|(&n.id,n.severity,n.feel,belief.left(n))).collect::<Vec<_>>()]));
+                }
                 match step{
                     agreements::Step::Commit(op,selection)=>{
                         if self.mutate_obligation(c,id,op,&selection).is_ok(){continue;}
@@ -815,6 +826,9 @@ impl Game{
                     agreements::Step::Go(action,time)=>{
                         if let Action::Walk{place,..}=&action{
                             if let Some(Plan::Start(pick,dt))=belief.pack_tool(c,place){
+                                if self.metrics.trace.is_some()&&belief.focus{
+                                    eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,pick,belief.carried_mass(),belief.view.motion.capacity]));
+                                }
                                 if self.begin(c,id,pick,self.minute+dt).is_ok(){return Ok(());}
                             }
                         }
@@ -888,7 +902,11 @@ impl Game{
             };
             // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
             let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
-                belief.pack_tool(c,place).unwrap_or(plan)
+                let pick=belief.pack_tool(c,place);
+                if self.metrics.trace.is_some()&&belief.focus&&pick.is_some(){
+                    eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,intent.goal,belief.carried_mass(),belief.view.motion.capacity]));
+                }
+                pick.unwrap_or(plan)
             }else{plan};
             // errand 开工被拒时，原版接着安顿器具或等下一个需要、集日等唤醒点。
             // 不把未通过的尝试挂成活动，也不在本刻重试。
@@ -950,7 +968,8 @@ impl Game{
                 eprintln!("FOCUS {}",serde_json::json!({"at":self.minute,"id":id,"site":v.site,"action":action,
                     "home":b.home,"homeTrip":home_trip,"homeSeen":home_seen,"own":own,"pieces":pieces,"stock":stock,"stall":b.recall.stall,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders,
-                    "marks":next,"gastric":gastric,"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
+                    "marks":next,"gastric":gastric,"mealWait":b.meal_wait.get(),
+                    "idle":match &plan{Plan::Idle(dt)=>*dt,_=>None},"room":b.room,"pending":self.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,self.minute),
                     "market":b.recall.market.map(|m|c.geo.name(m)),
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot)).collect::<Vec<_>>() }));
