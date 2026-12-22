@@ -147,7 +147,12 @@ impl World<'_>{
         }
         growth["people"]=json!(profiles);
         let g:Growth=serde_json::from_value(growth.clone()).unwrap();
-        growth["people"].as_array_mut().unwrap().truncate(people.len());
+        // 可选出身不是已经在县内的居民，按模板另存，运行时共用同一套成长计算。
+        let roster=growth["people"].as_array_mut().unwrap();
+        let avatars=roster.split_off(people.len()+outsiders.len());
+        // 来客档案随入境模板保存，装配时按原次序接回在籍居民之后。
+        roster.truncate(people.len());
+        growth["avatars"]=Value::Array(avatars);
         let mut book=Accounts::public(self,geo,c);
         let mut usage=c.usage.clone();
         usage["stems"][avatar]=json!(self.stem(avatar));
@@ -160,6 +165,7 @@ impl World<'_>{
         for (i,(sp,id,p)) in candidates.into_iter().enumerate(){
             let index=people.len()+outsiders.len()+i;
             let (mut body,daily,_)=self.anatomy(avatar,&p,&g,index,&profiles[index],&motion[sp]);
+            body["profile"]=json!(index);
             let mut props=json!({});
             for k in ["attributes","sex","birthMinute","species","lifespanYears","adultMassKg"]{props[k]=p[k].clone();}
             let mut created=json!({(avatar):{"kind":"person","template":id,"props":props}});

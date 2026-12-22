@@ -16,9 +16,12 @@ struct Rule{
 pub struct Learning{
     minutes:i64,practice:Vec<[i64;2]>,rust:Vec<[i64;2]>,rate:i64,gap:Option<Vec<[i64;2]>>,
     bounds:[i64;2],pub(crate) quantum:i64,skills:Table<Rule>,
-    pub bands:Vec<(i64,String)>,
+    pub bands:Vec<(i64,String)>,ranks:Table<i64>,
 }
 impl Learning{
+    pub fn band(&self,score:i64)->Option<&str>{
+        self.ranks.iter().filter(|(_,n)|**n<=score).max_by_key(|(_,n)|**n).map(|(id,_)|id.as_str())
+    }
     pub(crate) fn covers(&self,body:&Body)->bool{
         body.opening_factors.keys().eq(self.skills.keys()) && self.valid_skills(body)
     }

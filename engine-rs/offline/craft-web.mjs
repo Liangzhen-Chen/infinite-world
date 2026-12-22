@@ -12,7 +12,8 @@ const sample = json('target/craft-case.json');
 const labels = json('../world/i18n/labels.zh.json');
 const layout = json('../client/layout.json');
 const save = layout.blocks.find(b=>b.kind==='save');
-assert.ok(save.slots.includes(1));
+const saveSlotCount = json('../world/rules/tables/host.json').rows.find(r=>r.key==='saveSlotCount').value;
+assert.ok(saveSlotCount>1);
 
 // 不改工作树中的 Day-0。让相同的宿主、桥和 release 从隔离目录加载单测配套现场。
 const site = mkdtempSync(join(tmpdir(),'county-craft-site-'));
@@ -48,6 +49,8 @@ async function play(browser,tag,code,reason,batches,asked) {
     const initial = response('ui');
     await page.goto(ready);
     assert.equal((await initial).result,'ok');
+    assert.deepEqual(await page.locator('select[data-code="'+save.slotToken+'"] option').evaluateAll(options=>options.map(o=>o.getAttribute('value'))),
+      Array.from({length:saveSlotCount},(_,i)=>String(i)));
     await page.locator('select[data-code="'+save.slotToken+'"]').selectOption('1');
     const [load,view] = await click(page.locator('button[data-code="'+save.buttons.load+'"]'));
     assert.equal(load.result,'ok',JSON.stringify(load));

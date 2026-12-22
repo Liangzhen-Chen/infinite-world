@@ -227,7 +227,7 @@ impl<'a> Belief<'a>{
         let margins=self.margins.get_or_init(||vec![std::cell::OnceCell::new();self.daily.len()]);
         *margins[i].get_or_init(||{
             let stock=self.pantry.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
-            stock-ratio(self.daily(i),self.recall.buffer.unwrap(),UNIT) as i128
+            self.recall.buffer.map_or(0,|days|stock-ratio(self.daily(i),days,UNIT) as i128)
         })
     }
 
@@ -364,7 +364,6 @@ impl<'a> Belief<'a>{
 
     // 只用本人记得的储备及日耗估算一次往返值得分取的数量。
     pub(super) fn needed_share(&self,g:Good)->i64{
-        if self.recall.buffer.is_none(){return 0;}
         self.margin(g).filter(|(i,_)|self.over(*i)<0)
             .map(|(i,p)|((i128::from(self.view.body.needs[i].awake)+p-1)/p) as i64)
             .max().unwrap_or(0)
@@ -392,7 +391,18 @@ impl<'a> Belief<'a>{
         })
     }
 
-    fn lasts(&self,g:Good,n:i128)->i128{
+    // 估算家户还缺多少整件，以及最紧迫的需求已到哪一档。
+    pub(super) fn shortage(&self,g:Good)->Option<(i128,i64)>{
+        self.margin(g).filter_map(|(i,p)|{
+            let missing=-self.over(i);
+            if missing<=0{return None;}
+            let target=ratio(self.daily(i),self.recall.buffer?,UNIT).max(1);
+            let urgency=(missing*i128::from(UNIT)/i128::from(target)).min(i128::from(UNIT)) as i64;
+            Some(((missing+p-1)/p,urgency.max(self.view.body.needs[i].severity).min(UNIT)))
+        }).max_by_key(|&(_,u)|u)
+    }
+
+    pub(super) fn lasts(&self,g:Good,n:i128)->i128{
         self.margin(g).map(|(i,p)|p*n*UNIT as i128/self.daily(i) as i128).max().unwrap_or(0)
     }
 

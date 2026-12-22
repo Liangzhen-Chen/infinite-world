@@ -152,6 +152,7 @@ impl Game{
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
                         self.event(c,id,phase,cause);
+                        if cause=="Panic"{return Err(cause);}
                         // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
                         self.release(c,id,watch,settled)?;
                         faults.push((id.clone(),cause));
@@ -160,6 +161,9 @@ impl Game{
                         if let Err(reason)=out{
                             self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason}));
                         }
+                        // 同刻多人结算时先保留已完成者的下次唤醒，决策阶段会先撤销它。
+                        // 后续结算一旦 panic 就能原地停机，无需在故障后补跑任何居民。
+                        if phase=="settle"&&k+1<order.len(){self.wake(id,now+1);}
                         if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
@@ -192,20 +196,52 @@ impl Game{
     pub(crate) fn advance_outcome(&mut self,c:&County,end:i64,watch:Option<&str>)->Outcome{
         let start=self.minute;
         let mut settled=None;
+        let mut tick_in_progress=false;
         let result=guarded(||{
             let tick=c.parameters.tick;
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
             let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
+            let mut teammate_alarm=None;
+            let mut teammate=None;
+            let shared=watch.is_some()&&self.seats.len()>1;
+            if shared{
+                let resting=watch.is_some_and(|id|self.actors()[id].activity().as_ref().is_some_and(|a|
+                    matches!(a.action,Action::Wait|Action::Sleep)));
+                for peer in self.seats.iter().filter(|p|Some(p.as_str())!=watch){
+                    let actor=&self.actors()[peer];
+                    if actor.lost{continue;}
+                    let body=actor.body_at(c,start);
+                    let sleeping=actor.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
+                    // 主动等待和休息也允许被同伴的主观提醒叫醒。作业期间仅看守生理危机。
+                    let delay=body.crisis(c.day,sleeping).into_iter()
+                        .chain(resting.then(||body.alarm(c.day,sleeping,true)).flatten()).min();
+                    if let Some(t)=delay.filter(|&t|t<=end-start){
+                        // 若下一档就是致死线，必须留出切换席位的机会，不能等节拍结算后才提醒。
+                        let at=start+t-i64::from(actor.body_at(c,start+t).fatal());
+                        if teammate_alarm.is_none_or(|prior|at<prior){
+                            teammate_alarm=Some(at);
+                            teammate=Some(self.actors().id(peer));
+                        }
+                    }
+                }
+            }
             let alarm=watch.and_then(|id|{
                 let a=&self.actors()[id];
                 matches!(a.activity().as_ref()?.action,Action::Wait).then(||a.body_at(c,start).alarm(c.day,false,false)).flatten().map(|t|start+t)
             });
+            let alarm=alarm.into_iter().chain(teammate_alarm).min();
             // 未满一分钟的步行也要结算落位，不重跑同刻的节拍与其他人决策。
             if end==start{
                 if let Some(id)=watch.filter(|id|self.actors()[*id].activity().as_ref()
                     .is_some_and(|x|x.due==start&&x.precise.is_some())){
                     settled=Some(self.individual(c,self.actors().id(id),"settle").map_err(Into::into));
                 }
+            }
+            if let Some(id)=watch.filter(|_|teammate_alarm==Some(start)&&start<end){
+                self.watch_seat=teammate.map(|i|self.actors().name(i).to_owned());
+                self.stopped=true;
+                if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
+                return Ok(());
             }
             while self.minute<end{
                 let now=self.minute;
@@ -225,19 +261,31 @@ impl Game{
                 self.expire_agreements(c)?;
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
+                    // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
+                    tick_in_progress=true;
                     for i in self.actors().ids(){
                         let version=self.ledger().revision();
                         if at%tick==0{self.metabolic(c,i)?;}
                         if at%growth==0 && self.actors()[i].reshape.is_some(){self.reshape_tick(c,&self.names().clone()[i.0])?;}
                         if self.ledger().revision()!=version{self.check_dependencies(c,watch,&mut settled)?;}
                     }
+                    tick_in_progress=false;
                 }
                 self.round(c,watch,&mut settled)?;
-                if settled.is_some(){break;}
+                let peer=if teammate_alarm==Some(at){
+                    teammate.map(|i|self.actors().name(i).to_owned())
+                }else if shared{
+                    self.seats.iter().find(|&peer|Some(peer.as_str())!=watch&&self.talks(peer).any(|o|o.party.as_ref()==Some(peer)&&
+                        o.hear>start&&o.hear<=at&&self.actors()[peer].site()==&o.place&&self.actors()[&o.maker].site()==&o.place)).cloned()
+                }else{None};
+                let peer_stop=peer.is_some();
+                if peer_stop{self.watch_seat=peer;}
+                if settled.is_some(){self.stopped|=peer_stop;break;}
                 if let Some(id)=watch{
                     if previous.is_some()&&self.actors()[id].lost&&at==end{break;}
                     let mut stop=alarm==Some(at) || previous.is_none()&&self.actors()[id].activity().is_none()
                         || self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear>start&&o.hear<=at);
+                    stop|=peer_stop;
                     if let Some((have,stock))=previous {
                         previous=self.reshape_watch(c,id);
                         stop|=previous.is_none_or(|(after,current)|(0..2).any(|i|after[i]<have[i] ||
@@ -253,8 +301,9 @@ impl Game{
             Ok(())
         });
         if let Err(cause)=result{
-            self.panicked|=cause=="Panic";
-            if let Some(id)=watch{
+            self.panicked|=tick_in_progress||cause=="Panic";
+            // 只保留内部诊断，dispatch 会丢弃整个故障世界。
+            if let Some(id)=watch.filter(|_|!self.panicked){
                 match self.release(c,id,watch,&mut settled){
                     Ok(Some(facts))=>{settled.get_or_insert(Ok(facts));}
                     Ok(None)=>{}

@@ -14,7 +14,7 @@
  "routes": {"menu": "../menu", "export": "../save_export", "import": "../save_import"},
  "i18n": {"locales": "i18n/locales.json", "labels": {"zh": "i18n/labels.zh.json"}},
  "logo": "assets/visual/logo.svg",
- "notices": {"offline": "uitok_notice_offline", "waiting": "uitok_notice_waiting", "envelopeDropped": "uitok_notice_envelope_dropped", "stale": "uitok_notice_stale", "interrupted": "uitok_notice_interrupted"},
+ "notices": {"offline": "uitok_notice_offline", "waiting": "uitok_notice_waiting", "envelopeDropped": "uitok_notice_envelope_dropped", "stale": "uitok_notice_stale", "interrupted": "uitok_notice_interrupted", "peer": "atlas_peerStop", "previous": "uitok_notice_previous", "slots": "uitok_notice_slots"},
  "enumKeys": {"result": "reply_result", "save": "save_op"},
  "timeUnit": "minute",
  "saveSlot": "uitok_fld_slot",
@@ -73,7 +73,7 @@
   ]},
   {"block": "uitok_blk_menu", "kind": "menu", "path": "menu", "submit": "uitok_btn_submit", "describe": [{"block": "uitok_blk_offers", "table": "uitok_fld_offers"}]},
   {"block": "uitok_blk_unavailable", "kind": "unavailable", "path": "unavailable", "describe": [{"block": "uitok_blk_offers", "table": "uitok_fld_offers"}]},
-  {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot", "slots": [1, 2, 3],
+  {"block": "uitok_blk_save", "kind": "save", "slotToken": "uitok_fld_slot",
    "buttons": {"save": "uitok_btn_save", "load": "uitok_btn_load", "export": "uitok_btn_export", "import": "uitok_btn_import"},
    "exportName": {"prefix": "if-save-slot-", "suffix": ".json"}},
   {"block": "uitok_blk_log", "kind": "log", "keep": 200}

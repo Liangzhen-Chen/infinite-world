@@ -27,6 +27,7 @@ pub struct SubjectiveView<'a> {
 pub struct Menu {
     pub optional:Table<std::collections::BTreeSet<String>>,
     pub causes:Table<Refusal>,
+    pub blocked_targets:Table<Table<Refusal>>,
     pub rows: Vec<Value>,
     pub unavailable: Vec<Value>,
     pub keys: Table<Vec<(String,String)>>,
@@ -42,6 +43,13 @@ pub struct Selection {
 const SLOT:&str="E-ACT-SLOT";
 impl Menu {
     pub fn choose(&self,id:&str,body:&Value)->Result<Selection,Refusal>{
+        if let Some(blocked)=self.blocked_targets.get(id){
+            if let Some(target)=body["targets"]["id"].as_str(){
+                if let Some(&reason)=blocked.get(target){return Err(reason);}
+            }else if blocked.len()==1&&!self.rows.iter().any(|r|r["act"]==id){
+                return Err(*blocked.values().next().unwrap());
+            }
+        }
         let row = self.rows.iter().find(|r|r["act"]==id).ok_or(DENIED)?;
         if body.get("cell").is_some() {
             if row["op"]!="walk" || ["slots","numbers","targets","leg","stop"].iter().any(|k|body.get(k).is_some()) {return Err(SLOT);}
@@ -80,7 +88,9 @@ impl Menu {
             for (slot,filter) in cascade {
                 let by = filter["by"].as_str().ok_or(SLOT)?;
                 if self.optional.get(id).is_some_and(|s|s.contains(by))&&!indexes.contains_key(by){continue;}
-                if !filter["allow"][indexes[by]].as_array().ok_or(SLOT)?.contains(&json!(indexes[slot])) {return Err(SLOT);}
+                let Some(&child)=indexes.get(slot) else{continue};
+                let parent=*indexes.get(by).ok_or(SLOT)?;
+                if !filter["allow"][parent].as_array().ok_or(SLOT)?.contains(&json!(child)){return Err(SLOT);}
             }
         }
         for (key,bounds) in numbers {
@@ -162,6 +172,12 @@ impl Game {
         }
     }
 
+    // 看板与居民都只能在本人所在地点看见尚未离场的人。
+    pub(crate) fn people_here<'a>(&'a self,v:&'a SubjectiveView<'_>)->impl Iterator<Item=&'a String>+'a{
+        self.occupants().get(v.site).into_iter().flatten().filter(move |other|
+            *other!=v.id&&self.actors()[*other].visible_at(v.site))
+    }
+
     pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let mut view=self.local(c,id);
         self.bearings(c,&mut view);
@@ -194,8 +210,7 @@ impl Game {
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
                 out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
-                let people:Vec<_>=self.occupants().get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors()[*other].lost)
-                    .filter(|other|self.actors()[*other].on_road().is_none())
+                let people:Vec<_>=self.people_here(&v)
                     .map(|other|self.visible_person(other,&v)).collect();
                 let mut ground=std::collections::BTreeMap::new();
                 for (_,lot) in self.ledger().ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
@@ -254,7 +269,7 @@ impl Game {
             let needs:Vec<_>=v.body.needs.iter().filter(|_|!a.lost).map(|n|json!({"need":n.id,"status":n.status,"severity":n.severity as f64/UNIT as f64})).collect();
             let skills:Vec<_>=v.body.skills.keys().map(|key|{
                 let (base,value)=a.score(c,key,v.minute);
-                json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":null})
+                json!({"skill":key,"base":base as f64/c.scale as f64,"value":value.map(|n|n as f64/c.scale as f64),"band":c.learning.band(value.unwrap_or(base))})
             }).collect();
             out["recalled"]=json!({"sources":remembered});
             if !a.lost && !travelling {

@@ -466,18 +466,24 @@ impl Game {
                         let target=to.as_deref().unwrap_or(id);
                         if !self.can_receive(id,direction,to.as_deref()){return Err("why_not_yours");}
                         let dest=(target.into(),put.then(||a.site().clone()));
-                        let mut legs=if lot.good.is_some_and(|g|!c.products.container[g.0]){Vec::new()}
-                            else{self.ledger().contents(c,&owner,&key,qty)?};
+                        let mut legs=Vec::new();
+                        let mut containers=Vec::new();
+                        if lot.good.is_none_or(|g|c.products.container[g.0]){containers.push((key.as_str(),qty));}
                         let mut instances=vec![];
                         for (other,n) in &extra{
                             let l=self.ledger().goods()[id].get(other).ok_or("why_not_enough")?;
                             if !put||!c.can_stow(direction,l,id,a.site(),true){return Err(DENIED);}
                             let count=l.qty.min(*n as i128);
                             if l.good.is_some_and(|g|c.products.container[g.0]){
-                                legs.extend(self.ledger().contents(c,id,other,count)?);
+                                containers.push((other.as_str(),count));
                             }
                             legs.push(Leg{from:Source::Lot(id.into(),other.clone()),resource:l.resource.clone(),qty:count,to:None});
                             if l.instance.is_some(){instances.push(other);}
+                        }
+                        if !containers.is_empty(){
+                            let mut contents=self.ledger().contents_batch(c,&owner,&containers)?;
+                            contents.append(&mut legs);
+                            legs=contents;
                         }
                         legs.push(Leg{from:Source::Lot(owner,key.clone()),resource:lot.resource.clone(),qty,to:None});
                         for leg in &mut legs{leg.to=Some(dest.clone());}

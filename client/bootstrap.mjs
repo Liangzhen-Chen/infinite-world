@@ -15,7 +15,9 @@ const net = {
   /** @param {string} route @param {unknown} body */
   async post(route, body) {
     const r = await fetch(route, { method: 'POST', headers: { 'content-type': JSON_TYPE }, body: JSON.stringify(body) });
-    return { wireBody: r.headers.get(WIRE_BODY), bytes: new Uint8Array(await r.arrayBuffer()) };
+    const slots = r.headers.get('Save-Slot-Count');
+    const saveSlotCount = slots !== null && /^[1-9]\d*$/.test(slots) && Number.isSafeInteger(Number(slots)) ? Number(slots) : undefined;
+    return { saveSlotCount, wireBody: r.headers.get(WIRE_BODY), bytes: new Uint8Array(await r.arrayBuffer()) };
   },
   /** @param {string} path */
   async getJson(path) {

@@ -7,6 +7,95 @@ use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
 
 type Point=[i64;2];
 
+#[cfg(test)]
+thread_local!{static EXPANDED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+
+#[test]
+fn separated_dry_banks_do_not_expand(){
+    use std::path::Path;
+    let mut day=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    let id=c.residents.keys().next().unwrap().clone();
+    g.resident_start(&c,BTreeSet::from([id.clone()])).unwrap();
+    let town=&c.places[g.actors()[&id].site()].town;
+    let n=c.side();
+    let banks:Vec<_>=c.outdoors.regions.iter().filter(|(_,i)|&c.places[c.geo.name(**i)].town==town)
+        .filter(|([w,x,y],_)|!c.outdoors.footprints.keys().any(|[a,b,d]|a==w&&b.div_euclid(n)==*x&&d.div_euclid(n)==*y))
+        .map(|(p,i)|(*p,c.geo.name(*i).to_owned())).collect();
+    let ([w,x,y],site)=&banks[0];
+    let (other,dest)=banks.iter().find(|([a,b,d],_)|a==w&&(b-x).abs()+(d-y).abs()>1).unwrap();
+    // 只保留同一聚落两岸的真实干格，中间地带不可用。
+    c.places.get_mut(site).unwrap().dry.push([*w,*x,*y]);
+    c.places.get_mut(dest).unwrap().dry.push(*other);
+    c.outdoors=crate::travel::Ground::compile(&mut c);
+    let pos=Cell{w:*w,x:x*n,y:y*n};
+    let v=g.perceive(&c,&id);
+    let target=json!({"x":other[1]*n,"y":other[2]*n});
+    EXPANDED.set(0);
+    assert!(c.footpath(&v,&pos,&target,1).is_err());
+    assert_eq!(EXPANDED.get(),0);
+    assert!(c.footpath(&v,&pos,&json!({"x":pos.x+1,"y":pos.y}),1).is_ok());
+    assert!(EXPANDED.get()>0);
+}
+
+#[test]
+fn remote_bridge_and_real_town_pairs(){
+    use std::path::Path;
+    let mut day=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let n=c.side();
+    let mut g=Game::new(&c);
+    let ids:Vec<_>=c.residents.keys().cloned().collect();
+    g.resident_start(&c,ids.iter().cloned().collect()).unwrap();
+    let mut towns=BTreeSet::new();
+    let mut rejected=0;
+    for id in &ids{
+        let v=g.perceive(&c,id);
+        let Some(town)=&c.places[v.site].town else{continue};
+        if !towns.insert(town.clone()){continue;}
+        let mut cells=vec![];
+        for (&[w,x,y],&site) in &c.outdoors.regions{
+            if c.places[c.geo.name(site)].town.as_ref()!=Some(town){continue;}
+            let [x,y]=[x*n+n/2,y*n+n/2];
+            if !c.outdoors.footprints.contains_key(&[w,x,y]){cells.push(Cell{w,x,y});}
+        }
+        let (mut pairs,mut peak)=(0,0);
+        for p in &cells{
+            if pairs==3{break;}
+            let Some(q)=cells.iter().rev().find(|q|p.w==q.w&&(p.x!=q.x||p.y!=q.y)&&
+                c.outdoors.connected(n,p.w,[p.x,p.y],[q.x,q.y],None,None)) else{continue};
+            EXPANDED.set(0);
+            pairs+=1;
+            rejected+=usize::from(c.footpath(&v,p,&json!({"x":q.x,"y":q.y}),1).is_err());
+            peak=peak.max(EXPANDED.get());
+        }
+        assert!(pairs>0);
+        println!("PATH {town} regions={} pairs={pairs} peak={peak}",cells.len());
+    }
+    // 取县界外的空白格铺两条长岸，只在北端接一座桥。
+    let id=&ids[0];
+    let site=g.actors()[id].site().clone();
+    let w=g.actors()[id].pos().w;
+    let x=c.outdoors.regions.keys().map(|p|p[1]).max().unwrap()+n;
+    let p=c.places.get_mut(&site).unwrap();
+    for y in 0..=3{p.dry.extend([[w,x,y],[w,x+2,y]]);}
+    p.dry.push([w,x+1,3]);
+    c.outdoors=crate::travel::Ground::compile(&mut c);
+    let v=g.perceive(&c,id);
+    let from=Cell{w,x:x*n,y:0};
+    let goal=[(x+2)*n,0];
+    assert!(c.outdoors.connected(n,w,[from.x,0],goal,None,None));
+    EXPANDED.set(0);
+    let result=c.footpath(&v,&from,&json!({"x":goal[0],"y":0}),usize::MAX);
+    println!("BRIDGE expanded={} other_rejections={rejected}",EXPANDED.get());
+    let (_,path,done)=result.unwrap();
+    assert!(done&&path.iter().any(|p|p.y==3*n));
+    assert_eq!(path.len(),(8*n) as usize);
+    assert!(EXPANDED.get()<=c.outdoors.regions.len()*(n*n) as usize);
+    assert_eq!(rejected,0);
+}
+
 impl County {
     pub(crate) fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
 
@@ -66,32 +155,72 @@ impl County {
             (self.places[self.geo.name(s)].town.as_deref()==Some(town)).then_some(s)
         };
         site(goal).ok_or(DENIED)?;
+        let side=self.side();
+        if !self.outdoors.connected(side,pos.w,start,goal,origin,dest){return Err(DENIED);}
+        // 短程仍按米展开。超过一块区域的细格数，改在通行性变化的坐标线上走加权边。
+        // 起终点和每条边界两侧都保留，空白矩形内的转角可平移到这些线上，不穿墙或跨水。
         let distance=|[x,y]:Point|(x-goal[0]).abs()+(y-goal[1]).abs();
-        let mut queue=BinaryHeap::from([Reverse((distance(start),distance(start),start))]);
-        let mut best=HashMap::from([(start,(0i64,start))]);
-        while let Some(Reverse((f,h,here)))=queue.pop(){
-            let cost=best[&here].0;
-            if cost+h!=f {continue;}
-            if here==goal {
-                let mut path=Vec::new();
-                let mut point=goal;
-                while point!=start {
-                    path.push(Cell{w:pos.w,x:point[0],y:point[1]});
-                    point=best[&point].1;
+        let mut axes:[Vec<i64>;2]=Default::default();
+        for compressed in [false,true]{
+            let mut budget=(side*side) as usize;
+            if compressed{
+                for i in 0..2{axes[i].extend([start[i],goal[i]]);}
+                for (&[w,x,y],&s) in &self.outdoors.regions{
+                    if w!=pos.w||self.places[self.geo.name(s)].town.as_deref()!=Some(town){continue;}
+                    for (axis,k) in axes.iter_mut().zip([x*side,y*side]){
+                        axis.extend([k-1,k,k+side-1,k+side]);
+                    }
                 }
-                path.reverse();
-                let done=path.len()<=stride;
-                path.truncate(stride);
-                let end=path.last().ok_or(DENIED)?;
-                let id=self.geo.name(site([end.x,end.y]).ok_or(DENIED)?);
-                return Ok((id.into(),path,done));
+                for (&[w,x,y],&s) in &self.outdoors.footprints{
+                    if w!=pos.w{continue;}
+                    if Some(s)!=origin&&Some(s)!=dest&&self.outside(w,[x,y]).is_none_or(|r|
+                        self.places[self.geo.name(r)].town.as_deref()!=Some(town)){continue;}
+                    for (axis,k) in axes.iter_mut().zip([x,y]){axis.extend([k-1,k,k+1]);}
+                }
+                for axis in &mut axes{axis.sort_unstable();axis.dedup();}
+                // 曼哈顿启发式一致，过期队列项不计费，每个交点至多展开一次。
+                budget=axes[0].len()*axes[1].len();
             }
-            for [dx,dy] in [[0,1],[1,0],[0,-1],[-1,0]]{
-                let next=[here[0]+dx,here[1]+dy];
-                if best.get(&next).is_some_and(|r|r.0<=cost+1)||site(next).is_none(){continue;}
-                best.insert(next,(cost+1,here));
-                let d=distance(next);
-                queue.push(Reverse((cost+1+d,d,next)));
+            let mut queue=BinaryHeap::from([Reverse((distance(start),distance(start),start))]);
+            let mut best=HashMap::from([(start,(0i64,start))]);
+            while let Some(Reverse((f,h,here)))=queue.pop(){
+                let cost=best[&here].0;
+                if cost+h!=f {continue;}
+                if budget==0{break;}
+                budget-=1;
+                #[cfg(test)] EXPANDED.set(EXPANDED.get()+1);
+                if here==goal {
+                    let mut turns=vec![];
+                    let mut point=goal;
+                    while point!=start {
+                        turns.push(point);
+                        point=best[&point].1;
+                    }
+                    let mut path=vec![];
+                    for corner in turns.into_iter().rev(){
+                        while point!=corner&&path.len()<stride{
+                            for i in 0..2{point[i]+=(corner[i]-point[i]).signum();}
+                            path.push(Cell{w:pos.w,x:point[0],y:point[1]});
+                        }
+                        if path.len()==stride{break;}
+                    }
+                    let id=self.geo.name(site(point).ok_or(DENIED)?);
+                    return Ok((id.into(),path,point==goal));
+                }
+                for (i,delta) in [(1,1),(0,1),(1,-1),(0,-1)]{
+                    let mut next=here;
+                    next[i]=if compressed{
+                        let axis=&axes[i];
+                        let index=axis.binary_search(&here[i]).expect("route coordinate");
+                        let Some(&step)=axis.get(index.wrapping_add_signed(delta)) else{continue};
+                        step
+                    }else{here[i]+delta as i64};
+                    let spent=cost+(next[i]-here[i]).abs();
+                    if best.get(&next).is_some_and(|r|r.0<=spent)||site(next).is_none(){continue;}
+                    best.insert(next,(spent,here));
+                    let d=distance(next);
+                    queue.push(Reverse((spent+d,d,next)));
+                }
             }
         }
         Err(DENIED)

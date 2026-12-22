@@ -30,10 +30,10 @@ impl Belief<'_>{
         self.daily[index]
     }
 
-    pub(super) fn buffer(&self,index:usize,piece:i64)->i128{
+    pub(super) fn buffer(&self,index:usize,piece:i64)->Option<i128>{
         let daily=self.daily(index);
-        let days=self.recall.buffer.expect("resident sellBuffer");
-        ceil(ratio(daily,days,UNIT).into(),piece.into()).max(1)
+        let days=self.recall.buffer?;
+        Some(ceil(ratio(daily,days,UNIT).into(),piece.into()).max(1))
     }
 
     pub(super) fn owned(&self,resource:&str)->i128{
@@ -151,7 +151,7 @@ impl Belief<'_>{
             let count=self.wants(g)+batch;
             let qty=self.batch_gap(g,batch);
             if qty<=0||intent.listings.iter().any(|(_,s)|s.want==name){continue;}
-            let days=ceil(self.recall.buffer.unwrap().into(),UNIT.into());
+            let Some(days)=self.recall.buffer.map(|n|ceil(n.into(),UNIT.into()))else{return};
             let severity=(qty*UNIT as i128/count) as i64;
             let Some((key,pay,balance))=self.bid_funds(name,intent,materials) else{continue;};
             let price=if batch>0&&self.has_money(){
@@ -288,7 +288,7 @@ impl Belief<'_>{
             let Some(&unit)=self.items[resource].supply[&b.species].get(&n.id) else{continue};
             let piece=ratio(unit,UNIT,n.reserve);
             if piece<=0{continue;}
-            let need=self.buffer(i,piece);
+            let Some(need)=self.buffer(i,piece)else{return 0};
             match basket.iter_mut().find(|(k,_)|*k==g){
                 Some((_,q))=>*q=need.max(*q),
                 None=>basket.push((g,need)),
@@ -315,14 +315,14 @@ impl Belief<'_>{
         let highest=b.needs.iter().enumerate().filter_map(|(i,n)|{
             let piece=ratio(*self.items[name].supply[&b.species].get(&n.id)?,UNIT,n.reserve);
             if piece<=0{return None;}
-            let count=self.buffer(i,piece);
+            let count=self.buffer(i,piece)?;
             let purse=self.allowance(i,name,count,coin,wallet);
             Some(bid_total(purse,qty,count.max(qty),None,UNIT))
         }).max();
-        Some(highest.unwrap_or_else(||{
-            let count=self.owned(name).max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));
-            bid_total(wallet,qty,count.max(qty),None,UNIT)
-        }))
+        highest.or_else(||{
+            let count=self.owned(name).max(ceil(self.recall.buffer?.into(),UNIT.into()));
+            Some(bid_total(wallet,qty,count.max(qty),None,UNIT))
+        })
     }
 
     // 一口价守保留价。当面还价另计开口和底价。
@@ -446,7 +446,7 @@ impl Belief<'_>{
         let n=&b.needs[index];
         let piece=ratio(*self.items[name].supply[&b.species].get(&n.id)?,UNIT,n.reserve);
         if piece<=0{return None;}
-        let count=self.buffer(index,piece);
+        let count=self.buffer(index,piece)?;
         let purse=self.allowance(index,name,count,coin,wallet);
         let good=self.products.id[name];
         let room=count-self.stock(good)-self.sought(good);
@@ -509,7 +509,8 @@ impl Belief<'_>{
             }
             if qty>0{
                 let severity=(qty*UNIT as i128/count) as i64;
-                let count=qty.max(ceil(self.recall.buffer.unwrap().into(),UNIT.into()));
+                let Some(days)=self.recall.buffer else{return terms};
+                let count=qty.max(ceil(days.into(),UNIT.into()));
                 terms.push(Terms{qty,count,purse:wallet,severity,reference:self.prior(o.give,o.want,qty,false)});
             }
         }

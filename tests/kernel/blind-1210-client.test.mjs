@@ -114,6 +114,11 @@ test('续跑中途又点了一下同一张卡：忽略这一下，续跑照常�
 test('bootstrap：导出的存档按二进制类型下载；大于一块的导入文件编成与原字节一致的 base64', async () => {
   const page = await browser.newPage();
   const WIRE_BODY = 'wire_body';
+  const rules = JSON.parse(readFileSync(new URL('../../world/rules/tables/host.json', import.meta.url), 'utf8'));
+  const count = rules.rows.find(r => r.key === 'saveSlotCount').value;
+  assert.ok(Number.isSafeInteger(count) && count > 1);
+  const chosen = count - 1;
+  const exported = [];
   const bytes = Buffer.from(Array.from({ length: 100000 }, (_, i) => (i * 31) % 256));
   /** @type {any[]} */
   const imported = [];
@@ -125,9 +130,15 @@ test('bootstrap：导出的存档按二进制类型下载；大于一块的导�
     if (name === 'layout.json') return route.fulfill({ contentType: 'application/json', body: source(name) });
     if (request.method() !== 'POST') return route.fulfill({ status: 404 });
     const body = request.postDataJSON();
-    if (typeof body.bytes === 'string') imported.push(body);
-    if (body.bytes === undefined && body.payload === undefined) return route.fulfill({ headers: { [WIRE_BODY]: 'bytes' }, body: Buffer.from([1, 2, 3]) });
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: 'ok', menu: [] }) });
+    if (typeof body.bytes === 'string') {
+      assert.equal(body.slot, chosen);
+      imported.push(body);
+    }
+    if (body.bytes === undefined && body.payload === undefined) {
+      exported.push(body.slot);
+      return route.fulfill({ headers: { [WIRE_BODY]: 'bytes' }, body: Buffer.from([1, 2, 3]) });
+    }
+    return route.fulfill({ headers: { 'Save-Slot-Count': String(count) }, contentType: 'application/json', body: JSON.stringify({ result: 'ok', menu: [] }) });
   });
   await page.addInitScript(() => {
     const w = /** @type {any} */ (window);
@@ -138,9 +149,11 @@ test('bootstrap：导出的存档按二进制类型下载；大于一块的导�
   await page.goto(ORIGIN);
   const save = page.locator(`#${SAVE.block}`);
   await save.locator('button').first().waitFor();
+  await save.locator('select').selectOption(String(chosen));
   await save.locator(`button[data-code="${SAVE.buttons.export}"]`).click();
   await page.waitForFunction(() => /** @type {any} */ (window).types.length === 1);
   assert.deepEqual(await page.evaluate(() => /** @type {any} */ (window).types), ['application/octet-stream']);
+  assert.deepEqual(exported, [chosen]);
   const chooser = page.waitForEvent('filechooser');
   await save.locator(`button[data-code="${SAVE.buttons.import}"]`).click();
   await (await chooser).setFiles({ name: 'save.bin', mimeType: 'application/octet-stream', buffer: bytes });
