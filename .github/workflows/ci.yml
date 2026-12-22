@@ -29,6 +29,7 @@ jobs:
       - run: sh .githooks/pre-commit
       - run: node tools/convert-people.mjs --check
       - run: node tools/gen-status-snapshot.mjs
+      - run: node --test tests/client/*.test.mjs
 
   county:
     uses: ./.github/workflows/county-rust.yml
