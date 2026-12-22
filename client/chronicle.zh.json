@@ -1,0 +1,175 @@
+{
+  "unknownEvent": "刚才发生了一件事，细节暂时不清楚。",
+  "events": {
+    "move": {
+      "detail": "{actor}走到了{place}。",
+      "plain": "有人走到了另一处地方。"
+    },
+    "moveBlocked": {
+      "detail": "{actor}没能继续往前走。缘由是：{reason}。",
+      "plain": "这段路没能走通，细节暂时不清楚。"
+    },
+    "gather": {
+      "detail": "{actor}采到了{item}。",
+      "plain": "有人采到了东西。"
+    },
+    "farm": {
+      "detail": "{actor}在{place}干了农活，做的是{action}。",
+      "plain": "有人干了农活。"
+    },
+    "chopWood": {
+      "detail": "{actor}打柴时得到了{item}。",
+      "plain": "有人打了柴。"
+    },
+    "craft": {
+      "detail": "{actor}做出了{item}。",
+      "plain": "有人做成了一件东西。"
+    },
+    "eat": {
+      "detail": "{actor}吃了{item}。",
+      "plain": "有人吃了些东西。"
+    },
+    "drink": {
+      "detail": "{actor}喝了{item}。",
+      "plain": "有人喝了些东西。"
+    },
+    "hunger": {
+      "detail": "{actor}感到饿了。",
+      "plain": "有人感到饿了。"
+    },
+    "thirst": {
+      "detail": "{actor}感到渴了。",
+      "plain": "有人感到渴了。"
+    },
+    "warm": {
+      "detail": "{actor}取了暖。",
+      "plain": "有人取了暖。"
+    },
+    "rest": {
+      "detail": "{actor}歇息了一会儿。",
+      "plain": "有人歇息了一会儿。"
+    },
+    "sleep": {
+      "detail": "{actor}睡下了。",
+      "plain": "有人睡下了。"
+    },
+    "faint": {
+      "detail": "{actor}晕过去了。",
+      "plain": "有人晕过去了。"
+    },
+    "reshape": {
+      "detail": "{actor}重新塑成了身体。",
+      "plain": "有人重新塑成了身体。"
+    },
+    "offer": {
+      "detail": "{actor}摆了摊，想用{item}换{wanted}。",
+      "plain": "有人摆了摊，等人来换东西。"
+    },
+    "trade": {
+      "detail": "{actor}和{counterparty}成交了，用{item}换到了{wanted}。",
+      "plain": "有两个人谈成了一笔交易。"
+    },
+    "negotiate": {
+      "detail": "{actor}向{counterparty}提出用{item}换{wanted}。",
+      "plain": "有人提出了新的交换条件。"
+    },
+    "cancelOffer": {
+      "detail": "{actor}撤下了用{item}交换东西的单子。",
+      "plain": "有人撤下了自己的单子。"
+    },
+    "postAgreement": {
+      "detail": "{actor}发起了一项约定，请人交付{item}。",
+      "plain": "有人发起了一项约定。"
+    },
+    "acceptAgreement": {
+      "detail": "{actor}接下了{counterparty}发起的约定，答应交付{item}。",
+      "plain": "有人接下了一项约定。"
+    },
+    "fulfillAgreement": {
+      "detail": "{actor}照约交付了{item}。",
+      "plain": "有人照约完成了交付。"
+    },
+    "breachAgreement": {
+      "detail": "{actor}没能照约交付{item}，已经违约。",
+      "plain": "有一项约定已经违约。"
+    },
+    "cancelAgreement": {
+      "detail": "{actor}撤回了交付{item}的约定。",
+      "plain": "有一项约定已被撤回。"
+    },
+    "wear": {
+      "detail": "{item}磨损了。",
+      "plain": "有器物磨损了。"
+    },
+    "caravanArrive": {
+      "detail": "有一支商队到了{place}。",
+      "plain": "有一支商队到了。"
+    },
+    "caravanDepart": {
+      "detail": "有一支商队离开了{place}。",
+      "plain": "有一支商队离开了。"
+    },
+    "daylight": {
+      "detail": "天亮了。",
+      "plain": "天亮了。"
+    },
+    "nightfall": {
+      "detail": "天黑了。",
+      "plain": "天黑了。"
+    },
+    "weather": {
+      "detail": "{place}的天气变成了{weather}。",
+      "plain": "天气变了，细节暂时不清楚。"
+    }
+  },
+  "memory": {
+    "title": "我的记事本",
+    "recent": "近期大事与见闻",
+    "filter": "筛选近期见闻",
+    "filters": {
+      "all": "全部",
+      "trade": "交易与约定",
+      "work": "劳作与身体",
+      "sights": "见闻"
+    },
+    "people": "见过的人",
+    "places": "去过的地方与见过的物价",
+    "agreements": "我的约定",
+    "statuses": {
+      "ongoing": "进行中",
+      "fulfilled": "已完成",
+      "closed": "已违约或作废"
+    },
+    "empty": "还没有记录。",
+    "day": "第{day}天",
+    "clock": "第{day}天，日内第{minuteOfDay}分钟",
+    "encounter": "{time}，在{place}见过{person}。",
+    "identity": "{time}得知的身份线索是{identity}。",
+    "noInteraction": "还没有记下和此人的互动。",
+    "visit": "{time}，到过{place}。",
+    "price": "{time}在{place}亲眼见到{item}的报价。货物数量：{quantity}。要价：{amount}。",
+    "agreementOpen": "{issuer}在{place}发起约定，请人交付{item}，数量为{quantity}。当时还没人接约。",
+    "agreementAccepted": "{counterparty}答应向{issuer}交付{item}，数量为{quantity}，约定地点是{place}。",
+    "agreementUnknown": "{issuer}在{place}发起了交付{item}的约定，数量为{quantity}。接约人未记下。",
+    "agreementSeen": "这项约定记于{time}。",
+    "escrow": "当时托管了{item}作报酬，数量为{amount}。",
+    "noEscrow": "当时没有托管报酬。",
+    "unknownEscrow": "当时的托管情况没有记下。",
+    "remaining": "距记下的截止时刻还剩{minutes}分钟。",
+    "unknownDeadline": "当时没有记下截止时刻。",
+    "unknownPerson": "一位称呼不明的人",
+    "unknownPlace": "一处名字不明的地方",
+    "unknownItem": "一种名字不明的货物",
+    "unknownAmount": "未记清",
+    "lastInteraction": "上次记下的互动在{time}。{interaction}",
+    "agreementOutcomes": {
+      "open": "",
+      "active": "",
+      "fulfilled": "这项约定已经完成。",
+      "breached": "这项约定已经违约。",
+      "cancelled": "这项约定已经作废。"
+    },
+    "unknownUnit": "单位不明",
+    "unknownIdentity": "尚未辨明的身份"
+  }
+}
