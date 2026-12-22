@@ -254,6 +254,8 @@ impl Game{
             if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
             let Some(o)=b.terms(c,r,seq) else{continue};
             let dt=if let Some(point)=&r.deliver.source{
+                // 分成没有托管，出工前要在现场见到接货人。公开告示仍按原规则展示和受理。
+                if r.share_due().is_some()&&!self.people_here(v).any(|who|who==&r.issuer){continue;}
                 if point==v.site||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}
                 let Some(dt)=b.assignment_time(c,pos,point,&r.deliver.resource,r.deliver.qty) else{continue};
                 if dt>=r.duration||!b.affords(dt){continue;}

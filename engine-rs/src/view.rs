@@ -164,6 +164,12 @@ impl Game {
         }
     }
 
+    // 看板与居民都只能在本人所在地点看见尚未离场的人。
+    pub(crate) fn people_here<'a>(&'a self,v:&'a SubjectiveView<'_>)->impl Iterator<Item=&'a String>+'a{
+        self.occupants().get(v.site).into_iter().flatten().filter(move |other|
+            *other!=v.id&&!self.actors()[*other].lost&&self.actors()[*other].on_road().is_none())
+    }
+
     pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let mut view=self.local(c,id);
         self.bearings(c,&mut view);
@@ -196,8 +202,7 @@ impl Game {
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
                 out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
-                let people:Vec<_>=self.occupants().get(v.site).into_iter().flatten().filter(|other| *other!=id && !self.actors()[*other].lost)
-                    .filter(|other|self.actors()[*other].on_road().is_none())
+                let people:Vec<_>=self.people_here(&v)
                     .map(|other|self.visible_person(other,&v)).collect();
                 let mut ground=std::collections::BTreeMap::new();
                 for (_,lot) in self.ledger().ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
