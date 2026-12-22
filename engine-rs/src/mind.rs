@@ -375,7 +375,8 @@ impl Belief<'_>{
             && (v.site!=self.home||!v.lots.iter().any(|(_,l)|l.for_home(v.id,&v.body,self.items,self.products)))
     }
 
-    fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{
+    fn evaluate(&self,intent:&mut work::Intent)->Option<Plan>{self.evaluate_with_load(intent,0)}
+    fn evaluate_with_load(&self,intent:&mut work::Intent,extra:i128)->Option<Plan>{
         let v=&self.view;
         let resume=intent.resume.take();
         let mut choice=None;
@@ -400,7 +401,7 @@ impl Belief<'_>{
                 }
                 left
             };
-            if let Some(step)=self.journey(idx,n,left){step.consider(&mut choice);}
+            if let Some(step)=self.journey(idx,n,left,extra){step.consider(&mut choice);}
             else{
                 // 眼前能补但暂时吃不下、仍愿去试、或记得能白取时，不为此项求购。
                 let helps=|name:&str|self.nutrition_at(idx,name)>0;
@@ -444,6 +445,14 @@ impl Belief<'_>{
             }
         }
         self.after_talk(intent,AfterSale{choice,shopping,felt,broke})
+    }
+
+    fn recheck_trip(&self,intent:&mut work::Intent,pick:Plan,mass:i128)->Option<Plan>{
+        let mut loaded=work::Intent::default();
+        let choice=self.evaluate_with_load(&mut loaded,mass)?;
+        if loaded.goal==intent.goal{return Some(pick);}
+        *intent=loaded;
+        Some(choice)
     }
 
     fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{
@@ -860,7 +869,7 @@ impl Game{
                     }
                     agreements::Step::Go(action,time)=>{
                         if let Action::Walk{place,..}=&action{
-                            if let Some(Plan::Start(pick,dt))=belief.pack_tool(c,place){
+                            if let Some((Plan::Start(pick,dt),_))=belief.pack_tool(c,place){
                                 if self.metrics.trace.is_some(){
                                     eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,pick,belief.carried_mass(),belief.view.motion.capacity]));
                                 }
@@ -941,7 +950,14 @@ impl Game{
                 if self.metrics.trace.is_some()&&pick.is_some(){
                     eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,intent.goal,belief.carried_mass(),belief.view.motion.capacity]));
                 }
-                pick.unwrap_or(plan)
+                match pick{
+                    // 只有按需求择路才有对应的采收收益。取件不降步速，但减少能带回的量。
+                    Some((pick,mass)) if intent.goal.is_some()=>{
+                        belief.recheck_trip(&mut intent,pick,mass).unwrap_or(plan)
+                    }
+                    Some((pick,_))=>pick,
+                    None=>plan,
+                }
             }else{plan};
             // errand 开工被拒时，原版接着安顿器具或等下一个需要、集日等唤醒点。
             // 不把未通过的尝试挂成活动，也不在本刻重试。
@@ -1450,5 +1466,62 @@ fn only_personal_food_can_skip_an_early_emptying_knot(){
     b.trips=vec![Trip{place:site,site:c.geo.by_name[site],minutes:1,landing:game.actors()[id].pos().clone(),
         products:Supplies::Single([&src.product]),common:true,hidden:false,town:b.town,tools:&[]}];
     let need=&b.view.body.needs[i];
-    assert!(matches!(b.journey(i,need,b.left(need)).unwrap().plan,Plan::Start(Action::Walk{..},_)));
+    assert!(matches!(b.journey(i,need,b.left(need),0).unwrap().plan,Plan::Start(Action::Walk{..},_)));
+}
+
+
+#[cfg(test)]
+#[test]
+fn recheck_trip_with_tool_keeps_the_winner_without_a_pick_put_cycle(){
+    let mut d=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (mut b,site,product,i)=c.residents.keys().find_map(|id|{
+        let b=game.projected(&c,id).ok()?;
+        if b.residence!=Some(b.view.site)||!game.actors()[id].able(&c){return None;}
+        let i=b.view.body.needs.iter().position(|n|n.overflow.is_some()&&n.feel.is_some())?;
+        for (site,rows) in &c.sources{
+            if b.pack_tool(&c,site).is_none(){continue;}
+            if let Some(row)=rows.iter().find(|s|!s.vessel&&b.nutrition_at(i,&s.product)>0){
+                return Some((b,site,&row.product,i));
+            }
+        }
+        None
+    }).unwrap();
+    b.view.lots.retain(|(_,l)|l.place.is_some()&&l.instance.is_some()&&c.usage.rules.get(&l.resource).is_some_and(|r|!r.methods.is_empty()));
+    b.view.here.clear();
+    b.harvest.clear();
+    b.memories=&[];
+    b.routes_ready=true;
+    let body=b.view.body.to_mut();
+    for n in &mut body.needs{n.severity=if n.asleep<0{n.feel.unwrap_or(1)}else{0};}
+    body.needs[i].severity=UNIT;
+    let goal=(c.geo.by_name[site],i);
+    b.trips=vec![Trip{site:goal.0,place:site,minutes:1,landing:game.actors()[b.view.id].pos().clone(),
+        products:Supplies::Single([product]),common:true,hidden:false,town:b.town,tools:&[]}];
+    let mut picked=false;
+    let mut switched=false;
+    for minutes in 1..=c.day*4{
+        b.trips[0].minutes=minutes;
+        let mut intent=work::Intent::default();
+        let step=b.evaluate(&mut intent).unwrap();
+        if matches!(step,Plan::Start(Action::Sleep,_)){break;}
+        assert_eq!(intent.goal,Some(goal));
+        let (pick,mass)=b.pack_tool(&c,site).unwrap();
+        let plan=b.recheck_trip(&mut intent,pick,mass).unwrap();
+        match plan{
+            Plan::Start(Action::Stow{direction:crate::data::Direction::Pick,..},_)=>{
+                assert_eq!(intent.goal,Some(goal));
+                picked=true;
+            }
+            Plan::Start(Action::Sleep,_)=>{
+                assert_eq!(intent.goal,None);
+                switched=true;
+                break;
+            }
+            _=>panic!("预取不应制造其他动作"),
+        }
+    }
+    assert!(picked&&switched);
 }

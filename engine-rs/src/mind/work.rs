@@ -530,7 +530,7 @@ impl<'a> Belief<'a>{
         self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum()
     }
 
-    pub(super) fn pack_tool(&self,c:&County,place:&str)->Option<Plan>{
+    pub(super) fn pack_tool(&self,c:&County,place:&str)->Option<(Plan,i128)>{
         if self.residence!=Some(self.view.site){return None;}
         let rows=c.sources.get(place)?;
         for &(key,l) in &self.view.lots{
@@ -539,7 +539,8 @@ impl<'a> Belief<'a>{
             if !rule.methods.iter().any(|m|rows.iter().any(|src|c.parameters.methods[m].kinds.contains(&src.kind))){continue;}
             if self.view.lots.iter().any(|(_,p)|p.place.is_none()&&p.resource==l.resource)
                 ||self.picking.iter().any(|&(o,k,_)|o==l.owner&&k==key)||self.unslowed(&l.resource,1)<1{continue;}
-            return Some(Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:key.clone(),qty:1,to:None},self.minutes()));
+            let pick=Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:key.clone(),qty:1,to:None},self.minutes());
+            return Some((pick,i128::from(self.items[&l.resource].mass)));
         }
         None
     }
