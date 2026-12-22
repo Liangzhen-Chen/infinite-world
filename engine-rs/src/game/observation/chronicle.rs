@@ -1,33 +1,77 @@
-//! 玩家记事本是知情库里的观察回执。只在发生时取证，读屏不改时间或记录。
+//! 展示只读 Observation、Recall、当事人的约定账和已结算事件。刷新页面不会强化记忆。
 use super::*;
 use serde::Deserialize;
 use crate::trade::Offer;
+use crate::data::Parameters;
+use crate::memory::{Fact,Recall};
 
+// 仅分配同席、同分钟也不冲突的流水号。遗忘不回收号码。
 #[derive(Default,Serialize,Deserialize)]
-pub(crate) struct Journal {
-    next:u64,
-    visits:BTreeMap<Site,Stamp>,
-    people:BTreeMap<Person,(Site,Stamp)>,
-    quotes:BTreeMap<u64,(Site,Stamp,Quote)>,
-    terms:BTreeMap<String,Stamp>,
-    events:std::collections::VecDeque<(Site,Stamp,Event)>,
-}
+pub(crate) struct Journal { next:u64 }
 
 #[derive(Clone,Copy,Serialize,Deserialize)]
-struct Stamp { minute:i64, sequence:u64 }
+pub(crate) struct Stamp { minute:i64, pub(crate) sequence:u64 }
 
+impl Journal {
+    pub(crate) fn empty(&self)->bool{self.next==0}
+    pub(in crate::game) fn cleared(&self)->Self{Self{next:self.next}}
+    pub(in crate::game) fn stamp(&mut self,minute:i64)->Stamp {
+        self.next+=1;
+        Stamp{minute,sequence:self.next}
+    }
+}
+
+impl Observation {
+    pub(crate) fn trace(&self)->Trace{Trace{minute:self.minute,repeats:self.encounters}}
+}
+
+// 现场观察与物资共用 Fact、witness 和 Trace。序号标识这一回观察，不参与内容比较。
 #[derive(Serialize,Deserialize)]
-enum Quote {
-    Price { item:String, quantity:i64, currency:String, amount:i64, bid:bool },
-    Heard { speaker:String, give:String, qty:i64, want:String, count:i64 },
+pub(crate) struct Seen<V>{data:V,sequence:u64}
+impl<V:PartialEq> PartialEq for Seen<V>{
+    fn eq(&self,other:&Self)->bool{self.data==other.data}
+}
+pub(crate) type PriceKey=(Site,Person,Good,Good,bool);
+impl Journal {
+    fn see<K:Copy+Ord,V:PartialEq>(&mut self,book:&mut Vec<Fact<K,Seen<V>>>,key:K,data:V,at:i64,p:&Parameters,revisit:bool){
+        let (row,changed)=witness(book,key,Seen{data,sequence:0},at,p,revisit);
+        if changed{
+            row.value.sequence=self.stamp(at).sequence;
+        }
+    }
+}
+impl Recall {
+    pub(crate) fn observe_prices(&mut self,c:&County,prices:BTreeMap<PriceKey,(u64,i64,i64)>,now:i64,arrived:bool){
+        for (key,(_,quantity,amount)) in prices{
+            self.serial.see(&mut self.prices,key,(quantity,amount),now,&c.parameters,arrived);
+        }
+        // 每个地点、摊主、货物、币种和方向只留最后一次亲见。按现有事件窗口限制序列化成本。
+        if self.prices.len()>c.day as usize{
+            self.prices.sort_unstable_by_key(|f|std::cmp::Reverse(f.value.sequence));
+            self.prices.truncate(c.day as usize);
+            self.prices.sort_unstable_by_key(|f|f.key);
+        }
+    }
+}
+impl Game{
+    pub(crate) fn observe_people(&mut self,c:&County,id:&str){
+        let site=self.actors[id].location;
+        let here=self.visible_people(id,c.geo.name(site)).map(|other|self.actors.id(other)).collect::<Vec<_>>();
+        let now=self.minute;
+        let recall=self.recall_mut(id);
+        for other in here{
+            recall.serial.see(&mut recall.people,other,site,now,&c.parameters,true);
+        }
+    }
 }
 
 #[derive(Serialize,Deserialize)]
 pub(crate) enum Event {
-    Arrive, Move, Sleep, Wait, Reshape, Stop, Failed(String),
+    Move, Sleep, Awaken(i64), Wait{elapsed:i64,interrupted:bool}, Reshape, Stop, Failed(String),
+    Heard{give:String,qty:i64,want:String,count:i64},
     Goods(Use,String,i128),
     Exchange { peer:Option<String>, give:String, qty:i64, want:String, count:i64, deal:bool },
-    Agreement { action:Change, item:String, issuer:String },
+    Agreement { action:Change, item:String, issuer:String, witnessed:bool },
 }
 
 #[derive(Serialize,Deserialize)]
@@ -37,30 +81,18 @@ pub(crate) enum Use { Gather, Ground, Spill, Ingest, Pick, Put, WearClothes, Dof
 #[serde(rename_all="camelCase")]
 pub(crate) enum Change { PostAgreement, AcceptAgreement, FulfillAgreement, CancelAgreement, BreachAgreement, ExpireAgreement }
 
-impl Journal {
-    pub(crate) fn empty(&self)->bool{self.next==0}
-    // 遗忘清掉内容，后续事实仍不能复用旧序号。
-    pub(in crate::game) fn cleared(&self)->Self{Self{next:self.next,..Self::default()}}
-    fn stamp(&mut self,minute:i64)->Stamp {
-        self.next+=1;
-        Stamp{minute,sequence:self.next}
-    }
-
-    pub(crate) fn expire(&mut self,p:&crate::data::Parameters,now:i64){
-        let fresh=|at:&Stamp|now-at.minute<=p.stability;
-        self.people.retain(|_,(_,at)|fresh(at));
-        self.visits.retain(|_,at|fresh(at));
-        self.quotes.retain(|_,(_,at,_)|fresh(at)&&now-at.minute<p.history);
-        while self.events.front().is_some_and(|(_,at,_)|!fresh(at)||now-at.minute>=p.history){self.events.pop_front();}
-    }
-}
-
 impl Stamp {
+    pub(in crate::game) fn recent(row:&Value,p:&Parameters,now:i64)->bool{
+        row["minute"].as_i64().is_some_and(|minute|Trace{minute,repeats:0}.fresh(p,now))
+    }
+    fn time(&self,c:&County)->Value{
+        json!({"minute":self.minute,"sequence":self.sequence,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day})
+    }
     fn row(&self,c:&County,kind:&str,source:&str,mut row:Value)->Value {
         row["id"]=json!(format!("{kind}/{}",self.sequence));
         row["kind"]=json!(kind);
         row["source"]=json!(source);
-        row["at"]=json!({"minute":self.minute,"sequence":self.sequence,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day});
+        row["at"]=self.time(c);
         row
     }
 }
@@ -75,95 +107,88 @@ fn exchange(actor:&str,peer:Option<&str>,give:&str,qty:i64,want:&str,count:i64,d
 }
 
 impl Event {
-    fn shown(&self,id:&str,place:&str)->Value {
+    fn shown(&self,id:&str,place:Option<&str>,observer:&str)->Value {
         let simple=|kind:&str|json!({"type":kind,"actor":id});
         let mut e=match self{
-            Self::Arrive=>simple("arrive"),
             Self::Move=>simple("move"),
             Self::Sleep=>simple("sleep"),
-            Self::Wait=>simple("wait"),
+            Self::Wait{elapsed,interrupted}=>json!({"type":if *interrupted{"waitStopped"}else{"wait"},"actor":id,"duration":elapsed}),
+            Self::Awaken(elapsed)=>json!({"type":"awaken","actor":id,"duration":elapsed}),
+            Self::Heard{give,qty,want,count}=>exchange(id,Some(observer),give,*qty,want,*count,false),
             Self::Reshape=>simple("reshape"),
             Self::Stop=>simple("stop"),
             Self::Failed(recipe)=>json!({"type":"failed","actor":id,"recipe":recipe}),
             Self::Goods(kind,item,n)=>json!({"type":kind,"actor":id,"item":item,"itemQuantity":quantity(item,*n)}),
             Self::Exchange{peer,give,qty,want,count,deal}=>exchange(id,peer.as_deref(),give,*qty,want,*count,*deal),
-            Self::Agreement{action,item,issuer}=>{
+            Self::Agreement{action,item,issuer,..}=>{
                 let mut row=json!({"type":action,"actor":id,"item":item});
                 if matches!(action,Change::AcceptAgreement){row["counterparty"]=json!(issuer);}
                 row
             }
         };
-        if matches!(self,Self::Move|Self::Arrive){e["place"]=json!(place);}
-        else{e["location"]=json!(place);}
+        if matches!(self,Self::Move){e["place"]=json!(place);}
+        else if let Some(site)=place{e["location"]=json!(site);}
         e
     }
 }
 
 impl Game {
-    pub(crate) fn remember(&mut self,id:&str,event:Event){
+    pub(crate) fn remember(&mut self,c:&County,id:&str,event:Event){
         if !self.seats.contains(id){return;}
-        let a=self.actors.get_mut(id).unwrap();
-        let journal=&mut a.recall.journal;
-        let at=journal.stamp(self.minute);
-        if matches!(event,Event::Arrive|Event::Move){journal.visits.insert(a.location,at);}
-        journal.events.push_back((a.location,at,event));
+        let at=self.actors.get_mut(id).unwrap().recall.serial.stamp(self.minute);
+        self.post_fact(c,id,Some(self.actors[id].site().clone()),event,BTreeMap::from([(id.to_owned(),at.sequence)]));
     }
 
-    pub(crate) fn remember_exchange(&mut self,o:&Offer,taker:Option<&str>) {
+    fn post_fact(&mut self,c:&County,actor:&str,place:Option<String>,fact:Event,audience:BTreeMap<String,u64>){
+        self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":actor,"minute":self.minute,
+            "place":place,"audience":audience,"fact":fact}));
+    }
+
+    pub(crate) fn remember_exchange(&mut self,c:&County,o:&Offer,taker:Option<&str>) {
         if self.seats.contains(&o.maker){
-            self.remember(&o.maker,Event::Exchange{peer:taker.or(o.party.as_deref()).map(str::to_owned),
+            self.remember(c,&o.maker,Event::Exchange{peer:taker.or(o.party.as_deref()).map(str::to_owned),
                 give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty,deal:taker.is_some()});
         }
         if let Some(id)=taker.filter(|id|self.seats.contains(*id)){
-            self.remember(id,Event::Exchange{peer:Some(o.maker.clone()),
+            self.remember(c,id,Event::Exchange{peer:Some(o.maker.clone()),
                 give:o.want.clone(),qty:o.want_qty,want:o.give.clone(),count:o.qty,deal:true});
         }
     }
 
-    pub(crate) fn remember_terms(&mut self,r:&Agreement) {
+    // 私下还价只在交谈调度器真正送抵时入账，不进入公示报价。
+    pub(crate) fn remember_replies(&mut self,c:&County,id:&str){
+        let a=&self.actors[id];
+        if a.away(){return;}
+        let replies=self.talks(id).filter(|o|o.hear==self.minute&&o.party.as_deref()==Some(id)&&
+            o.visible(id,a.site(),self.minute)&&self.actors[&o.maker].visible_at(a.site()))
+            .map(|o|(o.maker.clone(),o.place.clone(),Event::Heard{give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty}))
+            .collect::<Vec<_>>();
+        for (speaker,place,event) in replies{
+            let at=self.actors.get_mut(id).unwrap().recall.serial.stamp(self.minute);
+            self.post_fact(c,&speaker,Some(place),event,BTreeMap::from([(id.to_owned(),at.sequence)]));
+        }
+    }
+
+    // 同一份约定变更只入事件账一次，各当事人保留自己的序号。未在场也只更新本人合同，不透露对方位置。
+    pub(crate) fn remember_terms(&mut self,c:&County,r:&Agreement,change:Option<Change>) {
+        let mut audience=BTreeMap::new();
         for who in std::iter::once(&r.issuer).chain(&r.counterparty){
             if !self.seats.contains(who){continue;}
-            let journal=&mut self.actors.get_mut(who).unwrap().recall.journal;
-            let at=journal.stamp(self.minute);
-            journal.terms.insert(r.id.clone(),at);
+            let recall=&mut self.actors.get_mut(who).unwrap().recall;
+            let at=recall.serial.stamp(self.minute);
+            recall.terms.insert(r.id.clone(),at);
+            audience.insert(who.clone(),at.sequence);
         }
+        if audience.is_empty(){return;}
+        let Some(action)=change else{return};
+        let actor=r.counterparty.as_ref().unwrap_or(&r.issuer);
+        let place=matches!(action,Change::PostAgreement|Change::AcceptAgreement|Change::FulfillAgreement).then(||r.place.clone());
+        let witnessed=place.is_some()&&!self.actors[&r.issuer].away()&&self.actors[&r.issuer].visible_at(&r.place);
+        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed},audience);
     }
 
     pub(crate) fn forget_terms(&mut self,key:&str){
-        for id in &self.seats{self.actors.get_mut(id).unwrap().recall.journal.terms.remove(key);}
-    }
-
-    // 与现场面板共用人和报价的可见性判定。只记本人眼前的公示单，
-    // 私下还价须等话传到，且永远不会成为当地公开物价。
-    pub(crate) fn witness_scene(&mut self,c:&County,id:&str) {
-        let a=&self.actors[id];
-        if a.away(){return;}
-        let site=a.location;
-        let v=self.local(c,id);
-        let known=&a.recall.journal;
-        let people:Vec<_>=self.people_here(&v).map(|p|self.actors.id(p)).filter(|p|
-            !known.people.get(p).is_some_and(|(s,t)|*s==site&&t.minute==self.minute)).collect();
-        let quotes:Vec<_>=v.offers.iter().filter(|o|!o.mine&&o.place==v.site&&!known.quotes.contains_key(&o.seq)).filter_map(|o|{
-            let q=if o.reply {
-                let speaker=&self.offers[o.id].maker;
-                if !self.actors[speaker].visible_at(v.site){return None;}
-                Quote::Heard{speaker:speaker.clone(),give:o.give.into(),qty:o.qty,want:o.want.into(),count:o.want_qty}
-            }else{
-                if o.goods.gives_money==o.goods.wants_money{return None;}
-                let (item,quantity,currency,amount)=if o.goods.gives_money{(o.want,o.want_qty,o.give,o.qty)}else{(o.give,o.qty,o.want,o.want_qty)};
-                Quote::Price{item:item.into(),quantity,currency:currency.into(),amount,bid:o.goods.gives_money}
-            };
-            Some((o.seq,q))
-        }).collect();
-        let journal=&mut self.actors.get_mut(id).unwrap().recall.journal;
-        for person in people{
-            let stamp=journal.stamp(self.minute);
-            journal.people.insert(person,(site,stamp));
-        }
-        for (seq,q) in quotes{
-            let stamp=journal.stamp(self.minute);
-            journal.quotes.insert(seq,(site,stamp,q));
-        }
+        for id in &self.seats{self.actors.get_mut(id).unwrap().recall.terms.remove(key);}
     }
 
     // 每笔实际消耗只进既有事件账一次。目击者在过账当刻确定，之后离家或回家都不改变名单。
@@ -181,116 +206,178 @@ impl Game {
         }
         if self.seats.contains(id){audience.insert(id.to_owned(),0);}
         for (who,sequence) in &mut audience{
-            *sequence=self.actors.get_mut(who).unwrap().recall.journal.stamp(self.minute).sequence;
+            *sequence=self.actors.get_mut(who).unwrap().recall.serial.stamp(self.minute).sequence;
         }
         audience
     }
 
     pub(in crate::game) fn verify_memory(&self,c:&County)->Result<(),String>{
         let mut uses:BTreeMap<Person,Vec<Stamp>>=BTreeMap::new();
+        let person=|id:&str|self.actors.find(id).is_some();
+        let goods=|k:&str|c.items.contains_key(k);
         for row in &self.events {
             if row["ok"]!=true{
-                if row.get("audience").is_some(){return Err("unexpected audience".into());}
+                if row.get("audience").is_some()||row.get("fact").is_some(){return Err("unexpected audience".into());}
                 continue;
             }
-            let actor=row["actor"].as_str().filter(|id|self.actors.find(id).is_some()).ok_or("notice actor")?;
-            let place=row["place"].as_str().ok_or("notice place")?;
-            if !c.places.contains_key(place){return Err("notice site".into());}
-            let minute=row["minute"].as_i64().ok_or("notice minute")?;
-            for (id,n) in row["audience"].as_object().ok_or("notice audience")?{
-                self.actors.find(id).ok_or("notice witness")?;
+            let actor=row["actor"].as_str().filter(|id|person(id)).ok_or("event actor")?;
+            let minute=row["minute"].as_i64().ok_or("event minute")?;
+            let event=Self::event_detail(row)?;
+            if row["code"]=="notice_heating"{
+                let (start,duration):(i64,i64)=serde_json::from_value(row["heat"].clone()).map_err(|_|"heat interval")?;
+                if start<c.at||duration<=0||start>minute||duration>minute-start{return Err("invalid heating time".into());}
+            }else if row.get("heat").is_some(){return Err("unexpected heating time".into());}
+            let valid_site=row["place"].as_str().is_some_and(|s|c.places.contains_key(s));
+            if !valid_site&&!(row["place"].is_null()&&matches!(&event,Some(Event::Agreement{..}))){
+                return Err("event site".into());
+            }
+            let valid=match &event{
+                Some(Event::Goods(_,k,n))=>goods(k)&&*n>0,
+                Some(Event::Exchange{peer,give,qty,want,count,deal})=>goods(give)&&goods(want)&&*qty>0&&*count>0&&
+                    peer.as_ref().map_or(!deal,|p|p!=actor&&person(p)),
+                Some(Event::Heard{give,qty,want,count})=>goods(give)&&goods(want)&&*qty>0&&*count>0,
+                Some(Event::Agreement{item,issuer,..})=>goods(item)&&person(issuer),
+                Some(Event::Failed(recipe))=>c.recipes.contains_key(recipe),
+                Some(Event::Wait{elapsed,..}|Event::Awaken(elapsed))=>*elapsed>0&&*elapsed<=minute-c.at,
+                _=>true,
+            };
+            if !valid||event.is_some()&&row.get("code").is_some(){return Err("invalid event".into());}
+            let audience=row["audience"].as_object().ok_or("event audience")?;
+            for (id,n) in audience{
+                self.actors.find(id).ok_or("event witness")?;
                 let who=self.actors.id(id);
-                if id!=actor&&(!matches!(row["code"].as_str(),Some("notice_firing"|"notice_heating"))||
-                    !self.actors[actor].family.contains(&who)){return Err("private notice".into());}
-                uses.entry(who).or_default().push(Stamp{minute,sequence:n.as_u64().ok_or("notice stamp")?});
+                let entitled=match &event{
+                    Some(Event::Heard{..})=>id!=actor&&audience.len()==1,
+                    Some(Event::Agreement{issuer,..})=>id==actor||id==issuer,
+                    None=>id==actor||matches!(row["code"].as_str(),Some("notice_firing"|"notice_heating"))&&
+                        self.actors[actor].family.contains(&who),
+                    _=>id==actor,
+                };
+                if !entitled{return Err("private event".into());}
+                uses.entry(who).or_default().push(Stamp{minute,sequence:n.as_u64().ok_or("event stamp")?});
             }
         }
         let site=|s:Site|s.0<c.geo.names.len();
-        let person=|id:&str|self.actors.find(id).is_some();
-        let goods=|k:&str|c.items.contains_key(k);
         for who in self.actors.ids(){
-            let j=&self.actors[who].recall.journal;
+            let actor=&self.actors[who];
+            let r=&actor.recall;
             let id=self.actors.name(who);
-            if j.empty()&&j.people.is_empty()&&j.visits.is_empty()&&j.events.is_empty()&&j.terms.is_empty()
-                &&j.quotes.is_empty()&&!uses.contains_key(&who){continue;}
             let mut stamps=BTreeMap::new();
-            let mut valid=|at:Stamp|at.sequence>0&&at.sequence<=j.next&&(c.at..=self.minute).contains(&at.minute)
-                &&stamps.insert(at.sequence,at.minute).is_none();
-            if j.next>crate::wire::MAX_SAFE as u64||uses.remove(&who).into_iter().flatten().any(|t|!valid(t))||
-                j.people.iter().any(|(p,(s,t))|*p==who||p.0>=self.names.len()||!site(*s)||!valid(*t))||
-                j.visits.iter().any(|(s,t)|!site(*s)||!valid(*t)){
+            let mut valid=|seq:u64,minute:i64|seq>0&&seq<=r.serial.next&&(c.at..=self.minute).contains(&minute)
+                &&stamps.insert(seq,minute).is_none();
+            if r.serial.next>crate::wire::MAX_SAFE as u64||r.prices.len()>c.day as usize||
+                r.people.windows(2).any(|p|p[0].key>=p[1].key)||r.prices.windows(2).any(|p|p[0].key>=p[1].key)||
+                actor.observations.iter().any(|o|o.sequence.is_some_and(|n|!valid(n,o.minute))||
+                    o.opening.is_some_and(|n|if Some(n)==o.sequence{o.minute!=c.at}else{!valid(n,c.at)}))||
+                r.people.iter().any(|f|f.key==who||f.key.0>=self.names.len()||!site(f.value.data)||!valid(f.value.sequence,f.time.minute)){
                 return Err(format!("invalid witnesses {id}"));
             }
-            for (seq,(s,t,q)) in &j.quotes{
-                let ok=match q{
-                    Quote::Price{item,quantity,currency,amount,..}=>*quantity>0&&*amount>0&&c.items.get(item).is_some_and(|i|!i.medium)
-                        &&c.items.get(currency).is_some_and(|i|i.medium),
-                    Quote::Heard{speaker,give,qty,want,count}=>speaker!=id&&person(speaker)&&goods(give)&&goods(want)&&*qty>0&&*count>0,
-                };
-                if !ok||!valid(*t)||!site(*s)||*seq==0||*seq>self.offer_seq(){return Err(format!("invalid quote {id}"));}
+            for f in &r.prices{
+                let (s,maker,item,coin,_)=f.key;
+                let (n,pay)=f.value.data;
+                if n<=0||pay<=0||!site(s)||maker==who||maker.0>=self.names.len()||
+                    c.products.medium.get(item.0)!=Some(&false)||c.products.medium.get(coin.0)!=Some(&true)||
+                    !valid(f.value.sequence,f.time.minute){return Err(format!("invalid quote {id}"));}
             }
-            for (key,t) in &j.terms{
-                if !valid(*t)||!self.personal_agreements(id).any(|r|r.id==*key&&c.places.contains_key(&r.place)&&r.created_at_minute<=t.minute){
+            // 合同与本次变更的事件共用一个序号；事件过期后合同仍可单独保留。
+            let mut term_stamps=BTreeMap::new();
+            for (key,t) in &r.terms{
+                if term_stamps.insert(t.sequence,t.minute).is_some()||!self.personal_agreements(id).any(|a|a.id==*key&&a.created_at_minute<=t.minute){
                     return Err(format!("invalid agreement witness {id}"));
                 }
             }
             let mut last=0;
-            for (s,t,e) in &j.events{
-                let ok=match e{
-                    Event::Goods(_,k,n)=>goods(k)&&*n>0,
-                    Event::Exchange{peer,give,qty,want,count,deal}=>goods(give)&&goods(want)&&*qty>0&&*count>0&&
-                        peer.as_ref().map_or(!deal,|p|p!=id&&person(p)),
-                    Event::Agreement{item,issuer,..}=>goods(item)&&person(issuer),
-                    Event::Failed(recipe)=>c.recipes.contains_key(recipe),
-                    _=>true,
-                };
-                let visit=matches!(e,Event::Arrive|Event::Move)&&j.visits.get(s).is_some_and(|a|a.sequence==t.sequence&&a.minute==t.minute);
-                if !ok||!site(*s)||t.sequence<=last||!visit&&!valid(*t){return Err(format!("invalid event {id}"));}
-                last=t.sequence;
+            for at in uses.remove(&who).into_iter().flatten(){
+                if term_stamps.remove(&at.sequence).is_some_and(|m|m!=at.minute){return Err("agreement time".into());}
+                if at.sequence<=last||!valid(at.sequence,at.minute){return Err(format!("invalid event sequence {id}"));}
+                last=at.sequence;
             }
+            if term_stamps.into_iter().any(|(n,m)|!valid(n,m)){return Err("agreement stamp".into());}
             if !stamps.values().is_sorted(){return Err(format!("out of order {id}"));}
         }
         Ok(())
     }
 
+    fn event_detail(row:&Value)->Result<Option<Event>,String>{
+        row.get("fact").map(|v|serde_json::from_value(v.clone()).map_err(|e|e.to_string())).transpose()
+    }
+
     pub(crate) fn memory_batch(&self,c:&County,id:&str)->Value {
-        let j=&self.actors[id].recall.journal;
+        let actor=&self.actors[id];
+        let r=&actor.recall;
         let mut rows=Vec::new();
-        for (site,at) in &j.visits{
-            rows.push(at.row(c,"visit","firsthand",json!({"place":c.geo.name(*site)})));
-        }
-        for (person,(site,at)) in &j.people{
-            rows.push(at.row(c,"encounter","firsthand",json!({"person":self.actors.name(*person),"place":c.geo.name(*site)})));
-        }
-        for (site,at,q) in j.quotes.values(){
-            let place=c.geo.name(*site);
-            rows.push(match q{
-                Quote::Price{item,quantity,currency,amount,bid}=>at.row(c,"price","firsthand",json!({"bid":bid,
-                    "place":place,"item":item,"unit":item,"quantity":quantity.to_string(),"currency":currency,"amount":amount.to_string()})),
-                Quote::Heard{speaker,give,qty,want,count}=>at.row(c,"event","heard",json!({
-                    "event":exchange(speaker,Some(id),give,*qty,want,*count,false)})),
-            });
-        }
-        for (site,at,e) in &j.events{
-            rows.push(at.row(c,"event","self",json!({"event":e.shown(id,c.geo.name(*site))})));
-        }
-        for r in self.personal_agreements(id){
-            if let Some(at)=j.terms.get(&r.id){
-                rows.push(at.row(c,"agreement","self",json!({"agreement":r.memory(self.minute)})));
+        for o in &actor.observations{
+            if let Some(sequence)=o.opening.filter(|_|Trace{minute:c.at,repeats:0}.fresh(&c.parameters,self.minute)){
+                rows.push(Stamp{minute:c.at,sequence}.row(c,"event","self",json!({"event":{"type":"arrive","actor":id,"place":c.geo.name(o.site)}})));
+            }
+            if let Some(sequence)=o.sequence.filter(|_|o.trace().fresh(&c.parameters,self.minute)){
+                rows.push(Stamp{minute:o.minute,sequence}.row(c,"visit","firsthand",json!({"place":c.geo.name(o.site)})));
             }
         }
+        for f in &r.prices{
+            if !f.time.fresh(&c.parameters,self.minute){continue;}
+            let (place,maker,item,coin,bid)=f.key;
+            let (quantity,amount)=f.value.data;
+            let item=c.products.name(item);
+            let at=Stamp{minute:f.time.minute,sequence:f.value.sequence};
+            rows.push(at.row(c,"price","firsthand",json!({"place":c.geo.name(place),"merchant":self.actors.name(maker),
+                "bid":bid,"item":item,"unit":item,"quantity":quantity.to_string(),"currency":c.products.name(coin),"amount":amount.to_string()})));
+        }
+        for contract in self.personal_agreements(id){
+            if let Some(at)=r.terms.get(&contract.id){
+                rows.push(at.row(c,"agreement","self",json!({"agreement":contract.memory(self.minute)})));
+            }
+        }
+        let mut interactions=BTreeMap::new();
         for e in &self.events{
-            if e["ok"]!=true{continue;}
             let Some(sequence)=e["audience"][id].as_u64() else{continue};
+            if !Stamp::recent(e,&c.parameters,self.minute){continue;}
             let at=Stamp{sequence,minute:e["minute"].as_i64().unwrap()};
-            let mut event=json!({"type":e["code"],"actor":e["actor"],"location":e["place"]});
-            if e["qty"]!=0{
-                event["item"]=e["resource"].clone();
-                event["itemQuantity"]=quantity(e["resource"].as_str().unwrap(),e["qty"].as_i64().unwrap().into());
-            }
-            rows.push(at.row(c,"event",if e["actor"]==id{"self"}else{"firsthand"},json!({"event":event})));
+            let other=e["actor"].as_str().unwrap();
+            let detail=Self::event_detail(e).expect("validated event");
+            let mut source=if other==id{"self"}else{"firsthand"};
+            let event=if let Some(detail)=detail{
+                let peer=match &detail{
+                    Event::Heard{..}=>{source="heard";Some(other)},
+                    Event::Exchange{peer,..}=>peer.as_deref(),
+                    Event::Agreement{issuer,witnessed,..}=>{
+                        if other!=id&&!*witnessed{source="self";}
+                        Some(if other==id{issuer}else{other})
+                    }
+                    _=>None,
+                };
+                let mut event=detail.shown(other,e["place"].as_str(),id);
+                if other!=id&&source=="self"{event.as_object_mut().unwrap().remove("location");}
+                if let Some(peer)=peer.filter(|p|*p!=id){
+                    interactions.insert(peer.to_owned(),(at,event.clone()));
+                }
+                event
+            }else{
+                let mut event=json!({"type":e["code"],"actor":other,"location":e["place"]});
+                if e["qty"]!=0{
+                    event["item"]=e["resource"].clone();
+                    event["itemQuantity"]=quantity(e["resource"].as_str().unwrap(),e["qty"].as_i64().unwrap().into());
+                }
+                if let Some(start)=e["heat"][0].as_i64(){
+                    event["started"]=json!({"day":start/c.day,"minuteOfDay":start%c.day});
+                    event["duration"]=e["heat"][1].clone();
+                }
+                event
+            };
+            rows.push(at.row(c,"event",source,json!({"event":event})));
         }
-        rows.sort_by_key(|r|r["at"]["sequence"].as_u64());
+        for f in &r.people{
+            if !f.time.fresh(&c.parameters,self.minute){continue;}
+            let person=self.actors.name(f.key);
+            let at=Stamp{minute:f.time.minute,sequence:f.value.sequence};
+            let mut row=json!({"person":person,"place":c.geo.name(f.value.data)});
+            if let Some((when,event))=interactions.remove(person){
+                row["interaction"]=event;
+                row["interactionAt"]=when.time(c);
+            }
+            rows.push(at.row(c,"encounter","firsthand",row));
+        }
+        rows.sort_unstable_by_key(|r|r["at"]["sequence"].as_u64());
         json!({"observerId":id,"records":rows})
     }
 }

@@ -1,4 +1,4 @@
-use crate::{body::{Body,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
+use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
 use serde::Serialize;
 
 impl crate::view::SubjectiveView<'_>{
@@ -128,18 +128,22 @@ pub struct Order{
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Fact<K,V>{pub key:K,pub value:V,pub time:Trace}
 
-pub(crate) fn witness<K:Copy+Ord,V:PartialEq>(book:&mut Vec<Fact<K,V>>,key:K,value:V,at:i64,p:&Parameters,arrived:bool){
+pub(crate) fn witness<'a,K:Copy+Ord,V:PartialEq>(book:&'a mut Vec<Fact<K,V>>,key:K,value:V,at:i64,p:&Parameters,arrived:bool)->(&'a mut Fact<K,V>,bool){
     let fresh=Trace{minute:at,repeats:0};
-    match book.binary_search_by_key(&key,|row|row.key){
-        Err(i)=>book.insert(i,Fact{key,value,time:fresh}),
+    let (index,changed)=match book.binary_search_by_key(&key,|row|row.key){
+        Err(i)=>{book.insert(i,Fact{key,value,time:fresh});(i,true)},
         Ok(i)=>{
             let old=&mut book[i];
-            if old.value!=value||!old.time.fresh(p,at){
+            let changed=old.value!=value||!old.time.fresh(p,at);
+            let revisit=arrived&&old.time.minute!=at;
+            if changed{
                 old.value=value;
                 old.time=fresh;
-            }else if arrived{old.time.revisit(p,at);}
+            }else if revisit{old.time.revisit(p,at);}
+            (i,changed||revisit)
         }
-    }
+    };
+    (&mut book[index],changed)
 }
 
 #[derive(Clone,Default,Serialize,serde::Deserialize,PartialEq)]
@@ -148,7 +152,13 @@ pub struct Tally{pub bids:Vec<(Good,i128)>,pub asks:Vec<(Good,i128)>}
 #[derive(Serialize,Default,serde::Deserialize)]
 pub struct Recall{
     #[serde(default,skip_serializing_if="crate::game::Journal::empty")]
-    pub(crate) journal:crate::game::Journal,
+    pub(crate) serial:crate::game::Journal,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub(crate) people:Vec<Fact<Person,crate::game::Seen<Site>>>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub(crate) prices:Vec<Fact<crate::game::PriceKey,crate::game::Seen<(i64,i64)>>>,
+    #[serde(default,skip_serializing_if="Table::is_empty")]
+    pub(crate) terms:Table<crate::game::Stamp>,
     // knowsCoin 只需知道本人名下开过这种账户。零余额仍保留这一事实，不生成空货批。
     pub currencies:std::collections::BTreeSet<Good>,
     pub stock:Vec<Fact<Tap,i128>>,
@@ -192,8 +202,9 @@ impl Actor{
         for e in &mut self.trials{e.stuck=None;}
     }
     pub(crate) fn expire_memories(&mut self,p:&Parameters,now:i64){
-        self.recall.journal.expire(p,now);
-        self.observations.retain(|o|Trace{minute:o.minute,repeats:o.encounters}.fresh(p,now));
+        self.recall.people.retain(|f|f.time.fresh(p,now));
+        self.recall.prices.retain(|f|f.time.fresh(p,now));
+        self.observations.retain(|o|o.trace().fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
         self.recall.stock.retain(|e|e.time.fresh(p,now));
         self.recall.markets.retain(|e|e.time.fresh(p,now));
@@ -328,7 +339,10 @@ impl Game{
         let site=self.actors()[i].location();
         let now=self.minute;
         self.remember_stock(c,i,site,arrived);
+        let personal=self.seats.contains(id)&&!self.actors()[i].away();
+        if personal{self.observe_people(c,id);}
         if self.offers().is_empty()&&self.actors()[i].recall.markets.is_empty(){return;}
+        let mut prices=std::collections::BTreeMap::new();
         let mut tally=Tally::default();
         let sum=|rows:&mut Vec<(Good,i128)>,g:Good,n:i64|{
             match rows.binary_search_by_key(&g,|r|r.0){
@@ -338,10 +352,17 @@ impl Game{
         };
         for o in self.standing(c,id,c.geo.name(site)){
             let pair=o.goods();
+            if personal&&pair.wants_money!=pair.gives_money{
+                let (item,currency,quantity,amount)=if pair.gives_money{(pair.want,pair.give,o.want_qty,o.qty)}else{(pair.give,pair.want,o.qty,o.want_qty)};
+                let key=(site,self.actors().id(&o.maker),item,currency,pair.gives_money);
+                let latest=prices.entry(key).or_insert((o.seq,quantity,amount));
+                if o.seq>latest.0{*latest=(o.seq,quantity,amount);}
+            }
             if !pair.wants_money{sum(&mut tally.bids,pair.want,o.want_qty);}
             if !pair.gives_money{sum(&mut tally.asks,pair.give,o.qty);}
         }
         let r=self.recall_at_mut(i);
+        if personal{r.observe_prices(c,prices,now,arrived);}
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}
         witness(&mut r.markets,site,tally,now,&c.parameters,arrived);
     }
