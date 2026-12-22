@@ -154,6 +154,9 @@ pub struct Recall{
     pub wants:Vec<(Good,i64)>,
     pub job:Option<Order>,
     pub orders:Vec<(Good,i128,Trace)>,
+    // orders 是总量。这里仅留其中本人可制作的公开现金单明细，不能再计入总量。
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub cash_orders:Vec<(Order,Trace)>,
     pub stall:Vec<(Good,i64)>,
     pub goal:Option<(Site,usize)>,
     pub deals:Vec<Deal>,
@@ -161,6 +164,32 @@ pub struct Recall{
     pub haggle:Vec<Bargain>,
     pub market:Option<Site>,
     pub buffer:Option<i64>,
+}
+
+impl Recall{
+    pub(crate) fn cash_valid(&self,c:&County,now:i64,seq:u64)->bool{
+        self.cash_orders.iter().all(|(o,_)|self.orders.iter().any(|(g,_,_)|*g==o.want))&&
+        self.orders.iter().all(|(g,n,_)|*n>=self.cash_orders.iter().filter(|(o,_)|o.want==*g).map(|(o,_)|i128::from(o.count)).sum())&&
+        self.cash_orders.windows(2).all(|w|w[0].0.seq<w[1].0.seq)&&
+        self.cash_orders.iter().all(|(o,t)|Some(o.site)==self.market&&o.seq>0&&o.seq<=seq&&
+            t.repeats==0&&t.minute>=c.at&&t.minute<=now&&o.expires>t.minute&&o.expires<=crate::wire::MAX_SAFE&&
+            c.products.medium.get(o.give.0)==Some(&true)&&c.products.made.get(o.want.0)==Some(&true)&&
+            crate::trade::quantity(o.qty.into()).is_some()&&crate::trade::quantity(o.count.into()).is_some())
+    }
+
+    pub(crate) fn remaining_orders(&self,g:Good,total:i128,p:&Parameters,now:i64)->i128{
+        total-self.cash_orders.iter().filter(|(o,t)|o.want==g&&(o.expires<=now||!t.fresh(p,now)))
+            .map(|(o,_)|i128::from(o.count)).sum::<i128>()
+    }
+
+    fn prune_orders(&mut self,p:&Parameters,now:i64){
+        self.cash_orders.retain(|(o,t)|{
+            if o.expires>now&&t.fresh(p,now){return true;}
+            if let Some((_,n,_))=self.orders.iter_mut().find(|(g,_,_)|*g==o.want){*n-=i128::from(o.count);}
+            false
+        });
+        self.orders.retain(|(_,n,t)|*n>0&&t.fresh(p,now));
+    }
 }
 
 impl Body{
@@ -196,7 +225,7 @@ impl Actor{
         self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
         self.recall.deals.retain(|e|now-e.minute<p.history&&now-e.minute<=p.stability);
-        self.recall.orders.retain(|(_,_,t)|t.fresh(p,now));
+        self.recall.prune_orders(p,now);
         if let Some(book)=self.memory.as_object_mut(){
             book.retain(|_,facts|{
                 let Some(rows)=facts.as_object_mut() else{return false;};
@@ -412,4 +441,35 @@ impl Game{
             self.relay_kin(c,b,a);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn witnessed_cash_is_part_of_the_total_until_expiry(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let site=c.geo.by_name.values().next().copied().unwrap();
+    let give=Good(c.products.medium.iter().position(|x|*x).unwrap());
+    let want=Good(c.products.made.iter().position(|x|*x).unwrap());
+    let t=Trace{minute:c.at,repeats:0};
+    let order=Order{seq:1,site,expires:c.at+2,give,qty:2,want,count:3};
+    let mut r=Recall{market:Some(site),orders:vec![(want,4,t)],..Default::default()};
+    let old=serde_json::to_value(&r).unwrap();
+    assert!(old.get("cash_orders").is_none());
+    let observer:Recall=serde_json::from_value(old).unwrap();
+    r.cash_orders.push((order,t));
+    assert!(r.cash_valid(&c,c.at,1));
+    let mut saved:Recall=serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+    assert!(saved.cash_orders==r.cash_orders&&observer.cash_orders.is_empty());
+    assert_eq!(saved.remaining_orders(want,4,&c.parameters,c.at),4);
+    saved.cash_orders.push((order,t));
+    assert!(!saved.cash_valid(&c,c.at,1));
+    saved.cash_orders.pop();
+    for invalid in [Order{give:want,..order},Order{count:0,..order},Order{seq:2,..order},Order{expires:c.at,..order}]{
+        saved.cash_orders[0].0=invalid;
+        assert!(!saved.cash_valid(&c,c.at,1));
+    }
+    assert_eq!(r.remaining_orders(want,4,&c.parameters,c.at+2),1);
+    r.prune_orders(&c.parameters,c.at+2);
+    assert!(r.cash_orders.is_empty()&&r.orders[0].1==1);
 }

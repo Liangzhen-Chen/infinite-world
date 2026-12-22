@@ -735,10 +735,11 @@ impl Game{
             if remember{
                 remember=false;
                 let _memory=Phase::Memory.start();
-                if let Some((job,orders))=self.order_update(c,id,&mut belief){
+                if let Some((job,orders,cash))=self.order_update(c,id,&mut belief){
                     let r=self.recall_mut(id);
                     r.job=job;
                     r.orders=orders;
+                    r.cash_orders=cash;
                     continue;
                 }
             }

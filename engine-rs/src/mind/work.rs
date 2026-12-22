@@ -86,13 +86,15 @@ impl Game{
     // 只读本次亲眼所见。与 standing 一样排除自己的单、私下还价、忙碌和不能交货的挂单。
     // 是否付得起是听者的事，不能拿 cannot 当作挂单失效。
     pub(super) fn order_update<'a>(&'a self,c:&'a County,id:&str,b:&mut Belief<'a>)
-        ->Option<(Option<Order>,Vec<(Good,i128,Trace)>)>{
+        ->Option<(Option<Order>,Vec<(Good,i128,Trace)>,Vec<(Order,Trace)>)>{
         let location=b.location;
         let now=b.view.minute;
         let market=b.recall.market==Some(location);
         let mut job=b.recall.job;
         if !market&&job.is_none(){return None;}
         let mut heard=Vec::<(Good,i128)>::new();
+        let mut cash=Vec::new();
+        let mut made=Vec::new();
         // jobSeen 查本人能看见的原单。挂单人暂时忙碌会阻止新接单，未撤的旧约仍在。
         if let Some(j)=job.as_mut().filter(|j|j.site==location){
             if let Some(o)=b.view.offers.iter().find(|o|!o.mine&&o.seq==j.seq){j.expires=o.expires;}
@@ -101,6 +103,12 @@ impl Game{
         for o in b.view.offers.iter().filter(|o|market&&!o.mine&&!o.reply&&!o.busy){
             if o.goods.wants_money{continue;}
             let g=o.goods.want;
+            if o.goods.gives_money&&c.products.made[g.0]&&!b.craft.is_empty(){
+                if !made.iter().any(|&(k,_)|k==g){
+                    made.push((g,b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g))));
+                }
+                if made.contains(&(g,true)){cash.push((Order::seen(b,o),Trace{minute:now,repeats:0}));}
+            }
             match heard.binary_search_by_key(&g,|e|e.0){
                 Ok(k)=>heard[k].1+=i128::from(o.want_qty),
                 Err(k)=>heard.insert(k,(g,o.want_qty.into())),
@@ -111,8 +119,14 @@ impl Game{
         if market{
             // 同种求购共享同一份主观库存，只在归并后核一次余货。
             heard.retain(|(g,_)|c.products.solid[g.0]||c.products.made[g.0]||b.goods_spare(*g)>0);
+            // 回场未见原单（包括已经成交或撤销）即从旧总量移走，不抹去同时听到的易物单。
+            for (o,_) in &b.recall.cash_orders{
+                if heard.binary_search_by_key(&o.want,|e|e.0).is_err(){
+                    if let Ok(k)=orders.binary_search_by_key(&o.want,|e|e.0){orders[k].1-=i128::from(o.count);}
+                }
+            }
             let open=b.hours.1.is_some();
-            orders.retain(|(g,_,t)|t.fresh(&c.parameters,now)&&
+            orders.retain(|(g,n,t)|*n>0&&t.fresh(&c.parameters,now)&&
                 (!open||heard.binary_search_by_key(g,|e|e.0).is_ok()||!prepared_food(b.products,&b.view,*g)&&b.goods_spare(*g)<=0));
             if !heard.is_empty(){
                 for (g,qty) in heard{
@@ -121,7 +135,7 @@ impl Game{
                     if b.goods_spare(g)<=0{
                         if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
                         if !b.routes_ready{self.routes(c,id,b);}
-                        if !b.can_supply(g){continue;}
+                        if !b.can_supply(g)&&!made.contains(&(g,true)){continue;}
                     }
                     let entry=(g,qty,Trace{minute:now,repeats:0});
                     match position{
@@ -130,12 +144,19 @@ impl Game{
                     }
                 }
             }
+            cash.retain(|(o,_)|orders.binary_search_by_key(&o.want,|e|e.0).is_ok());
+            cash.sort_unstable_by_key(|(o,_)|o.seq);
+            // 数量和条款都没变时保留亲见时刻，不因每分钟重复看单重做投影。
+            if cash.len()==b.recall.cash_orders.len()&&cash.iter().zip(&b.recall.cash_orders)
+                .all(|((o,_),(old,t))|old==o&&t.fresh(&c.parameters,now)){
+                cash.clone_from(&b.recall.cash_orders);
+            }
             // 熟食收购离场时已从本集订单中删除，不随其他挂牌重新生效。
             if orders!=b.recall.orders{
                 for (_,_,seen) in &mut orders{*seen=Trace{minute:now,repeats:0};}
             }
-        }
-        (job!=b.recall.job||orders!=b.recall.orders).then_some((job,orders))
+        }else{cash.clone_from(&b.recall.cash_orders);}
+        (job!=b.recall.job||orders!=b.recall.orders||cash!=b.recall.cash_orders).then_some((job,orders,cash))
     }
 }
 
@@ -232,7 +253,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn order_qty(&self,g:Good)->i128{
-        self.recall.orders.iter().find(|&&(k,_,t)|k==g&&self.actionable(g,t)).map_or(0,|&(_,qty,_)|qty)
+        self.recall.orders.iter().find(|&&(k,_,t)|k==g&&self.actionable(g,t)).map_or(0,|&(_,qty,_)|self.recall.remaining_orders(g,qty,self.parameters,self.view.minute).max(0))
     }
 
     pub(super) fn sale_stock(&self,index:usize)->bool{
@@ -773,6 +794,8 @@ impl<'a> Belief<'a>{
     pub(super) fn supply(&self)->Option<Plan>{
         for &(key,qty,t) in &self.recall.orders{
             if !self.actionable(key,t){continue;}
+            let qty=self.recall.remaining_orders(key,qty,self.parameters,self.view.minute);
+            if qty<=0{continue;}
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty-bulk.min(self.stock(key)-self.reserve_goods(key));
