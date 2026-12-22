@@ -339,7 +339,7 @@ impl Belief<'_>{
 
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
-        // 应卖只接求物单，且必须从本人手上的散货中交割。
+        // 应卖只接求物单，交割可行性由交易投影核完整组批次。
         if !v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&
             l.good.is_some_and(|g|!self.products.medium[g.0])){return None;}
         let mut answer=None;
@@ -362,15 +362,14 @@ impl Belief<'_>{
                 stock.push((o.goods.want,lot));
                 lot
             };
-            let payable=batch.filter(|(_,l)|l.qty>=o.want_qty.into());
-            if let Some((key,_))=payable{
+            if let Some((key,lot))=batch.filter(|(_,l)|o.cannot.is_none()||l.qty>=o.want_qty.into()){
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
-                offers.push((o,key));
+                offers.push((o,key,lot.qty>=o.want_qty.into()));
             }
         }
-        offers.sort_unstable_by(|(a,_),(b,_)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
+        offers.sort_unstable_by(|(a,..),(b,..)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
         let mut last=None;
-        for (o,key) in offers{
+        for (o,key,single) in offers{
             let qty=o.want_qty as i128;
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
@@ -401,7 +400,7 @@ impl Belief<'_>{
                 if o.reply&&o.cannot.is_none(){return self.selection(o,None);}
                 continue;
             }
-            if moved && o.answerable && answer.is_none(){answer=self.selection(o,Some((key,qty,price)));}
+            if moved && o.answerable && single && answer.is_none(){answer=self.selection(o,Some((key,qty,price)));}
         }
         answer
     }
@@ -489,13 +488,16 @@ impl Belief<'_>{
         let mut offers=Vec::new();
         let mut payment=None;
         for o in asks{
-            if !matches!(payment,Some((coin,_)) if coin==o.goods.want){
-                payment=Some((o.goods.want,v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
-                    .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)))));
+            if !matches!(payment,Some((coin,_,_)) if coin==o.goods.want){
+                let mut total=0;
+                let batch=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
+                    .inspect(|(_,l)|total+=l.qty).max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)));
+                payment=Some((o.goods.want,batch,total));
             }
-            let Some((key,lot))=payment.unwrap().1 else{continue;};
+            let (_,batch,wallet)=payment.unwrap();
+            let Some((key,lot))=batch else{continue;};
             let budget=budgets.iter().position(|(pair,_)|*pair==o.goods).unwrap_or_else(||{
-                budgets.push((o.goods,self.buy_terms(needs,o,lot.qty,&materials)));
+                budgets.push((o.goods,self.buy_terms(needs,o,wallet,&materials)));
                 budgets.len()-1
             });
             if !budgets[budget].1.is_empty(){offers.push((o,key,lot,budget));}

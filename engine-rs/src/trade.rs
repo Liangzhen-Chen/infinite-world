@@ -10,6 +10,60 @@ pub(crate) fn quantity(value:i128)->Option<i64>{
     i64::try_from(value).ok().filter(|q|(1..=MAX_SAFE).contains(q))
 }
 
+#[derive(Clone,Copy)]
+struct PaymentPiece<'a>{key:&'a str,lot:&'a crate::ledger::Lot,qty:i64}
+enum Payment<'a>{One(PaymentPiece<'a>),Many(Vec<PaymentPiece<'a>>)}
+impl<'a> Payment<'a>{
+    fn pieces(&self)->&[PaymentPiece<'a>]{
+        match self{Self::One(p)=>std::slice::from_ref(p),Self::Many(p)=>p}
+    }
+}
+
+// 每种货只缓存最大可交批与总数。单批足额直接借用，合批时才分配选件空间。
+#[derive(Default)]
+struct PaymentStock<'a>{
+    free:Option<(&'a String,&'a crate::ledger::Lot)>,
+    blocked:Option<(&'a String,&'a crate::ledger::Lot,Refusal)>,
+    available:i128,
+    total:i128,
+}
+impl<'a> PaymentStock<'a>{
+    fn add(&mut self,g:&Game,c:&County,id:&str,key:&'a String,lot:&'a crate::ledger::Lot){
+        if lot.owner!=id||lot.place.is_some()||!lot.spendable||lot.qty<=0{return;}
+        self.total+=lot.qty;
+        if g.can_pay(c,id,key,lot){
+            self.available+=lot.qty;
+            if self.free.is_none_or(|(k,l)|lot.qty>l.qty||lot.qty==l.qty&&key<k){self.free=Some((key,lot));}
+        }else if self.blocked.is_none_or(|(k,l,_)|lot.qty>l.qty||lot.qty==l.qty&&key<k){
+            self.blocked=Some((key,lot,g.give_lot(c,id,key,lot,1).unwrap_err()));
+        }
+    }
+    fn select(&self,g:&Game,c:&County,id:&str,good:&str,amount:i64,
+        lots:impl Iterator<Item=(&'a String,&'a crate::ledger::Lot)>)->Result<Payment<'a>,Refusal>{
+        if amount<=0||self.total<i128::from(amount){return Err("why_not_enough");}
+        if self.available<i128::from(amount){return Err(self.blocked.expect("blocked payment").2);}
+        if let Some((key,lot))=self.free.filter(|(_,l)|l.qty>=i128::from(amount)){
+            g.give_lot(c,id,key,lot,amount)?;
+            return Ok(Payment::One(PaymentPiece{key,lot,qty:amount}));
+        }
+        let mut pieces:Vec<_>=lots.filter(|(k,l)|l.owner==id&&l.resource==good&&g.can_pay(c,id,k,l))
+            .map(|(key,lot)|PaymentPiece{key:key.as_str(),lot,qty:0}).collect();
+        pieces.sort_unstable_by(|a,b|b.lot.qty.cmp(&a.lot.qty).then(a.key.cmp(b.key)));
+        let mut left=amount;
+        let mut count=0;
+        for p in &mut pieces{
+            p.qty=i128::from(left).min(p.lot.qty) as i64;
+            g.give_lot(c,id,p.key,p.lot,p.qty)?;
+            left-=p.qty;
+            count+=1;
+            if left==0{break;}
+        }
+        if left!=0{return Err("why_not_enough");}
+        pieces.truncate(count);
+        Ok(Payment::Many(pieces))
+    }
+}
+
 // 区域和谈话索引决定遍历次序。热路径只按单号取单，避免每次看单在全县树上反复比较共同前缀。
 // 快照和完整遍历仍按单号字典序，散列表的桶序不进入存档或决策。
 #[derive(Default,serde::Deserialize)]
@@ -372,11 +426,8 @@ impl Game {
         let incoming=talks.get(&me);
         let waiting=incoming.is_some()&&self.waiting(id).is_some();
         let mut rows=Vec::with_capacity(local.len().max(mine.len()));
-        // 一次感知只清点自己的随身散货一次。最大余额批不够时，别的批也不够。
-        // 与 pay_from 同余额取最小账户键。成交仍由交易入口重新核算。
-        // 付款按眼前持有的货种索引，避免为每个旁观者清空全世界的物品表。
-        // 同时留存最大原批次，供不可交出的整件给出准确拒因。
-        let mut payment=BTreeMap::<Good,[Option<(&String,&crate::ledger::Lot)>;2]>::new();
+        // 一次感知按货种清点本人随身批次，报价与成交共用选批口径。
+        let mut payment=BTreeMap::<Good,PaymentStock<'_>>::new();
         let mut prepared=false;
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
@@ -399,21 +450,18 @@ impl Game {
                         if !prepared{
                             for &(key,l) in _lots{
                                 let Some(g)=l.good else{continue};
-                                if l.owner!=id||l.place.is_some()||!l.spendable||l.qty<=0{continue;}
-                                let free=self.can_pay(c,id,key,l);
-                                let best=&mut payment.entry(g).or_default()[usize::from(!free)];
-                                if best.is_none_or(|(k,b)|l.qty>b.qty||l.qty==b.qty&&key<k){*best=Some((key,l));}
+                                payment.entry(g).or_default().add(self,c,id,key,l);
                             }
                             prepared=true;
                         }
-                        let [available,held]=payment.get(&goods.want).copied().unwrap_or_default();
+                        let stock=payment.get(&goods.want).ok_or("why_not_enough")?;
                         #[cfg(test)]
-                        assert_eq!(available.map(|x|x.0),
+                        assert_eq!(stock.free.map(|x|x.0),
                             Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
-                        let (k,lot)=available.filter(|(_,l)|l.qty>=o.want_qty.into())
-                            .or_else(||held.filter(|(_,l)|l.qty>=o.want_qty.into()))
-                            .ok_or("why_not_enough")?;
-                        self.side_lot(c,id,k,lot,o.want_qty,&o.give,o.qty,false)
+                        let pay=stock.select(self,c,id,&o.want,o.want_qty,_lots.iter().copied())?;
+                        self.side_payment(c,id,pay.pieces(),&o.give,o.qty,false)?;
+                        self.mobile_goods(c,id,&o.want,o.want_qty,&o.give,o.qty,false)?;
+                        self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)
                     }).err();
                 }
             }
@@ -437,19 +485,26 @@ impl Game {
         self.side_lot(c,who,key,lot,qty,take,n,maker)
     }
     fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        self.side_payment(c,who,&[PaymentPiece{key,lot,qty}],take,n,maker)
+    }
+    fn side_payment(&self,c:&County,who:&str,pieces:&[PaymentPiece<'_>],take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
-        if lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
-        if lot.qty<qty.into(){return Err(missing);}
-        self.give_lot(c,who,key,lot,qty).map_err(|why|match (maker,why){
-            (true,"why_held_piece")=>"why_maker_held_piece",
-            (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
-            _=>why,
-        })?;
+        for p in pieces{
+            if p.lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
+            if p.lot.qty<p.qty.into(){return Err(missing);}
+            self.give_lot(c,who,p.key,p.lot,p.qty).map_err(|why|match (maker,why){
+                (true,"why_held_piece")=>"why_maker_held_piece",
+                (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
+                _=>why,
+            })?;
+        }
         if c.products.needs_vessel(take){
             let need=if maker{"why_maker_no_container"}else{"why_no_container"};
             let capacity=self.ledger().room(c,who,take,None).map_err(|_|need)?;
             if capacity<n.into(){return Err(need);}
-            if capacity-qty as i128*crate::ledger::Ledger::capacity(c,lot,take).map_err(|_|need)?<n.into(){
+            let mut given=0;
+            for p in pieces{given+=p.qty as i128*crate::ledger::Ledger::capacity(c,p.lot,take).map_err(|_|need)?;}
+            if capacity-given<n.into(){
                 return Err(if maker{"why_maker_container_given_away"}else{"why_container_given_away"});
             }
         }
@@ -457,7 +512,12 @@ impl Game {
     }
     pub(crate) fn mobile_exchange(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(INVALID)?;
-        let extra=self.net_mass(c,lot,qty,take,n);
+        self.mobile_goods(c,who,&lot.resource,qty,take,n,maker)
+    }
+    // 同种付款货按整组总量计净重，义务履约仍通过原有单来源接口调用。
+    fn mobile_goods(&self,c:&County,who:&str,give:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
+        let extra=mass(take)*i128::from(n)-mass(give)*i128::from(qty);
         if extra>0{
             let actor=&self.actors()[who];
             let motion=if actor.settled==self.minute{actor.motion(c,&actor.body)}else{actor.motion(c,&actor.body_at(c,self.minute))};
@@ -466,10 +526,6 @@ impl Game {
             }
         }
         Ok(())
-    }
-    fn net_mass(&self,c:&County,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64)->i128{
-        let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
-        mass(take)*i128::from(n)-mass(&lot.resource)*i128::from(qty)
     }
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
@@ -531,6 +587,11 @@ impl Game {
     }
     pub fn payment(&self,id:&str,good:&str,amount:i64)->Option<String>{
         self.paying(id,good,amount).cloned()
+    }
+    fn payment_group<'a>(&'a self,c:&County,id:&str,good:&str,amount:i64)->Result<Payment<'a>,Refusal>{
+        let mut stock=PaymentStock::default();
+        for (k,l) in self.ledger().held(id).filter(|(_,l)|l.resource==good){stock.add(self,c,id,k,l);}
+        stock.select(self,c,id,good,amount,self.ledger().held(id))
     }
     fn paying(&self,id:&str,good:&str,amount:i64)->Option<&String>{
         Self::pay_from(self.ledger().held(id),good,amount).map(|(k,_)|k)
@@ -692,25 +753,28 @@ impl Game {
                 self.face(c,id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
-                    let pay=Self::pay_from(self.ledger().held(id).filter(|(k,l)|l.resource==o.want&&self.can_pay(c,id,k,l)),&o.want,o.want_qty)
-                        .or_else(||Self::pay_from(self.ledger().held(id),&o.want,o.want_qty))
-                        .ok_or("why_not_enough")?.0.clone();
-                    self.side(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
+                    let pay=self.payment_group(c,id,&o.want,o.want_qty)?;
+                    self.side_payment(c,id,pay.pieces(),&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
-                    self.mobile_exchange(c,id,&pay,o.want_qty,&o.give,o.qty,false)?;
+                    self.mobile_goods(c,id,&o.want,o.want_qty,&o.give,o.qty,false)?;
                     self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
-                    let legs=[
-                        Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))},
-                        Leg{from:Source::Lot(id.into(),pay),resource:o.want.clone(),qty:o.want_qty.into(),to:Some((o.maker.clone(),None))},
-                    ];
+                    let maker=Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))};
+                    let payment=|p:&PaymentPiece<'_>|Leg{from:Source::Lot(id.into(),p.key.into()),resource:o.want.clone(),qty:p.qty.into(),to:Some((o.maker.clone(),None))};
+                    // 常见散货仍用栈上两腿；多批一次性提交给同一交割写者。
+                    let single;
+                    let multiple;
+                    let legs=match &pay{
+                        Payment::One(p)=>{single=[maker,payment(p)];single.as_slice()},
+                        Payment::Many(p)=>{multiple=std::iter::once(maker).chain(p.iter().map(payment)).collect::<Vec<_>>();multiple.as_slice()},
+                    };
                     #[cfg(test)]
-                    self.observe_vessel_sale(c,&legs,true);
-                    self.hand_over(c,&legs)?;
+                    self.observe_vessel_sale(c,legs,true);
+                    self.hand_over(c,legs)?;
                     #[cfg(test)]
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
                     #[cfg(test)]
-                    self.observe_vessel_sale(c,&legs,false);
+                    self.observe_vessel_sale(c,legs,false);
                     self.metrics.accept+=1;
                     #[cfg(test)]
                     {
@@ -801,3 +865,6 @@ impl Game {
 fn deadline(now:i64,minutes:i64)->Result<i64,Refusal>{
     now.checked_add(minutes).filter(|v|*v>now&&*v<=MAX_SAFE).ok_or(INVALID)
 }
+
+#[cfg(test)]
+mod multi_piece;
