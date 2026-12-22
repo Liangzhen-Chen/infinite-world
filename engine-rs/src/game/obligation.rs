@@ -15,8 +15,68 @@ pub(super) struct Book {
     history:std::collections::VecDeque<Agreement>,
     #[serde(skip)]
     expiry:Option<i64>,
+    #[serde(skip)]
+    lookup:AgreementIndex,
+}
+
+// 只存活约的键。两组都按 live 的字符串键排序，当事人读到自己的公开单也只取一次。
+#[derive(Default,PartialEq,Eq)]
+struct AgreementIndex{
+    parties:Table<BTreeSet<String>>,
+    public:Table<BTreeSet<String>>,
+}
+impl AgreementIndex{
+    fn update(&mut self,r:&Agreement,add:bool){
+        let change=|table:&mut Table<BTreeSet<String>>,key:&str|{
+            if add{
+                table.entry(key.to_owned()).or_default().insert(r.id.clone());
+            }else if let Some(ids)=table.get_mut(key){
+                ids.remove(&r.id);
+                if ids.is_empty(){table.remove(key);}
+            }
+        };
+        change(&mut self.parties,&r.issuer);
+        if let Some(id)=&r.counterparty{change(&mut self.parties,id);}
+        if r.status=="open"{change(&mut self.public,&r.place);}
+    }
+
+    fn from_live(live:&Table<Agreement>)->Self{
+        let mut index=Self::default();
+        for r in live.values(){index.update(r,true);}
+        index
+    }
 }
 impl Book {
+    fn restore(&mut self){
+        self.lookup=AgreementIndex::from_live(&self.live);
+        self.expiry=self.live.values().map(Agreement::due).min();
+    }
+
+    fn verify_index(&self)->Result<(),String>{
+        if self.lookup!=AgreementIndex::from_live(&self.live){return Err("agreement index".into());}
+        Ok(())
+    }
+
+    fn record(&mut self,row:Agreement,live:bool){
+        if let Some(previous)=self.live.get(&row.id){self.lookup.update(previous,false);}
+        if live{
+            self.lookup.update(&row,true);
+            self.live.insert(row.id.clone(),row);
+        }else{
+            self.live.remove(&row.id);
+            self.history.push_back(row);
+        }
+        self.expiry=self.live.values().map(Agreement::due).min();
+    }
+
+    fn known<'a>(&'a self,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{
+        static EMPTY:BTreeSet<String>=BTreeSet::new();
+        let personal=self.lookup.parties.get(id).unwrap_or(&EMPTY);
+        let public=if away{&EMPTY}else{self.lookup.public.get(site).unwrap_or(&EMPTY)};
+        personal.union(public).filter_map(|k|self.live.get(k)).filter(move |r|r.check_time(now).is_ok()&&
+            (r.party(id)||r.status=="open"&&!away&&r.place==site))
+    }
+
     pub(super) fn has_assignment(&self,id:&str)->bool{self.live.values().any(|row|row.counterparty.as_deref()==Some(id))}
     pub(super) fn receiving<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         self.live.values().filter(move |row|row.issuer==id&&row.status=="active")
@@ -89,7 +149,7 @@ impl Partition {
 
 impl Game{
     pub(super) fn restore_agreements(&mut self){
-        self.obligations.expiry=self.obligations.live.values().map(Agreement::due).min();
+        self.obligations.restore();
     }
     // 只看本人刚过期的委托。下一次开集、现场新见闻或重新走完一趟的时间才可能改变供求。
     pub(crate) fn previously_unfilled(&self,id:&str,place:&str,point:&str,good:&str,since:i64)->bool{
@@ -103,8 +163,7 @@ impl Game{
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let actor=&self.actors[id];
-        self.obligations.live.values().filter(move |r|r.check_time(self.minute).is_ok()&&
-            (r.party(id)||r.status=="open"&&!actor.away()&&r.place==actor.site))
+        self.obligations.known(id,&actor.site,actor.away(),self.minute)
     }
     // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
     // 转授范围及失效回收机制，才能以该依据取代无主条件。约号不能解锁私人库存。
@@ -252,17 +311,11 @@ impl Game{
             row.closed_at_minute=Some(self.minute);
         }
         if self.metrics.flow{eprintln!("OBLIGATION {}",json!([self.minute,&row]));}
-        if live{
-            book.live.insert(row.id.clone(),row);
-        }else{
-            book.live.remove(&row.id);
-            book.history.push_back(row);
-        }
+        book.record(row,live);
         while self.obligations.history.front().is_some_and(|r|r.closed_at_minute.is_some_and(|m|m<self.minute-c.parameters.history)){
             let old=self.obligations.history.pop_front().unwrap();
             self.forget_terms(&old.id);
         }
-        self.restore_agreements();
     }
     pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
         if !self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
@@ -347,6 +400,7 @@ impl Game{
     pub(super) fn verify_agreements(&self,c:&County)->Result<(),String>{
         let mut locks=BTreeMap::new();
         if self.next_agreement()!=self.obligations.live.values().map(Agreement::due).min(){return Err("agreement clock".into());}
+        self.obligations.verify_index()?;
         for (id,r) in &self.obligations.live{
             let valid=|who:&str|self.actors.find(who).is_some()&&!self.actors[who].lost;
             if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.check_time(self.minute).is_err()||r.expired||!c.places.contains_key(&r.place)||
@@ -375,4 +429,77 @@ impl Game{
         ){return Err("invalid closed agreement or missing escrow".into());}
         Ok(())
     }
+}
+
+#[test]
+fn agreement_index_matches_scan_across_changes_and_reload(){
+    let open=|key:&str,issuer:&str,site:&str|Agreement{
+        id:key.into(),issuer:issuer.into(),counterparty:None,place:site.into(),
+        deliver:Delivery{resource:"cargo".into(),qty:4,source:Some("source".into()),receiver:issuer.into()},
+        reward:Reward{resource:"cargo".into(),qty:1,account:None,purpose:None},
+        remaining:4,created_at_minute:0,expires_at_minute:20,duration:30,deadline_minute:None,
+        status:"open".into(),closed_at_minute:None,expired:false,
+    };
+    let compare=|book:&Book|{
+        book.verify_index().unwrap();
+        assert_eq!(book.expiry,book.live.values().map(Agreement::due).min());
+        for id in ["a","b","c","d"]{
+            for site in ["near","far","elsewhere"]{
+                for away in [false,true]{
+                    for now in [10,19,20,21,39,40]{
+                        let actual:Vec<_>=book.known(id,site,away,now).map(|r|&r.id).collect();
+                        let scan:Vec<_>=book.live.values().filter(|r|r.check_time(now).is_ok()&&
+                            (r.party(id)||r.status=="open"&&!away&&r.place==site)).map(|r|&r.id).collect();
+                        assert_eq!(actual,scan);
+                    }
+                }
+            }
+        }
+    };
+    let mut book=Book::default();
+    compare(&book);
+    for row in [open("2","a","near"),open("10","b","near"),open("3","c","far")]{
+        book.record(row,true);
+        compare(&book);
+    }
+    let keys:Vec<_>=book.known("a","near",false,10).map(|r|r.id.as_str()).collect();
+    assert_eq!(keys,["10","2"]);
+    let accept=|book:&mut Book,key:&str|{
+        let mut r=book.live[key].clone();
+        r.counterparty=Some("d".into());
+        r.deadline_minute=Some(40);
+        r.status="active".into();
+        book.record(r,true);
+        compare(book);
+    };
+    accept(&mut book,"2");
+    book.live.get_mut("2").unwrap().remaining=0;
+    compare(&book);
+    let saved=serde_json::to_value(&book).unwrap();
+    assert!(saved.get("lookup").is_none());
+    let mut book:Book=serde_json::from_value(saved).unwrap();
+    assert!(book.lookup.public.is_empty()&&book.lookup.parties.is_empty());
+    book.restore();
+    compare(&book);
+    book.lookup.parties.get_mut("d").unwrap().remove("2");
+    assert!(book.verify_index().is_err());
+    book.restore();
+    book.lookup.public.get_mut("near").unwrap().insert("2".into());
+    assert!(book.verify_index().is_err());
+    book.restore();
+    compare(&book);
+    accept(&mut book,"3");
+    book.record(open("1","a","near"),true);
+    for (key,status,expired) in [("2","fulfilled",false),("10","cancelled",false),
+            ("1","cancelled",true),("3","breached",false)]{
+        let mut r=book.live[key].clone();
+        r.closed_at_minute=Some(if expired||status=="breached"{r.due()}else{15});
+        r.status=status.into();
+        r.expired=expired;
+        r.remaining=0;
+        book.record(r,false);
+        compare(&book);
+    }
+    assert_eq!(book.history.len(),4);
+    assert!(book.lookup.public.is_empty()&&book.lookup.parties.is_empty());
 }
