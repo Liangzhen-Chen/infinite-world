@@ -554,7 +554,13 @@ impl Belief<'_>{
             }) else{continue;};
             let x=o.want_qty as i128;
             if materials.iter().any(|(k,_)|*k==o.goods.give)&&(g>t.qty||x>t.purse||o.expires<=v.minute){continue;}
-            if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}
+            if !o.reply&&o.cannot.is_none(){
+                let willing=t.willing(g,t.severity);
+                if self.trace_focus{
+                    eprintln!("BUY-TERMS {}",serde_json::json!([v.minute,v.id,o.id,o.give,g,x,t.qty,t.count,t.purse,t.reference,t.severity,willing,lot.qty]));
+                }
+                if x*t.qty<=willing*g{return self.selection(o,None);}
+            }
             if o.reply!=heard||!self.can_reply(o){continue;}
             let offer=t.willing(g,self.concede(o,t.severity))*g/t.qty;
             let limit=t.willing(g,UNIT)*g/t.qty;

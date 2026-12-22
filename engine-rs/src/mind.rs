@@ -455,6 +455,14 @@ impl Belief<'_>{
         Some(choice)
     }
 
+    fn trace_choice(&self,step:&Plan,source:&str){
+        if self.trace_focus{
+            if let Plan::Start(Action::Walk{place,..},dt)=step{
+                eprintln!("CHOICE-SOURCE {}",serde_json::json!([self.view.minute,self.view.id,source,place,dt]));
+            }
+        }
+    }
+
     fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{
         let AfterSale{choice,shopping,felt,broke}=state;
         let v=&self.view;
@@ -474,6 +482,7 @@ impl Belief<'_>{
             if matches!(step.plan,Plan::Start(Action::Sleep,_)){
                 if let Some(tidy)=self.unload(intent){return Some(tidy);}
             }
+            self.trace_choice(&step.plan,"need");
             intent.goal=step.goal;
             return Some(step.plan);
         }
@@ -484,7 +493,7 @@ impl Belief<'_>{
                     return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
                 }
             }
-            if let Some(step)=self.replenish(){return Some(step);}
+            if let Some(step)=self.replenish(){self.trace_choice(&step,"replenish");return Some(step);}
         }
         let (_,close)=self.hours;
         if self.recall.job.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
@@ -492,6 +501,7 @@ impl Belief<'_>{
             if may_earn{
                 let safe=|step:&Plan|!broke||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
                 if let Some((step,job))=self.work_order().filter(|(step,_)|safe(step)){
+                    self.trace_choice(&step,"work_order");
                     intent.job=Some(job);
                     return Some(step);
                 }
@@ -504,10 +514,10 @@ impl Belief<'_>{
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
                 if !waiting&&!serving{
-                    if let Some(step)=self.supply().filter(safe){return Some(step);}
+                    if let Some(step)=self.supply().filter(safe){self.trace_choice(&step,"supply");return Some(step);}
                 }
             }
-            if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
+            if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){self.trace_choice(&step,"market_trip");return Some(step);}
         }
         if v.site!=self.home&&self.deliver().is_some(){
             if !self.routes_ready{return None;}

@@ -979,6 +979,13 @@ impl<'a> Belief<'a>{
         }
     }
 
+    fn trace_input(&self,g:Good,k:Good,stage:&str){
+        if self.trace_focus{
+            self.trace_batch(g,stage);
+            eprintln!("BATCH-INPUT {}",serde_json::json!([self.view.minute,self.view.id,g,k,stage]));
+        }
+    }
+
     // 同一货种的整批只估一次。原单不能拆分，按单价与单号累计本趟能交的件数。
     fn priced_batch(&self)->Option<Plan>{
         if self.recall.cash_orders.is_empty()||self.recall.job.is_some()||self.hours.1.is_none(){return None;}
@@ -1047,8 +1054,8 @@ impl<'a> Belief<'a>{
                         .find_map(|(it,n)|{
                             let &k=self.products.physical.get(it)?;
                             let item=self.products.name(k);
-                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){self.trace_batch(g,"not_spare");return None;}
-                            let Some((price,units))=self.reference(item,currency)else{self.trace_batch(g,"input_price");return None;};
+                            if self.surplus_of(k)-self.pledged(k)<n||self.job_uses(k){self.trace_input(g,k,"not_spare");return None;}
+                            let Some((price,units))=self.reference(item,currency)else{self.trace_input(g,k,"input_price");return None;};
                             Some((k,n,(n*price+units-1)/units))
                         });
                     let Some((k,n,price))=selected else{return false;};
