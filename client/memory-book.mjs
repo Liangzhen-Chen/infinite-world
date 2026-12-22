@@ -224,9 +224,10 @@ export function projectMemoryBook(observerId, batch, onInvalid) {
 
 /**
  * @param {HTMLElement} container @param {ReturnType<typeof projectMemoryBook>} view @param {Dictionary} labels
- * @param {{filter?: Filter, withTime?: boolean, copy?: typeof zh}} [options]
+ * @param {{filter?: Filter, withTime?: boolean, copy?: typeof zh, context?: any,
+ * onFocus?: (target: {person?: string, place?: string, agreement?: string}) => void}} [options]
  */
-export function renderMemoryBook(container, view, labels, { filter = 'all', withTime = false, copy = zh } = {}) {
+export function renderMemoryBook(container, view, labels, { filter = 'all', withTime = false, copy = zh, context, onFocus } = {}) {
   if (!filters.includes(filter)) fail('FIELD', 'filter');
   const words = copy.memory;
   const document = container.ownerDocument;
@@ -246,11 +247,24 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
     if (text !== undefined) element.textContent = text;
     return element;
   }
-  /** @param {readonly string[]} rows */
-  function list(rows) {
+  /** @param {readonly string[]} rows @param {any[]} [links] */
+  function list(rows, links = []) {
     if (!rows.length) return node('p', words.empty);
     const ul = node('ul');
-    for (const text of rows) ul.append(node('li', text));
+    for (const [i, text] of rows.entries()) {
+      const li = node('li', text), link = links[i];
+      if (link) {
+        li.classList.add('located');
+        li.append(node('strong', ' ' + link.marker));
+        if (link.target && onFocus) {
+          const button = node('button', link.caption);
+          button.type = 'button'; button.className = 'memory-focus';
+          button.onclick = () => onFocus(link.target);
+          li.append(' ', button);
+        }
+      }
+      ul.append(li);
+    }
     return ul;
   }
   /** @param {string} title @param {...HTMLElement} content */
@@ -318,8 +332,19 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
       amount: text.amount(row.amount, row.currency, 'amount'),
     });
   });
+  const present = new Set(context?.scene?.people.map(p => p.id) ?? []);
+  const personLinks = view.people.map(({lastSeen}) => present.has(lastSeen.person) ? {
+    marker: words.herePerson, caption: words.focusPerson, target: {person:lastSeen.person},
+  } : null);
+  const placeLinks = [...view.places, ...view.prices].sort(newest).map(row => row.place === context?.here?.place ? {
+    marker: words.herePlace, caption: words.focusPlace, target: {place: row.place},
+  } : null);
+  const due = Math.min(...view.agreements.filter(r => agreementGroups[r.agreement.status] === 'ongoing')
+    .map(r => r.agreement.expiresIn));
   const agreements = groups.map(group => {
-    const rows = view.agreements.filter(row => agreementGroups[row.agreement.status] === group).map(row => {
+    const records = view.agreements.filter(row => agreementGroups[row.agreement.status] === group)
+      .sort((a,b) => group === 'ongoing' ? a.agreement.expiresIn - b.agreement.expiresIn : newest(a,b));
+    const rows = records.map(row => {
       const { issuer, counterparty, place, status, expiresIn, deliver, reward } = row.agreement;
       const text = resolver(row);
       /** @param {Goods} goods @param {string} field */
@@ -331,7 +356,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
       const promise = counterparty === null
         ? fillCopy(status === 'open' ? words.agreementOpen : words.agreementPending, values)
         : fillCopy(words.agreementAccepted, { ...values, counterparty: text.name(counterparty, 'person', 'counterparty') });
-      const escrow = reward.locked ? fillCopy(words.escrow, {
+      const escrow = reward.locked ? fillCopy(status === 'expired' ? words.escrowRefunded : words.escrow, {
         item: text.name(reward.resource, 'item', 'reward.resource'), amount: amount(/** @type {Goods} */ (reward), 'reward'),
       }) : words.noEscrow;
       const remaining = group !== 'ongoing' ? '' : expiresIn === 0 ? words.timeReached
@@ -339,15 +364,23 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
       return [fillCopy(words.agreementSeen, { time: formatGameTime(row.at, copy) }),
         promise, escrow, words.agreementOutcomes[status], remaining].filter(Boolean).join(' ');
     });
+    const links = records.map(row => {
+      const id = row.agreement.id;
+      const actionable = context?.menu?.some(a => a.slots.id?.includes(id))
+        || context?.unavailable?.some(a => a.slots?.id === id);
+      const first = group === 'ongoing' && row.agreement.expiresIn === due;
+      return first || actionable ? {marker: first ? words.dueFirst : '',
+        caption: words.focusAgreement, target: actionable ? {agreement:id} : undefined} : null;
+    });
     const groupNode = node('div');
-    groupNode.append(node('h4', words.statuses[group]), list(rows));
+    groupNode.append(node('h4', words.statuses[group]), list(rows, links));
     return groupNode;
   });
   container.replaceChildren(
     node('h2', words.title),
     section(words.recent, pickerLabel, feed),
-    section(words.people, list(people)),
-    section(words.places, list(places)),
+    section(words.people, list(people, personLinks)),
+    section(words.places, list(places, placeLinks)),
     section(words.agreements, ...agreements),
   );
   return warnings;

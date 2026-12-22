@@ -1,5 +1,5 @@
 import { paintMap } from './landscape.mjs';
-import { formatGameTime, formatGameDuration, formatObservation } from './chronicle.mjs';
+import { formatGameTime, formatGameDuration, formatObservation, formatRefusal } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -16,7 +16,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const refused=(r,walking=false)=>{
     if(r.code==='E-ACT-STALE')return name(layout.notices.stale);
     const fallback=walking&&r.code==='E-ACT-PRECONDITION'?t('unreachable'):name(r.code,t('failed'));
-    return r.facts?.reason?name(r.facts.reason,fallback):fallback;
+    if(!r.facts?.reason&&walking&&r.code==='E-ACT-PRECONDITION')return fallback;
+    return r.refusalText??formatRefusal(labels,r,view)??(r.facts?.reason?name(r.facts.reason,fallback):fallback);
   };
   const node=(tag,cls,text='')=>{
     const e=el(tag,{cls});e.textContent=text;return e;
@@ -58,7 +59,25 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   try{width(Number(viewport.localStorage.getItem(splitKey))||viewport.innerWidth*.247);}catch{width(335);}
   grip.onpointerdown=e=>grip.setPointerCapture(e.pointerId);
   grip.onpointermove=e=>{if(grip.hasPointerCapture(e.pointerId))remember(viewport.innerWidth-e.clientX);};
-  grip.onkeydown=e=>{if(e.key.startsWith('Arrow'))remember(sidebar.clientWidth+(e.key==='ArrowLeft'?24:-24));};
+  grip.onkeydown=e=>{
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+    e.preventDefault();e.stopPropagation();
+    remember(sidebar.clientWidth+(e.key==='ArrowLeft'?24:-24));
+  };
+
+  const guide=node('aside','operation-guide'), guideBody=node('div','guide-body');
+  const guideToggle=button('',()=>{
+    guideBody.hidden=!guideBody.hidden;
+    syncGuide();
+    try{viewport.localStorage.setItem('atlas.guide',guideBody.hidden?'closed':'open');}catch{}
+  });
+  function syncGuide(){
+    guideToggle.textContent=guideBody.hidden?copy.guide.show:copy.guide.hide;
+    guideToggle.setAttribute('aria-expanded',String(!guideBody.hidden));
+  }
+  guideBody.append(node('b','',copy.guide.title),node('p','',copy.guide.text));
+  try{guideBody.hidden=viewport.localStorage.getItem('atlas.guide')==='closed';}catch{}
+  syncGuide();guide.append(guideToggle,guideBody);sidebar.prepend(guide);
 
   let view, level='street', cursor, focus, lastReply, trail, moving=false, destination;
   let arrivals,running=false,travelling=false,stopRequested=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
@@ -131,7 +150,23 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function renderPages(book,words){
     const selected=Array.from(nav.children).findIndex(b=>b.getAttribute('aria-pressed')==='true');
     const filter=pages.querySelector('select')?.value;
-    const issues=renderMemoryBook(pages,book,words,{filter,withTime:true});
+    const issues=renderMemoryBook(pages,book,words,{filter,withTime:true,context:view,onFocus:target=>{
+      notebook.close();
+      if(target.person){
+        const person=view.scene?.people.find(p=>p.id===target.person);
+        if(person){switchTo('street');focus={person:person.id};conversation();scroll(stage);}
+      }else if(target.place===view.here?.place){
+        switchTo('street');focus={place:target.place};conversation();scroll(stage);
+      }else if(target.agreement){
+        const a=view.menu.find(a=>a.slots.id?.includes(target.agreement));
+        if(a)submit(a,{id:a.slots.id.indexOf(target.agreement)},true);
+        else {
+          const item=Array.from(panel('unavailable')?.querySelectorAll('[data-agreement]')??[])
+            .find(item=>item.dataset.agreement===target.agreement);
+          if(item){scroll(item);item.tabIndex=-1;item.focus({preventScroll:true});}
+        }
+      }
+    }});
     if(issues.length)console.warn('memory',issues);
     nav.hidden=false;
     turn(Math.max(0,selected));
@@ -145,7 +180,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       if(!choice||choice.disabled)return;
       select.value=String(index);select.dispatchEvent(new viewport.Event('change'));
     }
-    if(edit){scroll(form);return;}
+    if(edit){scroll(form);form.tabIndex=-1;form.focus({preventScroll:true});return;}
     if(a.op==='offer.accept')pendingTrade=view.offers.find(o=>o.id===a.slots.offer[selected.offer]);
     form.requestSubmit();
   }
@@ -213,7 +248,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const talk=addOns.get('narrator')?.render;
     speech.textContent=person?talk?.({person,offers,now:view.now})??
       (person.activity==='sleeping'?t('silent'):t('tale',lead,t(reply))):[lead,name(view.scene.facility),name(view.here.place)].filter(Boolean).join(' · ');
-    if(person)facts.append(node('p','',t(person.activity)));
+    if(person)facts.append(node('p','',copy.activity[person.activity]??copy.unknown.action));
     if(focus.crowd){
       const crowd=node('div','crowd');
       for(const p of [...view.scene.people].sort((a,b)=>b.listings.length-a.listings.length)){

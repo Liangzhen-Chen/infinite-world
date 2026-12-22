@@ -74,6 +74,16 @@ pub enum Action {
     Stow { direction: crate::data::Direction, owner:String, key: String, qty: i64, to: Option<String> },
 }
 
+impl Action {
+    pub(crate) fn activity(&self)->&'static str{
+        match self{
+            Self::Work{..}=>"gathering",Self::Craft{..}=>"working",Self::Walk{..}=>"walking",
+            Self::Sleep=>"sleeping",Self::Ingest{..}=>"eating",Self::Stow{..}=>"packing",
+            Self::Wait|Self::Await=>"idle",
+        }
+    }
+}
+
 #[derive(Serialize,serde::Deserialize)]
 pub struct Actor {
     pub body: Body,
@@ -308,8 +318,45 @@ impl Game {
     }
     pub fn log_event(&mut self,c:&County,event:Value){
         self.metrics.event_count+=1;
-        if self.events.len()>=c.day as usize{self.events.remove(0);}
+        // 事实只存一份；每位见证者独立保留最近的窗口，诊断另占一个窗口。
+        let audience=event["audience"].as_object().map(|a|a.keys().cloned().collect::<Vec<_>>());
         self.events.push(event);
+        let mut counts=BTreeMap::<String,usize>::new();
+        let mut diagnostic=0usize;
+        for row in self.events.iter_mut().rev(){
+            if let Some(seen)=row.get_mut("audience").and_then(Value::as_object_mut){
+                if let Some(ids)=&audience{
+                    for id in ids{
+                        if seen.contains_key(id){
+                            let n=counts.entry(id.clone()).or_default();
+                            *n+=1;
+                            if *n>c.day as usize{seen.remove(id);}
+                        }
+                    }
+                }
+            }else if audience.is_none(){diagnostic+=1;}
+        }
+        let mut excess=diagnostic.saturating_sub(c.day as usize);
+        self.events.retain(|row|{
+            if let Some(seen)=row["audience"].as_object(){return !seen.is_empty();}
+            if excess>0{excess-=1;false}else{true}
+        });
+    }
+
+    pub(crate) fn event_capacity_valid(&self,c:&County)->bool{
+        let mut counts=BTreeMap::new();
+        for row in &self.events{
+            let ids=if let Some(seen)=row["audience"].as_object(){
+                if seen.is_empty(){return false;}
+                seen.keys().map(|id|Some(id.as_str())).collect::<Vec<_>>()
+            }else{vec![None]};
+            for id in ids{
+                let n=counts.entry(id).or_insert(0usize);
+                *n+=1;
+                if *n>c.day as usize{return false;}
+            }
+        }
+        true
     }
 
     pub fn subject(&self,seat:Option<&str>) -> Result<Option<&str>, Refusal> {
@@ -706,6 +753,7 @@ impl Game {
         for row in &mut self.events{
             if let Some(record)=row.get_mut("audience").and_then(Value::as_object_mut){record.remove(id);}
         }
+        self.events.retain(|row|row["audience"].as_object().is_none_or(|a|!a.is_empty()));
     }
 
     pub(crate) fn apply_reshape(&mut self,c:&County,id:&str,legs:&[Leg],r:Reshape,balances:[i64;2],revived:bool,clear:bool)->Result<(),Refusal>{
@@ -869,6 +917,7 @@ impl Game {
         self.record(c,body.clone());
         let mut path=Vec::new();
         let mut reached=false;
+        let mut refusal_targets=body["targets"].clone();
         let result = (|| {
             if let Some(who)=subject.as_deref(){
                 if let Some(reason)=crate::motion::Phase::Menu(primitive["op"].as_str().unwrap_or_default()).refusal(self.actors[who].incapacity(c)){
@@ -876,8 +925,8 @@ impl Game {
                 }
             }
             let menu=menu.ok_or("E-ACT-BUSY")?;
-            if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
             let selection = menu.choose(id,body)?;
+            refusal_targets=json!(selection.targets);
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
             let Some(actor) = subject else {
                 if op != "create" {return Err(DENIED.into());}
@@ -948,6 +997,9 @@ impl Game {
             }
         }
         let mut receipt=self.receipt(before,result);
+        if receipt["result"]=="rejected"{
+            if let Some(who)=self.subject(seat).ok().flatten(){self.explain_refusal(c,who,&mut receipt,&refusal_targets);}
+        }
         if receipt["result"]=="rejected" && self.events.last().is_none_or(|event|event["seq"]!=self.seq()){
             self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"code":receipt["code"]}));
         }

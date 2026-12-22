@@ -9,7 +9,7 @@ impl Session {
         let now=point.minute;
         if n>=(1usize<<53)||now<c.at||now>=(1i64<<53)||point.inputs.len()>c.day as usize+1
             ||point.offset>0&&point.inputs.len()!=c.day as usize+1
-            ||point.events.len()>c.day as usize
+            ||!point.event_capacity_valid(c)
             ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false&&!(e["ok"]==true&&
                 // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色或本局化身。
                 e["actor"].as_str().is_some_and(|id|c.residents.contains_key(id)||point.birth.as_ref().and_then(|choice|c.birth(choice)).is_some_and(|t|t.subject==id))&&

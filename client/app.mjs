@@ -53,6 +53,7 @@ export async function mount(caps) {
   /** @type {number | undefined} 上次 view 回复的世界状态序号；动作上行带它，服务端据此拒过期画面上的点选 */
   let stateSeq;
   let stage;
+  let displayView;
   /** @type {typeof import('./chronicle.mjs')} */
   let chronicle;
   /** @type {typeof import('./desktop.mjs').desktop} */
@@ -237,10 +238,19 @@ export async function mount(caps) {
   };
   /**
    * 一条写者拒收（服务端给的 {code, facts}）的显示节点：事实里带原因代号的显示原因与数；没有原因的显示拒收码的名。
-   * @param {{code?: unknown, facts?: Record<string, unknown>}} refusal @returns {any[]}
+   * @param {{code?: unknown, facts?: Record<string, unknown>, refusalText?: string}} refusal
+   * @param {any} [targets] @param {ReadonlySet<string>} [quiet] @returns {any[]}
    */
-  const refusalNodes = (refusal) => {
-    const shown = factNodes(refusal.facts);
+  const refusalNodes = (refusal, targets = {}, quiet = new Set()) => {
+    const text = refusal.refusalText ?? chronicle?.formatRefusal(labels, refusal, displayView, targets);
+    if (text) {
+      const code = refusal.facts?.reason ?? refusal.code;
+      const line = el('span', typeof code === 'string' ? {code} : {});
+      line.textContent = text;
+      return [line, ...factNodes(refusal.facts, new Set([...quiet, 'reason', 'busySubject', 'busyActivity',
+        'busyUntilDay', 'busyUntilMinuteOfDay', 'busyMine', 'busyCanStop']))];
+    }
+    const shown = factNodes(refusal.facts, quiet);
     return shown.length === 0 && typeof refusal.code === 'string' && nameable(refusal.code) ? [named('span', refusal.code)] : shown;
   };
 
@@ -265,7 +275,8 @@ export async function mount(caps) {
     }
     // 只在大于 0 时才说的事实（layout.positiveOnly，如做坏的批数）：是 0 就是没有这回事，不显示。
     for (const k of layout.positiveOnly) if (isCount(facts[k]) && !fewer(0, facts[k])) quiet.add(k);
-    out.push(...factNodes(facts, quiet));
+    if (r.result === 'rejected') out.push(...refusalNodes(r, {}, quiet));
+    else out.push(...factNodes(facts, quiet));
     if (r.stoppedByWatch && r.watchSeat) {
       const peer = named('span', layout.notices.peer);
       peer.textContent = peer.textContent.replace('{0}', () => labels.labelOf(r.watchSeat).text);
@@ -287,7 +298,8 @@ export async function mount(caps) {
   };
 
   /** 显示当前回执和本页操作记录。 @param {string} op 发起的动作或操作代号 @param {any} reply */
-  const record = (op, reply) => {
+  const record = (op, reply, targets = {}) => {
+    if (reply.result === 'rejected' && chronicle) reply = { ...reply, refusalText: chronicle.formatRefusal(labels, reply, displayView, targets) };
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
     stage?.receipt(op,reply);
     feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
@@ -333,7 +345,7 @@ export async function mount(caps) {
     if (col.kind === 'refusal' && v !== null && typeof v === 'object') {
       const out = el('span', { cls: 'refusal' });
       out.append(named('span', col.tokenWhen !== undefined && at(r, col.tokenWhen.path) === true ? col.tokenWhen.token : col.token));
-      for (const n of refusalNodes(v)) out.append(' ', n);
+      for (const n of refusalNodes(v, { offer: r.id })) out.append(' ', n);
       return out;
     }
     if (col.kind === 'row' && typeof v === 'string' && t !== undefined && Array.isArray(rows)) {
@@ -654,7 +666,7 @@ export async function mount(caps) {
                 const raw = await send('menu', intent);
                 if (raw === null) return;
                 const reply = json(raw);
-                record(a.act, reply);
+                record(a.act, reply, intent.targets);
                 const view = await refresh();
                 if (reply.code === STALE) { setNotice('stale'); return; }
                 // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
@@ -797,6 +809,7 @@ export async function mount(caps) {
       const ul = el('ul', { cls: 'unavailable' });
       for (const r of Array.isArray(rows) ? rows : []) {
         const li = el('li', { code: String(r.act) });
+        if (r.slots?.id) li.dataset.agreement = String(r.slots.id);
         li.setAttribute('aria-disabled', 'true');
         li.append(named('span', String(r.act)));
         for (const id of Object.values(r.slots ?? {})) {
@@ -839,6 +852,7 @@ export async function mount(caps) {
     }
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
+    displayView = view;
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
@@ -852,7 +866,7 @@ export async function mount(caps) {
             const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
             if(!raw)return null;
             const reply=json(raw);
-            record(a.act,reply);
+            record(a.act,reply,params.targets);
             const next=await refresh();
             if(reply.code===STALE)setNotice('stale');
             return { view: next, reply };

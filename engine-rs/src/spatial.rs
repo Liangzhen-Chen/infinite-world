@@ -1,6 +1,6 @@
 //! Static geography is baked once. Only the observer's existing bearings, local
 //! occupants and visible quotes can add names or live information to the map.
-use crate::{data::{Cell,County,Place},game::{Game,Action},index::Site,
+use crate::{data::{Cell,County,Place},game::Game,index::Site,
     ledger::{Refusal,DENIED},view::SubjectiveView};
 use serde_json::{json,Value};
 use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
@@ -228,15 +228,35 @@ impl County {
 }
 
 impl Game {
+    // 菜单、挂单与执行回执共用同一份拒因投影，只披露本人或此刻同处可见者。
+    pub(crate) fn explain_refusal(&self,c:&County,observer:&str,reply:&mut Value,targets:&Value){
+        let reason=reply["facts"]["reason"].as_str().or_else(||reply["code"].as_str()).unwrap_or_default();
+        let person=match reason{
+            "E-ACT-BUSY"|"why_asleep"=>Some(observer),
+            "why_delivery_busy"|"why_delivery_asleep"=>targets["id"].as_str().and_then(|id|
+                self.known_agreements(observer).find(|r|r.id==id).map(|r|r.issuer.as_str())),
+            "why_maker_busy"=>targets["offer"].as_str().and_then(|key|self.offers().get(key))
+                .filter(|o|o.visible(observer,self.actors()[observer].site(),self.minute)).map(|o|o.maker.as_str()),
+            _=>None,
+        };
+        let Some(person)=person else{return};
+        let a=&self.actors()[person];
+        if person!=observer&&!self.visible_people(observer,self.actors()[observer].site()).any(|id|id==person){return;}
+        let Some(activity)=a.activity().as_ref().filter(|_|a.busy()) else{return};
+        if !reply["facts"].is_object(){reply["facts"]=json!({});}
+        let facts=reply["facts"].as_object_mut().unwrap();
+        facts.insert("busySubject".into(),json!(person));
+        facts.insert("busyActivity".into(),json!(activity.action.activity()));
+        facts.insert("busyUntilDay".into(),json!(activity.due/c.day));
+        facts.insert("busyUntilMinuteOfDay".into(),json!(activity.due%c.day));
+        facts.insert("busyMine".into(),json!(person==observer));
+        // wire 的 stop 只接在在途步行入口；其它活动由调度器实际结算后释放。
+        facts.insert("busyCanStop".into(),json!(person==observer&&a.on_road().is_some()&&a.able(c)));
+    }
+
     pub(crate) fn visible_person(&self,other:&str,v:&SubjectiveView<'_>)->Value{
         let a=&self.actors()[other];
-        let state=match a.activity().as_ref().map(|x|&x.action){
-            Some(Action::Work{..}|Action::Craft{..})=>"working",
-            Some(Action::Sleep)=>"sleeping",
-            Some(Action::Ingest{..})=>"eating",
-            Some(Action::Stow{..})=>"packing",
-            _=>"idle",
-        };
+        let state=a.activity().as_ref().map_or("idle",|x|x.action.activity());
         let listings:Vec<_>=v.offers.iter().filter(|q|q.place==v.site &&
             self.offers().get(q.id).is_some_and(|o|o.maker==other)).map(|q|q.id).collect();
         json!({"id":other,"kind":"person","template":null,"pos":a.pos(),"activity":state,"listings":listings})

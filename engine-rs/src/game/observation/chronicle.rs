@@ -71,7 +71,8 @@ pub(crate) enum Event {
     Heard{give:String,qty:i64,want:String,count:i64},
     Goods(Use,String,i128),
     Exchange { peer:Option<String>, give:String, qty:i64, want:String, count:i64, deal:bool },
-    Agreement { action:Change, item:String, issuer:String, witnessed:bool },
+    Agreement { action:Change, item:String, issuer:String, witnessed:bool,
+        #[serde(default,skip_serializing_if="Option::is_none")] refund:Option<(String,i64)> },
 }
 
 #[derive(Serialize,Deserialize)]
@@ -123,9 +124,13 @@ impl Event {
                 if *deal&&id!=observer{exchange(observer,Some(id),want,*count,give,*qty,true)}
                 else{exchange(id,peer.as_deref(),give,*qty,want,*count,*deal)}
             }
-            Self::Agreement{action,item,issuer,..}=>{
+            Self::Agreement{action,item,issuer,refund,..}=>{
                 let mut row=json!({"type":action,"actor":id,"item":item});
                 if matches!(action,Change::AcceptAgreement){row["counterparty"]=json!(issuer);}
+                if let Some((resource,n))=refund{
+                    row["wanted"]=json!(resource);
+                    row["wantedQuantity"]=quantity(resource,(*n).into());
+                }
                 row
             }
         };
@@ -190,7 +195,9 @@ impl Game {
         let actor=r.counterparty.as_ref().unwrap_or(&r.issuer);
         let place=matches!(action,Change::PostAgreement|Change::AcceptAgreement|Change::FulfillAgreement).then(||r.place.clone());
         let witnessed=place.is_some()&&!self.actors[&r.issuer].away()&&self.actors[&r.issuer].visible_at(&r.place);
-        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed},audience);
+        // 过期事实在 refund 成功过账之后写入。分成约定未托管报酬，不声称退款。
+        let refund=if matches!(action,Change::ExpireAgreement){r.expired_refund()}else{None};
+        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed,refund},audience);
     }
 
     pub(crate) fn forget_terms(&mut self,key:&str){
@@ -218,6 +225,7 @@ impl Game {
     }
 
     pub(in crate::game) fn verify_memory(&self,c:&County)->Result<(),String>{
+        if !self.event_capacity_valid(c){return Err("event capacity".into());}
         let mut uses:BTreeMap<Person,Vec<Stamp>>=BTreeMap::new();
         let person=|id:&str|self.actors.find(id).is_some();
         let goods=|k:&str|c.items.contains_key(k);
@@ -242,7 +250,8 @@ impl Game {
                 Some(Event::Exchange{peer,give,qty,want,count,deal})=>goods(give)&&goods(want)&&*qty>0&&*count>0&&
                     peer.as_ref().map_or(!deal,|p|p!=actor&&person(p)),
                 Some(Event::Heard{give,qty,want,count})=>goods(give)&&goods(want)&&*qty>0&&*count>0,
-                Some(Event::Agreement{item,issuer,..})=>goods(item)&&person(issuer),
+                Some(Event::Agreement{item,issuer,action,refund,..})=>goods(item)&&person(issuer)&&
+                    refund.as_ref().is_none_or(|(resource,n)|matches!(action,Change::ExpireAgreement)&&goods(resource)&&*n>0),
                 Some(Event::Failed(recipe))=>c.recipes.contains_key(recipe),
                 Some(Event::Wait{elapsed,..}|Event::Awaken(elapsed))=>*elapsed>0&&*elapsed<=minute-c.at,
                 _=>true,

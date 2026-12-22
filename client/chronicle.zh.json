@@ -18,7 +18,7 @@
     "takeout": "{actor}取出了{item}。",
     "failed": "{actor}做“{recipe}”时，有一部分没做成。",
     "renewOffer": "{actor}延长了{item}的挂单时间。",
-    "expireAgreement": "{actor}发起的交付{item}的约定已经过期了。",
+    "expireAgreement": "{actor}发起的交付{item}的约定已过接约期限，未有人接约。",
     "notice_firing": "{actor}生火时烧掉了{item}。",
     "notice_heating": "{actor}生火取暖，烧掉了{item}。",
     "notice_cold": "{actor}休息时受了冻。",
@@ -94,6 +94,7 @@
     "agreementSeen": "这项约定记于{time}。",
     "escrow": "当时托管了{item}作报酬，数量为{amount}。",
     "noEscrow": "当时没有托管报酬。",
+    "escrowRefunded": "原托管的{amount}{item}已退还发约人。",
     "remaining": "距截止还有{duration}。",
     "lastInteraction": "上次记下的互动在{time}。{interaction}",
     "agreementOutcomes": {
@@ -102,10 +103,16 @@
       "fulfilled": "这项约定已经完成。",
       "breached": "这项约定已经违约。",
       "cancelled": "这项约定已经作废。",
-      "expired": "这项约定已经过期。"
+      "expired": "这项约定已经过期。需要继续委托时，可重新发约。"
     },
     "timeReached": "已到截止时刻。",
-    "agreementPending": "{issuer}在{place}发起了交付{item}的约定，数量为{quantity}。接约人未记下。"
+    "agreementPending": "{issuer}在{place}发起了交付{item}的约定，数量为{quantity}。接约人未记下。",
+    "herePerson": "此刻就在同处",
+    "herePlace": "当前地点",
+    "focusPerson": "在街景中查看此人",
+    "focusPlace": "查看当前地点",
+    "dueFirst": "最先到期",
+    "focusAgreement": "查看这项约定的操作"
   },
   "amount": "{qty}{unit}",
   "amountWithoutUnit": "{qty}，单位没有记下",
@@ -141,5 +148,25 @@
     "reason": "细节没有记下",
     "weather": "未记明的天气",
     "identity": "尚未辨明"
+  },
+  "activity": {
+    "idle": "闲着",
+    "working": "做工",
+    "gathering": "采集",
+    "walking": "赶路",
+    "sleeping": "睡觉",
+    "eating": "吃喝",
+    "packing": "整理物品"
+  },
+  "busy": "{subject}正在{activity}，预计{until}结束。",
+  "busyOther": "你不能替对方中止活动，请等对方停下后再试，并留意约定期限。",
+  "busyStop": "可在赶路栏停下，已走路程按实际结算。",
+  "busyWait": "当前操作入口不能中止这项活动，请等到结束后再试。",
+  "refund": "托管的{item}已退还发约人。",
+  "guide": {
+    "title": "操作提示",
+    "text": "按住 WASD 或方向键连续行走；点击街景地面寻路。点人物可交谈，点摊主可交易；用县图去邻村。点下方“记事本”查看见闻与约定。拖动行囊左侧的竖分隔条调宽，也可聚焦分隔条后按左右方向键。",
+    "hide": "收起提示",
+    "show": "操作提示"
   }
 }

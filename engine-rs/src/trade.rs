@@ -346,10 +346,11 @@ impl Game {
     fn face_to_face(&self,c:Option<&County>,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors()[id];
         let other=&self.actors()[peer];
-        if id==peer||me.location()!=other.location(){return Err("why_not_same_place");}
+        if id==peer{return Err("why_not_same_place");}
+        if !other.visible_at(me.site()){return Err("why_maker_away");}
         if me.busy(){return Err("E-ACT-BUSY");}
-        if me.lost||other.lost||c.is_some_and(|c|!me.able(c)||!other.able(c)){return Err("why_maker_unable");}
         if other.busy(){return Err("why_maker_busy");}
+        if me.lost||other.lost||c.is_some_and(|c|!me.able(c)||!other.able(c)){return Err("why_maker_unable");}
         Ok(())
     }
 
@@ -383,13 +384,14 @@ impl Game {
             if !o.visible(id,site,self.minute){return;}
             let maker=o.publisher.expect("indexed offer");
             let busy=self.actors()[maker].busy();
+            let absent=(maker!=me&&!self.actors()[maker].visible_at(site)).then_some("why_maker_away");
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
-            let face=if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
+            let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
                 !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
-            let mut reason=busy.then_some("why_maker_busy");
+            let mut reason=absent.or(busy.then_some("why_maker_busy"));
             let mut cannot=None;
-            if let Some((c,_lots))=terms.filter(|_|!busy){
+            if let Some((c,_lots))=terms.filter(|_|!busy&&absent.is_none()){
                 reason=self.maker_side(c,o).err();
                 if maker!=me&&reason.is_none(){
                     cannot=face.and_then(|_|{
@@ -491,8 +493,10 @@ impl Game {
     // 地点、听见时刻、忙闲与谈判对象仍逐次读。付款腿不跨人共享，实际成交重验双方。
     pub fn standing<'a>(&'a self,c:&'a County,id:&'a str,site:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
         let me=self.actors().id(id);
+        let here=c.geo.by_name.get(site).map(|&i|c.geo.name(i));
         self.book().place.get(site).into_iter().flatten().map(|k|&self.offers()[k]).filter(move |o|
             o.party.is_none()&&o.publisher!=Some(me)&&o.expires>self.minute&&o.hear<=self.minute&&
+            here.is_some_and(|site|self.actors()[o.publisher.expect("indexed offer")].visible_at(site))&&
             !self.actors()[o.publisher.expect("indexed offer")].busy()&&self.maker_side(c,o).is_ok())
     }
 
