@@ -775,6 +775,16 @@ impl<'a> Belief<'a>{
         None
     }
 
+    // 出发与到集询价用同一条件，家人缺柴不等于本人也要跑一趟。
+    pub(super) fn should_bid(&self,g:Good)->bool{
+        let fuel=self.products.fuel[g.0];
+        if fuel&&self.heap(g){return false;}
+        if fuel||self.usage.rules.get(self.products.name(g)).is_some_and(|r|r.into.is_empty()){
+            return self.hours.1.is_some()&&self.recall.wants.iter().any(|&(k,_)|k==g);
+        }
+        true
+    }
+
     pub(super) fn market_trip(&self,intent:&mut Intent,felt:bool,broke:bool,shopping:&[(usize,i64)],close:Option<i64>)->Option<Plan>{
         let market=self.recall.market?;
         let v=&self.view;
@@ -785,10 +795,7 @@ impl<'a> Belief<'a>{
         let buy=||{
             if !self.has_money(){return None;}
             let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|&(g,_)|{
-                let name=self.products.name(g);
-                if self.products.fuel[g.0]&&self.heap(g){return false;}
-                if self.usage.rules.get(name).is_some_and(|r|r.into.is_empty())&&!self.recall.wants.iter().any(|&(k,_)|k==g){return false;}
-                self.lacks(g)>0
+                self.should_bid(g)&&self.lacks(g)>0
             });
             if !missing&&(shopping.is_empty()||!open&&!supply){return None;}
             self.depart(journey?,shopping)

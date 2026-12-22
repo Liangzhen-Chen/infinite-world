@@ -258,7 +258,16 @@ impl Game{
         if left>0{
             let name=h.fuels.keys().max_by_key(|k|h.fuels[*k]).ok_or(UNKNOWN)?;
             let unit=h.minutes(c,name).ok_or(UNKNOWN)?;
-            self.replacement(c,id,name,i128::from((elapsed*c.parameters.market.period_days+unit-1)/unit));
+            // 一灶只备一份柴。由同住且在家的负重能力最高者记下缺口，离家者不会隔空接单。
+            let me=self.actors().id(id);
+            let a=&self.actors()[me];
+            let buyer=self.family_here(me).filter(|&i|{
+                let b=&self.actors()[i];
+                !b.lost&&!b.outside()&&b.on_road().is_none()&&b.home==a.home&&
+                    b.body.household.first()==a.body.household.first()
+            }).max_by_key(|&i|(self.actors()[i].body.capacity,i)).unwrap_or(me);
+            let names=self.names().clone();
+            self.replacement(c,&names[buyer.0],name,i128::from((elapsed*c.parameters.market.period_days+unit-1)/unit));
             let offset=crate::body::ratio(extra,elapsed-left,elapsed).clamp(0,extra);
             self.chill(c,id,index,extra-offset);
             self.notice(c,id,"notice_cold","",0);
