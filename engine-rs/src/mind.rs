@@ -832,7 +832,7 @@ impl Game{
                     agreements::Step::Go(action,time)=>{
                         if let Action::Walk{place,..}=&action{
                             if let Some(Plan::Start(pick,dt))=belief.pack_tool(c,place){
-                                if self.metrics.trace.is_some()&&belief.focus{
+                                if self.metrics.trace.is_some(){
                                     eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,pick,belief.carried_mass(),belief.view.motion.capacity]));
                                 }
                                 if self.begin(c,id,pick,self.minute+dt).is_ok(){return Ok(());}
@@ -909,7 +909,7 @@ impl Game{
             // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
             let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
                 let pick=belief.pack_tool(c,place);
-                if self.metrics.trace.is_some()&&belief.focus&&pick.is_some(){
+                if self.metrics.trace.is_some()&&pick.is_some(){
                     eprintln!("PACK-TOOL {}",serde_json::json!([self.minute,id,place,intent.goal,belief.carried_mass(),belief.view.motion.capacity]));
                 }
                 pick.unwrap_or(plan)
