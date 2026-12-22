@@ -193,7 +193,7 @@ mod tests{
             assert_eq!(live.ledger().held(id).next().is_none(),gone);
             assert_eq!(live.occupants().values().any(|group|group.contains(id)),!gone);
             let state=serde_json::to_value(&live).unwrap();
-            for fault in 0..5{
+            for fault in 0..6{
                 let mut bad=state.clone();
                 let actors=bad["actors"].as_object_mut().unwrap();
                 match fault{
@@ -201,6 +201,7 @@ mod tests{
                     1=>{actors.insert("unknown".into(),actors[id].clone());},
                     2=>{actors.insert(home.clone(),actors[id].clone());},
                     3=>{actors.get_mut(id).unwrap()["visit"]["imports"]=json!({});},
+                    4=>{actors.get_mut(id).unwrap()["visit"]["trips"]=json!(2);},
                     _=>{actors.get_mut(id).unwrap()["visit"]["first"]=json!(c.at);},
                 }
                 assert!(s.checked_state(serde_json::from_value(bad).unwrap()).is_err(),"accepted fault {fault}");

@@ -579,7 +579,7 @@ impl Game {
         for (owner,instance,name) in losses{
             if let Some(a)=self.actors.get_mut(&owner){a.body.holdings.retain(|h|h["subject"]!=instance);}
             #[cfg(test)]
-            {*self.metrics.losses.entry(name.clone()).or_default()+=1;}
+            {*self.metrics.losses.entry(name.clone()).or_default()+=1;self.metrics.lost_pieces.push((owner,name.clone()));}
             let target=self.known_count(c,id,&name)+1;
             self.replacement(c,id,&name,target);
         }

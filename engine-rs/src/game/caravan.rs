@@ -5,7 +5,7 @@ use crate::{ledger::Source,trade::Listing};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-pub(crate) struct Member{pub(crate) id:String}
+pub(crate) struct Member{pub(crate) id:String,wage:Option<String>}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Route{
@@ -14,6 +14,17 @@ pub(crate) struct Route{
     supply:Table<[i64;2]>,demand:Table<[i64;2]>,
 }
 impl Route{
+    fn loadout(&self)->Option<Table<i64>>{
+        let mut wanted=self.equipment.clone();
+        // 每种货带一笔样品和一笔收购金。与开局验仓、负重校验共用清单。
+        let cash=self.demand.values().try_fold(0i64,|total,[p,_]|total.checked_add(*p))?;
+        if cash>0{wanted.insert(self.currency.clone(),cash);}
+        for (name,[_,n]) in &self.supply{
+            let q=wanted.entry(name.clone()).or_default();
+            *q=q.checked_add(*n)?;
+        }
+        Some(wanted)
+    }
     fn arrival(&self,c:&County,start:i64)->i64{
         // 走完县外路程后赶下一集。集日从子夜入境，余下县内路程按负重实走。
         let day=start/c.day+self.journey_days;
@@ -25,13 +36,35 @@ impl County{
     pub(crate) fn validate_routes(&self)->Result<(),Box<dyn std::error::Error>>{
         let mut nodes=BTreeSet::new();
         for (i,r) in self.routes.iter().enumerate(){
-            if !nodes.insert(&r.node)||!self.places.contains_key(&r.gate)||r.journey_days<=0
+            if !nodes.insert(&r.node)||self.visitors.contains_key(&r.node)||self.residents.contains_key(&r.node)
+                ||!self.places.contains_key(&r.gate)||r.journey_days<=0||r.equipment.contains_key(&r.currency)
                 ||!self.items.get(&r.currency).is_some_and(|it|it.medium)||r.party.is_empty()
                 ||r.party.iter().any(|p|self.visitors.get(&p.id).and_then(|v|v.route)!=Some(i))
-                ||r.supply.iter().chain(&r.demand).any(|(n,[p,q])|*p<=0||*q<=0||!self.items.contains_key(n))
+                ||r.supply.iter().chain(&r.demand).any(|(n,[p,q])|*p<=0||*q<=0||self.items.get(n).is_none_or(|it|!it.trade||it.medium))
                 ||r.equipment.iter().any(|(n,q)|*q<=0||!r.warehouse.contains_key(n))
                 ||r.supply.keys().any(|n|r.demand.contains_key(n)||!r.warehouse.contains_key(n)){
                 return Err("invalid external market".into());
+            }
+            let load=r.loadout().ok_or("invalid cargo quantity")?;
+            let mut mass=0i128;
+            for (k,n) in &load{
+                if i128::from(*n)*r.party.len() as i128>i128::from(*r.warehouse.get(k).ok_or("missing cargo")?){
+                    return Err("insufficient opening cargo".into());
+                }
+                mass=mass.checked_add(i128::from(self.items[k].mass)*i128::from(*n)).ok_or("invalid cargo mass")?;
+            }
+            for p in &r.party{
+                if p.wage.as_ref().is_some_and(|k|!r.supply.contains_key(k)){
+                    return Err("porter wage must be carried freight".into());
+                }
+                let t=&self.visitors[&p.id];
+                let body=t.body.starting_body();
+                let motion=body.motion(self,None);
+                let speed=motion.speed(&self.parameters.speed,self.scale,mass);
+                let dest=t.market.as_deref().ok_or("missing market")?;
+                if mass>i128::from(motion.capacity)||self.walk(&r.gate,&t.pos,dest,r.arrival(self,self.at),speed).is_err(){
+                    return Err("unreachable external market".into());
+                }
             }
         }
         Ok(())
@@ -55,12 +88,7 @@ impl Game{
     // 每一腿都有来源和收方。节点不是资源生成器，县内流出统计只包括真实消耗。
     fn border(&mut self,c:&County,id:&str,r:&Route,enter:bool)->Result<(),Refusal>{
         let (from,to)=if enter{(r.node.as_str(),id)}else{(id,r.node.as_str())};
-        let mut wanted=r.equipment.clone();
-        if enter{
-            // 带够每类一笔收购的周转金，货样按外埠报价单位装载。
-            wanted.insert(r.currency.clone(),r.demand.values().map(|[p,_]|*p).sum());
-            for (name,[_,n]) in &r.supply{*wanted.entry(name.clone()).or_default()+=n;}
-        }
+        let mut wanted=if enter{r.loadout().ok_or(UNKNOWN)?}else{Table::new()};
         let mut legs=vec![];
         let mut pieces=vec![];
         let a=&self.actors[id];
@@ -122,7 +150,7 @@ impl Game{
         Ok(())
     }
 
-    // 同一趟货只招一次工。雇价由外埠回售价扣最小币单位，现钱全额托管，
+    // 同一趟货只招一次工。报酬用一包在售实物或回售价扣最小币单位的现钱，全额托管，
     // 招约期和履行期各占剩余集时的一半，最迟散集退场前结清。
     fn hire_porter(&mut self,c:&County,id:&str,r:&Route,close:i64)->Result<(),Refusal>{
         let span=(close-self.minute)/2;
@@ -133,10 +161,17 @@ impl Game{
             for item in items{
                 let Some(&[price,qty])=r.demand.get(&item) else{continue};
                 if price<=1||!self.can_receive_share(c,id,&item,qty){continue;}
-                let Some(key)=self.payment(id,&r.currency,price-1) else{continue};
+                let wage=r.party.iter().find(|p|p.id==id).ok_or(UNKNOWN)?.wage.as_deref();
+                let (pay,n)=if let Some(cargo)=wage{
+                    let [cost,n]=r.supply[cargo];
+                    if cost>=price||self.ledger.carried(id).filter(|l|l.spendable&&l.resource==cargo).map(|l|l.qty).sum::<i128>()
+                        <i128::from(n)+i128::from(r.equipment.get(cargo).copied().unwrap_or(0)){continue;}
+                    (cargo,n)
+                }else{(r.currency.as_str(),price-1)};
+                let Some(key)=self.payment(id,pay,n) else{continue};
                 let mut s=Selection::default();
                 s.targets.extend([("source".into(),point.clone()),("want".into(),item)]);
-                s.numbers.extend([("qty".into(),qty),("reward".into(),price-1),("minutes".into(),span),("duration".into(),span)]);
+                s.numbers.extend([("qty".into(),qty),("reward".into(),n),("minutes".into(),span),("duration".into(),span)]);
                 s.lot=Some((id.into(),key));
                 self.mutate_obligation(c,id,"obligation.post",&s)?;
                 self.actors.get_mut(id).unwrap().visit.as_mut().unwrap().hired=true;
@@ -178,11 +213,13 @@ impl Game{
             return Ok(());
         }
         if now>=open{
+            #[cfg(test)]
+            {self.metrics.at_stall.insert(id.into());}
             // 只吃当面可兑现、扣除外埠成本仍有盈余的单。成交复查双方实物和负重。
             let bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot.is_none()&&(
                 o.give==r.currency&&r.supply.get(o.want).is_some_and(|[p,q]|
                     o.qty as i128*(*q as i128)>o.want_qty as i128*(*p as i128)&&
-                    self.ledger.carried(id).filter(|l|l.resource==o.want).map(|l|l.qty).sum::<i128>()>=
+                    self.ledger.carried(id).filter(|l|l.spendable&&l.resource==o.want).map(|l|l.qty).sum::<i128>()>=
                         i128::from(o.want_qty+r.equipment.get(o.want).copied().unwrap_or(0)))||
                 o.want==r.currency&&r.demand.get(o.give).is_some_and(|[p,q]|
                     o.qty as i128*(*p as i128)>o.want_qty as i128*(*q as i128))
@@ -230,6 +267,7 @@ impl Game{
             exits+=v.trips-i64::from(v.departed.is_none());
             if let Some(out)=v.departed{
                 assert!(out-v.entered<c.day&&self.minute<r.arrival(c,out),"delayed {id}");
+                if out>=self.minute-c.day{assert!(self.metrics.at_stall.contains(id),"missed market {id}");}
             }else{
                 assert!(self.minute-v.entered<c.day,"stranded {id} at {} {} {} {:?} {}",a.site(),v.entered,self.minute,a.wake,json!(a.activity));
                 assert!(a.activity.is_some()||a.wake.is_some());
@@ -258,7 +296,10 @@ impl Game{
                 let id=&m.id;
                 let Some(a)=self.actors.find(id) else{continue};
                 let v=a.visit.as_ref().ok_or("missing visit")?;
+                let interval=r.arrival(c,first)-first;
                 if v.first!=first||v.entered<first||v.entered>self.minute||v.trips<1
+                    ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-first)/interval
+                    ||(v.trips==1)!=(v.entered==first)
                     ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate
                         ||a.activity.is_some()||a.wake.is_some()||self.ledger.held(id).next().is_some()
                         ||self.posted(self.actors.id(id)).next().is_some()){return Err(format!("invalid crossing {id}"));}

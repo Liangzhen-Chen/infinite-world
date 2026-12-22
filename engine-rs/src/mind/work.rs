@@ -338,7 +338,7 @@ impl<'a> Belief<'a>{
     // 记得要交的成品会占用燃料。例如窑料既能烧饭又能供作坊，
     // 把备好的余料交回家，下一刻又会按同一张单取出。
     pub(super) fn fuel_for_home(&self,g:Good)->bool{
-        if !self.usage.home.fuels.contains_key(self.products.name(g))||self.order_qty(g)>0||self.job_uses(g){return false;}
+        if !self.products.fuel[g.0]||self.order_qty(g)>0||self.job_uses(g){return false;}
         !self.craft.iter().any(|(_,r,_)|r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)
             &&r.inputs.iter().flatten().any(|o|o.consumed&&o.items.contains(&self.items[self.products.name(g)].item)))
     }
@@ -348,7 +348,7 @@ impl<'a> Belief<'a>{
         self.residence?;
         let house=v.body.household.first()?;
         for (index,(key,l)) in v.lots.iter().enumerate(){
-            if !l.for_home(v.id,&v.body,self.items,self.products)&&!(self.usage.home.fuels.contains_key(&l.resource)&&l.can_put(v.id,self.parameters,self.products)){continue;}
+            if !l.for_home(v.id,&v.body,self.items,self.products)&&!(l.good.is_some_and(|g|self.products.fuel[g.0])&&l.can_put(v.id,self.parameters,self.products)){continue;}
             if l.good.is_some_and(|g|self.job_uses(g)){continue;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.resource==l.resource&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
@@ -502,6 +502,19 @@ impl<'a> Belief<'a>{
                         if !self.products.vessel[g.0]||self.spare(key)+hand(item,true)>=i128::from(o.qty)*i128::from(batches){continue;}
                         if let Some((k,l))=self.view.lots.iter().find(|(_,l)|l.place.is_some()&&
                             super::vessel::holds(&self.items[&l.resource],key)>0&&self.unslowed(&l.resource,1)>0){
+                            // 多带一件盛器后，还要能带走本地已经备妥的整批干料。
+                            let mut load=self.carried_mass()+i128::from(self.items[&l.resource].mass);
+                            for options in &recipe.inputs{
+                                let extra=options.iter().filter(|o|o.consumed).flat_map(|o|o.items.iter().filter_map(|it|{
+                                    let g=self.products.physical.get(it)?;
+                                    let count=i128::from(o.qty)*i128::from(batches);
+                                    if self.products.vessel[g.0]||hand(it,false)<count{return None;}
+                                    Some((count-hand(it,true)).max(0)*i128::from(self.products.mass[g.0]))
+                                })).min().unwrap_or(0);
+                                load+=extra;
+                            }
+                            let speed=|mass|self.view.motion.speed(&p.speed,scale,mass);
+                            if speed(load)<speed(self.carried_mass()){return None;}
                             return Some((Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:(*k).clone(),qty:1,to:None},self.minutes()),duration));
                         }
                     }

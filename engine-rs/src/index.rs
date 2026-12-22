@@ -142,6 +142,8 @@ pub struct Products{
     pub id:HashMap<String,Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
+    pub fuel:Vec<bool>,
+    pub tap_good:Vec<Good>,
     pub medium:Vec<bool>,
     pub mass:Vec<i64>,
     pub container:Vec<bool>,
@@ -170,6 +172,8 @@ impl Products{
             vessel[g.0]|=source.vessel;
             solid[g.0]|=!source.vessel;
         }
+        let fuel=names.iter().map(|name|c.usage.home.fuels.contains_key(name)).collect();
+        let tap_good=c.geo.sources.iter().map(|(_,row)|id[&row.product]).collect();
         let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
         let medium=c.items.values().map(|it|it.medium).collect();
         let mass=c.items.values().map(|it|it.mass).collect();
@@ -200,7 +204,7 @@ impl Products{
             supply.insert(species.clone(),rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,made,vessel,physical,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}
+        Self{names,id,solid,fuel,tap_good,made,vessel,physical,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

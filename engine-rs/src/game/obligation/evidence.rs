@@ -177,7 +177,9 @@ fn actual_recalled_sources_and_completed_deliveries(){
         }
     }
     let hired=rows.values().filter(|r|c.visitors.contains_key(&r.issuer)&&r.status=="fulfilled").count();
-    println!("CARAVAN-HIRE fulfilled={hired} peakWalks={}",journeys.values().max().unwrap());
+    let freight=rows.values().filter(|r|c.visitors.contains_key(&r.issuer)&&r.status=="fulfilled"&&!c.items[&r.reward.resource].medium).count();
+    println!("CARAVAN-HIRE fulfilled={hired} inKind={freight} peakWalks={}",journeys.values().max().unwrap());
+    assert!(freight>0&&freight<hired);
     assert!(hired>0);
     assert_eq!(rows.len() as u64,g.obligations.next);
     assert!(outside.fulfilled>0);

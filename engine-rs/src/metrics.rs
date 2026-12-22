@@ -26,6 +26,12 @@ pub struct Counts {
     pub moves:Vec<(String,String,i128,bool,i64)>,
     #[cfg(test)]
     #[serde(skip)]
+    pub at_stall:std::collections::BTreeSet<String>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub lost_pieces:Vec<(String,String)>,
+    #[cfg(test)]
+    #[serde(skip)]
     pub transformed:Vec<(String,String,i128)>,
     pub fires:u64,
     pub dressed:u64,

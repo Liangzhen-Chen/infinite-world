@@ -68,6 +68,8 @@ fn real_county_140_days(){
     let mut charges=Vec::new();
     let mut previous=std::collections::BTreeMap::new();
     let mut peak=0;
+    let mut missing_clothes=BTreeSet::new();
+    let mut replaced=BTreeSet::new();
     let mut kiln=0;
     let mut fires=BTreeSet::new();
     let (mut inward,mut outward,mut fuel,mut garments,mut tools,mut worn,mut cloth_lost)=(0,0,0,0,0,0,0);
@@ -138,11 +140,22 @@ fn real_county_140_days(){
         tools+=g.metrics.used_tools;
         worn+=g.metrics.dressed;
         cloth_lost+=g.metrics.losses.iter().filter(|(name,_)|c.usage.rules[*name].days).map(|(_,q)|*q).sum::<usize>();
+        for (id,res) in &g.metrics.lost_pieces{
+            if c.usage.rules[res].days{missing_clothes.insert((id.clone(),res.clone()));}
+        }
         for (seller,buyer,res,n,cash) in &g.metrics.sales{
             if c.visitors.contains_key(seller){inward+=1;}
             if c.visitors.contains_key(buyer){outward+=1;}
             if c.usage.home.fuels.contains_key(res){fuel+=1;}
-            if c.usage.rules.get(res).is_some_and(|r|r.days){garments+=1;}
+            if c.usage.rules.get(res).is_some_and(|r|r.days){
+                garments+=1;
+                let key=(buyer.clone(),res.clone());
+                if missing_clothes.contains(&key)&&g.ledger().carried(buyer).any(|l|
+                    l.resource==*res&&l.instance.is_some()&&l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)){
+                    missing_clothes.remove(&key);
+                    replaced.insert(key);
+                }
+            }
             let export=*cash&&towns.get(buyer).zip(towns.get(seller)).is_some_and(|(v,t)|orgs["rows"][v]["parent"]==*t);
             if res==salt{
                 first_salt.get_or_insert(day);
@@ -202,6 +215,8 @@ fn real_county_140_days(){
             println!("ECONOMY day={day} trips={entries}/{exits} imports={inward} exports={outward} fires={household} fuelSales={fuel} wearDays={worn} clothingLost={cloth_lost} clothingSales={garments} toolUses={tools} peakStow={peak}");
         }
         if day==140{
+            println!("REPLACED lost, bought and wearing at day's end {}",replaced.len());
+            assert!(!replaced.is_empty());
             assert!(entries>0&&exits>0&&inward>0&&outward>0);
             assert!(household>0&&fuel>0&&cloth_lost>0&&garments>0&&tools>0);
         }
