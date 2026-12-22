@@ -1,4 +1,5 @@
 mod obligation;
+pub(crate) use obligation::Agreement;
 pub(crate) mod caravan;
 pub(crate) use obligation::Partition;
 mod observation;

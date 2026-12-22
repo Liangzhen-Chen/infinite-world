@@ -20,6 +20,7 @@ use crate::{game::Experience,index::Site};
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
 struct Belief<'a>{
     view:SubjectiveView<'a>,
+    agreements:Vec<&'a crate::game::Agreement>,
     products:&'a crate::index::Products,
     usage:&'a crate::wear::Usage,
     nutrition:&'a [(String,Vec<i64>)],
@@ -458,14 +459,16 @@ impl Game{
         drop(equipment);
         let _draws=Phase::Draws.start();
         let food=c.products.nourishing.get(&v.body.species);
-        let assigned=std::cell::OnceCell::new();
+        // 同一份感知只筛一次本人可见的条款。交易或签约后与报价一起重新投影。
+        let agreements:Vec<_>=self.known_agreements(id).collect();
+        let assigned=agreements.iter().any(|r|r.counterparty.as_deref()==Some(id));
         for s in &v.here{
             let row=s.row;
             let g=c.products.tap_good[s.tap.0];
             // 只有记着求购才会从堆中备料。新见求购会重建本人的投影，再核取量。
             if s.available<=0 || !orders&&food.is_some_and(|v|!v[g.0])&&
                 !(c.products.fuel[g.0]&&a.recall.wants.iter().any(|&(k,_)|g==k))
-                &&!*assigned.get_or_init(||self.has_assignment(id)){continue;}
+                &&!assigned{continue;}
             let mut qty=match self.limit_at(c,id,row,s.available,||(v.motion,mass())){Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)};
             if row.vessel&&!a.recall.orders.is_empty(){
                 qty=qty.min(vessel::free(&v,&c.items,&a.recall,&c.products,&c.parameters,&row.product));
@@ -489,7 +492,7 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,view:v,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -624,7 +627,7 @@ impl Game{
                     continue;
                 }
             }
-            if self.known_agreements(id).any(|r|r.status=="active"){
+            if belief.agreements.iter().any(|r|r.status=="active"){
                 self.routes(c,id,&mut belief);
             }
             if let Some(step)=self.agreement_step(c,id,&belief){

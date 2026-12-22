@@ -196,14 +196,9 @@ impl Belief<'_>{
             let g=l.good?;
             if self.products.medium[g.0]||!l.can_put(v.id,self.parameters,self.products)
                 ||!intent.drop_job&&self.job_uses(g){return None;}
-            // 备料途中遇到休息、暂时背不动下一批等情况，保留本单取液
-            // 所需的盛器。订单过期后照常卸货，不改变为约定交割腾重的入口。
-            if self.products.container[g.0]&&self.craft.iter().any(|(_,r,_)|
-                r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)&&
-                r.inputs.iter().flatten().any(|o|o.consumed&&o.items.iter().any(|it|
-                    self.products.physical.get(it).is_some_and(|&need|holds(&self.items[&l.resource],self.products.name(need))>0)))){
-                return None;
-            }
+            // 已经在手的耗材和盛器留作当批加工。过期后照常卸货，
+            // 不改变为约定交割腾重的入口。
+            if self.preparing(g){return None;}
             let mut keep=0;
             if self.items[&l.resource].trade{
                 let spare=self.surplus(&l.resource);

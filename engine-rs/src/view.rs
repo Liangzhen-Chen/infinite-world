@@ -106,14 +106,21 @@ impl Game {
         v
     }
 
-    pub fn local_goods<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
+    // 库存只依赖持有人、位置和观察时间。销缺时不用复制身体再计算步速和附近水源。
+    pub(crate) fn known_stores<'a>(&'a self,c:&'a County,id:&str)->(Vec<(&'a String,&'a Lot)>,Vec<(&'a str,&'a Observation)>){
         let a=&self.actors()[id];
-        let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
         let recalled:Vec<_>=a.observations.iter().filter(|v|{
             if v.site==a.location(){return false;}
             crate::memory::Trace{minute:v.minute,repeats:v.encounters}.fresh(&c.parameters,self.minute)
         }).map(|v|(c.geo.name(v.site),v)).collect();
-        SubjectiveView{id,site:a.site(),motion:a.motion(c,&body),lots:self.ledger().reachable(id,&body,a.site(),a.home.as_deref()),here:self.sources(c,a.location()).collect(),
+        (self.ledger().reachable(id,&a.body,a.site(),a.home.as_deref()),recalled)
+    }
+
+    pub fn local_goods<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
+        let a=&self.actors()[id];
+        let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
+        let (lots,recalled)=self.known_stores(c,id);
+        SubjectiveView{id,site:a.site(),motion:a.motion(c,&body),lots,here:self.sources(c,a.location()).collect(),
             known:Vec::new(),recalled,offers:vec![],speed:0,body,minute:self.minute}
     }
 

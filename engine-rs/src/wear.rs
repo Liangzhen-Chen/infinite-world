@@ -46,8 +46,8 @@ impl Game{
         let mut wants=std::mem::take(&mut self.recall_mut(id).wants);
         // 合并同一时刻的家人自述，逐项与同一份主观库存比较。
         let mut totals=vec![0i128;wants.len()];
-        let v=self.local_goods(c,id);
-        v.inventory(c,&self.household(c,id),|item,q|{
+        let (lots,recalled)=self.known_stores(c,id);
+        crate::view::SubjectiveView::count_inventory(c,self.minute,&lots,&recalled,&self.household(c,id),|item,q|{
             for (i,&(g,_)) in wants.iter().enumerate(){if item==g{totals[i]+=q;}}
         });
         let mut counts=totals.into_iter();

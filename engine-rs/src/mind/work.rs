@@ -337,10 +337,17 @@ impl<'a> Belief<'a>{
 
     // 记得要交的成品会占用燃料。例如窑料既能烧饭又能供作坊，
     // 把备好的余料交回家，下一刻又会按同一张单取出。
+    pub(super) fn preparing(&self,g:Good)->bool{
+        if self.recall.orders.is_empty(){return false;}
+        let item=&self.items[self.products.name(g)];
+        self.craft.iter().any(|(_,r,_)|r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)
+            &&r.inputs.iter().flatten().any(|o|o.consumed&&o.items.iter().any(|it|it==&item.item||
+                self.products.container[g.0]&&self.products.physical.get(it).is_some_and(|&need|
+                    super::vessel::holds(item,self.products.name(need))>0))))
+    }
+
     pub(super) fn fuel_for_home(&self,g:Good)->bool{
-        if !self.products.fuel[g.0]||self.order_qty(g)>0||self.job_uses(g){return false;}
-        !self.craft.iter().any(|(_,r,_)|r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)
-            &&r.inputs.iter().flatten().any(|o|o.consumed&&o.items.contains(&self.items[self.products.name(g)].item)))
+        self.products.fuel[g.0]&&self.order_qty(g)==0&&!self.job_uses(g)&&!self.preparing(g)
     }
 
     pub(super) fn deliver(&self)->Option<Plan>{
@@ -733,7 +740,8 @@ impl<'a> Belief<'a>{
             let name=self.products.name(key);
             let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
             let short=qty-bulk.min(self.stock(key)-self.reserve_goods(key));
-            if short<=0||self.unslowed(name,1)<1{continue;}
+            // 加工会先扣料，不能将原料和产物视为同时背在身上。
+            if short<=0||!self.products.made[key.0]&&self.unslowed(name,1)<1{continue;}
             let spare=self.goods_spare(key);
             if spare>0&&self.stalled(key,spare){continue;}
             // 只取回卸下的非食用余货。家用口粮由 market_trip 另算。

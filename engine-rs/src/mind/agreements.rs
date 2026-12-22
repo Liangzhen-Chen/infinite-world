@@ -71,7 +71,7 @@ impl Belief<'_>{
 impl Game{
     pub(super) fn agreement_step(&self,c:&County,id:&str,b:&Belief<'_>)->Option<Step>{
         let v=&b.view;
-        let mut terms=self.known_agreements(id);
+        let mut terms=b.agreements.iter().copied();
         let trip=|dest:&str|{
             let speed=v.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
             let (duration,landing)=c.walk(v.site,self.actors()[id].pos(),dest,v.minute,speed).ok()?;
@@ -111,7 +111,7 @@ impl Game{
             let dt=ceiling(i128::from(draw.asked)*i128::from(c.items[&d.resource].mass),rate);
             return (v.minute+dt<r.deadline_minute?).then(||Step::Work(draw.into(),dt,r.id.clone()));
         }
-        if let Some(r)=self.known_agreements(id).find(|r|r.issuer==id){
+        if let Some(r)=b.agreements.iter().copied().find(|r|r.issuer==id){
             if let Some(due)=r.deadline_minute{
                 if let Some(meal)=b.meal_before_return(None){return Some(meal);}
                 if r.share_due().is_some_and(|q|!self.can_receive_share(c,id,&r.deliver.resource,q)){
@@ -139,10 +139,10 @@ impl Game{
             return (v.site==r.place&&dt>0&&b.affords(dt)).then(||Step::Meet(v.minute+dt));
         }
         if b.recall.job.is_some()||c.visitors.contains_key(id){return None;}
-        if b.recall.market!=Some(b.location)&&b.residence!=Some(v.site)&&self.known_agreements(id).next().is_none(){return None;}
+        if b.recall.market!=Some(b.location)&&b.residence!=Some(v.site)&&b.agreements.is_empty(){return None;}
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
-        for r in self.known_agreements(id).filter(|r|r.status=="open"){
+        for r in b.agreements.iter().copied().filter(|r|r.status=="open"){
             // 同一份家粮在户内分账不会补上家户缺口。只约束居民主动求酬，
             // 不改变公开招约的可见性或当事人自愿订立约定的资格。
             if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}

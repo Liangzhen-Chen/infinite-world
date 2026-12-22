@@ -4,11 +4,16 @@ use serde::Serialize;
 impl crate::view::SubjectiveView<'_>{
     // 求购、留用、碎裂记缺和补足销账都按同一个知情范围清点。
     pub(crate) fn inventory(&self,c:&County,kin:&[std::borrow::Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
-        for (_,l) in &self.lots{
+        Self::count_inventory(c,self.minute,&self.lots,&self.recalled,kin,&mut add)
+    }
+
+    pub(crate) fn count_inventory(c:&County,now:i64,lots:&[(&String,&crate::ledger::Lot)],
+        recalled:&[(&str,&crate::game::Observation)],kin:&[std::borrow::Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
+        for (_,l) in lots{
             if let Some(g)=l.good{add(g,l.qty);}
         }
-        for (_,o) in &self.recalled{
-            if o.goods_seen.fresh(&c.parameters,self.minute){
+        for (_,o) in recalled{
+            if o.goods_seen.fresh(&c.parameters,now){
                 for l in o.stored.iter().filter(|l|l.spendable){
                     if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
                 }
