@@ -154,12 +154,28 @@ impl Game{
             if !heard.is_empty(){
                 for (g,qty) in heard{
                     let position=orders.binary_search_by_key(&g,|e|e.0);
-                    if position.is_ok_and(|k|orders[k].1==qty&&b.actionable(g,orders[k].2)){continue;}
-                    if b.goods_spare(g)<=0{
-                        if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
+                    let same=position.is_ok_and(|k|orders[k].1==qty&&b.actionable(g,orders[k].2));
+                    let priced=made.contains(&(g,true));
+                    if same&&!priced{continue;}
+                    let available=if priced{b.ready_to_sell(g)>0}else{b.goods_spare(g)>0};
+                    if !available{
+                        if !priced&&!c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
                         if !b.routes_ready{self.routes(c,id,b);}
-                        if !made.contains(&(g,true))&&!b.can_supply(g){continue;}
+                        // 现金需求即使同量也须重验原料。现货、直接应单、易物仍各用原入口。
+                        if priced&&!b.batch_source(g,&mut Vec::new()){
+                            let barter=b.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&o.goods.want==g&&!o.goods.gives_money)
+                                .map(|o|i128::from(o.want_qty)).sum::<i128>();
+                            cash.retain(|(o,_)|o.want!=g);
+                            if let Ok(k)=position{orders.remove(k);}
+                            if barter>0&&b.can_supply(g){
+                                let k=orders.partition_point(|x|x.0<g);
+                                orders.insert(k,(g,barter,Trace{minute:now,repeats:0}));
+                            }
+                            continue;
+                        }
+                        if !priced&&!b.can_supply(g){continue;}
                     }
+                    if same{continue;}
                     let entry=(g,qty,Trace{minute:now,repeats:0});
                     match position{
                         Ok(k)=>orders[k]=entry,
@@ -732,6 +748,38 @@ impl<'a> Belief<'a>{
         self.heap(g)||self.products.made[g.0]&&self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
     }
 
+    // 只问本人能否凑齐一批材料。采购前仍由 restock 核算总价、净收益和承诺。
+    fn batch_source(&self,g:Good,path:&mut Vec<Good>)->bool{
+        if self.heap(g){return true;}
+        if path.contains(&g)||!self.products.made[g.0]{return false;}
+        path.push(g);
+        let possible=self.craft.iter().any(|(_,r,s)|{
+            if !self.expected(r,*s,g)||self.station(r,self.town).is_none(){return false;}
+            let mut bill=std::collections::BTreeMap::<Good,i128>::new();
+            r.inputs.iter().filter(|group|group.iter().all(|o|o.consumed)).all(|group|group.iter().any(|o|{
+                o.items.iter().any(|it|{
+                    let Some(&k)=self.products.physical.get(it)else{return false;};
+                    let home=self.view.recalled.iter().filter(|(site,obs)|Some(*site)==self.residence&&obs.goods_seen.fresh(self.parameters,self.view.minute))
+                        .map(|(_,obs)|obs.household.iter().filter(|(key,_)|*key==k).map(|(_,n)|*n).sum::<i128>()
+                            +obs.stored.iter().filter(|l|l.spendable&&l.resource==self.products.name(k)).map(|l|l.balance).sum::<i128>()).sum::<i128>();
+                    let here=self.view.lots.iter().filter(|(_,l)|l.good==Some(k)&&l.spendable).map(|(_,l)|l.qty).sum::<i128>();
+                    let gap=i128::from(o.qty)+self.reserve_goods(k)+self.pledged(k)-here-home;
+                    if gap<=0||self.batch_source(k,path){return true;}
+                    self.view.offers.iter().filter(|q|!q.mine&&!q.reply&&!q.busy&&q.goods.give==k&&q.goods.wants_money).any(|q|{
+                        let coin=q.goods.want;
+                        let Some(price)=self.visible_bill(k,coin,gap)else{return false;};
+                        let total=bill.entry(coin).or_default();
+                        if *total+price>self.free_cash(coin,&[(k,gap)]){return false;}
+                        *total+=price;
+                        true
+                    })
+                })
+            }))
+        });
+        path.pop();
+        possible
+    }
+
     // 只为本人最近成交过、如今仍有买方且赶得及的整批补料。每笔净缺额须有眼前报价。
     fn restock(&self)->Option<Vec<(Good,i128)>>{
         let v=&self.view;
@@ -1175,12 +1223,15 @@ fn renewals_and_cancellations_are_only_seen_at_the_market(){
     let mut game=Game::new(&c);
     game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
     let (id,market,want)=c.residents.keys().find_map(|id|{
-        let b=game.projected(&c,id).ok()?;
+        let mut b=game.projected(&c,id).ok()?;
         let market=b.recall.market?;
         if b.location==market{return None;}
-        let g=game.available_crafts(&c,id).iter().find_map(|(_,r,skill)|r.outputs.iter().find_map(|o|{
+        b.craft=game.available_crafts(&c,id);
+        game.routes(&c,id,&mut b);
+        let g=b.craft.iter().find_map(|(_,r,skill)|r.outputs.iter().find_map(|o|{
             let g=c.products.id[&o.resource];
-            (!prepared_food(b.products,&b.view,g)&&b.expected(r,*skill,g)).then_some(g)
+            (!prepared_food(b.products,&b.view,g)&&b.expected(r,*skill,g)
+                &&(b.ready_to_sell(g)>0||b.batch_source(g,&mut Vec::new()))).then_some(g)
         }))?;
         Some((id,market,g))
     }).unwrap();
@@ -1214,4 +1265,63 @@ fn renewals_and_cancellations_are_only_seen_at_the_market(){
     assert_eq!(r.remaining_orders(want,1,&c.parameters,now+2),1);
     let (_,orders,cash)=see(&game,true,None).unwrap();
     assert!(cash.is_empty()&&orders.is_empty());
+}
+
+#[test]
+fn cash_batch_requires_known_inputs_even_after_equal_renewal(){
+    use crate::{day0::Day0,trade::GoodsPair};
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let coin=Good(c.products.medium.iter().position(|q|*q).unwrap());
+    let (id,recipe,output,raw,n)=c.residents.keys().find_map(|id|{
+        let mut b=game.projected(&c,id).ok()?;
+        if b.recall.market.is_none()||b.free_cash(coin,&[])<1{return None;}
+        b.craft=game.available_crafts(&c,id);
+        b.craft.iter().find_map(|&(name,r,s)|{
+            let mut consumed=r.inputs.iter().flatten().filter(|o|o.consumed);
+            let o=consumed.next()?;
+            if consumed.next().is_some(){return None;}
+            let raw=*c.products.physical.get(&o.items[0])?;
+            let g=c.products.id[&r.outputs.first()?.resource];
+            (!prepared_food(b.products,&b.view,g)&&b.expected(r,s,g)&&b.reserve_goods(raw)==0
+                &&!c.products.made[raw.0]&&c.items[c.products.name(raw)].trade).then_some((id,name.to_string(),g,raw,o.qty))
+        })
+    }).unwrap();
+    let now=game.minute;
+    let r=&c.recipes[&recipe];
+    let tools=r.inputs.iter().flatten().filter(|o|!o.consumed).flat_map(|o|o.items.clone()).collect::<Vec<_>>();
+    let observed=crate::game::Observation{minute:now,encounters:1,goods_seen:Trace{minute:now,repeats:0},
+        site:game.actors()[id].location(),stored:vec![],household:vec![(raw,n.into())]};
+    let test=|game:&Game,local:bool,seen:bool,shop:bool|{
+        let mut b=game.projected(&c,id).unwrap();
+        b.location=b.recall.market.unwrap();
+        b.craft=game.available_crafts(&c,id);
+        b.craft.retain(|(key,_,_)|*key==recipe.as_str());
+        b.routes_ready=true;
+        b.tools=if shop{&tools}else{&[]};
+        b.view.here.clear();
+        b.view.lots.retain(|(_,l)|l.good==Some(coin));
+        b.view.recalled.clear();
+        b.pantry.retain(|(g,_)|*g==coin);
+        if seen{b.view.recalled.push((b.residence.unwrap(),&observed));}
+        let bid=|give:Good,want:Good,qty,seq|Quote{goods:GoodsPair{give,want,gives_money:give==coin,wants_money:want==coin},seq,
+            reason:None,cannot:None,id:"offer",place:c.geo.name(b.location),mine:false,reply:false,
+            give:c.products.name(give),want:c.products.name(want),qty,want_qty:1,
+            thread:None,start:now,replied:None,previous:None,expires:now+c.day,hear:now,busy:false,answerable:true,paused:false};
+        b.view.offers.push(bid(coin,output,1,1));
+        if local{b.view.offers.push(bid(raw,coin,n,2));}
+        game.order_update(&c,id,&mut b)
+    };
+    assert!(test(&game,false,false,true).is_none());
+    assert!(test(&game,false,true,false).is_none());
+    assert_eq!(test(&game,false,true,true).unwrap().2.len(),1);
+    let (_,orders,cash)=test(&game,true,false,true).unwrap();
+    assert_eq!(cash.len(),1);
+    let recall=game.recall_mut(id);
+    recall.orders=orders;
+    recall.cash_orders=cash;
+    let (_,orders,cash)=test(&game,false,false,true).unwrap();
+    assert!(orders.is_empty()&&cash.is_empty());
 }
