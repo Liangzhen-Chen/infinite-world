@@ -196,6 +196,9 @@ impl Belief<'_>{
             let g=l.good?;
             if self.products.medium[g.0]||!l.can_put(v.id,self.parameters,self.products)
                 ||!intent.drop_job&&self.job_uses(g){return None;}
+            // 已经在手的耗材和盛器留作当批加工。过期后照常卸货，
+            // 不改变为约定交割腾重的入口。
+            if self.preparing(g){return None;}
             let mut keep=0;
             if self.items[&l.resource].trade{
                 let spare=self.surplus(&l.resource);

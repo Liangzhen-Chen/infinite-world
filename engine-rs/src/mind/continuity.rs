@@ -24,7 +24,7 @@ impl Game{
             if available.is_empty(){continue;}
             for (b,peer) in &c.residents{
                 if a==b||peer.place!=resident.place||g.actors()[b].busy()||
-                    !resident.body.household.iter().any(|h|peer.body.household.contains(h)){continue;}
+                    !first.shares_household(&g.actors()[b]){continue;}
                 if cash{
                     if coin(a)==coin(b)&&g.actors()[b].alarm_time().is_none_or(|t|t>c.at+c.parameters.stow_minutes){
                         return [a.clone(),b.clone(),coin(a).unwrap(),available[0].clone()];
@@ -134,7 +134,8 @@ fn first_market_cash_history_has_both_sides_and_no_barter_prices(){
         g.advance(&c,at,None).unwrap();
     }
     let mut sides=BTreeMap::new();
-    for id in c.residents.keys(){
+    let incoming=expected_traders(&c,start);
+    for id in c.residents.keys().chain(&incoming){
         for d in g.actors()[id].recall.deals.iter().filter(|d|d.minute>=start){
             assert!(c.items[&d.currency].medium&&!c.items[&d.item].medium);
             let key=(d.minute,c.geo.name(d.site),&d.item,d.pieces,&d.currency,d.amount);
@@ -257,7 +258,7 @@ fn household_basis_survives_first_post_and_renewal(){
         let (key,_)=b.view.lots.iter().find(|(_,l)|l.place.is_none()&&l.loose&&c.items[&l.resource].medium)?;
         let good=b.memories.iter().find(|m|c.items[&m.resource].trade&&!c.items[&m.resource].medium)?;
         (game.actors()[id].body.household.len()>0&&game.occupants()[game.actors()[id].site()].iter().any(|other|
-            other!=id&&game.actors()[other].body.household.iter().any(|h|game.actors()[id].body.household.contains(h))))
+            other!=id&&game.actors()[other].shares_household(&game.actors()[id])))
             .then(||(id.clone(),(*key).clone(),good.resource.clone()))
     }).expect("同户有本人用钱求购的真实样本");
     let basis=|g:&Game|{
@@ -267,7 +268,7 @@ fn household_basis_survives_first_post_and_renewal(){
         for (_,l) in &b.view.lots{stock.push((c.products.id[&l.resource],l.qty));}
         for other in &g.occupants()[b.view.site]{
             let peer=&g.actors()[other];
-            if other==&id||!peer.body.household.iter().any(|h|b.view.body.household.contains(h)){continue;}
+            if other==&id||!peer.shares_household(&g.actors()[&id]){continue;}
             let body=peer.body_at(&c,g.minute);
             for (i,n) in b.view.body.needs.iter().enumerate(){
                 if let Some(m)=body.needs.iter().find(|m|m.id==n.id&&n.reserve>0){
@@ -803,4 +804,42 @@ fn only_family_at_home_relays_a_newer_report(){
     g.minute+=1;
     g.welcome(&c,&id);
     assert_eq!(g.actors()[listener].recall.kin[ordinal].seen.minute,at+1);
+}
+
+fn expected_traders(c:&County,at:i64)->Vec<String>{
+    let mut expected=Vec::new();
+    for route in &c.routes{
+        let elapsed=at/c.day-c.at/c.day;
+        if elapsed<route.journey_days{continue;}
+        for member in &route.party{
+            assert!(!c.residents.contains_key(&member.id)&&!expected.contains(&member.id));
+            expected.push(member.id.clone());
+        }
+    }
+    expected
+}
+
+#[test]
+fn foreign_deals_require_both_sides(){
+    use std::collections::BTreeMap;
+    let (c,mut g,_)=open();
+    let (open,_)=c.parameters.market.hours(g.minute,c.day);
+    let close=c.parameters.market.hours(open,c.day).1.unwrap();
+    g.advance(&c,close,None).unwrap();
+    let peers=expected_traders(&c,open);
+    let mut sides=BTreeMap::new();
+    for id in c.residents.keys().chain(&peers){
+        for d in g.actors()[id].recall.deals.iter().filter(|d|d.minute>=open){
+            let key=(d.minute,d.site,&d.item,d.pieces,&d.currency,d.amount);
+            let n=sides.entry(key).or_insert(0i64);
+            *n+=if d.sold{1}else{-1};
+        }
+    }
+    assert!(sides.values().all(|&n|n==0));
+    let (who,d)=peers.iter().find_map(|id|g.actors()[id].recall.deals.iter()
+        .find(|d|d.minute>=open).map(|d|(id,d))).expect("cash deal at first market");
+    let key=(d.minute,d.site,&d.item,d.pieces,&d.currency,d.amount);
+    println!("CROSSING-SIDE {who} {key:?} sold={}",d.sold);
+    *sides.get_mut(&key).unwrap()-=if d.sold{1}else{-1};
+    assert!(!sides.values().all(|&n|n==0));
 }

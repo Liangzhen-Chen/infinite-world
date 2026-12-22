@@ -21,6 +21,11 @@ pub struct Population{
 impl Population{
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
     pub fn is_empty(&self)->bool{self.rows.is_empty()}
+    pub(crate) fn append(&mut self,name:String,row:Actor){
+        assert!(self.lookup.insert(name.clone(),Person(self.rows.len())).is_none());
+        self.names.push(name);
+        self.rows.push(row);
+    }
     // 同一人结算和开工会连续穿过菜单、账本与观察入口。索引只做名称到行号的映射，不缓存任何可变状态。
     fn locate(&self,name:&str)->Option<Person>{
         if let Some(i)=self.recent.get(){
@@ -40,7 +45,10 @@ impl Population{
 }
 impl From<Table<Actor>> for Population{
     fn from(people:Table<Actor>)->Self{
-        let (names,rows):(Vec<_>,Vec<_>)=people.into_iter().unzip();
+        // 进县后追加，存读用首次到达时刻和姓名恢复编号，旧居民的记忆引用不移位。
+        let mut entries:Vec<_>=people.into_iter().collect();
+        entries.sort_by_key(|(_,actor)|actor.first_arrival());
+        let (names,rows):(Vec<_>,Vec<_>)=entries.into_iter().unzip();
         let lookup=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
         Self{names,rows,lookup,recent:Default::default()}
     }
@@ -134,6 +142,8 @@ pub struct Products{
     pub id:HashMap<String,Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
+    pub fuel:Vec<bool>,
+    pub tap_good:Vec<Good>,
     pub medium:Vec<bool>,
     pub mass:Vec<i64>,
     pub container:Vec<bool>,
@@ -145,6 +155,7 @@ pub struct Products{
     pub nourishing:Table<Vec<bool>>,
     pub vessel:Vec<bool>,
     pub physical:Table<Good>,
+    pub item:Vec<String>,
 }
 
 impl Products{
@@ -162,6 +173,9 @@ impl Products{
             vessel[g.0]|=source.vessel;
             solid[g.0]|=!source.vessel;
         }
+        let fuel=names.iter().map(|name|c.usage.home.fuels.contains_key(name)).collect();
+        let tap_good=c.geo.sources.iter().map(|(_,row)|id[&row.product]).collect();
+        let item=c.items.values().map(|v|v.item.clone()).collect();
         let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
         let medium=c.items.values().map(|it|it.medium).collect();
         let mass=c.items.values().map(|it|it.mass).collect();
@@ -192,7 +206,7 @@ impl Products{
             supply.insert(species.clone(),rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,made,vessel,physical,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}
+        Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

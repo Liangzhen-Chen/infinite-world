@@ -16,7 +16,7 @@ impl County {
         self.parameters.directions.get(p["paramsRX"]["direction"].as_str()?).copied()
     }
 
-    fn wearable(&self,l:&Lot)->Option<&str>{
+    pub(crate) fn wearable(&self,l:&Lot)->Option<&str>{
         let item=self.items.get(&l.resource)?;
         self.parameters.outfit["placement"].as_array()?.iter().find(|row|row["holder"]=="self"&&
             item.classes.iter().any(|k|row["whenClass"]==*k))?["holdingKind"].as_str()
@@ -44,8 +44,8 @@ impl County {
 
 impl Lot {
     pub(crate) fn can_put(&self,id:&str,p:&crate::data::Parameters,products:&crate::index::Products)->bool{
-        self.spendable&&self.good.is_some()&&self.place.is_none()&&self.owner==id&&
-            (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())&&!products.needs_vessel(&self.resource)
+        self.spendable&&self.place.is_none()&&self.good.is_some_and(|g|!products.vessel[g.0])&&self.owner==id&&
+            (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())
     }
     // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
     pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{
@@ -82,6 +82,7 @@ pub struct Craft {
     pub failure:i64,
     pub minutes:i64,
     pub legs:Vec<Leg>,
+    tools:Vec<(String,String,i64)>,
     pub facts:Value,
 }
 
@@ -186,28 +187,50 @@ impl Game {
 
     // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
     pub(crate) fn craft_inputs(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
-        self.inputs_for(c,id,recipe,batches,Tools::Required)
+        self.inputs_for(c,id,recipe,batches,Tools::Required,&mut Vec::new())
     }
 
-    fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools)->Result<Vec<Leg>,Refusal>{
+    fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
         let actor=&self.actors()[id];
         let mut legs=Vec::new();
+        if recipe.mend.is_some()&&batches!=1{return Err("why_too_long");}
         let mut pool=self.ledger().reachable(id,&actor.body,actor.site(),actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
         let tools=&c.places[actor.site()].tools;
         let mut rest:Vec<i128>=pool.iter().map(|(_,l)|l.qty).collect();
         for group in &recipe.inputs{
             // 只结算停手前做完的整批。工具不消耗，材料仍按当前余量逐笔扣除。
-            if matches!(check,Tools::VerifiedUntilStop)&&!group.is_empty()&&group.iter().all(|o|!o.consumed){continue;}
+            let released=recipe.mend.is_none()&&matches!(check,Tools::VerifiedUntilStop)&&!group.is_empty()&&group.iter().all(|o|!o.consumed);
             let mut found=false;
             'option: for option in group {
                 let consume=option.consumed;
                 let qty=option.qty as i128 * if consume {batches as i128} else {1};
                 for it in &option.items {
+                    if !consume&&recipe.mend.is_some(){
+                        if let Some(&(key,l))=pool.iter().find(|(_,l)|l.spendable&&l.instance.is_some()&&
+                            c.items.get(&l.resource).is_some_and(|r|it==&r.item)&&l.wear.is_some_and(|(left,_)|
+                            c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
+                            used.push((l.owner.clone(),key.clone(),1));
+                            found=true;
+                            break 'option;
+                        }
+                        continue;
+                    }
                     if !consume && qty==1 && tools.contains(it){found=true;break 'option;}
                     let matches=|i:usize|c.items.get(&pool[i].1.resource).is_some_and(|r|it==&r.item);
                     if (0..pool.len()).filter(|i|matches(*i)).map(|i|if consume{rest[i]}else{pool[i].1.qty}).sum::<i128>()<qty {continue;}
-                    if consume {
+                    if !consume{
+                        let mut need=qty;
+                        for i in (0..pool.len()).filter(|i|matches(*i)){
+                            let (key,l)=pool[i];
+                            if l.instance.is_some()&&c.usage.rules.get(&l.resource).is_some_and(|r|!r.days&&r.into.is_empty())
+                                &&!used.iter().any(|(o,k,_)|*o==l.owner&&k==key){
+                                used.push((l.owner.clone(),key.clone(),batches));
+                            }
+                            need-=l.qty;
+                            if need<=0{break;}
+                        }
+                    }else{
                         let mut need=qty;
                         for i in (0..pool.len()).filter(|i|matches(*i)) {
                             let (key,l)=pool[i];
@@ -223,7 +246,11 @@ impl Game {
                     break 'option;
                 }
             }
-            if !found{return Err(if group.first().is_some_and(|x|x.consumed){"why_missing_input"}else{"why_missing_tool"});}
+            if !found&&recipe.mend.is_some()&&group.iter().all(|o|!o.consumed){return Err("why_durable");}
+            if !found&&!released&&group.iter().any(|o|o.consumed&&o.items.iter().any(|k|c.products.physical.get(k).is_some_and(|g|c.products.fuel[g.0]))){
+                return Err("why_missing_fuel");
+            }
+            if !found&&!released{return Err(if group.first().is_some_and(|x|x.consumed){"why_missing_input"}else{"why_missing_tool"});}
         }
         Ok(legs)
     }
@@ -238,7 +265,8 @@ impl Game {
         let skill=locked.or_else(||actor.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
         let scaled=skill;
         let minutes=c.parameters.craft_minutes(c.scale,recipe,skill,batches)?;
-        let mut legs=self.inputs_for(c,id,recipe,batches,check)?;
+        let mut tools=Vec::new();
+        let mut legs=self.inputs_for(c,id,recipe,batches,check,&mut tools)?;
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
             let (u,range)=c.draw("craft",&format!("{id}|{name}"),start+i,"craft_batch");
@@ -256,7 +284,7 @@ impl Game {
             produce(&out.resource,spilled,true);
             if let Some((residue,n))=&out.broken{produce(residue,out.qty*failed*n,true);}
         }
-        Ok(Craft{skill,failure,minutes,legs,facts:json!({"batches":batches,"asked":batches,"failed":failed})})
+        Ok(Craft{skill,failure,minutes,legs,tools,facts:json!({"batches":batches,"asked":batches,"failed":failed})})
     }
 
     pub(crate) fn directly_available(&self,c:&County,id:&str,unit:&str,stock:&str,resource:&str)->bool{
@@ -268,7 +296,7 @@ impl Game {
 
     pub fn prepare(&self,c:&County,id:&str,primitive:&Value,selection:&Selection)->Result<(Action,i64),Refusal>{
         let actor=&self.actors()[id];
-        if !matches!(primitive["op"].as_str(),Some("time"|"await"))&&!actor.able(c){return Err("E-ACT-CAPACITY");}
+        if crate::motion::Phase::Menu(primitive["op"].as_str().ok_or(DENIED)?).refusal(actor.incapacity(c)).is_some(){return Err("E-ACT-CAPACITY");}
         let v=self.perceive(c,id);
         let t=&selection.targets;
         let n=&selection.numbers;
@@ -348,7 +376,15 @@ impl Game {
                     self.check_commission(c,key,id,&point,&stock,made)?;
                 }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
-                let (spill,broken)=self.write_take(c,id,leg)?;
+                let tool=self.ledger().held(id).find(|(_,l)|l.place.is_none()&&l.instance.is_some()&&l.spendable&&
+                    l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()&&
+                    c.usage.rules.get(&l.resource).is_some_and(|r|r.methods.contains(&method)))
+                    .map(|(key,_)|(id.to_owned(),key.clone(),1));
+                let (spill,broken)=if let Some(tool)=tool.filter(|_|!c.products.needs_vessel(&leg.resource)){
+                    self.use_pieces(c,id,vec![leg],&[tool])?;
+                    self.metrics.used_tools+=1;
+                    (0,0)
+                }else{self.write_take(c,id,leg)?};
                 if let Some(key)=obligation{self.record_draw(key,made as i64);}
                 if receipt{
                     facts=json!({"qty":made-ground-spill,"asked":asked});
@@ -422,6 +458,8 @@ impl Game {
                         legs.push(Leg{from:Source::Lot(owner,key.clone()),resource:lot.resource.clone(),qty,to:None});
                         for leg in &mut legs{leg.to=Some(dest.clone());}
                         self.post(c,&legs)?;
+                        #[cfg(test)]
+                        if let Some(leg)=legs.last(){self.metrics.moves.push((id.into(),leg.resource.clone(),leg.qty,put,self.minute));}
                         for k in instances{self.set_holding(c,id,target,k,None)?;}
                         (!put).then(||carry.to_owned())
                     }
@@ -457,13 +495,26 @@ impl Game {
                     result=>result?
                 };
                 let (name,record)=self.actors()[id].body.practice(c,&recipe,done,self.minute)?;
-                self.post(c,&plan.legs)?;
+                #[cfg(test)]
+                let inputs=plan.legs.iter().filter(|l|l.to.is_none()).map(|l|(recipe.clone(),l.resource.clone(),l.qty)).collect::<Vec<_>>();
+                let fuel:Vec<_>=plan.legs.iter().filter(|l|l.to.is_none()&&c.usage.home.fuels.contains_key(&l.resource))
+                    .map(|l|(l.resource.clone(),l.qty)).collect();
+                if let Some(restore)=c.recipes[&recipe].mend{
+                    let [piece]=plan.tools.as_slice() else{return Err(UNKNOWN)};
+                    if plan.facts["failed"]==0{self.mend(c,id,&plan.legs,piece,restore)?;}
+                    else{self.post(c,&plan.legs)?;}
+                }else{self.use_pieces(c,id,plan.legs,&plan.tools)?;}
+                for (resource,n) in fuel{self.notice(c,id,"notice_firing",&resource,n);}
+                self.metrics.used_tools+=plan.tools.len() as u64;
+                #[cfg(test)]
+                self.metrics.transformed.extend(inputs);
                 self.metrics.craft_posted+=1;
                 self.record_practice(id,name,record);
                 facts=plan.facts;
                 facts["asked"]=json!(batches);
             }
-            Action::Wait|Action::Sleep|Action::Await=>{}
+            Action::Sleep=>self.warm_rest(c,id,started,elapsed)?,
+            Action::Wait|Action::Await=>{}
         }
         let observation=crate::phases::Phase::Observation.start();
         // 原版 observer.onPlaced / onAway 才写取用点和市场记忆。

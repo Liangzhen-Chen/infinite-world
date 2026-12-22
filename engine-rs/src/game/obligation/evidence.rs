@@ -29,6 +29,7 @@ impl Income{
 // 不给居民安排动作，也不把仅仅走到供给点当成已喝水。
 #[derive(Default)]
 struct ReturnTrip{
+    segments:usize,
     intake_due:Option<i64>,
     drank:Option<i64>,
     returned:Option<i64>,
@@ -44,6 +45,11 @@ impl ReturnTrip{
             self.drank=Some(now);
         }
         let Some(act)=a.activity().as_ref().filter(|act|act.started==now) else{return};
+        if matches!(act.action,Action::Walk{..}){
+            self.segments+=1;
+            // 采满后返场，允许途中与等候时各往返一次补给点，另留一次改道。
+            assert!(self.segments<=6,"{} {worker} {} segments after collection at {now}",r.id,self.segments);
+        }
         match &act.action{
             Action::Ingest{from:Source::Field(..),resource,..} if a.site()!=&r.place&&c.products.needs_vessel(resource)=>{
                 self.intake_due=Some(act.due);
@@ -69,7 +75,8 @@ impl ReturnTrip{
 fn actual_recalled_sources_and_completed_deliveries(){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let kind:BTreeMap<_,_>=day.initial.county["residents"].as_object().unwrap().iter()
-        .map(|(id,row)|(id.clone(),row["settlement"].as_str().unwrap().to_owned())).collect();
+        .map(|(id,row)|(id.clone(),row["settlement"].as_str().unwrap().to_owned()))
+        .chain(day.initial.county["visitors"].as_object().unwrap().keys().map(|id|(id.clone(),"external".to_owned()))).collect();
     let c=County::take(&mut day).unwrap();
     let mut g=Game::new(&c);
     let opening=&day.initial.opening;
@@ -87,10 +94,19 @@ fn actual_recalled_sources_and_completed_deliveries(){
     let mut rows=BTreeMap::new();
     let mut heard=0;
     let mut returns=BTreeMap::<String,ReturnTrip>::new();
+    let mut journeys=BTreeMap::<String,usize>::new();
     for d in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
             for r in g.obligations.live.values(){
+                if let Some(worker)=r.counterparty.as_deref(){
+                    if g.actors()[worker].activity().as_ref().is_some_and(|a|a.started==g.minute&&matches!(a.action,Action::Walk{..})){
+                        // 取货及交割两段，另容许途中往返三次取得给养。
+                        let steps=journeys.entry(r.id.clone()).or_default();
+                        *steps+=1;
+                        assert!(*steps<=8,"{} {worker} {steps} walk segments",r.id);
+                    }
+                }
                 if r.remaining!=0||r.deliver.source.is_none(){continue;}
                 if let Some(worker)=r.counterparty.as_deref(){
                     returns.entry(r.id.clone()).or_default().watch(&c,&g,r,worker);
@@ -144,10 +160,9 @@ fn actual_recalled_sources_and_completed_deliveries(){
         *status.entry(&r.status).or_insert(0)+=1;
         issuers.insert(&r.issuer);
         *places.entry(&r.place).or_insert(0)+=1;
+
         let Some(id)=r.counterparty.as_deref() else{continue};
-        let maker=&c.residents[&r.issuer];
-        let worker=&c.residents[id];
-        let same=maker.body.household.iter().any(|h|worker.body.household.contains(h));
+        let same=g.actors()[&r.issuer].shares_household(&g.actors()[id]);
         let key=format!("{}/{}/{}",if same{"same"}else{"outside"},kind[&r.issuer],kind[id]);
         groups.entry(key).or_default().record(r,id);
         assert!(!same,"resident accepted own household contract {}",r.id);
@@ -161,6 +176,11 @@ fn actual_recalled_sources_and_completed_deliveries(){
             }
         }
     }
+    let hired=rows.values().filter(|r|c.visitors.contains_key(&r.issuer)&&r.status=="fulfilled").count();
+    let freight=rows.values().filter(|r|c.visitors.contains_key(&r.issuer)&&r.status=="fulfilled"&&!c.items[&r.reward.resource].medium).count();
+    println!("CARAVAN-HIRE fulfilled={hired} inKind={freight} peakWalks={}",journeys.values().max().unwrap());
+    assert!(freight>0&&freight<hired);
+    assert!(hired>0);
     assert_eq!(rows.len() as u64,g.obligations.next);
     assert!(outside.fulfilled>0);
     println!("COLLECTED {}",json!({"closed":closed,"overdue":overdue,"drankReturnedFulfilled":drank}));
