@@ -41,6 +41,9 @@ pub(crate) struct Reward {
     pub resource:String,pub qty:i64,account:Option<String>,purpose:Option<String>,
 }
 impl Agreement {
+    pub(super) fn expired_refund(&self)->Option<(String,i64)>{
+        (self.expired&&self.reward.account.is_some()).then(||(self.reward.resource.clone(),self.reward.qty))
+    }
     pub(crate) fn share_due(&self)->Option<i64>{
         self.reward.account.is_none().then(||self.deliver.qty-self.reward.qty)
     }

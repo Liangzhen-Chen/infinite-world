@@ -16,6 +16,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const refused=(r,walking=false)=>{
     if(r.code==='E-ACT-STALE')return name(layout.notices.stale);
     const fallback=walking&&r.code==='E-ACT-PRECONDITION'?t('unreachable'):name(r.code,t('failed'));
+    if(!r.facts?.reason&&walking&&r.code==='E-ACT-PRECONDITION')return fallback;
     return r.refusalText??formatRefusal(labels,r,view)??(r.facts?.reason?name(r.facts.reason,fallback):fallback);
   };
   const node=(tag,cls,text='')=>{
@@ -76,7 +77,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   guideBody.append(node('b','',copy.guide.title),node('p','',copy.guide.text));
   try{guideBody.hidden=viewport.localStorage.getItem('atlas.guide')==='closed';}catch{}
-  syncGuide();guide.append(guideToggle,guideBody);field.append(guide);
+  syncGuide();guide.append(guideToggle,guideBody);sidebar.prepend(guide);
 
   let view, level='street', cursor, focus, lastReply, trail, moving=false, destination;
   let arrivals,running=false,travelling=false,stopRequested=false, rendering=false, lastSite, lastTown, traded, pendingTrade;
@@ -247,7 +248,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const talk=addOns.get('narrator')?.render;
     speech.textContent=person?talk?.({person,offers,now:view.now})??
       (person.activity==='sleeping'?t('silent'):t('tale',lead,t(reply))):[lead,name(view.scene.facility),name(view.here.place)].filter(Boolean).join(' · ');
-    if(person)facts.append(node('p','',copy.activity[person.activity]??t(person.activity)));
+    if(person)facts.append(node('p','',copy.activity[person.activity]??copy.unknown.action));
     if(focus.crowd){
       const crowd=node('div','crowd');
       for(const p of [...view.scene.people].sort((a,b)=>b.listings.length-a.listings.length)){

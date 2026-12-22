@@ -134,11 +134,18 @@ fn delivery(block:Option<&str>){
     let action=c.actions.keys().find(|a|c.primitive(a).is_some_and(|p|p["op"]=="obligation.fulfill")).unwrap();
     if let Some(reason)=block{
         let refused=menu.unavailable.iter().find(|a|a["act"]==*action);
-        assert_eq!(refused.map(|a|&a["facts"]),Some(&json!({"reason":reason})),"{reason}");
+        let expected=if busy||block==Some("why_delivery_asleep"){
+            let due=if busy{
+                s.game.minute+s.game.craft_plan(c,maker,recipe,1,s.game.minute,None).unwrap().minutes
+            }else{s.game.minute+c.day};
+            json!({"reason":reason,"busySubject":maker,"busyActivity":if busy{"working"}else{"sleeping"},
+                "busyUntilDay":due/c.day,"busyUntilMinuteOfDay":due%c.day,"busyMine":false,"busyCanStop":false})
+        }else{json!({"reason":reason})};
+        assert_eq!(refused.map(|a|&a["facts"]),Some(&expected),"{reason}");
         let body=json!({"payload":"act","act":action,"targets":{"id":r["id"],"goods":food}});
         assert_eq!(menu.choose(action,&body).err(),Some(reason));
         let reply=s.dispatch("act",json!({"seat":worker,"route":"menu","body":body})).unwrap();
-        assert_eq!(reply["facts"],json!({"reason":reason}),"{reply}");
+        assert_eq!(reply["facts"],expected,"{reply}");
         assert_eq!(reply["advancedMinutes"],0);
     }
     let c=&s.data;

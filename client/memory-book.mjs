@@ -356,7 +356,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
       const promise = counterparty === null
         ? fillCopy(status === 'open' ? words.agreementOpen : words.agreementPending, values)
         : fillCopy(words.agreementAccepted, { ...values, counterparty: text.name(counterparty, 'person', 'counterparty') });
-      const escrow = reward.locked ? fillCopy(words.escrow, {
+      const escrow = reward.locked ? fillCopy(status === 'expired' ? words.escrowRefunded : words.escrow, {
         item: text.name(reward.resource, 'item', 'reward.resource'), amount: amount(/** @type {Goods} */ (reward), 'reward'),
       }) : words.noEscrow;
       const remaining = group !== 'ongoing' ? '' : expiresIn === 0 ? words.timeReached

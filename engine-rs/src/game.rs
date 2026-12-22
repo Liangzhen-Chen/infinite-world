@@ -74,6 +74,16 @@ pub enum Action {
     Stow { direction: crate::data::Direction, owner:String, key: String, qty: i64, to: Option<String> },
 }
 
+impl Action {
+    pub(crate) fn activity(&self)->&'static str{
+        match self{
+            Self::Work{..}=>"gathering",Self::Craft{..}=>"working",Self::Walk{..}=>"walking",
+            Self::Sleep=>"sleeping",Self::Ingest{..}=>"eating",Self::Stow{..}=>"packing",
+            Self::Wait|Self::Await=>"idle",
+        }
+    }
+}
+
 #[derive(Serialize,serde::Deserialize)]
 pub struct Actor {
     pub body: Body,
@@ -907,6 +917,7 @@ impl Game {
         self.record(c,body.clone());
         let mut path=Vec::new();
         let mut reached=false;
+        let mut refusal_targets=body["targets"].clone();
         let result = (|| {
             if let Some(who)=subject.as_deref(){
                 if let Some(reason)=crate::motion::Phase::Menu(primitive["op"].as_str().unwrap_or_default()).refusal(self.actors[who].incapacity(c)){
@@ -914,8 +925,8 @@ impl Game {
                 }
             }
             let menu=menu.ok_or("E-ACT-BUSY")?;
-            if let Some(&reason)=menu.causes.get(id){return Err(reason.into());}
             let selection = menu.choose(id,body)?;
+            refusal_targets=json!(selection.targets);
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
             let Some(actor) = subject else {
                 if op != "create" {return Err(DENIED.into());}
@@ -986,6 +997,9 @@ impl Game {
             }
         }
         let mut receipt=self.receipt(before,result);
+        if receipt["result"]=="rejected"{
+            if let Some(who)=self.subject(seat).ok().flatten(){self.explain_refusal(c,who,&mut receipt,&refusal_targets);}
+        }
         if receipt["result"]=="rejected" && self.events.last().is_none_or(|event|event["seq"]!=self.seq()){
             self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"code":receipt["code"]}));
         }

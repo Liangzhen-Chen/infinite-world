@@ -44,13 +44,13 @@ const SLOT:&str="E-ACT-SLOT";
 impl Menu {
     pub fn choose(&self,id:&str,body:&Value)->Result<Selection,Refusal>{
         if let Some(blocked)=self.blocked_targets.get(id){
-            if let Some(target)=body["targets"]["id"].as_str(){
+            if let Some(target)=body["targets"]["id"].as_str().or_else(||body["targets"]["offer"].as_str()){
                 if let Some(&reason)=blocked.get(target){return Err(reason);}
             }else if blocked.len()==1&&!self.rows.iter().any(|r|r["act"]==id){
                 return Err(*blocked.values().next().unwrap());
             }
         }
-        let row = self.rows.iter().find(|r|r["act"]==id).ok_or(DENIED)?;
+        let row = self.rows.iter().find(|r|r["act"]==id).ok_or_else(||self.causes.get(id).copied().unwrap_or(DENIED))?;
         if body.get("cell").is_some() {
             if row["op"]!="walk" || ["slots","numbers","targets","leg","stop"].iter().any(|k|body.get(k).is_some()) {return Err(SLOT);}
             return Ok(Selection::default());
@@ -279,7 +279,14 @@ impl Game {
             if !a.lost && !travelling {
                 let terms:Vec<_>=self.known_agreements(id).map(|r|r.shown()).collect();
                 if !terms.is_empty(){out["obligations"]=json!(terms);}
-                out["offers"]=json!(v.offers.iter().map(|o|o.shown(v.minute)).collect::<Vec<_>>());
+                out["offers"]=json!(v.offers.iter().map(|o|{
+                    let mut row=o.shown(v.minute);
+                    let targets=json!({"offer":o.id});
+                    for key in ["makerCannot","cannot"]{
+                        if row[key].is_object(){self.explain_refusal(c,id,&mut row[key],&targets);}
+                    }
+                    row
+                }).collect::<Vec<_>>());
             }
             out["self"]=json!({"subject":id,"reshape":a.reshape.as_ref().map(|r|r.shown(c,self,a.site())),"accounts":accounts,
                 "notices":self.events.iter().rev().filter(|e|e["ok"]==true&&e.get("fact").is_none()&&e["actor"]==id&&e["audience"].get(id).is_some()

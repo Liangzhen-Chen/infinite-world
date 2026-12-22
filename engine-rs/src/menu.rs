@@ -19,8 +19,13 @@ impl Game {
                     }
                     menu.rows.push(json!({"act":key,"actionId":key,"op":"walk","group":rule["menu"]["group"],
                         "slots":{"place":[place]},"numbers":{}}));
+                }else if c.primitive(key).is_some(){
+                    menu.causes.insert(key.clone(),"E-ACT-BUSY");
+                    menu.unavailable.push(json!({"act":key,"actionId":key,"group":rule["menu"]["group"],
+                        "slots":{},"code":"E-ACT-BUSY","facts":{}}));
                 }
             }
+            for row in &mut menu.unavailable{self.explain_refusal(c,id,row,&json!({}));}
             return menu;
         }
         let mut v=self.perceive(c,id);
@@ -52,9 +57,22 @@ impl Game {
                     "op":op,"slots":{},"code":"E-ACT-CAPACITY","facts":{"reason":reason}}));
                 continue;
             }
+            if actor.busy(){
+                menu.causes.insert(action.clone(),"E-ACT-BUSY");
+                menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
+                    "op":op,"slots":{},"code":"E-ACT-BUSY","facts":{}}));
+                continue;
+            }
             let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
             if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
             let mut deliveries=std::collections::BTreeMap::new();
+            if matches!(op,"offer.accept"|"offer.counter"){
+                for offer in v.offers.iter().filter(|o|!o.mine){
+                    if let Some(reason)=offer.reason.or(offer.cannot){
+                        menu.blocked_targets.entry(action.clone()).or_default().insert(offer.id.to_owned(),reason);
+                    }
+                }
+            }
             if op=="obligation.accept"{
                 for agreement in self.expired_invitations(id){
                     if let Err(reason)=agreement.check_time(self.minute){
@@ -249,6 +267,10 @@ impl Game {
                 menu.unavailable.push(json!({"act":action,"actionId":action,"group":rule["menu"]["group"],
                     "op":op,"slots":{},"code":code,"facts":facts}));
             }
+        }
+        for row in &mut menu.unavailable{
+            let targets=row["slots"].clone();
+            self.explain_refusal(c,id,row,&targets);
         }
         menu
     }

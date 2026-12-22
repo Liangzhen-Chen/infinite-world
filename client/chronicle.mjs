@@ -189,6 +189,7 @@ export function chronicleText(labels, copy, warn) {
 export function projectChronicleEvent(event) {
   const type = event.type;
   const fields = events.get(type)?.slice(1) ?? [];
+  if (type === 'expireAgreement' && Object.hasOwn(event, 'wanted')) fields.push('wanted');
   /** @type {{type?: string} & Record<string, unknown>} */
   const projected = { type };
   for (const field of [...fields, 'location', 'duration', 'started']) {
@@ -218,6 +219,7 @@ export function formatChronicle(event, labels, copy = zh) {
     return { text: copy.unknownEvent, category: 'sights', warnings: [{ code: 'unknown-event', type }] };
   }
   const [category, ...keys] = fields;
+  if (type === 'expireAgreement' && Object.hasOwn(event, 'wanted')) keys.push('wanted');
   /** @type {ChronicleWarning[]} */
   const warnings = [];
   const resolver = chronicleText(labels, copy, warning => warnings.push({ ...warning, type }));
@@ -241,6 +243,9 @@ export function formatChronicle(event, labels, copy = zh) {
   }
   if (isGameMinute(event.duration)) names.duration = formatGameDuration(event.duration, copy);
   let text = fillCopy(names.duration && Object.hasOwn(copy.timed, type) ? copy.timed[type] : copy.events[type], names);
+  if (type === 'expireAgreement' && names.wanted && Object.hasOwn(event, 'wantedQuantity')) {
+    text += fillCopy(copy.refund, { item: names.wanted });
+  }
   if (event.started && typeof event.started === 'object' && 'day' in event.started && 'minuteOfDay' in event.started
       && isGameMinute(event.started.day) && isGameMinute(event.started.minuteOfDay)) {
     text = fillCopy(copy.since, { time: formatGameTime({day:event.started.day, minuteOfDay:event.started.minuteOfDay}, copy), event:text });
@@ -261,22 +266,20 @@ export function formatReceipt(labels, op, reply) {
   return action ? fillCopy(zh.receipt, { action, result }) : result;
 }
 
-/** 只解释引擎拒因，活动来自同次主观画面；不知道具体是谁时保留原拒因。
+/** 只渲染引擎当次拒因事实；不从画面或目标反推主体，也不采用旧画面的活动。
  * @param {Dictionary} labels @param {any} reply @param {any} [view] @param {any} [targets]
  */
 export function formatRefusal(labels, reply, view, targets = {}) {
   const reason = reply.facts?.reason ?? reply.code;
-  if (Object.hasOwn(zh.rejections, reason)) return zh.rejections[reason];
-  if (reason === 'why_delivery_busy' || reason === 'why_maker_busy' || reason === 'why_delivery_asleep') {
-    const id = reply.slots?.id ?? targets.id;
-    const issuer = view?.obligations?.find(row => row.id === id)?.issuer;
-    const person = reason === 'why_maker_busy'
-      ? view?.scene?.people.find(p => p.listings.includes(targets.offer))
-      : view?.scene?.people.find(p => p.id === issuer);
-    const activity = person && zh.activity[person.activity];
-    if (activity) return fillCopy(reason === 'why_maker_busy' ? zh.busyTrade : zh.busyDelivery, { activity });
-  }
-  return displayLabel(labels, reason);
+  const text = displayLabel(labels, reason);
+  const facts = reply.facts;
+  const subject = displayLabel(labels, facts?.busySubject);
+  const activity = zh.activity[facts?.busyActivity];
+  if (!subject || !activity || !isGameMinute(facts.busyUntilDay) || !isGameMinute(facts.busyUntilMinuteOfDay)
+      || typeof facts.busyMine !== 'boolean' || typeof facts.busyCanStop !== 'boolean') return text;
+  const until = formatGameTime({day:facts.busyUntilDay, minuteOfDay:facts.busyUntilMinuteOfDay});
+  const advice = !facts.busyMine ? zh.busyOther : facts.busyCanStop ? zh.busyStop : zh.busyWait;
+  return [text, fillCopy(zh.busy, {subject,activity,until}), advice].filter(Boolean).join('');
 }
 
 /** @param {number} minute @param {number} dayLength */
