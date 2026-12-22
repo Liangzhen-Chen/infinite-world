@@ -48,6 +48,7 @@ fn residents_vary_payment_and_deadlines(){
     let mut prior=BTreeMap::<_,&Agreement>::new();
     let mut duplicate=None;
     for r in rows{
+        if r.status=="breached"{println!("BREACH {} {}",json!(r),json!(walks.get(&r.id)));}
         let mode=if r.reward.account.is_none(){"split"}else if c.items[&r.reward.resource].medium{"cash"}else{"goods"};
         let group=kind.get(&r.issuer).map_or("visitor",String::as_str);
         let reason=if r.status=="cancelled"{

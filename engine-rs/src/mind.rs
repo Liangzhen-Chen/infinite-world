@@ -515,7 +515,7 @@ impl Game{
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let delivery=belief.agreements.iter().find(|r|r.counterparty.as_deref()==Some(id))
+        let delivery=belief.agreements.iter().find(|r|r.deliver.source.is_none()&&r.counterparty.as_deref()==Some(id))
             .map(|r|r.place.as_str());
         let commerce=delivery.is_some()||belief.supply_contract||
             belief.market_active||!belief.craft.is_empty()||!v.offers.is_empty()||belief.recall.job.is_some()||belief.order_active;

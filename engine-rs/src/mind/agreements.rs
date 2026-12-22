@@ -257,15 +257,15 @@ impl Game{
                 if point==v.site||b.unslowed(&r.deliver.resource,r.deliver.qty.into())<i128::from(r.deliver.qty){continue;}
                 let Some(dt)=b.assignment_time(c,pos,point,&r.deliver.resource,r.deliver.qty) else{continue};
                 if dt>=r.duration||!b.affords(dt){continue;}
-                if r.share_due().is_some(){
-                    if b.needed_share(o.give)<=0||b.lasts(o.give,o.qty.into())*i128::from(c.day)<i128::from(dt)*i128::from(UNIT){continue;}
-                }else if !b.may_sell(o,&[],dt){continue;}
+                // 指定取用点提供原料，承约人出工，不从自家库里卖货。仍按本人缺粮或缺周转金择工。
+                if b.needed_share(o.give)<=0&&(!c.products.medium[o.give.0]||b.payer){continue;}
+                if r.share_due().is_some()&&b.lasts(o.give,o.qty.into())*i128::from(c.day)<i128::from(dt)*i128::from(UNIT){continue;}
                 dt
             }else{
                 let Some((_,dt))=b.provision(c,pos,o) else{continue};
+                if !b.pays_for_time(o,dt){continue;}
                 dt
             };
-            if !b.pays_for_time(o,dt){continue;}
             if c.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
             candidates.push((r,o,dt.max(1)));
         }
