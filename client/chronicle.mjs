@@ -41,6 +41,11 @@ const events = new Map([
   ['weather', ['sights', 'weather', 'place']],
 ]);
 
+const roles = { actor: 'person', counterparty: 'person', wanted: 'item', location: 'place' };
+const quantityFields = ['item', 'wanted'];
+const minutesPerHour = 60;
+const hoursPerDay = 24;
+
 /** @param {unknown} value @returns {value is string} */
 export function isDisplayText(value) {
   return typeof value === 'string' && /\p{Script=Han}/u.test(value)
@@ -72,9 +77,101 @@ export function amountText(value) {
  */
 export function fillCopy(template, values) {
   return template.replace(/\{([a-zA-Z]+)\}/g, (_, field) => {
-    if (!Object.hasOwn(values, field)) throw new TypeError('E-CHRONICLE-COPY');
-    return String(values[field]);
+    const value = Object.hasOwn(values, field) ? values[field] : undefined;
+    if (typeof value !== 'string' && !Number.isFinite(value)) throw new TypeError('E-CHRONICLE-COPY');
+    return String(value);
   });
+}
+
+/** @param {unknown} value @returns {value is number} */
+export function isGameMinute(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** HUD 的 day 从零起算。 @param {number} day @param {typeof zh} [copy] */
+export function formatGameDay(day, copy = zh) {
+  if (!isGameMinute(day) || !Number.isSafeInteger(day + 1)) throw new TypeError('E-CHRONICLE-DAY');
+  return fillCopy(copy.day, { day: day + 1 });
+}
+
+/** @param {number} minuteOfDay */
+export function formatGameClock(minuteOfDay) {
+  if (!isGameMinute(minuteOfDay)) throw new TypeError('E-CHRONICLE-CLOCK');
+  return [Math.floor(minuteOfDay / minutesPerHour), minuteOfDay % minutesPerHour]
+    .map(value => String(value).padStart(2, '0')).join(':');
+}
+
+/** @param {{day: number, minuteOfDay: number}} at @param {typeof zh} [copy] */
+export function formatGameTime(at, copy = zh) {
+  return fillCopy(copy.clock, { day: formatGameDay(at.day, copy), clock: formatGameClock(at.minuteOfDay) });
+}
+
+/** 只格式化引擎给出的时长，不从时钟推算。 @param {number} minutes @param {typeof zh} [copy] */
+export function formatGameDuration(minutes, copy = zh) {
+  if (!isGameMinute(minutes)) throw new TypeError('E-CHRONICLE-DURATION');
+  const totalHours = Math.floor(minutes / minutesPerHour);
+  const day = Math.floor(totalHours / hoursPerDay);
+  const hour = totalHours % hoursPerDay;
+  const minute = minutes % minutesPerHour;
+  return [
+    day > 0 && fillCopy(copy.duration.day, { value: day }),
+    hour > 0 && fillCopy(copy.duration.hour, { value: hour }),
+    (minute > 0 || minutes === 0) && fillCopy(copy.duration.minute, { value: minute }),
+  ].filter(Boolean).join('');
+}
+
+/**
+ * @param {Dictionary} labels @param {typeof zh} copy
+ * @param {(issue: ChronicleWarning) => void} warn
+ */
+export function chronicleText(labels, copy, warn) {
+  /** @param {unknown} key @param {string} field */
+  function lookup(key, field) {
+    if (typeof key !== 'string' || !key.trim()) {
+      warn({ code: key == null || key === '' ? 'missing-field' : 'invalid-field', field });
+      return;
+    }
+    const name = displayLabel(labels, key);
+    if (name === undefined) warn({ code: 'missing-label', field, label: key });
+    return name;
+  }
+  return {
+    /** @param {unknown} key @param {keyof typeof zh.unknown} role @param {string} [field] */
+    name(key, role, field = role) {
+      return lookup(key, field) ?? copy.unknown[role];
+    },
+    /** @param {unknown} value @param {unknown} unit @param {string} field */
+    amount(value, unit, field) {
+      const qty = amountText(value);
+      const name = lookup(unit, field + '.unit');
+      if (qty === undefined) {
+        warn({ code: value == null ? 'missing-field' : 'invalid-field', field: field + '.qty' });
+        return;
+      }
+      return name === undefined ? fillCopy(copy.amountWithoutUnit, { qty }) : fillCopy(copy.amount, { qty, unit: name });
+    },
+  };
+}
+
+/**
+ * Copies only fields used by the event projection, in a stable order for exact retransmission checks.
+ * @param {ChronicleEvent} event @returns {ChronicleEvent}
+ */
+export function projectChronicleEvent(event) {
+  const type = event.type;
+  const fields = events.get(type)?.slice(1) ?? [];
+  /** @type {{type?: string} & Record<string, unknown>} */
+  const projected = { type };
+  for (const field of [...fields, 'location']) {
+    if (Object.hasOwn(event, field)) projected[field] = event[field];
+  }
+  for (const field of quantityFields) {
+    const key = field + 'Quantity';
+    if (!fields.includes(field) || !Object.hasOwn(event, key)) continue;
+    const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[key]);
+    projected[key] = { qty: quantity?.qty, unit: quantity?.unit };
+  }
+  return projected;
 }
 
 /**
@@ -94,38 +191,24 @@ export function formatChronicle(event, labels, copy = zh) {
   const [category, ...keys] = fields;
   /** @type {ChronicleWarning[]} */
   const warnings = [];
+  const resolver = chronicleText(labels, copy, warning => warnings.push({ ...warning, type }));
   /** @type {Record<string, string>} */
   const names = {};
-  /** @param {unknown} key @param {string} field */
-  function nameOf(key, field) {
-    if (typeof key !== 'string' || !key.trim()) {
-      warnings.push({ code: key == null || key === '' ? 'missing-field' : 'invalid-field', type, field });
-      return;
-    }
-    const name = displayLabel(labels, key);
-    if (name === undefined) warnings.push({ code: 'missing-label', type, field, label: key });
-    return name;
-  }
   for (const field of keys) {
-    const name = nameOf(Object.hasOwn(event, field) ? event[field] : undefined, field);
-    if (name !== undefined) names[field] = name;
+    const role = /** @type {keyof typeof zh.unknown} */ (roles[field] ?? field);
+    names[field] = resolver.name(Object.hasOwn(event, field) ? event[field] : undefined, role, field);
   }
-  const message = copy.events[type];
-  const complete = warnings.length === 0;
-  for (const field of ['item', 'wanted']) {
+  for (const field of quantityFields) {
     if (!Object.hasOwn(names, field)) continue;
     const quantityField = field + 'Quantity';
     if (!Object.hasOwn(event, quantityField)) continue;
     const quantity = /** @type {{qty?: number | string, unit?: string}} */ (event[quantityField]);
-    const qty = amountText(quantity?.qty);
-    const unit = nameOf(quantity?.unit, quantityField + '.unit');
-    if (qty === undefined) warnings.push({ code: quantity?.qty == null ? 'missing-field' : 'invalid-field', type, field: quantityField + '.qty' });
-    if (qty !== undefined && unit !== undefined) names[field] = fillCopy(copy.quantity, { qty, unit, item: names[field] });
+    const amount = resolver.amount(quantity?.qty, quantity?.unit, quantityField);
+    if (amount !== undefined) names[field] = fillCopy(copy.quantity, { amount, item: names[field] });
   }
-  let text = complete ? fillCopy(message.detail, names) : message.plain;
-  if (Object.hasOwn(event, 'location')) {
-    const place = nameOf(event.location, 'location');
-    if (place !== undefined) text += fillCopy(copy.location, { place });
+  let text = fillCopy(copy.events[type], names);
+  if (Object.hasOwn(event, 'location') && !(keys.includes('place') && event.location === event.place)) {
+    text += fillCopy(copy.location, { place: resolver.name(event.location, 'place', 'location') });
   }
   return { text, category, warnings };
 }

@@ -1,311 +1,229 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
-import { amountText, displayLabel, fillCopy, formatChronicle, isDisplayText } from './chronicle.mjs';
+import {
+  amountText, chronicleText, fillCopy, formatChronicle, formatGameDay,
+  formatGameDuration, formatGameTime, isGameMinute, projectChronicleEvent,
+} from './chronicle.mjs';
 
 /** @typedef {import('./chronicle.mjs').Dictionary} Dictionary */
+/** @typedef {import('./chronicle.mjs').ChronicleEvent} Event */
 /** @typedef {import('./chronicle.mjs').ChronicleWarning} Warning */
-/** @typedef {import('./chronicle.mjs').EventCategory} Category */
 /** @typedef {'all' | 'trade' | 'work' | 'sights'} Filter */
 /** @typedef {'ongoing' | 'fulfilled' | 'closed'} AgreementGroup */
-/** @typedef {{day: number, minute: number, sequence: number, minuteOfDay?: number}} Stamp */
-/** @typedef {{id: string, kind: string, at: Stamp} & Readonly<Record<string, unknown>>} Fact */
+/** @typedef {'open' | 'active' | 'fulfilled' | 'breached' | 'cancelled' | 'expired'} AgreementStatus */
+/** @typedef {{day: number, minute: number, sequence: number, minuteOfDay: number}} Stamp */
+/** @typedef {{id: string, kind: string, source: string, at: Stamp} & Readonly<Record<string, unknown>>} Fact */
 /** @typedef {{observerId: string, records: readonly Fact[]}} SubjectiveBatch */
-/** @typedef {{resource?: string, qty?: string | number, unit?: string, locked?: boolean}} Goods */
-/** @typedef {{id?: string, issuer?: string, counterparty?: string | null, place?: string,
- * status?: string, deliver?: Goods, reward?: Goods, deadlineMinute?: number | null, expiresAtMinute?: number}} Agreement */
-/** @typedef {{id: string, kind: string, at: Readonly<Stamp>, text: string,
- * subject: string | null, category: Category | null, status: AgreementGroup | null,
- * deadline: number | null, identity: string | null, interaction: string | null}} Entry */
+/** @typedef {{resource: string, qty: string | number, unit?: string}} Goods */
+/** @typedef {{id: string, issuer: string, counterparty: string | null, place: string,
+ * status: AgreementStatus, expiresIn: number | null, deliver: Goods,
+ * reward: {locked: boolean, resource?: string, qty?: string | number, unit?: string}}} Agreement */
+/** @typedef {{id: string, source: string, at: Stamp}} FactKey */
+/** @typedef {FactKey & {kind: 'event', event: Event}} EventFact */
+/** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event}} Encounter */
+/** @typedef {FactKey & {kind: 'visit', place: string}} Visit */
+/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string}} Price */
+/** @typedef {FactKey & {kind: 'agreement', agreement: Agreement}} AgreementFact */
+/** @typedef {EventFact | Encounter | Visit | Price | AgreementFact} ProjectedFact */
 
 const filters = /** @type {const} */ (['all', 'trade', 'work', 'sights']);
-const categories = new Set(['travel', 'trade', 'work', 'sights']);
-const eventSources = new Set(['self', 'firsthand', 'heard']);
+const sources = new Set(['self', 'firsthand', 'heard']);
 const groups = /** @type {const} */ (['ongoing', 'fulfilled', 'closed']);
-/** @type {ReadonlyMap<string, AgreementGroup>} */
-const agreementStatus = new Map([
-  ['open', 'ongoing'], ['active', 'ongoing'], ['fulfilled', 'fulfilled'],
-  ['breached', 'closed'], ['cancelled', 'closed'],
-]);
-const kinds = new Set(['event', 'encounter', 'visit', 'price', 'agreement']);
+/** @type {Readonly<Record<AgreementStatus, AgreementGroup>>} */
+const agreementGroups = {
+  open: 'ongoing', active: 'ongoing', fulfilled: 'fulfilled',
+  breached: 'closed', cancelled: 'closed', expired: 'closed',
+};
+
+/** @param {string} code @param {string} field @param {string} [id] @returns {never} */
+function fail(code, field, id) {
+  throw Object.assign(new TypeError('E-MEMORY-' + code + ': ' + field), { code, field, id });
+}
 
 /** @param {unknown} value @returns {value is string} */
-function key(value) {
+function isKey(value) {
   return typeof value === 'string' && value.trim() !== '';
 }
 
-/** @param {unknown} value @returns {value is number} */
-function minute(value) {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+/** @param {unknown} value @param {string} field @param {string} [id] */
+function key(value, field, id) {
+  if (!isKey(value)) fail('FIELD', field, id);
+  return value;
 }
 
-/** @param {Stamp} stamp */
-function timeOf(stamp) {
-  if (!minute(stamp?.day) || !minute(stamp.minute) || !minute(stamp.sequence)) return;
-  if (stamp.minuteOfDay !== undefined && !minute(stamp.minuteOfDay)) return;
-  const { day, minute: absolute, sequence, minuteOfDay } = stamp;
-  return Object.freeze({ day, minute: absolute, sequence, ...(minuteOfDay === undefined ? {} : { minuteOfDay }) });
+/** @param {unknown} value @param {string} field @param {string} [id] */
+function gameMinute(value, field, id) {
+  if (!isGameMinute(value)) fail('FIELD', field, id);
+  return value;
 }
 
-/** @param {Stamp} at @param {typeof zh.memory} copy */
-function timeText(at, copy) {
-  return at.minuteOfDay === undefined
-    ? fillCopy(copy.day, { day: at.day })
-    : fillCopy(copy.clock, { day: at.day, minuteOfDay: at.minuteOfDay });
+/** @param {unknown} value @param {string} field @param {string} id */
+function quantity(value, field, id) {
+  if (amountText(value) === undefined) fail('FIELD', field, id);
+  return /** @type {number | string} */ (value);
 }
 
-/** @param {Entry} a @param {Entry} b */
+/** @param {Event} event @param {string} field @param {string} id */
+function eventFact(event, field, id) {
+  key(event?.type, field + '.type', id);
+  return projectChronicleEvent(event);
+}
+
+/** @param {Goods} row @param {string} field @param {string} id */
+function goods(row, field, id) {
+  return {
+    resource: key(row?.resource, field + '.resource', id),
+    qty: quantity(row?.qty, field + '.qty', id),
+    ...(row?.unit === undefined ? {} : { unit: key(row.unit, field + '.unit', id) }),
+  };
+}
+
+/** @param {Agreement} row @param {string} factId */
+function agreementFact(row, factId) {
+  const id = key(row?.id, 'agreement.id', factId);
+  const status = row.status;
+  if (!isKey(status) || !Object.hasOwn(agreementGroups, status)) fail('FIELD', 'agreement.status', factId);
+  const counterparty = row.counterparty === null ? null : key(row.counterparty, 'agreement.counterparty', factId);
+  if (status === 'open' && counterparty !== null) fail('FIELD', 'agreement.counterparty', factId);
+  const expiresIn = row.expiresIn === null && agreementGroups[status] !== 'ongoing'
+    ? null : gameMinute(row.expiresIn, 'agreement.expiresIn', factId);
+  if (typeof row.reward?.locked !== 'boolean') fail('FIELD', 'agreement.reward.locked', factId);
+  return {
+    id, status, counterparty, expiresIn,
+    issuer: key(row.issuer, 'agreement.issuer', factId),
+    place: key(row.place, 'agreement.place', factId),
+    deliver: goods(row.deliver, 'agreement.deliver', factId),
+    reward: row.reward.locked
+      ? { locked: true, ...goods(row.reward, 'agreement.reward', factId) }
+      : { locked: false },
+  };
+}
+
+/** @param {Fact} fact @param {string} observerId @returns {ProjectedFact} */
+function normalize(fact, observerId) {
+  const id = key(fact?.id, 'id');
+  const source = key(fact.source, 'source', id);
+  if (!sources.has(source)) fail('FIELD', 'source', id);
+  const day = gameMinute(fact.at?.day, 'at.day', id);
+  if (!Number.isSafeInteger(day + 1)) fail('FIELD', 'at.day', id);
+  const at = {
+    day,
+    minute: gameMinute(fact.at?.minute, 'at.minute', id),
+    minuteOfDay: gameMinute(fact.at?.minuteOfDay, 'at.minuteOfDay', id),
+    sequence: gameMinute(fact.at?.sequence, 'at.sequence', id),
+  };
+  const base = { id, source, at };
+  const kind = fact.kind;
+  if (kind === 'event') return { ...base, kind, event: eventFact(/** @type {Event} */ (fact.event), 'event', id) };
+  if (kind === 'agreement') {
+    return { ...base, kind, agreement: agreementFact(/** @type {Agreement} */ (fact.agreement), id) };
+  }
+  if (kind !== 'encounter' && kind !== 'visit' && kind !== 'price') fail('FIELD', 'kind', id);
+  // These three record kinds are the engine's firsthand projections. A contradictory source is a malformed row.
+  if (source !== 'firsthand') fail('FIELD', 'source', id);
+  const place = key(fact.place, 'place', id);
+  if (kind === 'visit') return { ...base, kind, place };
+  if (kind === 'price') return {
+    ...base, kind, place, item: key(fact.item, 'item', id),
+    quantity: quantity(fact.quantity, 'quantity', id), unit: key(fact.unit, 'unit', id),
+    amount: quantity(fact.amount, 'amount', id), currency: key(fact.currency, 'currency', id),
+  };
+  const person = key(fact.person, 'person', id);
+  if (person === observerId) fail('SELF-ENCOUNTER', 'person', id);
+  return {
+    ...base, kind, place, person,
+    identity: fact.identity == null ? undefined : key(fact.identity, 'identity', id),
+    interaction: fact.interaction == null ? undefined : eventFact(/** @type {Event} */ (fact.interaction), 'interaction', id),
+  };
+}
+
+/** @param {FactKey} a @param {FactKey} b */
 function newest(a, b) {
   return b.at.minute - a.at.minute || b.at.sequence - a.at.sequence
     || (a.id < b.id ? -1 : Number(a.id > b.id));
 }
 
-/** @param {Entry[]} rows */
-function latestBySubject(rows) {
-  const seen = new Set();
-  return rows.filter(({ subject }) => {
-    if (seen.has(subject)) return false;
-    seen.add(subject);
-    return true;
-  });
+/**
+ * A complete engine-projected view for the expected observer. Engine fact IDs are immutable
+ * within this view and across retransmission, for example an event sequence and its fact
+ * ordinal when one event projects several rows. at.sequence is engine ordering, not arrival
+ * order. Never derive an ID from a name, time, translated string, or content.
+ * @param {string} observerId @param {SubjectiveBatch} batch
+ */
+export function projectMemoryBook(observerId, batch) {
+  key(observerId, 'observerId');
+  if (batch?.observerId !== observerId) fail('OBSERVER', 'observerId');
+  if (!Array.isArray(batch.records)) fail('FIELD', 'records');
+  /** @type {Map<string, ProjectedFact>} */
+  const unique = new Map();
+  for (const fact of batch.records) {
+    const row = normalize(fact, observerId);
+    const prior = unique.get(row.id);
+    if (prior === undefined) unique.set(row.id, row);
+    else if (JSON.stringify(prior) !== JSON.stringify(row)) fail('CONFLICT', 'id', row.id);
+  }
+
+  const rows = [...unique.values()].sort(newest);
+  /** @type {Map<number, EventFact[]>} */
+  const recent = new Map();
+  /** @type {Map<string, {lastSeen: Encounter, lastIdentity?: Encounter, lastInteraction?: Encounter}>} */
+  const people = new Map();
+  /** @type {Map<string, Visit>} */
+  const places = new Map();
+  /** @type {Price[]} */
+  const prices = [];
+  /** @type {Map<string, AgreementFact>} */
+  const agreements = new Map();
+  for (const row of rows) {
+    switch (row.kind) {
+      case 'event':
+        if (!recent.has(row.at.day)) recent.set(row.at.day, []);
+        recent.get(row.at.day).push(row);
+        break;
+      case 'encounter': {
+        if (!people.has(row.person)) people.set(row.person, { lastSeen: row });
+        const person = people.get(row.person);
+        if (row.identity !== undefined) person.lastIdentity ??= row;
+        if (row.interaction !== undefined) person.lastInteraction ??= row;
+        break;
+      }
+      case 'visit':
+        if (!places.has(row.place)) places.set(row.place, row);
+        break;
+      case 'price':
+        prices.push(row);
+        break;
+      case 'agreement':
+        if (!agreements.has(row.agreement.id)) agreements.set(row.agreement.id, row);
+        break;
+    }
+  }
+  return {
+    recent: [...recent].map(([day, events]) => ({ day, events })),
+    people: [...people.values()],
+    places: [...places.values()],
+    prices,
+    agreements: [...agreements.values()],
+  };
 }
 
 /**
- * One book per controlled actor per save. The producer only sends actor-visible facts.
- * Stable producer IDs deduplicate retransmissions. A new observation has its own ID,
- * even if it concerns the same person, place, quote or agreement.
+ * @param {HTMLElement} container @param {ReturnType<projectMemoryBook>} view @param {Dictionary} labels
+ * @param {{filter?: Filter, copy?: typeof zh}} [options]
  */
-export class MemoryBook {
-  #observerId;
-  /** @type {Map<string, Readonly<Entry>>} */
-  #entries = new Map();
-
-  /** @param {string} observerId */
-  constructor(observerId) {
-    if (!key(observerId)) throw new TypeError('E-MEMORY-OBSERVER');
-    this.#observerId = observerId;
-  }
-
-  /**
-   * Event sources are self, firsthand or heard. Encounters, visits and prices
-   * require firsthand. Agreement snapshots carry known terms and observed status.
-   * at.sequence is the upstream order within the same game minute.
-   * @param {SubjectiveBatch} batch @param {Dictionary} labels @param {typeof zh} [copy]
-   */
-  append(batch, labels, copy = zh) {
-    /** @type {Warning[]} */
-    const warnings = [];
-    if (batch?.observerId !== this.#observerId) {
-      return { added: 0, warnings: [{ code: 'wrong-observer' }] };
-    }
-    if (!Array.isArray(batch.records)) return { added: 0, warnings: [{ code: 'invalid-batch' }] };
-    let added = 0;
-    for (const fact of batch.records) {
-      const id = fact?.id;
-      if (key(id) && this.#entries.has(id)) continue;
-      const entry = this.#snapshot(fact, labels, copy, warnings);
-      if (!entry) continue;
-      this.#entries.set(id, Object.freeze(entry));
-      added++;
-    }
-    return { added, warnings };
-  }
-
-  /**
-   * @param {Fact} fact @param {Dictionary} labels @param {typeof zh} copy
-   * @param {Warning[]} warnings @returns {Entry | undefined}
-   */
-  #snapshot(fact, labels, copy, warnings) {
-    const at = timeOf(fact?.at);
-    const id = fact?.id;
-    const kind = fact?.kind;
-    if (!key(id) || !at || !kinds.has(kind)) {
-      warnings.push({ code: 'invalid-fact', id, type: kind });
-      return;
-    }
-    /** @type {Entry} */
-    const entry = { id, kind, at, text: '', subject: null, category: null,
-      status: null, deadline: null, identity: null, interaction: null };
-    if (kind === 'event') {
-      if (!key(fact.source) || !eventSources.has(fact.source)) {
-        warnings.push({ code: 'unobserved-event', id, field: 'source' });
-        return;
-      }
-      const result = formatChronicle(/** @type {import('./chronicle.mjs').ChronicleEvent} */ (fact.event), labels, copy);
-      warnings.push(...result.warnings.map(warning => ({ ...warning, id })));
-      const text = fact.source === 'heard' ? fillCopy(copy.memory.heardEvent, { event: result.text }) : result.text;
-      return { ...entry, text, category: result.category };
-    }
-
-    if (kind !== 'agreement' && fact.source !== 'firsthand') {
-      warnings.push({ code: 'not-firsthand', id, type: kind });
-      return;
-    }
-    const words = copy.memory;
-    const time = timeText(at, words);
-    /** @param {unknown} value @param {string} field @param {string} fallback */
-    function name(value, field, fallback) {
-      const label = displayLabel(labels, value);
-      if (label !== undefined) return label;
-      warnings.push(key(value) ? { code: 'missing-label', id, field, label: value } : { code: 'missing-field', id, field });
-      return fallback;
-    }
-    /** @param {unknown} value @param {unknown} unit @param {string} field */
-    function amount(value, unit, field) {
-      const text = amountText(value);
-      if (text === undefined) {
-        warnings.push({ code: value == null ? 'missing-field' : 'invalid-field', id, field });
-        return words.unknownAmount;
-      }
-      return unit == null ? text : text + ' ' + name(unit, field + '.unit', words.unknownUnit);
-    }
-    if (kind === 'encounter') {
-      if (!key(fact.person) || fact.person === this.#observerId) {
-        warnings.push({ code: 'invalid-person', id, field: 'person' });
-        return;
-      }
-      const person = name(fact.person, 'person', words.unknownPerson);
-      const place = name(fact.place, 'place', words.unknownPlace);
-      const identity = displayLabel(labels, fact.identity) ?? null;
-      if (fact.identity != null && identity === null) {
-        warnings.push(key(fact.identity) ? { code: 'missing-label', id, field: 'identity', label: fact.identity }
-          : { code: 'invalid-field', id, field: 'identity' });
-      }
-      let interaction = null;
-      if (fact.interaction != null) {
-        const result = formatChronicle(/** @type {import('./chronicle.mjs').ChronicleEvent} */ (fact.interaction), labels, copy);
-        warnings.push(...result.warnings.map(warning => ({ ...warning, id })));
-        interaction = result.text;
-      }
-      return { ...entry, subject: fact.person, text: fillCopy(words.encounter, { time, place, person }),
-        identity, interaction };
-    }
-    if (kind === 'visit' || kind === 'price') {
-      if (!key(fact.place)) {
-        warnings.push({ code: 'missing-field', id, field: 'place' });
-        return;
-      }
-      const place = name(fact.place, 'place', words.unknownPlace);
-      if (kind === 'visit') return { ...entry, subject: fact.place, text: fillCopy(words.visit, { time, place }) };
-      const item = name(fact.item, 'item', words.unknownItem);
-      const price = amount(fact.amount, fact.currency, 'amount');
-      const quantity = amount(fact.quantity, fact.unit, 'quantity');
-      return { ...entry, subject: fact.place, text: fillCopy(words.price, { time, place, item, amount: price, quantity }) };
-    }
-
-    const terms = /** @type {Agreement} */ (fact.agreement);
-    if (!key(terms?.id)) {
-      warnings.push({ code: 'missing-field', id, field: 'agreement.id' });
-      return;
-    }
-    if (terms.issuer !== this.#observerId && terms.counterparty !== this.#observerId) {
-      warnings.push({ code: 'not-party', id, type: kind });
-      return;
-    }
-    const status = agreementStatus.get(terms.status);
-    if (!status) {
-      warnings.push({ code: 'unknown-agreement-status', id, field: 'status', label: terms.status });
-      return;
-    }
-    if (terms.status === 'open' && terms.counterparty != null) {
-      warnings.push({ code: 'inconsistent-agreement', id, field: 'counterparty' });
-      return;
-    }
-
-    const issuer = name(terms.issuer, 'issuer', words.unknownPerson);
-    const place = name(terms.place, 'place', words.unknownPlace);
-    const item = name(terms.deliver?.resource, 'deliver.resource', words.unknownItem);
-    const quantity = amount(terms.deliver?.qty, terms.deliver?.unit, 'deliver.qty');
-    const specifics = { issuer, place, item, quantity };
-    let promise = fillCopy(terms.status === 'open' ? words.agreementOpen : words.agreementUnknown, specifics);
-    if (key(terms.counterparty)) {
-      const counterparty = name(terms.counterparty, 'counterparty', words.unknownPerson);
-      promise = fillCopy(words.agreementAccepted, { ...specifics, counterparty });
-    }
-    let deposit = words.unknownEscrow;
-    if (terms.reward?.locked === false) deposit = words.noEscrow;
-    if (terms.reward?.locked === true) {
-      deposit = fillCopy(words.escrow, {
-        amount: amount(terms.reward.qty, terms.reward.unit, 'reward.qty'),
-        item: name(terms.reward.resource, 'reward.resource', words.unknownItem),
-      });
-    }
-    if (typeof terms.reward?.locked !== 'boolean') {
-      warnings.push({ code: terms.reward?.locked == null ? 'missing-field' : 'invalid-field', id, field: 'reward.locked' });
-    }
-    const limit = terms.status === 'open' ? terms.expiresAtMinute : terms.deadlineMinute;
-    const outcome = words.agreementOutcomes[terms.status];
-    return { ...entry, subject: terms.id, status, deadline: minute(limit) ? limit : null,
-      text: [fillCopy(words.agreementSeen, { time }), promise, deposit, outcome].filter(Boolean).join(' ') };
-  }
-
-  /** @param {{filter?: Filter, nowMinute?: number}} [options] */
-  view({ filter = 'all', nowMinute } = {}) {
-    if (!filters.includes(filter) || (nowMinute !== undefined && !minute(nowMinute))) {
-      throw new TypeError('E-MEMORY-VIEW');
-    }
-    const rows = [...this.#entries.values()].sort(newest);
-    /** @type {Map<number, Readonly<Entry>[]>} */
-    const days = new Map();
-    for (const row of rows) {
-      const category = row.category === 'travel' ? 'sights' : row.category;
-      if (row.kind !== 'event' || (filter !== 'all' && category !== filter)) continue;
-      if (!days.has(row.at.day)) days.set(row.at.day, []);
-      days.get(row.at.day).push(row);
-    }
-    const encounters = rows.filter(row => row.kind === 'encounter');
-    const identities = new Map(latestBySubject(encounters.filter(row => row.identity)).map(row => [row.subject, row]));
-    const interactions = new Map(latestBySubject(encounters.filter(row => row.interaction)).map(row => [row.subject, row]));
-    const agreements = latestBySubject(rows.filter(row => row.kind === 'agreement')).map(row => ({
-      ...row,
-      minutesLeft: row.status !== 'ongoing' || row.deadline === null
-        ? null
-        : Math.max(0, row.deadline - Math.max(row.at.minute, nowMinute ?? row.at.minute)),
-    }));
-    return {
-      recent: [...days].map(([day, events]) => ({ day, events })),
-      people: latestBySubject(encounters).map(row => ({
-        ...row, lastIdentity: identities.get(row.subject), lastInteraction: interactions.get(row.subject),
-      })),
-      places: latestBySubject(rows.filter(row => row.kind === 'visit')),
-      prices: rows.filter(row => row.kind === 'price'),
-      agreements,
-    };
-  }
-
-  serialize() {
-    return JSON.stringify({ version: 1, observerId: this.#observerId, entries: [...this.#entries.values()].sort(newest) });
-  }
-
-  /** @param {string} json */
-  static deserialize(json) {
-    const saved = JSON.parse(json);
-    if (saved?.version !== 1 || !Array.isArray(saved.entries)) throw new TypeError('E-MEMORY-SAVE');
-    const book = new MemoryBook(saved.observerId);
-    for (const row of saved.entries) {
-      const at = timeOf(row?.at);
-      if (!key(row?.id) || !at || !kinds.has(row.kind) || !isDisplayText(row.text)
-          || book.#entries.has(row.id)) throw new TypeError('E-MEMORY-SAVE');
-      const { id, kind, text, subject, category, status, deadline, identity, interaction } = row;
-      const event = kind === 'event';
-      const agreement = kind === 'agreement';
-      if ((event ? subject !== null || !categories.has(category) : !key(subject) || category !== null)
-          || (agreement ? !groups.includes(status) || (deadline !== null && !minute(deadline))
-            : status !== null || deadline !== null)
-          || (kind === 'encounter' ? [identity, interaction].some(text => text !== null && !isDisplayText(text))
-            : identity !== null || interaction !== null)) throw new TypeError('E-MEMORY-SAVE');
-      book.#entries.set(id, Object.freeze({ id, kind, at, text, subject, category, status, deadline, identity, interaction }));
-    }
-    return book;
-  }
-}
-
-/**
- * Mounts into a dedicated container using its document. Filtering changes only the recent-event list.
- * @param {HTMLElement} container @param {MemoryBook} book
- * @param {{filter?: Filter, nowMinute?: number, copy?: typeof zh}} [options]
- */
-export function renderMemoryBook(container, book, { filter = 'all', nowMinute, copy = zh } = {}) {
+export function renderMemoryBook(container, view, labels, { filter = 'all', copy = zh } = {}) {
+  if (!filters.includes(filter)) fail('FIELD', 'filter');
   const words = copy.memory;
   const document = container.ownerDocument;
+  /** @type {Warning[]} */
+  const warnings = [];
+  /** @param {FactKey} row */
+  const resolver = row => chronicleText(labels, copy, issue => warnings.push({ ...issue, id: row.id }));
+  /** @param {FactKey} row @param {Event} event @param {boolean} [report] */
+  function eventText(row, event, report = true) {
+    const result = formatChronicle(event, labels, copy);
+    if (report) warnings.push(...result.warnings.map(warning => ({ ...warning, id: row.id })));
+    return result;
+  }
   /** @template {keyof HTMLElementTagNameMap} Tag @param {Tag} tag @param {string} [text] */
   function node(tag, text) {
     const element = document.createElement(tag);
@@ -316,7 +234,7 @@ export function renderMemoryBook(container, book, { filter = 'all', nowMinute, c
   function list(rows) {
     if (!rows.length) return node('p', words.empty);
     const ul = node('ul');
-    ul.append(...rows.map(text => node('li', text)));
+    for (const text of rows) ul.append(node('li', text));
     return ul;
   }
   /** @param {string} title @param {...HTMLElement} content */
@@ -324,6 +242,27 @@ export function renderMemoryBook(container, book, { filter = 'all', nowMinute, c
     const element = node('section');
     element.append(node('h3', title), ...content);
     return element;
+  }
+
+  const feed = node('div');
+  /** @param {Filter} selected @param {boolean} [report] */
+  function showRecent(selected, report = false) {
+    const sections = [];
+    for (const { day, events } of view.recent) {
+      const rows = [];
+      for (const row of events) {
+        const result = eventText(row, row.event, report);
+        const category = result.category === 'travel' ? 'sights' : result.category;
+        if (selected === 'all' || category === selected) {
+          rows.push(row.source === 'heard' ? fillCopy(words.heardEvent, { event: result.text }) : result.text);
+        }
+      }
+      if (!rows.length) continue;
+      const group = node('div');
+      group.append(node('h4', formatGameDay(day, copy)), list(rows));
+      sections.push(group);
+    }
+    feed.replaceChildren(...(sections.length ? sections : [list([])]));
   }
   const pickerLabel = node('label', words.filter + ' ');
   const picker = node('select');
@@ -334,46 +273,65 @@ export function renderMemoryBook(container, book, { filter = 'all', nowMinute, c
   }
   picker.value = filter;
   pickerLabel.append(picker);
-  const feed = node('div');
-  /** @param {ReturnType<MemoryBook['view']>['recent']} days */
-  function showRecent(days) {
-    if (!days.length) feed.replaceChildren(list([]));
-    else feed.replaceChildren(...days.map(({ day, events }) => {
-      const group = node('div');
-      group.append(node('h4', fillCopy(words.day, { day })), list(events.map(row => row.text)));
-      return group;
-    }));
-  }
-  const view = book.view({ filter, nowMinute });
-  showRecent(view.recent);
-  picker.addEventListener('change', () => showRecent(book.view({ filter: /** @type {Filter} */ (picker.value), nowMinute }).recent));
-  const agreements = groups.map(group => {
-    const section = node('div');
-    const rows = view.agreements.filter(row => row.status === group).map(row => {
-      if (group !== 'ongoing') return row.text;
-      const remaining = row.minutesLeft === null ? words.unknownDeadline
-        : fillCopy(words.remaining, { minutes: row.minutesLeft });
-      return row.text + ' ' + remaining;
+  showRecent(filter, true);
+  picker.addEventListener('change', () => showRecent(/** @type {Filter} */ (picker.value)));
+
+  const people = view.people.map(({ lastSeen, lastIdentity, lastInteraction }) => {
+    const name = resolver(lastSeen).name;
+    const seen = fillCopy(words.encounter, {
+      time: formatGameTime(lastSeen.at, copy), place: name(lastSeen.place, 'place'),
+      person: name(lastSeen.person, 'person'),
     });
-    section.append(node('h4', words.statuses[group]), list(rows));
-    return section;
+    const identity = lastIdentity ? fillCopy(words.identity, {
+      time: formatGameTime(lastIdentity.at, copy),
+      identity: resolver(lastIdentity).name(lastIdentity.identity, 'identity'),
+    }) : '';
+    const interaction = lastInteraction ? fillCopy(words.lastInteraction, {
+      time: formatGameTime(lastInteraction.at, copy), interaction: eventText(lastInteraction, lastInteraction.interaction).text,
+    }) : words.noInteraction;
+    return [seen, identity, interaction].filter(Boolean).join(' ');
   });
-  const people = view.people.map(row => {
-    const identity = row.lastIdentity;
-    const interaction = row.lastInteraction;
-    return [
-      row.text,
-      identity ? fillCopy(words.identity, { time: timeText(identity.at, words), identity: identity.identity }) : '',
-      interaction ? fillCopy(words.lastInteraction, {
-        time: timeText(interaction.at, words), interaction: interaction.interaction,
-      }) : words.noInteraction,
-    ].filter(Boolean).join(' ');
+  const places = [...view.places, ...view.prices].sort(newest).map(row => {
+    const text = resolver(row);
+    const values = { time: formatGameTime(row.at, copy), place: text.name(row.place, 'place') };
+    if (row.kind === 'visit') return fillCopy(words.visit, values);
+    return fillCopy(words.price, {
+      ...values, item: text.name(row.item, 'item'),
+      quantity: text.amount(row.quantity, row.unit, 'quantity'),
+      amount: text.amount(row.amount, row.currency, 'amount'),
+    });
+  });
+  const agreements = groups.map(group => {
+    const rows = view.agreements.filter(row => agreementGroups[row.agreement.status] === group).map(row => {
+      const { issuer, counterparty, place, status, expiresIn, deliver, reward } = row.agreement;
+      const text = resolver(row);
+      /** @param {Goods} goods @param {string} field */
+      const amount = (goods, field) => goods.unit === undefined ? amountText(goods.qty) : text.amount(goods.qty, goods.unit, field);
+      const values = {
+        issuer: text.name(issuer, 'person', 'issuer'), place: text.name(place, 'place'),
+        item: text.name(deliver.resource, 'item'), quantity: amount(deliver, 'deliver'),
+      };
+      const promise = counterparty === null
+        ? fillCopy(status === 'open' ? words.agreementOpen : words.agreementPending, values)
+        : fillCopy(words.agreementAccepted, { ...values, counterparty: text.name(counterparty, 'person', 'counterparty') });
+      const escrow = reward.locked ? fillCopy(words.escrow, {
+        item: text.name(reward.resource, 'item', 'reward.resource'), amount: amount(/** @type {Goods} */ (reward), 'reward'),
+      }) : words.noEscrow;
+      const remaining = group !== 'ongoing' ? '' : expiresIn === 0 ? words.timeReached
+        : fillCopy(words.remaining, { duration: formatGameDuration(expiresIn, copy) });
+      return [fillCopy(words.agreementSeen, { time: formatGameTime(row.at, copy) }),
+        promise, escrow, words.agreementOutcomes[status], remaining].filter(Boolean).join(' ');
+    });
+    const groupNode = node('div');
+    groupNode.append(node('h4', words.statuses[group]), list(rows));
+    return groupNode;
   });
   container.replaceChildren(
     node('h2', words.title),
     section(words.recent, pickerLabel, feed),
     section(words.people, list(people)),
-    section(words.places, list([...view.places, ...view.prices].sort(newest).map(row => row.text))),
+    section(words.places, list(places)),
     section(words.agreements, ...agreements),
   );
+  return warnings;
 }
