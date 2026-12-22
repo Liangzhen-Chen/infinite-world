@@ -607,17 +607,27 @@ impl<'a> Belief<'a>{
     pub(super) fn work_order(&self)->Option<(Plan,Order)>{
         if self.recall.job.is_none()&&self.craft.is_empty(){return None;}
         let v=&self.view;
-        let orders=self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
-            self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
-            .map(|o|Order::seen(self,o)));
+        if let Some(job)=self.recall.job{
+            let (step,dt)=self.work_step(job)?;
+            return (job.expires-v.minute>dt).then_some((step,job));
+        }
+        self.local_work(v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
+            .map(|o|Order::seen(self,o)))
+    }
+
+    // 同一份投影、同一个地点的相同条款只核一次工料与往返。到期与比价仍逐原单按原顺序处理。
+    fn local_work(&self,orders:impl Iterator<Item=Order>)->Option<(Plan,Order)>{
+        let mut estimates=std::collections::BTreeMap::new();
+        let key=|o:Order|(o.site,o.give,o.qty,o.want,o.count);
         let mut coin=None;
         let jobs:Vec<_>=orders.filter_map(|o|{
-            let (step,dt)=self.work_step(o)?;
-            if o.expires-v.minute<=dt{return None;}
+            let (_,dt)=estimates.entry(key(o)).or_insert_with(||self.work_step(o)).as_ref()?;
+            if o.expires-self.view.minute<=*dt{return None;}
             if self.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
-            Some((step,o,dt))
+            Some((o,*dt))
         }).collect();
-        jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
+        let (best,_)=jobs.into_iter().min_by(|(a,x),(b,y)|self.worth(coin,*a,*x,*b,*y))?;
+        estimates.remove(&key(best))?.map(|(step,_)|(step,best))
     }
 
     pub(super) fn heap(&self,g:Good)->bool{
@@ -900,4 +910,46 @@ fn wet_chain_prepares_vessel_intermediate_and_liquid(){
         }
     }
     panic!("cyclic preparation")
+}
+
+#[cfg(test)]
+#[test]
+fn duplicate_local_orders_still_compete_by_deadline_value_and_sequence(){
+    use std::path::Path;
+    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let give=c.products.id[c.items.iter().find(|(_,it)|it.medium&&it.trade).unwrap().0];
+    // 从开局实际具备的工料和买方钱袋选出可做的一单。两个时限恰好跨过交货边界。
+    for id in c.residents.keys(){
+        let a=&g.actors()[id];
+        let Some(wallet)=g.family_here(g.actors().id(id)).filter(|&p|g.actors().name(p)!=id)
+            .flat_map(|p|g.ledger().carried(g.actors().name(p)))
+            .filter(|l|l.spendable&&l.loose&&l.good==Some(give)&&l.qty>1).map(|l|l.qty as i64).max() else{continue;};
+        let mut b=g.projected(&c,id).unwrap();
+        b.craft=g.available_crafts(&c,id);
+        if b.craft.is_empty(){continue;}
+        g.routes(&c,id,&mut b);
+        for out in b.craft.iter().flat_map(|(_,r,_)|&r.outputs){
+            let want=c.products.id[&out.resource];
+            let row=Order{site:a.location(),seq:1,give,qty:wallet-1,want,count:1,expires:g.minute+c.day};
+            let Some((_,dt))=b.work_step(row) else{continue;};
+            let short=Order{expires:g.minute+dt,..row};
+            let long=Order{seq:2,expires:g.minute+dt+1,..row};
+            let later=Order{seq:3,..long};
+            let higher=Order{seq:4,qty:wallet,..long};
+            for rows in [vec![short],vec![short,long],vec![long,short],vec![later,long],vec![short,later,higher,long]]{
+                let eager=rows.iter().copied().filter_map(|o|{
+                    let (_,time)=b.work_step(o)?;
+                    (o.expires-g.minute>time).then_some((o,time))
+                }).min_by(|(x,p),(y,q)|b.worth(Some(give),*x,*p,*y,*q)).map(|(o,_)|o.seq);
+                let cached=b.local_work(rows.iter().copied()).map(|(_,o)|o.seq);
+                assert_eq!(cached,eager);
+                assert_eq!(cached,match rows.len(){1=>None,4=>Some(higher.seq),_=>Some(long.seq)});
+            }
+            return;
+        }
+    }
+    panic!("开局未找到能交付的同地工单");
 }
