@@ -224,9 +224,9 @@ export function projectMemoryBook(observerId, batch, onInvalid) {
 
 /**
  * @param {HTMLElement} container @param {ReturnType<typeof projectMemoryBook>} view @param {Dictionary} labels
- * @param {{filter?: Filter, copy?: typeof zh}} [options]
+ * @param {{filter?: Filter, withTime?: boolean, copy?: typeof zh}} [options]
  */
-export function renderMemoryBook(container, view, labels, { filter = 'all', copy = zh } = {}) {
+export function renderMemoryBook(container, view, labels, { filter = 'all', withTime = false, copy = zh } = {}) {
   if (!filters.includes(filter)) fail('FIELD', 'filter');
   const words = copy.memory;
   const document = container.ownerDocument;
@@ -271,7 +271,7 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', copy
         if (report) warnings.push(...result.warnings.map(warning => ({ ...warning, id: row.id })));
         const category = result.category === 'travel' ? 'sights' : result.category;
         if (selected === 'all' || category === selected) {
-          rows.push(result.text);
+          rows.push(withTime ? formatGameTime(row.at, copy) + '  ' + result.text : result.text);
         }
       }
       if (!rows.length) continue;

@@ -131,7 +131,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function renderPages(book,words){
     const selected=Array.from(nav.children).findIndex(b=>b.getAttribute('aria-pressed')==='true');
     const filter=pages.querySelector('select')?.value;
-    const issues=renderMemoryBook(pages,book,words,{filter});
+    const issues=renderMemoryBook(pages,book,words,{filter,withTime:true});
     if(issues.length)console.warn('memory',issues);
     nav.hidden=false;
     turn(Math.max(0,selected));

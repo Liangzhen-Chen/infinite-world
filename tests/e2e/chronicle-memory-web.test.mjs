@@ -183,7 +183,7 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   const records=b.v.memory;
   const pages=await b.book();
   assert.match(pages[0],/发起/);
-  assert.match(pages[0],/等了1分钟/);
+  assert.match(pages[0],/第\d+天 · \d\d:\d\d[^\n]*等了1分钟/);
   assert.match(pages[0],/接下了/);
   assert.match(pages[1],/接下了/);
   assert.equal(records.records.find(r=>r.person===worker).interaction.type,'acceptAgreement');
