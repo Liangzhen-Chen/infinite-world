@@ -10,6 +10,38 @@ mod continuity;
 mod property;
 #[cfg(test)]
 mod sources;
+
+#[cfg(test)]
+#[test]
+fn missing_mending_stock_is_one_purchase_target(){
+    use std::path::Path;
+    let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,material,n)=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        if !a.able(&c)||a.body.needs.iter().any(|n|n.feel.is_some_and(|f|n.severity>=f)){return None;}
+        g.ledger().held(id).find_map(|(_,l)|{
+            let rule=c.usage.rules.get(&l.resource)?;
+            if l.wear?.0>rule.threshold{return None;}
+            let recipe=&c.recipes[rule.mend.as_ref()?];
+            let input=recipe.inputs.iter().flatten().find(|i|i.consumed)?;
+            let mat=c.products.physical[&input.items[0]];
+            let name=c.products.name(mat);
+            (g.known_count(&c,id,name)==0&&g.ledger().goods().values().flatten().any(|(_,l)|l.resource==name))
+                .then_some((id,mat,input.qty))
+        })
+    }).unwrap();
+    for _ in 0..2{
+        g.decide(&c,id).unwrap();
+        let a=&g.actors()[id];
+        let wants=a.recall.wants.iter().filter(|(k,_)|*k==material).map(|(_,q)|*q).collect::<Vec<_>>();
+        assert_eq!(wants,[n]);
+        assert!(a.activity().as_ref().is_none_or(|x|x.due>g.minute));
+        g.interrupt(&c,id).unwrap();
+    }
+}
 #[cfg(test)]
 mod market_day;
 #[cfg(test)]
@@ -690,16 +722,28 @@ impl Game{
                 }
                 return self.caravan_step(c,id,belief.idle_delay());
             }
-            // 只在自己能见到修料和磨薄的实物时才试做。与玩家共用配方和交付复查。
+            // 只考虑眼前磨薄的原件。缺料时与玩家共用开工拒因，目标量由采购再扣掉主观库存与家人挂单。
             if sold.is_none()&&belief.view.site==belief.home&&belief.agreements.is_empty()
                 &&belief.view.body.needs.iter().all(|n|n.feel.is_none_or(|line|n.severity<line))
                 &&belief.view.lots.iter().any(|(_,l)|l.wear.is_some_and(|(left,_)|c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
-                for (key,_) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
-                    if let Ok(plan)=self.craft_plan(c,id,key,1,self.minute,None){
-                        if belief.affords(plan.minutes){
+                let mut missing=Vec::new();
+                for (key,r) in c.recipes.iter().filter(|(_,r)|r.mend.is_some()){
+                    match self.craft_plan(c,id,key,1,self.minute,None){
+                        Ok(plan) if belief.affords(plan.minutes)=>{
                             return self.begin(c,id,Action::Craft{recipe:key.clone(),batches:1,skill:plan.skill},self.minute+plan.minutes);
                         }
+                        Err(reason)=>if let Some((material,n))=r.repair_shortage(c,reason){
+                            let target=i128::from(n);
+                            if belief.wants(c.products.id[material])<target&&self.known_count(c,id,material)<target{
+                                missing.push((material,target));
+                            }
+                        },
+                        _=>{}
                     }
+                }
+                if !missing.is_empty(){
+                    for (material,target) in missing{self.replacement(c,id,material,target);}
+                    belief=self.projected(c,id)?;
                 }
             }
             let spoke=sold.is_some();
