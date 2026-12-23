@@ -493,6 +493,50 @@ fn home_stock_replaces_the_common_draw_entry_as_a_whole(){
     g.advance(&c,dawn,None).unwrap();
     let mut masked=0;
     let mut supplied=0;
+    // 用真实食物和公共补给构造知情快照，明确覆盖家中缺某项而公共来源可补的前提。
+    let fixture=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        let home=a.home.as_deref().filter(|h|*h!=a.site()&&!a.lost)?;
+        let mut b=g.projected(&c,id).ok()?;
+        g.routes(&c,id,&mut b);
+        if !b.trips.iter().any(|t|t.place==home){return None;}
+        for (i,n) in a.body.needs.iter().enumerate(){
+            let helps=|good:&str|c.items.get(good).and_then(|it|it.supply.get(&a.body.species)).and_then(|s|s.get(&n.id)).is_some_and(|q|*q>0);
+            let Some(common)=c.sources.iter().filter(|(point,_)|c.places[*point].town==c.places[home].town)
+                .flat_map(|(_,rows)|rows).find(|s|s.facility&&helps(&s.product)).map(|s|s.product.as_str()) else{continue;};
+            let other=c.inventory.iter().find(|l|l.qty>0&&c.products.id.contains_key(&l.resource)&&c.items.get(&l.resource).and_then(|it|it.supply.get(&a.body.species)).is_some_and(|s|s.values().any(|q|*q>0))&&!helps(&l.resource));
+            if let Some(l)=other{return Some((id.clone(),home.to_owned(),i,common.to_owned(),l.resource.clone(),l.qty));}
+        }
+        None
+    }).expect("公共补给与家中另一种食物");
+    let (id,home,need,common,other,qty)=fixture;
+    for (good,expected) in [(&other,None),(&common,Some(common.as_str()))]{
+        let report=crate::game::Observation{minute:g.minute,encounters:0,sequence:None,opening:None,
+            site:c.geo.by_name[&home],goods_seen:crate::memory::Trace{minute:g.minute,repeats:0},stored:vec![],
+            household:vec![(c.products.id[good],qty)]};
+        let mut b=g.projected(&c,&id).unwrap();
+        g.routes(&c,&id,&mut b);
+        b.view.lots.clear();
+        b.view.recalled=vec![(home.as_str(),&report)];
+        b.memories=&[];
+        let selected=b.trips.iter().position(|t|t.place==home).unwrap();
+        let rows=b.trips.iter().enumerate().map(|(i,t)|Trip{
+            place:t.place,site:t.site,minutes:t.minutes,landing:t.landing.clone(),
+            products:if i==selected{Supplies::List(vec![common.as_str()])}else{match &t.products{
+                Supplies::Single(s)=>Supplies::Single(*s),Supplies::List(s)=>Supplies::List(s.clone()),
+            }},
+            common:if i==selected{true}else{t.common},hidden:t.hidden,town:t.town,tools:t.tools,
+        }).collect();
+        b.trips.set(rows);
+        let t=b.trips.iter().find(|t|t.place==home&&t.common&&!t.products.is_empty()).unwrap();
+        assert_eq!(b.view.home_supply(&c.items,&c.products,&c.parameters,t.site,need),(true,expected));
+        assert_eq!(b.known_at(t,need),expected);
+        if expected.is_none(){masked+=1;}else{supplied+=1;}
+        b.view.recalled.clear();
+        let t=b.trips.iter().find(|t|t.place==home).unwrap();
+        assert_eq!(b.view.home_supply(&c.items,&c.products,&c.parameters,t.site,need),(false,None));
+        assert_eq!(b.known_at(t,need),Some(common.as_str()));
+    }
     for id in c.residents.keys(){
         let a=&g.actors()[id];
         let Some(home)=a.home.as_deref().filter(|&h|h!=a.site()&&!a.lost) else{continue;};
@@ -620,6 +664,43 @@ fn accepting_a_buyers_counter_finishes_this_turn_of_talk(){
     let open=c.parameters.market.hours(g.minute,c.day).0;
     let close=c.parameters.market.hours(open,c.day).1.unwrap();
     g.advance(&c,open,None).unwrap();
+    // 先以真实余货和买家的现钱发布一份可交割的小额低价买单，数量不依赖自然挂牌。
+    let setup=loop{
+      let found=g.offers().values().filter(|o|o.party.is_none()&&c.residents.contains_key(&o.maker)&&
+          c.items[&o.want].medium&&!c.items[&o.give].medium&&!c.products.needs_vessel(&o.give))
+        .find_map(|o|{
+            let a=&g.actors()[&o.maker];
+            if a.busy()||a.site()!=&o.place||g.talks(&o.maker).next().is_some(){return None;}
+            let b=g.projected(&c,&o.maker).ok()?;
+            if b.recall.market!=Some(b.location){return None;}
+            let one=i64::try_from(b.ask(&o.give,&o.want,1)?).ok()?;
+            if one<1||!b.can_sell_amount(c.products.id[&o.give],1){return None;}
+            let lot=g.ledger().goods().get(&o.maker)?.get(&o.from)?;
+            if !lot.loose{return None;}
+            let buyer=c.residents.keys().find(|id|*id!=&o.maker&&g.actors()[*id].visible_at(&o.place)&&
+                !g.actors()[*id].busy()&&g.talks(id).next().is_none()&&g.payment(id,&o.want,one).is_some())?;
+            let donor=g.ledger().goods().into_iter().filter(|(owner,_)|*owner!=&o.maker).find_map(|(owner,lots)|
+                lots.iter().find(|(_,l)|l.resource==o.give&&l.purpose==lot.purpose&&l.loose&&l.spendable&&l.qty>=4)
+                    .map(|(key,_)|(owner.clone(),key.clone())))?;
+            Some((o.maker.clone(),buyer.clone(),o.want.clone(),o.give.clone(),donor))
+        });
+      if let Some(found)=found{break found;}
+      assert!(g.minute+c.parameters.turn+1<close,"首集必须找到可构造还价前置条件的买卖双方");
+      g.advance(&c,g.minute+1,None).unwrap();
+    };
+    let (seller,buyer,coin,good,(owner,key))=setup;
+    // 从真实账上转入四份同种散货，保留原拆批行为和下文的严格余量条件。
+    g.post(&c,&[crate::ledger::Leg{from:Source::Lot(owner,key),resource:good.clone(),qty:4,to:Some((seller.clone(),None))}]).unwrap();
+    let b=g.projected(&c,&seller).unwrap();
+    let one=i64::try_from(b.ask(&good,&coin,1).unwrap()).unwrap();
+    let (pay,wanted)=if one>1{(one-1,1)}else{(1,2)};
+    assert!(b.can_sell_amount(c.products.id[&good],2+i128::from(wanted)));
+    assert!(g.payment(&buyer,&coin,one.max(pay)).is_some());
+    let mut bid=Selection::default();
+    bid.lot=Some((buyer.clone(),g.payment(&buyer,&coin,pay).unwrap()));
+    bid.targets.insert("want".into(),good);
+    bid.numbers.extend([("qty".into(),pay),("wantQty".into(),wanted),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer,"offer.post",&bid).unwrap();
     // 从首集已在卖货的人中取有余货、面前仍有低价求购的一位。
     // 单卖一件，买家按卖家的保留价还价。听到、接单与之后的动作全部由原调度执行。
     let mut arranged=std::collections::BTreeSet::new();

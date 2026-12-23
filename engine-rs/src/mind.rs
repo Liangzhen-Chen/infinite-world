@@ -786,6 +786,14 @@ impl Belief<'_>{
 }
 
 impl Game{
+    // 现金交割已落账，只在集市营业、本人未忙且确有下一笔买卖时提前醒来。
+    pub(crate) fn cash_continuation(&self,c:&County,id:&str)->bool{
+        let a=&self.actors()[id];
+        let market=c.visitors.get(id).or_else(||c.residents.get(id)).and_then(|r|r.market.as_deref());
+        if a.busy()||a.outside()||market!=Some(a.site())||c.parameters.market.hours(self.minute,c.day).1.is_none(){return false;}
+        a.departure(c).is_some()&&self.caravan_continuation(c,id)
+    }
+
     fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{

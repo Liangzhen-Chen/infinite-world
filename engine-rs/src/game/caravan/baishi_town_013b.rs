@@ -1,0 +1,406 @@
+use super::*;
+
+#[test]
+fn baishi_013b_three_routes_real_first_round_and_fourteen_loads(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    c.validate_routes().unwrap();
+    assert_eq!(c.routes.len(),3);
+    assert_eq!(c.visitors.len(),12);
+    let mut supply=BTreeMap::new();
+    let mut demand=BTreeSet::new();
+    let mut warehouses:BTreeMap<String,i128>=BTreeMap::new();
+    let mut cash=0;
+    for r in &c.routes{
+        assert_eq!(r.party.len(),4);
+        let load=r.loadout().unwrap();
+        cash+=load[&r.currency]*r.party.len() as i64;
+        for (good,[_,n]) in &r.supply{
+            let actual=load[good]-r.equipment.get(good).copied().unwrap_or(0);
+            assert_eq!(actual,n*r.loads.get(good).copied().unwrap_or(1));
+            assert!(supply.insert(good.as_str(),actual*r.party.len() as i64*14).is_none());
+        }
+        for good in r.demand.keys(){assert!(demand.insert(good.as_str()));}
+        for (good,n) in &r.warehouse{*warehouses.entry(good.clone()).or_default()+=i128::from(*n);}
+        for (good,n) in &load{
+            assert!(i128::from(*n)*r.party.len() as i128*14<=i128::from(r.warehouse[good]),"fourteen full loadouts {}/{good}",r.node);
+        }
+        println!("ROUTE024 {}",json!({"node":r.node,"party":r.party.iter().map(|m|m.id.as_str()).collect::<Vec<_>>(),
+            "cash_each":load[&r.currency],"demand_loads":r.demand_loads,"warehouse":r.warehouse}));
+    }
+    assert_eq!(cash,552);
+    assert_eq!(demand,BTreeSet::from(["res_wood","res_oat_flatbread","res_cloth_shoes","res_clay_pot","res_charcoal","res_wood_spoon","res_tool_handle"]));
+    assert_eq!(supply,BTreeMap::from([("res_salt",420000),("res_linen_cloth",672),("res_clothes",168),
+        ("res_patch_bundle",168),("res_pine_board",336),("res_iron",168),("res_sickle",168)]));
+    assert_eq!(warehouses,BTreeMap::from([("res_water".into(),550000),("res_oats".into(),200000),("res_salt".into(),450000),
+        ("res_coin_civic".into(),8000),("res_linen_cloth".into(),700),("res_pine_board".into(),360),("res_iron".into(),200),
+        ("res_patch_bundle".into(),200),("res_sickle".into(),200),("res_clothes".into(),360),("res_clay_pot".into(),400)]));
+    let mut daily_salt=0i128;
+    for r in c.residents.values(){
+        c.growth.rates(r.body.profile,c.at,None,c.scale,|_,id,_,_,amount|{
+            if id=="bneed_salt"{
+                let per_gram=i128::from(c.items["res_salt"].supply[&r.body.species][id]);
+                daily_salt+=(i128::from(amount)+per_gram-1)/per_gram;
+            }
+        }).unwrap();
+    }
+    println!("SALT024 {}",json!({"opening_daily_g":daily_salt,"opening_daily_140_g":daily_salt*140,"fourteen_commercial_g":supply["res_salt"]}));
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    let total=g.ledger.opening_totals(&c).unwrap();
+    let arrival=c.routes[0].arrival(&c,c.at);
+    assert!(c.routes.iter().all(|r|r.arrival(&c,c.at)==arrival));
+    g.advance(&c,arrival,None).unwrap();
+    for (id,t) in &c.visitors{
+        let a=&g.actors[id];
+        let r=&c.routes[t.route.unwrap()];
+        assert_eq!(a.visit.as_ref().unwrap().imports,r.loadout().unwrap(),"full actual entry {id}");
+        let mass=g.ledger.mass(&c,id);
+        let motion=a.motion(&c,&a.body);
+        assert!(mass<=i128::from(motion.capacity));
+        let speed=motion.speed(&c.parameters.speed,c.scale,mass);
+        let market=t.market.as_deref().unwrap();
+        let (out,landing)=c.walk(a.site(),a.pos(),market,g.minute,speed).unwrap();
+        let close=a.departure(&c).unwrap();
+        let (back,_)=c.walk(market,&landing,&r.gate,close,speed).unwrap();
+        assert!(g.minute+out<close);
+        assert!(close+back<arrival+c.day);
+        println!("ENTRY024 {}",json!({"id":id,"node":r.node,"mass":mass,"capacity":motion.capacity,"scale":c.scale,
+            "out_minutes":out,"back_minutes":back,"close":close,"deadline":arrival+c.day,"manifest":a.visit.as_ref().unwrap().imports}));
+    }
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+    g.advance(&c,arrival+c.day-1,None).unwrap();
+    for (id,t) in &c.visitors{
+        let a=&g.actors[id];
+        let v=a.visit.as_ref().unwrap();
+        let r=&c.routes[t.route.unwrap()];
+        assert!(!a.lost);
+        assert!(v.departed.is_some_and(|at|at<arrival+c.day),"actual return {id}");
+        assert_eq!(g.ledger.mass(&c,id),0);
+        let returned=v.exports.iter().map(|(good,n)|i128::from(*n)*i128::from(c.items[good].mass)).sum::<i128>();
+        let capacity=a.motion(&c,&a.body).capacity;
+        assert!(returned<=i128::from(capacity),"actual return capacity {id}");
+        println!("EXIT024 {}",json!({"id":id,"node":r.node,"returned_mass":returned,"capacity":capacity,"departed":v.departed,
+            "imports":v.imports,"exports":v.exports}));
+    }
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+}
+
+#[test]
+fn baishi_013b_demand_loads_default_zero_negative_and_overflow(){
+    let table:Value=serde_json::from_str(include_str!("../../../../world/rules/tables/economy/ledger.json")).unwrap();
+    let authored=table["rows"].as_array().unwrap().iter().find(|r|r["key"]=="externalMarkets").unwrap()["value"][0].clone();
+    let price:i64=authored["demand"].as_object().unwrap().values().map(|v|v[0].as_i64().unwrap()).sum();
+    let coin=authored["currency"].as_str().unwrap();
+    for (value,expected) in [(None,Some(price)),(Some(json!(1)),Some(price)),(Some(json!(2)),Some(2*price)),
+        (Some(json!(0)),None),(Some(json!(-1)),None),(Some(json!(i64::MAX)),None)]{
+        let mut row=authored.clone();
+        row.as_object_mut().unwrap().remove("demandLoads");
+        if let Some(v)=value{row["demandLoads"]=v;}
+        let route:Route=serde_json::from_value(row).unwrap();
+        assert_eq!(route.loadout().map(|load|load[coin]),expected);
+    }
+    let mut row=authored;
+    for v in row["demand"].as_object_mut().unwrap().values_mut(){v[0]=json!(i64::MAX);}
+    assert!(serde_json::from_value::<Route>(row).unwrap().loadout().is_none());
+}
+
+// 真实首集开集时尚无居民买方，推进同一集日内的真实调度直至交易前提成立。
+#[test]
+fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
+    use crate::day0::Day0;
+    let mut day=Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut deals=0;
+    for cargo in ["res_salt","res_linen_cloth"]{
+    let mut g=Game::new(&c);
+    let control=c.residents.keys().next().unwrap().clone();
+    g.resident_start(&c,BTreeSet::from([control])).unwrap();
+    let market=c.routes[0].arrival(&c,c.at)+c.parameters.market.open_minute;
+    let close=c.routes[0].arrival(&c,c.at)+c.parameters.market.close_minute;
+    g.advance(&c,market,None).unwrap();
+    let seller=loop{
+      let pair=c.visitors.iter().find_map(|(seller,t)|{
+        let a=g.actors().find(seller)?;
+        if a.busy()||a.site()!=t.market.as_ref()?{return None;}
+        let r=&c.routes[t.route?];
+        if !r.supply.contains_key(cargo){return None;}
+        let cash=&r.currency;
+        let available=|good:&str|g.ledger.carried(seller).filter(|l|l.resource==good&&l.spendable).map(|l|l.qty).sum::<i128>();
+        let [price,n]=r.supply[cargo];
+        let freight=available(cargo)-i128::from(r.equipment.get(cargo).copied().unwrap_or(0));
+        if freight<2*i128::from(n){return None;}
+        // 逐位核真实钱包与收货能力，不要求同一居民付完整车货款。
+        let funded=c.residents.keys().filter(|id|{
+            let buyer=&g.actors()[*id];
+            buyer.visible_at(a.site())&&!buyer.busy()&&buyer.able(&c)
+        }).map(|id|{
+            let Some(key)=g.payment(id,cash,price+1) else{return 0;};
+            let mut packs=(g.ledger.goods()[id][&key].qty/i128::from(price+1)).min(freight/i128::from(n)) as i64;
+            while packs>0&&g.mobile_exchange(&c,id,&key,packs*(price+1),cargo,packs*n,false).is_err(){packs-=1;}
+            packs
+        }).sum::<i64>();
+        if i128::from(funded)<freight/i128::from(n){return None;}
+        Some(seller.clone())
+      });
+      if let Some(pair)=pair{break pair;}
+      assert!(g.minute+1<close,"{cargo}: present specialist, multiple loads and real per-order funding must coexist");
+      g.advance(&c,g.minute+1,None).unwrap();
+    };
+    assert!(g.minute>=market&&g.minute<close);
+    let total=g.ledger().opening_totals(&c).unwrap();
+    let r=&c.routes[c.visitors[&seller].route.unwrap()];
+    assert!(r.supply.contains_key(cargo));
+    let goods=vec![cargo];
+    let stock=|g:&Game,id:&str,good:&str|g.ledger.carried(id)
+        .filter(|l|l.resource==good&&l.spendable).map(|l|l.qty).sum::<i128>();
+    let available=|g:&Game,good:&str|stock(g,&seller,good)-i128::from(r.equipment.get(good).copied().unwrap_or(0));
+    let initial=goods.iter().map(|good|available(&g,good)).collect::<Vec<_>>();
+    // 两条专营线路分别核盐、布；居民收入从各自实物账独立取证。
+    let step=|g:&mut Game|{
+        let before=goods.iter().map(|good|available(g,good)).collect::<Vec<_>>();
+        let residents=c.residents.keys().map(|id|(id,goods.iter().map(|good|stock(g,id,good)).collect::<Vec<_>>())).collect::<BTreeMap<_,_>>();
+        g.caravan_step(&c,&seller,None).unwrap();
+        let mut taken=vec![0i128;goods.len()];
+        for (id,prior) in residents{
+            for (i,good) in goods.iter().enumerate(){
+                let received=stock(g,id,good)-prior[i];
+                assert!(received>=0,"resident lost {good} during caravan step: {id}");
+                taken[i]+=received;
+            }
+        }
+        for (i,good) in goods.iter().enumerate(){
+            let after=available(g,good);
+            assert!(before[i]>=0&&after>=0,"equipment reserve: {good}");
+            assert_eq!(before[i]-after,taken[i],"unaccounted caravan stock: {good}");
+        }
+        assert_eq!(g.ledger().opening_totals(&c).unwrap(),total);
+        taken
+    };
+    let mut others=vec![0i128;goods.len()];
+    let mut bought=vec![0i128;goods.len()];
+    let mut paid=0;
+    let mut payers=BTreeSet::new();
+    for (i,good) in goods.iter().enumerate(){
+        let [price,n]=r.supply[*good];
+        assert!(n>0&&price+1>0&&initial[i]>=2*i128::from(n));
+        loop{
+            assert!(g.minute<close,"all loads must sell within the first market");
+            let taken=step(&mut g);
+            for j in 0..goods.len(){others[j]+=taken[j];}
+            let remaining=available(&g,good);
+            let offer=g.posted(g.actors.id(&seller)).find(|o|o.give==*good);
+            if remaining<i128::from(n){
+                assert!(remaining>=0);
+                assert!(offer.is_none(),"no listing below one saleable load");
+                break;
+            }
+            let offer=offer.expect("saleable stock must be posted after every caravan step");
+            assert_eq!([offer.qty,offer.want_qty],[n,price+1]);
+            assert_eq!(offer.want,r.currency);
+            let buyer=c.residents.keys().find(|id|{
+                let a=&g.actors()[*id];
+                a.visible_at(g.actors()[&seller].site())&&!a.busy()&&a.able(&c)&&
+                    g.payment(id,&r.currency,offer.want_qty).is_some_and(|key|
+                        g.mobile_exchange(&c,id,&key,offer.want_qty,good,n,false).is_ok())
+            }).expect("each posted load has a present resident with real payment and carrying room").clone();
+            assert!(g.payment(&buyer,&r.currency,offer.want_qty).is_some());
+            let price=offer.want_qty;
+            let buyer_cash=stock(&g,&buyer,&r.currency);
+            let seller_cash=stock(&g,&seller,&r.currency);
+            assert!(buyer_cash>=i128::from(price),"each buyer must fund this actual order");
+            paid+=price;
+            payers.insert(buyer.clone());
+            let key=offer.id.clone();
+            let mut selection=Selection::default();selection.targets.insert("offer".into(),key);
+            let now=g.minute;
+            let buyer_before=stock(&g,&buyer,good);
+            g.trade(&c,&buyer,"offer.accept",&selection).unwrap();deals+=1;bought[i]+=1;
+            assert_eq!(available(&g,good),remaining-i128::from(n));
+            assert_eq!(stock(&g,&buyer,good)-buyer_before,i128::from(n));
+            assert_eq!(stock(&g,&buyer,&r.currency),buyer_cash-i128::from(price));
+            assert_eq!(stock(&g,&seller,&r.currency),seller_cash+i128::from(price));
+            assert_eq!(g.actors[&seller].alarm_time(),Some(now+1));
+            assert!(g.trade(&c,&buyer,"offer.accept",&selection).is_err());
+            assert_eq!(g.ledger().opening_totals(&c).unwrap(),total);
+            // 下一分钟执行发布者入口，入口内仍照常处理其他居民的真实买单。
+            g.minute=now+1;
+            g.cancel_wake(g.actors.id(&seller));
+        }
+        assert!(bought[i]>=2,"test buyer must buy multiple loads of {good}");
+    }
+    assert_eq!(i128::from(paid),bought[0]*i128::from(r.supply[cargo][0]+1));
+    println!("MULTILOAD024 {}",json!({"cargo":cargo,"seller":seller,"buyers":payers,"manual_loads":bought[0],"paid":paid}));
+    let accept=g.metrics.accept;
+    for _ in 0..3{assert_eq!(step(&mut g),vec![0;goods.len()]);}
+    assert_eq!(g.metrics.accept,accept);
+    assert!(g.actors[&seller].alarm_time().is_none_or(|at|at>g.minute+1));
+    for (i,good) in goods.iter().enumerate(){
+        let n=i128::from(r.supply[*good][1]);
+        let final_stock=available(&g,good);
+        assert!(0<=final_stock&&final_stock<n);
+        assert!(!g.posted(g.actors.id(&seller)).any(|o|o.give==*good));
+        assert_eq!(initial[i]-final_stock,others[i]+bought[i]*n,"complete sales accounting: {good}");
+    }
+    let now=g.minute;
+    assert!(now>=market&&now<close);
+    assert!(c.parameters.market.hours(now,c.day).1.is_some());
+    assert_eq!(Some(g.actors[&seller].site().as_str()),c.visitors[&seller].market.as_deref());
+    assert!(!g.actors[&seller].outside());
+    assert!(g.actors[&seller].activity().is_none());
+    assert!(!g.actors[&seller].busy());
+    assert!(r.supply.iter().any(|(good,[_,n])|available(&g,good)>=i128::from(*n))||
+        r.demand.iter().any(|(good,[price,n])|*price>1&&g.payment(&seller,&r.currency,price-1).is_some_and(|key|
+            g.mobile_exchange(&c,&seller,&key,price-1,good,*n,false).is_ok())),"续营必须有整包余货或真实可买的一份货");
+    assert!(g.cash_continuation(&c,&seller));
+    assert!(c.parameters.tick>0);
+    g.begin(&c,&seller,Action::Sleep,now+c.parameters.tick).unwrap();
+    assert!(g.actors[&seller].busy());
+    assert!(!g.cash_continuation(&c,&seller));
+    // 零分钟中断经统一结束入口清空活动，不推进其他居民或改变营业时段。
+    g.interrupt(&c,&seller).unwrap();
+    assert_eq!(g.minute,now);
+    assert!(g.actors[&seller].activity().is_none());
+    assert!(!g.actors[&seller].busy());
+    assert_eq!(Some(g.actors[&seller].site().as_str()),c.visitors[&seller].market.as_deref());
+    assert!(!g.actors[&seller].outside());
+    assert!(c.parameters.market.hours(g.minute,c.day).1.is_some());
+    assert!(g.cash_continuation(&c,&seller));
+    // 将余货和现钱真实放下，装备仍随身，营业和空闲前提均保持。
+    let mut extra=r.supply.keys().map(|good|(good.clone(),available(&g,good))).collect::<BTreeMap<_,_>>();
+    let site=g.actors[&seller].site().clone();
+    let mut legs=vec![];
+    for (key,l) in g.ledger.held(&seller).filter(|(k,l)|l.place.is_none()&&g.can_pay(&c,&seller,k,l)){
+        let qty=if l.resource==r.currency{l.qty}else if let Some(left)=extra.get_mut(&l.resource){
+            let qty=l.qty.min(*left);*left-=qty;qty
+        }else{0};
+        if qty>0{legs.push(Leg{from:Source::Lot(seller.clone(),key.clone()),resource:l.resource.clone(),qty,to:Some((seller.clone(),Some(site.clone())))});}
+    }
+    let pieces=legs.iter().filter_map(|leg|match &leg.from{
+        Source::Lot(_,key) if g.ledger.goods()[&seller][key].instance.is_some()=>Some(key.clone()),_=>None,
+    }).collect::<Vec<_>>();
+    g.post(&c,&legs).unwrap();
+    for key in pieces{g.set_holding(&c,&seller,&seller,&key,None).unwrap();}
+    assert_eq!(stock(&g,&seller,&r.currency),0);
+    assert!(r.supply.iter().all(|(good,[_,n])|available(&g,good)<i128::from(*n)));
+    assert!(!g.cash_continuation(&c,&seller));
+    g.verify_invariants(&c).unwrap();
+    g.minute=close;
+    assert!(c.parameters.market.hours(g.minute,c.day).1.is_none());
+    assert_eq!(Some(g.actors[&seller].site().as_str()),c.visitors[&seller].market.as_deref());
+    assert!(!g.actors[&seller].outside());
+    assert!(g.actors[&seller].activity().is_none());
+    assert!(!g.actors[&seller].busy());
+    assert!(!g.cash_continuation(&c,&seller));
+    }
+    assert!(deals>=4);
+}
+
+#[test]
+fn baishi_013b_border_stages_before_install_and_half_capacity_load_is_safe(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    let id=c.visitors.keys().next().unwrap().clone();
+    let route=c.visitors[&id].route.unwrap();
+    let arrival=c.routes[route].arrival(&c,c.at);
+    while g.minute<arrival{
+        g.minute=(g.minute/c.day+1)*c.day;
+        g.grow_fields(&c).unwrap();
+    }
+    let liquid=c.routes[route].equipment.keys().find(|good|c.products.needs_vessel(good)).unwrap().clone();
+    *c.routes[route].equipment.get_mut(&liquid).unwrap()+=1;
+    let before=serde_json::to_vec(&g).unwrap();
+    assert_eq!(g.crossings(&c),Err(DENIED));
+    assert_eq!(serde_json::to_vec(&g).unwrap(),before,"容量拒绝不能写入人物、visit、占位或账本");
+    assert!(g.actors.find(&id).is_none());
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
+    *c.routes[route].equipment.get_mut(&liquid).unwrap()-=1;
+    g.crossings(&c).unwrap();
+    let candidate=c.visitors.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        let r=&c.routes[c.visitors[id].route.unwrap()];
+        let full=r.loadout().unwrap().iter().map(|(good,n)|i128::from(*n)*i128::from(c.items[good].mass)).sum::<i128>();
+        let gear=r.equipment.iter().map(|(good,n)|i128::from(*n)*i128::from(c.items[good].mass)).sum::<i128>();
+        let normal=a.motion(&c,&a.body).capacity;
+        for (need,n) in a.body.needs.iter().enumerate(){
+            for &severity in n.marks.iter().filter(|&&s|s>0&&s<=crate::body::UNIT&&n.lethal.is_none_or(|limit|s<limit)){
+                let mut body=a.body.clone();
+                body.needs[need].severity=severity;
+                let motion=a.motion(&c,&body);
+                if motion.capacity>0&&motion.capacity<=normal/2&&full>i128::from(motion.capacity)
+                    &&gear<=i128::from(motion.capacity)&&motion.stride>0{
+                    return Some((id.clone(),need,severity,normal));
+                }
+            }
+        }
+        None
+    });
+    assert!(candidate.is_some(),"a legal nonlethal need stage must reduce real capacity by at least half while preserving equipment room");
+    let (id,need,severity,normal)=candidate.unwrap();
+    let route=c.visitors[&id].route.unwrap();
+    let r=&c.routes[route];
+    let total=g.ledger.opening_totals(&c).unwrap();
+    g.border(&c,&id,r,false,None).unwrap();
+    let a=g.actors.get_mut(&id).unwrap();
+    let base=(a.body.capacity,a.body.speed);
+    a.body.needs[need].severity=severity;
+    let capacity=a.motion(&c,&a.body).capacity;
+    assert!(a.able(&c));
+    assert!(capacity>0&&capacity<=normal/2);
+    assert_eq!((a.body.capacity,a.body.speed),base);
+    println!("LOAD024 {}",json!({"id":id,"need":a.body.needs[need].id,"severity":severity,
+        "normal_capacity":normal,"effective_capacity":capacity,"base_capacity":base.0,"base_speed":base.1,"scale":c.scale}));
+    let full=r.loadout().unwrap().iter().map(|(good,n)|i128::from(*n)*i128::from(c.items[good].mass)).sum::<i128>();
+    assert!(full>i128::from(capacity));
+    assert!(g.border(&c,&id,r,true,None).unwrap());
+    assert!(g.ledger.mass(&c,&id)<=i128::from(capacity));
+    for (good,n) in &r.equipment{
+        assert!(g.ledger.carried(&id).filter(|l|l.resource==*good).map(|l|l.qty).sum::<i128>()>=i128::from(*n));
+    }
+    let a=&g.actors[&id];
+    let motion=a.motion(&c,&a.body);
+    let speed=motion.speed(&c.parameters.speed,c.scale,g.ledger.mass(&c,&id));
+    let market=c.visitors[&id].market.as_deref().unwrap();
+    let (_,landing)=c.walk(a.site(),a.pos(),market,g.minute,speed).unwrap();
+    let close=a.departure(&c).unwrap();
+    let (back,_)=c.walk(market,&landing,&r.gate,close,speed).unwrap();
+    assert!(close+back<a.visit.as_ref().unwrap().entered+c.day);
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn baishi_013b_exchange_capacity_and_strict_return_deadline(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    let open=c.routes[0].arrival(&c,c.at)+c.parameters.market.open_minute;
+    g.advance(&c,open,None).unwrap();
+    let id=c.visitors.iter().find(|(id,t)|g.actors()[*id].site()==t.market.as_ref().unwrap()&&!g.actors()[*id].busy()).unwrap().0.clone();
+    let route=c.visitors[&id].route.unwrap();
+    let capacity=g.actors[&id].motion(&c,&g.actors[&id].body).capacity;
+    assert!(g.caravan_exchange(&c,&id,i128::from(capacity)).is_ok());
+    assert_eq!(g.caravan_exchange(&c,&id,i128::from(capacity)+1),Err("why_too_heavy"));
+    assert!(g.caravan_exchange(&c,&id,0).is_ok());
+    let a=&g.actors[&id];
+    let motion=a.motion(&c,&a.body);
+    let dt=c.walk(a.site(),a.pos(),&c.routes[route].gate,a.departure(&c).unwrap(),motion.speed(&c.parameters.speed,c.scale,0)).unwrap().0;
+    c.parameters.market.close_minute=c.day-dt;
+    assert_eq!(g.caravan_exchange(&c,&id,0),Err("why_too_heavy"));
+    let cash=&c.routes[route].currency;
+    let key=g.payment(&id,cash,1).unwrap();
+    assert!(c.items[cash].mass>c.items["res_salt"].mass);
+    assert_eq!(g.mobile_exchange(&c,&id,&key,1,"res_salt",1,false),Err("why_too_heavy"));
+    assert_eq!(g.mobile_exchange(&c,&id,&key,1,"res_salt",1,true),Err("why_maker_too_heavy"));
+    c.parameters.market.close_minute-=1;
+    assert!(g.caravan_exchange(&c,&id,0).is_ok());
+    let resident=c.residents.keys().next().unwrap();
+    assert!(g.caravan_exchange(&c,resident,i128::from(capacity)+1).is_ok());
+}

@@ -9,7 +9,7 @@ mod invariants;
 
 use crate::index::{Person,Population,Site};
 use crate::scheduler::Rejection;
-use crate::{ledger::{Leg,UNKNOWN},reshape::Reshape};
+use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
@@ -646,6 +646,7 @@ impl Game {
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.ledger.post(c,legs)?;
+        self.crafted_holdings(c,legs);
         if self.metrics.flow{
             for l in legs{
                 if let Some((holder,None))=&l.to{
@@ -656,12 +657,25 @@ impl Game {
         }
         Ok(())
     }
+    fn crafted_holdings(&mut self,c:&County,legs:&[Leg]){
+        let owners:BTreeSet<_>=legs.iter().filter(|l|matches!(l.from,Source::Craft)).filter_map(|l|l.to.as_ref().map(|p|p.0.as_str())).collect();
+        for owner in owners{
+            let Some(actor)=self.actors.get_mut(owner) else{continue};
+            for lot in self.ledger.carried(owner).filter(|l|l.instance.is_some()&&l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()){
+                if !actor.body.holdings.iter().any(|e|e["subject"].as_str()==lot.instance.as_deref()){
+                    actor.body.holdings.push(json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item}));
+                }
+            }
+        }
+    }
     pub(crate) fn use_pieces(&mut self,c:&County,id:&str,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
         if used.is_empty(){return self.post(c,&legs);}
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
             .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
+        let outputs:Vec<_>=legs.iter().filter(|l|matches!(l.from,Source::Craft)).cloned().collect();
         let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
+        self.crafted_holdings(c,&outputs);
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{

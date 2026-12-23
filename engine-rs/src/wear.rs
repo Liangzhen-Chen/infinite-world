@@ -13,6 +13,15 @@ pub struct Usage{
     taken:BTreeSet<String>,
 }
 
+impl Usage{
+    pub(crate) fn crafted(&self,resource:&str,serial:u64)->Option<(String,String)>{
+        let rule=self.rules.get(resource)?;
+        // 采收拆件和创世件以数字结尾，制造件使用独立后缀，共用账本序号。
+        let instance=format!("{}craft_{serial}_piece",rule.infix);
+        Some((format!("{}{instance}",self.prefix),instance))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Household{

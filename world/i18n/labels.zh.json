@@ -1,4 +1,7 @@
 {
+ "why_accept_expired": {
+  "label": "已经过了接约期限，不能再接下这项约定了。"
+ },
  "source": {
   "label": "作业地点"
  },
@@ -46,9 +49,6 @@
  },
  "uitok_gross": {
   "label": "交付总件数"
- },
- "why_accept_expired": {
-  "label": "已经过了接约期限，不能再接下这项约定了。"
  },
  "why_delivery_expired": {
   "label": "这项约定已经过了交货期限，不能再按这份约定交货了。"
@@ -528,6 +528,66 @@
  "recipe_fire_clay_pot": {
   "label": "烧素面陶罐"
  },
+ "skill_craft_smithing": {
+  "label": "锻造"
+ },
+ "skill_craft_tailoring": {
+  "label": "裁缝"
+ },
+ "skill_craft_woodwork": {
+  "label": "木作"
+ },
+ "item_cloth_shoes": {
+  "label": "纳底布鞋"
+ },
+ "res_cloth_shoes": {
+  "label": "纳底布鞋"
+ },
+ "item_iron_fragment": {
+  "label": "破锅铁片"
+ },
+ "res_iron_fragment": {
+  "label": "破锅铁片"
+ },
+ "item_oat_porridge": {
+  "label": "燕麦粥"
+ },
+ "res_oat_porridge": {
+  "label": "燕麦粥"
+ },
+ "recipe_simmer_oat_porridge": {
+  "label": "熬燕麦粥"
+ },
+ "recipe_char_pit": {
+  "label": "覆土烧木炭"
+ },
+ "recipe_shape_handles": {
+  "label": "削木柄"
+ },
+ "recipe_carve_spoons": {
+  "label": "削木勺"
+ },
+ "recipe_forge_sickles": {
+  "label": "锻镰装柄"
+ },
+ "recipe_reforge_pot": {
+  "label": "回炉修锅"
+ },
+ "recipe_forge_pot": {
+  "label": "锻造炊锅"
+ },
+ "recipe_sew_clothes": {
+  "label": "裁缝粗布衣"
+ },
+ "recipe_sew_shoes": {
+  "label": "纳底做布鞋"
+ },
+ "recipe_cut_patches": {
+  "label": "裁补衣片"
+ },
+ "recipe_repair_shoes": {
+  "label": "补缀鞋底"
+ },
  "skill_craft_pottery": {
   "label": "制陶"
  },
@@ -557,6 +617,36 @@
  },
  "npc_road_qiu": {
   "label": "邱行商"
+ },
+ "npc_road_du": {
+  "label": "杜行商"
+ },
+ "npc_road_wu": {
+  "label": "吴行商"
+ },
+ "npc_road_feng": {
+  "label": "冯行商"
+ },
+ "npc_road_shi": {
+  "label": "石行商"
+ },
+ "npc_road_lin": {
+  "label": "林行商"
+ },
+ "npc_road_zhao": {
+  "label": "赵行商"
+ },
+ "npc_road_yao": {
+  "label": "姚行商"
+ },
+ "npc_road_shen": {
+  "label": "沈行商"
+ },
+ "npc_road_gu": {
+  "label": "顾行商"
+ },
+ "npc_road_xu": {
+  "label": "徐行商"
  },
  "recipe_pound_oat_meal": {
   "label": "舂燕麦全麦粉"
