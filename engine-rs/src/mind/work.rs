@@ -90,7 +90,7 @@ impl Game{
         let location=b.location;
         let now=b.view.minute;
         let market=b.recall.market==Some(location);
-        let mut job=b.recall.job;
+        let mut job=b.recall.job();
         if !market&&job.is_none(){return None;}
         let mut heard=Vec::<(Good,i128)>::new();
         // jobSeen 查本人能看见的原单。挂单人暂时忙碌会阻止新接单，未撤的旧约仍在。
@@ -107,7 +107,7 @@ impl Game{
             }
         }
         job=job.filter(|j|j.expires>now);
-        let mut orders=b.recall.orders.clone();
+        let mut orders=b.recall.orders().clone();
         if market{
             // 同种求购共享同一份主观库存，只在归并后核一次余货。
             heard.retain(|(g,_)|c.products.solid[g.0]||c.products.made[g.0]||b.goods_spare(*g)>0);
@@ -131,11 +131,11 @@ impl Game{
                 }
             }
             // 熟食收购离场时已从本集订单中删除，不随其他挂牌重新生效。
-            if orders!=b.recall.orders{
+            if orders!=*b.recall.orders(){
                 for (_,_,seen) in &mut orders{*seen=Trace{minute:now,repeats:0};}
             }
         }
-        (job!=b.recall.job||orders!=b.recall.orders).then_some((job,orders))
+        (job!=b.recall.job()||orders!=*b.recall.orders()).then_some((job,orders))
     }
 }
 
@@ -193,9 +193,9 @@ impl<'a> Belief<'a>{
     // 家户自留量只由全户的补给与工具需要决定。
     pub(super) fn reserve_goods(&self,g:Good)->i128{
         let mut wanted=self.wants(g);
-        if self.recall.job.is_none()&&!self.products.container[g.0]{return wanted;}
+        if self.recall.job().is_none()&&!self.products.container[g.0]{return wanted;}
         let item=&self.items[self.products.name(g)];
-        if let Some(job)=self.recall.job.filter(|j|j.expires>self.view.minute&&j.want!=g){
+        if let Some(job)=self.recall.job().filter(|j|j.expires>self.view.minute&&j.want!=g){
             for r in self.recipes.values().filter(|r|r.outputs.iter().any(|o|o.resource==self.products.name(job.want))){
                 for tool in r.inputs.iter().flatten().filter(|o|!o.consumed&&o.items.contains(&item.item)){
                     wanted=wanted.max(i128::from(tool.qty));
@@ -232,7 +232,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn order_qty(&self,g:Good)->i128{
-        self.recall.orders.iter().find(|&&(k,_,t)|k==g&&self.actionable(g,t)).map_or(0,|&(_,qty,_)|qty)
+        self.recall.orders().iter().find(|&&(k,_,t)|k==g&&self.actionable(g,t)).map_or(0,|&(_,qty,_)|qty)
     }
 
     pub(super) fn sale_stock(&self,index:usize)->bool{
@@ -349,7 +349,7 @@ impl<'a> Belief<'a>{
     fn minutes(&self)->i64{self.parameters.stow_minutes}
 
     pub(super) fn job_uses(&self,g:Good)->bool{
-        let Some(j)=self.recall.job.filter(|j|j.expires>self.view.minute) else{return false};
+        let Some(j)=self.recall.job().filter(|j|j.expires>self.view.minute) else{return false};
         j.want==g||self.recipes.values().any(|r|r.outputs.iter().any(|o|o.resource==self.products.name(j.want))
             &&r.inputs.iter().flatten().any(|o|o.items.contains(&self.items[self.products.name(g)].item)))
     }
@@ -450,7 +450,7 @@ impl<'a> Belief<'a>{
                 return Some(Plan::Start(Action::Stow{direction:Direction::Wear,owner:v.id.into(),key:key.clone(),qty:1,to:None},self.minutes()));
             }
         }
-        for &(g,n) in &self.recall.wants{
+        for &(g,n) in self.recall.wants{
             let name=self.products.name(g);
             if !self.products.fuel[g.0]{continue;}
             let short=i128::from(n)-self.stock(g);
@@ -575,7 +575,7 @@ impl<'a> Belief<'a>{
             if short>0&&(station.is_some()||job.is_none())&&(first.is_none()||job.is_some()){
                 // 听过收购消息并不等于有保底收入。离家备货只取留足家用后
                 // 能带走的整批原料，与归户用同一个余量，否则会反复拿出又交回。
-                if job.is_none()&&self.view.site==self.home&&self.view.lots.iter().any(|(_,l)|l.place.is_some()&&l.good==Some(g))
+                if job.is_none()&&self.view.site==self.home&&self.goods.lots(self,g).stored
                     &&self.surplus_of(g)<qty{return None;}
                 if let Some((step,dt))=self.pickups(key,short,if job.is_some(){Pickup::FullBatch}else{Pickup::Ingredient}){
                     first.get_or_insert(step);
@@ -601,7 +601,7 @@ impl<'a> Belief<'a>{
         if self.goods.lots(self,o.want).largest.is_some_and(|n|n>=o.count.into()){
             #[cfg(test)]
             assert!(self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.resource==name&&l.qty>=o.count.into()));
-            if self.recall.job.is_none()||!self.may_sell(o,&[(o.want,-(o.count as i128))],0){return None;}
+            if self.recall.job().is_none()||!self.may_sell(o,&[(o.want,-(o.count as i128))],0){return None;}
             let t=self.trips.iter().find(|t|t.site==o.site)?;
             return Some((Self::go(t),t.minutes));
         }
@@ -609,10 +609,10 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn work_order(&self)->Option<(Plan,Order)>{
-        if self.recall.job.is_none()&&self.craft.is_empty(){return None;}
+        if self.recall.job().is_none()&&self.craft.is_empty(){return None;}
         let v=&self.view;
-        let orders=self.recall.job.into_iter().chain(v.offers.iter().filter(|o|
-            self.recall.job.is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
+        let orders=self.recall.job().into_iter().chain(v.offers.iter().filter(|o|
+            self.recall.job().is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
             .map(|o|Order::seen(self,o)));
         let mut coin=None;
         let jobs:Vec<_>=orders.filter_map(|o|{
@@ -671,7 +671,7 @@ impl<'a> Belief<'a>{
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
         if self.craft.is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
-        for &(g,n,t) in &self.recall.orders{
+        for &(g,n,t) in self.recall.orders(){
             if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
             // 旧行情可以自己备货。花钱求料要有眼前来得及做完、送回的单。
@@ -761,7 +761,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn supply(&self)->Option<Plan>{
-        for &(key,qty,t) in &self.recall.orders{
+        for &(key,qty,t) in self.recall.orders(){
             if !self.actionable(key,t){continue;}
             let name=self.products.name(key);
             let bulk=self.goods.lots(self,key).sale;
@@ -909,7 +909,7 @@ mod goods_path_tests{
                 if real.source_path(g,&mut vec![]){blocked+=1;assert!(!real.source_path(g,&mut vec![g]));}
                 assert_eq!(real.can_supply(g),supply(&real,g,&mut 0));
             }
-            // msg_9b86693ee221 的书面裁定：只在本单测克隆真实 Recipe，改一条消耗边。
+            // msg_c17af73987e0 的书面裁定：只在本单测克隆真实 Recipe，改一条消耗边。
             // 从已知配方的实际依赖 A -> B 选两个节点，不按物品或配方名称特判。
             for &(a_name,a_recipe,_) in &real.craft{
                 for output in &a_recipe.outputs{

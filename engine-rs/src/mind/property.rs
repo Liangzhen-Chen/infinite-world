@@ -235,7 +235,7 @@ fn household_offer_is_public_but_not_outside_income(){
         g.family_here(i).filter(|&p|p!=i).find_map(|p|{
             let worker=g.actors().name(p);
             let b=g.projected(&c,worker).ok()?;
-            if b.payer||b.recall.job.is_some()||b.view.body.needs.iter().enumerate().any(|(n,t)|
+            if b.payer||b.recall.job().is_some()||b.view.body.needs.iter().enumerate().any(|(n,t)|
                 t.severity>0&&t.severity>=t.feel.unwrap_or(0)&&b.relief(n,t,b.left(t)).is_some()){return None;}
             let a=&g.actors()[p];
             let speed=b.view.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
