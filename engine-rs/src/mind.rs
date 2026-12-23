@@ -1231,12 +1231,12 @@ impl Decision<'_>{
                     "marks":next,"gastric":gastric,"room":b.room,"pending":game.waiting(id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,game.minute),
                     "market":b.recall.market.map(|m|c.geo.name(m)),
-                    "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot)).collect::<Vec<_>>() }));
+                    "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot())).collect::<Vec<_>>() }));
             }
             if game.metrics.flow{
                 // 记实际看单时的两腿拒因，不把“没成交”推断为拒单。
                 let quotes:Vec<_>=belief.view.offers.iter().filter(|o|!o.mine&&!o.reply).map(|o|
-                    (o.id,o.reason,o.cannot)).collect();
+                    (o.id,o.reason,o.cannot())).collect();
                 if !belief.view.offers.is_empty(){
                     let private=belief.view.offers.iter().filter(|o|o.reply).count();
                     let own=belief.view.offers.len()-private-quotes.len();
@@ -1261,7 +1261,7 @@ impl Decision<'_>{
                 if let Plan::Start(Action::Sleep,_)=&plan{
                     let v=&belief.view;
                     let asks:Vec<_>=v.offers.iter().filter(|o|!o.mine&&o.goods.wants_money&&!o.goods.gives_money)
-                        .map(|o|(o.seq,o.give,o.qty,o.want_qty,o.reason,o.cannot,o.answerable)).collect();
+                        .map(|o|(o.seq,o.give,o.qty,o.want_qty,o.reason,o.cannot(),o.answerable)).collect();
                     if !asks.is_empty()&&belief.has_money(){
                         let stock:Vec<_>=belief.pantry.iter().map(|&(g,n)|(belief.products.name(g),n)).collect();
                         let levels:Vec<_>=v.body.needs.iter().enumerate().map(|(i,n)|

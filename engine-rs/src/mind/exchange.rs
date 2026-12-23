@@ -349,8 +349,6 @@ impl Belief<'_>{
         }){
             // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
-            // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
-            if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
             if self.recall.job().is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
             let batch=if let Some((_,lot))=stock.iter().find(|(g,_)|*g==o.goods.want){*lot}else{
                 let lot=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
@@ -358,11 +356,16 @@ impl Belief<'_>{
                 stock.push((o.goods.want,lot));
                 lot
             };
-            if let Some((key,lot))=batch.filter(|(_,l)|o.cannot.is_none()||l.qty>=o.want_qty.into()){
+            if batch.is_none(){continue;}
+            // 先确认本人有可交批次，再核付款腿；完整候选集的 coin 已在最前更新。
+            if o.cannot().is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
+            if let Some((key,lot))=batch.filter(|(_,l)|o.cannot().is_none()||l.qty>=o.want_qty.into()){
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
                 offers.push((o,key,lot.qty>=o.want_qty.into()));
             }
         }
+        #[cfg(test)]
+        lazy_payment_020::coin(self,coin,talk);
         offers.sort_unstable_by(|(a,..),(b,..)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
         let mut last=None;
         for (o,key,single) in offers{
@@ -370,7 +373,7 @@ impl Belief<'_>{
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
             if !o.goods.gives_money{
-                if o.cannot.is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
+                if o.cannot().is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
                 continue;
             }
             let terms=(o.goods,qty);
@@ -384,7 +387,7 @@ impl Belief<'_>{
             };
             let Some((reserve,opening,floor))=price else{continue;};
             let Some((_,pressure))=talk else{
-                if o.qty as i128>=reserve&&o.cannot.is_none(){return self.selection(o,None);}
+                if o.qty as i128>=reserve&&o.cannot().is_none(){return self.selection(o,None);}
                 continue;
             };
             let ask=opening-(opening-floor)*self.concede(o,pressure) as i128/UNIT as i128;
@@ -393,7 +396,7 @@ impl Belief<'_>{
             let moved=last.is_none_or(|n|price<n);
             let they_moved=o.previous.is_none_or(|(coins,goods)|o.qty as i128*goods as i128>coins as i128*qty);
             if o.qty as i128>=price || (!moved||!they_moved)&&o.qty as i128>=floor{
-                if o.reply&&o.cannot.is_none(){return self.selection(o,None);}
+                if o.reply&&o.cannot().is_none(){return self.selection(o,None);}
                 continue;
             }
             if moved && o.answerable && single && answer.is_none(){answer=self.selection(o,Some((key,qty,price)));}
@@ -507,7 +510,7 @@ impl Belief<'_>{
                 if t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty{t}else{b}
             }) else{continue;};
             let x=o.want_qty as i128;
-            if !o.reply&&o.cannot.is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}
+            if !o.reply&&o.cannot().is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}
             if o.reply!=heard||!self.can_reply(o){continue;}
             let offer=t.willing(g,self.concede(o,t.severity))*g/t.qty;
             let limit=t.willing(g,UNIT)*g/t.qty;
@@ -516,7 +519,7 @@ impl Belief<'_>{
             let moved=last.is_none_or(|p|price>p);
             let they_moved=o.previous.is_none_or(|(goods,cost)|x*(goods as i128)<(cost as i128)*g);
             if price>=x||(!moved||!they_moved)&&limit>=x{
-                if o.reply&&o.cannot.is_none(){return self.selection(o,None);}
+                if o.reply&&o.cannot().is_none(){return self.selection(o,None);}
                 continue;
             }
             if moved&&o.answerable&&price>=1&&price<=lot.qty&&answer.is_none(){answer=self.selection(o,Some((key,price,g)));}
@@ -571,3 +574,6 @@ fn seller_does_not_wrap_a_scaled_counteroffer(){
 
 #[cfg(test)]
 mod engine_hardening_013a;
+
+#[cfg(test)]
+mod lazy_payment_020;

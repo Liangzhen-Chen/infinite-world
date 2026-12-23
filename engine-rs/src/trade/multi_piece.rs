@@ -37,7 +37,7 @@ fn accept(key:&str)->Selection{
 
 fn cannot(c:&County,g:&Game,id:&str,key:&str)->Option<Refusal>{
     let lots=g.perceive(c,id).lots;
-    g.visible_terms(c,id,g.actors()[id].site(),&lots).into_iter().find(|q|q.id==key).unwrap().cannot
+    g.visible_terms(c,id,g.actors()[id].site(),&lots).into_iter().find(|q|q.id==key).unwrap().cannot()
 }
 
 fn coin(c:&County,g:&Game,id:&str)->String{

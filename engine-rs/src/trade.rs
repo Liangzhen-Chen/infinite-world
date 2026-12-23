@@ -2,6 +2,7 @@ use crate::{data::County, game::Game, ledger::{Leg,Source,Refusal,DENIED,INVALID
 use serde::Serialize;
 use crate::index::{Person,Population,Good};
 use std::collections::{BTreeMap,BTreeSet};
+use std::{cell::OnceCell,rc::Rc};
 
 use crate::wire::MAX_SAFE;
 
@@ -329,14 +330,47 @@ pub struct Offer{
 }
 
 // 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
+#[cfg_attr(test,derive(Clone))]
 pub struct Quote<'a>{
     pub goods:GoodsPair,
     pub seq:u64,
-    pub reason:Option<&'static str>,pub cannot:Option<&'static str>,
+    pub reason:Option<&'static str>,
+    cannot:OnceCell<Option<Refusal>>,
+    payment:Option<Rc<QuotePayment<'a>>>,
+    #[cfg(test)]
+    evaluations:std::cell::Cell<usize>,
     pub id:&'a str,pub place:&'a str,pub mine:bool,pub reply:bool,
     pub give:&'a str,pub want:&'a str,pub qty:i64,pub want_qty:i64,
     pub thread:Option<&'a str>,pub start:i64,pub replied:Option<(i64,i64)>,pub previous:Option<(i64,i64)>,
     pub expires:i64,pub hear:i64,pub busy:bool,pub answerable:bool,pub paused:bool,
+}
+
+// 批次引用随投影持有，避免向同一视图的 lots 借用。所有报价共享一次惰性清点。
+struct QuotePayment<'a>{
+    game:&'a Game,c:&'a County,id:&'a str,
+    lots:Vec<(&'a String,&'a crate::ledger::Lot)>,
+    stock:OnceCell<BTreeMap<Good,PaymentStock<'a>>>,
+}
+impl QuotePayment<'_>{
+    fn evaluate(&self,o:&Quote<'_>)->Result<(),Refusal>{
+        let payment=self.stock.get_or_init(||{
+            let mut payment=BTreeMap::<Good,PaymentStock<'_>>::new();
+            for &(key,lot) in &self.lots{
+                if !payment_eligible(self.id,lot){continue;}
+                let Some(g)=lot.good else{continue};
+                payment.entry(g).or_default().add(self.game,self.c,self.id,key,lot);
+            }
+            #[cfg(test)]
+            assert!(payment.values().all(|stock|stock.total>0),"ineligible goods in quote payment table");
+            payment
+        });
+        let stock=payment.get(&o.goods.want).ok_or("why_not_enough")?;
+        #[cfg(test)]
+        assert_eq!(stock.free.map(|x|x.0),Game::pay_from(self.lots.iter().copied()
+            .filter(|(k,l)|l.owner==self.id&&self.game.can_pay(self.c,self.id,k,l)),o.want,1).map(|x|x.0));
+        let pay=stock.select(self.game,self.c,self.id,o.want,o.want_qty,self.lots.iter().copied())?;
+        self.game.side_payment(self.c,self.id,pay.pieces(),o.give,o.qty,false)
+    }
 }
 impl Offer{
     fn valid_numbers(&self)->bool{
@@ -354,14 +388,25 @@ impl Offer{
 }
 
 impl Quote<'_>{
+    pub fn cannot(&self)->Option<Refusal>{
+        *self.cannot.get_or_init(||{
+            #[cfg(test)]
+            {self.evaluations.set(self.evaluations.get()+1);assert_eq!(self.evaluations.get(),1);}
+            let result=self.payment.as_ref().and_then(|p|p.evaluate(self).err());
+            #[cfg(test)]
+            lazy_payment_020::evaluated(self,result);
+            result
+        })
+    }
     pub fn shown(&self,now:i64)->Value{
+        let cannot=self.cannot();
         let mut q=json!({"id":self.id,"mine":self.mine,"place":self.place,"counter":self.reply,"thread":self.thread,
             "give":{"resource":self.give,"qty":self.qty.to_string()},"want":{"resource":self.want,"qty":self.want_qty.to_string()},
             "expiresAtMinute":self.expires,"expiresIn":self.expires-now});
         if self.mine&&self.reply{q["heardIn"]=json!((self.hear-now).max(0));}
         if let Some(reason)=self.reason{q["makerCannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
-        else if self.cannot==Some("E-ACT-BUSY"){q["cannot"]=json!({"code":"E-ACT-BUSY","facts":{}});}
-        else if let Some(reason)=self.cannot{q["cannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
+        else if cannot==Some("E-ACT-BUSY"){q["cannot"]=json!({"code":"E-ACT-BUSY","facts":{}});}
+        else if let Some(reason)=cannot{q["cannot"]=json!({"code":DENIED,"facts":{"reason":reason}});}
         q
     }
 }
@@ -419,7 +464,7 @@ impl Game {
     pub fn quotes<'a>(&'a self,id:&str,site:&str)->Vec<Quote<'a>>{
         self.project_quotes(None,id,site)
     }
-    fn project_quotes<'a>(&'a self,terms:Option<(&County,&[(&String,&crate::ledger::Lot)])>,id:&str,site:&str)->Vec<Quote<'a>>{
+    fn project_quotes<'a>(&'a self,terms:Option<(&'a County,&[(&'a String,&'a crate::ledger::Lot)])>,id:&str,site:&str)->Vec<Quote<'a>>{
         let empty=BTreeSet::new();
         let local=self.book().place.get(site).unwrap_or(&empty);
         let me=self.actors().id(id);
@@ -430,8 +475,7 @@ impl Game {
         let waiting=incoming.is_some()&&self.waiting(id).is_some();
         let mut rows=Vec::with_capacity(local.len().max(mine.len()));
         // 一次感知按货种清点本人随身批次，报价与成交共用选批口径。
-        let mut payment=BTreeMap::<Good,PaymentStock<'_>>::new();
-        let mut prepared=false;
+        let mut payment=None;
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
         let mut append=|o:&'a Offer|{
@@ -444,33 +488,24 @@ impl Game {
             let answerable=!waiting&&!busy&&face.is_ok()&&
                 !self.other_talk(incoming,id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,id);
             let mut reason=absent.or(busy.then_some("why_maker_busy"));
-            let mut cannot=None;
+            let mut cannot=OnceCell::from(None);
+            let mut payer=None;
             if let Some((c,_lots))=terms.filter(|_|!busy&&absent.is_none()){
                 reason=self.maker_side(c,o).err();
                 if maker!=me&&reason.is_none(){
-                    cannot=face.and_then(|_|{
-                        let goods=o.goods();
-                        if !prepared{
-                            for &(key,l) in _lots{
-                                if !payment_eligible(id,l){continue;}
-                                let Some(g)=l.good else{continue};
-                                payment.entry(g).or_default().add(self,c,id,key,l);
-                            }
-                            #[cfg(test)]
-                            assert!(payment.values().all(|stock|stock.total>0),"ineligible goods in quote payment table");
-                            prepared=true;
-                        }
-                        let stock=payment.get(&goods.want).ok_or("why_not_enough")?;
-                        #[cfg(test)]
-                        assert_eq!(stock.free.map(|x|x.0),
-                            Self::pay_from(_lots.iter().copied().filter(|(k,l)|l.owner==id&&self.can_pay(c,id,k,l)),&o.want,1).map(|x|x.0));
-                        let pay=stock.select(self,c,id,&o.want,o.want_qty,_lots.iter().copied())?;
-                        self.side_payment(c,id,pay.pieces(),&o.give,o.qty,false)
-                    }).err();
+                    if let Err(reason)=face{cannot=OnceCell::from(Some(reason));}
+                    else{
+                        cannot=OnceCell::new();
+                        payer=Some(Rc::clone(payment.get_or_insert_with(||Rc::new(QuotePayment{
+                            game:self,c,id:self.actors().name(me),lots:_lots.to_vec(),stock:OnceCell::new(),
+                        }))));
+                    }
                 }
             }
             let word=o.words.iter().find(|w|w.speaker==me);
-            rows.push(Quote{goods:o.goods(),reason,cannot,seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
+            rows.push(Quote{goods:o.goods(),reason,cannot,payment:payer,
+                #[cfg(test)] evaluations:std::cell::Cell::new(0),
+                seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
                     self.offers().get(key).filter(|r|r.maker==id).map_or(o.start,|r|r.start)
                 }else{word.map_or(self.minute,|w|w.began)},
@@ -479,6 +514,8 @@ impl Game {
         };
         if here{for k in local{append(&self.offers()[k]);}}
         else{for k in local.union(mine){append(&self.offers()[k]);}}
+        #[cfg(test)]
+        lazy_payment_020::projected(&rows,site);
         rows
     }
 
@@ -560,7 +597,7 @@ impl Game {
             !self.actors()[o.publisher.expect("indexed offer")].busy()&&self.maker_side(c,o).is_ok())
     }
 
-    pub fn visible_terms<'a>(&'a self,c:&County,id:&str,site:&str,lots:&[(&String,&crate::ledger::Lot)])->Vec<Quote<'a>>{
+    pub fn visible_terms<'a>(&'a self,c:&'a County,id:&str,site:&str,lots:&[(&'a String,&'a crate::ledger::Lot)])->Vec<Quote<'a>>{
         self.project_quotes(Some((c,lots)),id,site)
     }
 
@@ -880,6 +917,9 @@ fn deadline(now:i64,minutes:i64)->Result<i64,Refusal>{
 mod multi_piece;
 
 #[cfg(test)]
+pub(crate) mod lazy_payment_020;
+
+#[cfg(test)]
 #[test]
 fn quote_payment_table_excludes_ground_and_other_owners(){
     use crate::{data::Direction,day0::Day0,game::Action};
@@ -934,7 +974,7 @@ fn quote_payment_table_excludes_ground_and_other_owners(){
         let quotes=game.visible_terms(&c,&viewer,game.actors()[&viewer].site(),&lots);
         let quote=quotes.iter().find(|q|q.id==offer).unwrap();
         assert_eq!(quote.reason,None);
-        assert_eq!(quote.cannot,None);
+        assert_eq!(quote.cannot(),None);
         checked[index]=true;
         println!("QUOTE-PAYMENT case={index} owner={} place={:?} excluded={} payment={}",lot.owner,lot.place,lot.resource,payment.1.resource);
     }
