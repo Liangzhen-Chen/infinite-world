@@ -112,7 +112,7 @@ impl Offers{
             if let Some(w)=root.words.iter_mut().find(|w|w.speaker==speaker){*w=word;}
             else{root.words.push(word);}
         }
-        self.book.add(people,&o);
+        self.book.add(people,&o,|key|&self.rows[key]);
         self.rows.insert(o.id.clone(),o);
     }
 
@@ -160,7 +160,9 @@ impl Offers{
             o.restore_pair(c);
             o.publisher=Some(people.id(&o.maker));
             o.checked.set(None);
-            self.book.add(people,o);
+        }
+        for o in self.rows.values(){
+            self.book.add(people,o,|key|&self.rows[key]);
         }
         Ok(())
     }
@@ -171,7 +173,12 @@ impl Offers{
             map.get(k).is_some_and(|set|set.contains(id))
         }
         let b=&self.book;
+        let mut indexed=BTreeSet::new();
+        for id in b.pairs.values().flatten(){
+            if !indexed.insert(id){return Err(format!("duplicate pair index entry {id}"));}
+        }
         let mut replies=0;
+        let mut public=0;
         for (id,o) in &self.rows{
             if o.id!=*id||o.seq==0||o.seq>seq||*id!=format!("offer_{}",o.seq)||o.expires<=now||!o.valid_numbers()
                 ||!c.items.contains_key(&o.give)||!c.items.contains_key(&o.want)
@@ -189,8 +196,33 @@ impl Offers{
                     return Err(format!("conversation index {id}"));
                 }
                 replies+=1;
+            }else{
+                if !indexed.contains(id){return Err(format!("pair index missing {id}"));}
+                public+=1;
             }
         }
+        let mut entries=0;
+        for ((place,give,want),ids) in &b.pairs{
+            if ids.is_empty(){return Err("empty pair index bucket".into());}
+            let mut previous:Option<&Offer>=None;
+            for id in ids{
+                let o=self.rows.get(id).ok_or_else(||format!("extra pair index entry {id}"))?;
+                if o.party.is_some(){return Err(format!("private pair index entry {id}"));}
+                let goods=o.goods();
+                if &o.place!=place||goods.give!=*give||goods.want!=*want{
+                    return Err(format!("wrong pair index bucket {id}"));
+                }
+                // 独立核对相邻权威行，不复用插入比较器或 add。
+                if let Some(a)=previous{
+                    let left=i128::from(a.want_qty)*i128::from(o.qty);
+                    let right=i128::from(o.want_qty)*i128::from(a.qty);
+                    if left>right||left==right&&a.seq>=o.seq{return Err(format!("pair index order {id}"));}
+                }
+                previous=Some(o);
+                entries+=1;
+            }
+        }
+        if entries!=public{return Err("extra pair index entries".into());}
         let n=self.len();
         if b.sizes()!=[n,n,2*replies,replies,n]||b.place.values().chain(b.own.values()).chain(b.talk.values())
             .chain(b.hearing.values()).chain(b.until.values()).any(BTreeSet::is_empty){
@@ -224,7 +256,7 @@ impl Serialize for Offers{
     }
 }
 
-// 只保存未结单据的键，顺序与权威表相同。地点看公开单，谈话只查双方，到期按时钟弹出。
+// 只保存未结单据的键。区域和谈话按单号，公开货对按价序，到期按时钟弹出。
 #[derive(Default,Debug,PartialEq)]
 pub struct OfferIndex{
     place:BTreeMap<String,BTreeSet<String>>,
@@ -232,15 +264,21 @@ pub struct OfferIndex{
     talk:BTreeMap<Person,BTreeSet<String>>,
     hearing:BTreeMap<i64,BTreeSet<String>>,
     until:BTreeMap<i64,BTreeSet<String>>,
+    // 整个 book 已由 Offers 的 serde(skip) 排除；派生价序不进入存档。
+    pairs:BTreeMap<(String,Good,Good),Vec<String>>,
 }
 
 impl OfferIndex{
+    pub fn pair_offers(&self,place:&str,give:Good,want:Good)->&[String]{
+        self.pairs.get(&(place.to_owned(),give,want)).map_or(&[],Vec::as_slice)
+    }
+
     pub(crate) fn sizes(&self)->[usize;5]{
         [self.place.values().map(BTreeSet::len).sum(),self.own.values().map(BTreeSet::len).sum(),
          self.talk.values().map(BTreeSet::len).sum(),self.hearing.values().map(BTreeSet::len).sum(),
          self.until.values().map(BTreeSet::len).sum()]
     }
-    pub(crate) fn add(&mut self,people:&Population,o:&Offer){
+    pub(crate) fn add<'a>(&mut self,people:&Population,o:&Offer,lookup:impl Fn(&str)->&'a Offer){
         let maker=people.id(&o.maker);
         self.own.entry(maker).or_default().insert(o.id.clone());
         self.place.entry(o.place.clone()).or_default().insert(o.id.clone());
@@ -249,6 +287,17 @@ impl OfferIndex{
             self.hearing.entry(o.hear).or_default().insert(o.id.clone());
             self.talk.entry(maker).or_default().insert(o.id.clone());
             self.talk.entry(people.id(to)).or_default().insert(o.id.clone());
+        }else{
+            let goods=o.goods();
+            let ids=self.pairs.entry((o.place.clone(),goods.give,goods.want)).or_default();
+            // want_qty/qty 升序与买序一致；worth 同货对化简也同向，再按 seq 升序。
+            // 两量均为正且不超过 MAX_SAFE < 2^53，交叉乘积 < 2^106，不溢出 i128。
+            let at=ids.binary_search_by(|id|{
+                let a=lookup(id);
+                (i128::from(a.want_qty)*i128::from(o.qty)).cmp(&(i128::from(o.want_qty)*i128::from(a.qty)))
+                    .then(a.seq.cmp(&o.seq))
+            }).unwrap_err();
+            ids.insert(at,o.id.clone());
         }
     }
 
@@ -266,6 +315,13 @@ impl OfferIndex{
             erase(&mut self.hearing,&o.hear,&o.id);
             erase(&mut self.talk,&maker,&o.id);
             erase(&mut self.talk,&people.id(to),&o.id);
+        }else{
+            let goods=o.goods();
+            let key=(o.place.clone(),goods.give,goods.want);
+            let ids=self.pairs.get_mut(&key).expect("public pair bucket");
+            let at=ids.iter().position(|id|id==&o.id).expect("public pair entry");
+            ids.remove(at);
+            if ids.is_empty(){self.pairs.remove(&key);}
         }
     }
 }
@@ -980,4 +1036,115 @@ fn quote_payment_table_excludes_ground_and_other_owners(){
     }
     assert_eq!(checked,[true,true]);
     game.verify_invariants(&c).unwrap();
+}
+
+#[cfg(test)]
+mod price_ordered_021{
+    use super::*;
+    use crate::{data::Direction,day0::Day0,game::Action};
+    use std::path::Path;
+
+    fn post(c:&County,g:&mut Game,id:&str,key:&str,want:&str,qty:i64,want_qty:i64,root:Option<&str>)->String{
+        let mut s=Selection::default();
+        s.lot=Some((id.into(),key.into()));
+        s.targets.insert("want".into(),want.into());
+        s.numbers.extend([("qty".into(),qty),("wantQty".into(),want_qty),("minutes".into(),c.parameters.expiry)]);
+        if let Some(root)=root{s.targets.insert("offer".into(),root.into());}
+        g.trade(c,id,if root.is_some(){"offer.counter"}else{"offer.post"},&s).unwrap();
+        format!("offer_{}",g.offer_seq())
+    }
+
+    fn fixture()->(County,Game,Vec<String>,String){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let mut g=Game::new(&c);
+        g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let (maker,money,purse)=c.residents.keys().filter(|id|g.actors()[*id].able(&c)).find_map(|id|
+            g.ledger().held(id).find(|(k,l)|l.qty>=3&&c.items[&l.resource].medium&&g.can_pay(&c,id,k,l))
+                .map(|(k,l)|(id.clone(),l.resource.clone(),k.clone()))).expect("real carried money");
+        let (peer,clothing)=c.residents.keys().filter(|id|**id!=maker&&g.actors()[*id].able(&c))
+            .find_map(|id|g.ledger().held(id).find(|(_,l)|l.instance.is_some()&&c.items[&l.resource].trade&&
+                c.wearable(l).is_some()&&l.holding.as_deref()==c.wearable(l))
+                .map(|(k,_)|(id.clone(),k.clone()))).expect("real peer clothing");
+        let a=&g.actors()[&maker];
+        g.land(&c,&peer,a.site().clone(),a.pos().clone(),None);
+        let end=g.minute+c.parameters.stow_minutes;
+        g.begin(&c,&peer,Action::Stow{direction:Direction::Doff,owner:peer.clone(),key:clothing.clone(),qty:1,to:None},end).unwrap();
+        g.advance(&c,end,Some(&peer)).unwrap();
+        let good=g.ledger().goods()[&peer][&clothing].resource.clone();
+        // 分数包含相同整数商但不同单价，以及 4/2 == 2/1 的同价不同序号。
+        let mut public=Vec::new();
+        for (qty,want_qty) in [(1,1),(2,1),(3,2),(2,4),(1,2),(1,MAX_SAFE)]{
+            public.push(post(&c,&mut g,&maker,&purse,&good,qty,want_qty,None));
+        }
+        let root=post(&c,&mut g,&peer,&clothing,&money,1,1,None);
+        let private=post(&c,&mut g,&maker,&purse,&good,1,1,Some(&root));
+        assert!(g.offers()[private.as_str()].party.is_some());
+        g.verify_invariants(&c).unwrap();
+        (c,g,public,private)
+    }
+
+    fn restored(c:&County,g:&Game)->Offers{
+        let mut offers:Offers=serde_json::from_slice(&serde_json::to_vec(g.offers()).unwrap()).unwrap();
+        assert!(offers.book.pairs.is_empty());
+        let names:Vec<_>=g.actors().ids().map(|i|g.actors().name(i).to_owned()).collect();
+        offers.restore(c,g.actors(),&names,g.offer_seq(),g.minute).unwrap();
+        offers
+    }
+
+    #[test]
+    fn public_pairs_order_renew_restore_and_remove(){
+        let (c,mut g,ids,private)=fixture();
+        let o=&g.offers()[ids[0].as_str()];
+        let pair=o.goods();let site=o.place.clone();let maker=o.maker.clone();
+        let key=(site.clone(),pair.give,pair.want);
+        let expected=vec![ids[1].clone(),ids[2].clone(),ids[0].clone(),ids[3].clone(),ids[4].clone(),ids[5].clone()];
+        assert_eq!(g.book().pair_offers(&site,pair.give,pair.want),expected);
+        assert!(!g.book().pair_offers(&site,pair.give,pair.want).contains(&private));
+        assert!(g.book().pair_offers(&site,pair.give,pair.give).is_empty());
+        let index_before=g.book().pairs.clone();
+        let bytes=serde_json::to_vec(&g).unwrap();
+        for _ in 0..2{assert_eq!(g.book().pair_offers(&site,pair.give,pair.want),expected);}
+        assert_eq!(serde_json::to_vec(&g).unwrap(),bytes,"query must be read only");
+        g.change_listing(&c,&maker,&ids[0],Some(g.offers()[ids[0].as_str()].expires+1)).unwrap();
+        assert_eq!(g.book().pairs,index_before);
+        g.verify_invariants(&c).unwrap();
+        let saved=serde_json::to_vec(&g).unwrap();
+        let mut loaded:Game=serde_json::from_slice(&saved).unwrap();
+        assert!(loaded.book().pairs.is_empty());
+        loaded.restore_indexes(&c).unwrap();
+        assert_eq!(loaded.book().pairs,index_before);
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(),saved);
+        loaded.verify_invariants(&c).unwrap();
+        let mut offers=restored(&c,&g);
+        for id in &expected{
+            offers.remove(g.actors(),id,true);
+            assert!(!offers.book.pair_offers(&site,pair.give,pair.want).contains(id));
+            offers.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap();
+        }
+        assert!(!offers.book.pairs.contains_key(&key),"last removal clears bucket");
+        let remaining=offers.len() as u64;
+        assert_eq!(offers.expire(g.actors(),MAX_SAFE),remaining);
+        assert!(offers.book.pairs.is_empty());
+    }
+
+    #[test]
+    fn independent_pair_verify_rejects_four_corruptions(){
+        let (c,g,ids,private)=fixture();
+        let o=&g.offers()[ids[0].as_str()];let pair=o.goods();
+        let key=(o.place.clone(),pair.give,pair.want);
+        let mut extra=restored(&c,&g);
+        extra.remove(g.actors(),&ids[0],true);
+        extra.book.pairs.get_mut(&key).unwrap().push(ids[0].clone());
+        assert_eq!(extra.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("extra pair index entry {}",ids[0]));
+        let mut reversed=restored(&c,&g);
+        reversed.book.pairs.get_mut(&key).unwrap().swap(0,1);
+        assert_eq!(reversed.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("pair index order {}",ids[1]));
+        let mut leaked=restored(&c,&g);
+        leaked.book.pairs.get_mut(&key).unwrap().push(private.clone());
+        assert_eq!(leaked.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("private pair index entry {private}"));
+        let mut missing=restored(&c,&g);
+        missing.book.pairs.get_mut(&key).unwrap().retain(|id|id!=&ids[0]);
+        assert_eq!(missing.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("pair index missing {}",ids[0]));
+    }
 }
