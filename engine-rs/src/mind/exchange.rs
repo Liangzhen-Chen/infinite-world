@@ -4,7 +4,7 @@ use crate::{trade::{Listing,Quote,quantity},memory::Order};
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 
 // 只在本轮感知里按支付物和交付物合并最低公开单价，保留同价时第一张单的分子分母。
-pub(super) type Prices=std::collections::BTreeMap<(crate::index::Good,crate::index::Good),(i128,i128)>;
+pub(super) type Prices=std::collections::BTreeMap<(crate::index::Good,crate::index::Good),Option<(i128,i128)>>;
 
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
     let cap=wallet.min(ceil(wallet*qty,need));
@@ -159,16 +159,30 @@ impl Belief<'_>{
     }
 
     fn public_price(&self,good:&str,coin:&str)->Option<(i128,i128)>{
-        if self.view.offers.is_empty(){return None;}
-        self.prices.get_or_init(||{
-            let mut prices=Prices::new();
-            for o in self.view.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy){
-                let (p,q)=(o.want_qty as i128,o.qty as i128);
-                let old=prices.entry((o.goods.give,o.goods.want)).or_insert((p,q));
-                if p*old.1<q*old.0{*old=(p,q);}
-            }
-            prices
-        }).get(&(*self.products.id.get(good)?,*self.products.id.get(coin)?)).copied()
+        let pair=(*self.products.id.get(good)?,*self.products.id.get(coin)?);
+        if let Some(&price)=self.prices.borrow().get(&pair){
+            #[cfg(test)]
+            streaming_022::price(self,pair,price,false);
+            return price;
+        }
+        let mut best:Option<(usize,i128,i128)>=None;
+        for id in self.offer_book.pair_offers(self.view.site,pair.0,pair.1){
+            let Ok(i)=self.view.offers.binary_search_by_key(&id.as_str(),|o|o.id) else{continue};
+            let o=&self.view.offers[i];
+            if o.mine||o.reply||o.busy{continue;}
+            let (p,q)=(i128::from(o.want_qty),i128::from(o.qty));
+            if let Some((old,n,d))=best{
+                #[cfg(test)]
+                streaming_022::new_comparison();
+                if p*d>n*q{break;}
+                if i<old{best=Some((i,p,q));}
+            }else{best=Some((i,p,q));}
+        }
+        let price=best.map(|(_,p,q)|(p,q));
+        #[cfg(test)]
+        streaming_022::price(self,pair,price,true);
+        self.prices.borrow_mut().insert(pair,price);
+        price
     }
 
     fn reference(&self,good:&str,coin:&str)->Option<(i128,i128)>{
@@ -334,41 +348,51 @@ impl Belief<'_>{
     }
 
     pub(super) fn sell(&self,talk:Option<(bool,i64)>)->Option<Plan>{
+        #[cfg(test)]
+        streaming_022::begin_coin();
+        let actual=self.sell_stream(talk);
+        #[cfg(test)]
+        streaming_022::sell(self,talk,&actual);
+        actual
+    }
+
+    fn sell_stream(&self,talk:Option<(bool,i64)>)->Option<Plan>{
         let v=&self.view;
         // 应卖只接求物单，交割可行性由交易投影核完整组批次。
         if !v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&
             l.good.is_some_and(|g|!self.products.medium[g.0])){return None;}
         let mut answer=None;
-        let mut offers=Vec::new();
-        let mut coin=None;
-        let mut stock=Vec::new();
-        for o in v.offers.iter().filter(|o|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
+        let eligible=|o:&Quote<'_>|!o.mine&&!o.busy&&!o.goods.wants_money&&match talk{
             None=>!o.reply,
-            // 未还过价的公开易物单已在首次应卖时核过，不参与现金还价。
             Some((heard,_))=>o.reply==heard&&(o.reply||o.goods.gives_money)&&self.can_reply(o),
-        }){
-            // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
-            if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
-            if self.recall.job().is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
-            let batch=if let Some((_,lot))=stock.iter().find(|(g,_)|*g==o.goods.want){*lot}else{
-                let lot=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
-                    .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)));
-                stock.push((o.goods.want,lot));
-                lot
-            };
-            if batch.is_none(){continue;}
-            // 先确认本人有可交批次，再核付款腿；完整候选集的 coin 已在最前更新。
-            if o.cannot().is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
-            if let Some((key,lot))=batch.filter(|(_,l)|o.cannot().is_none()||l.qty>=o.want_qty.into()){
-                if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}
-                offers.push((o,key,lot.qty>=o.want_qty.into()));
-            }
-        }
+        };
+        // Coin includes all eligible visible bids, including goods we cannot deliver.
+        let coin=v.offers.iter().filter(|o|eligible(o)&&o.goods.gives_money).map(|o|o.goods.give).min();
         #[cfg(test)]
-        lazy_payment_020::coin(self,coin,talk);
-        offers.sort_unstable_by(|(a,..),(b,..)|b.reply.cmp(&a.reply).then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty)));
+        {lazy_payment_020::coin(self,coin,talk);streaming_022::actual_coin(coin);}
+        let mut stock=std::collections::BTreeMap::new();
+        for (key,lot) in v.lots.iter().filter(|(k,l)|self.sale_lot(k,l)){
+            let Some(good)=lot.good else{continue};
+            let best=stock.entry(good).or_insert((key,lot));
+            if lot.qty>best.1.qty||lot.qty==best.1.qty&&key<best.0{*best=(key,lot);}
+        }
+        let related=|_give,want|stock.contains_key(&want)&&!self.products.medium[want.0]
+            &&!self.recall.job().is_some_and(|j|j.want!=want&&self.job_uses(want));
+        // Apply the baseline pre-sort checks before exposing a stream head to worth.
+        let accept=|o:&Quote<'_>|{
+            if !eligible(o)||!related(o.goods.give,o.goods.want){return false;}
+            let (_,lot)=stock[&o.goods.want];
+            if o.cannot().is_some()&&(talk.is_none()||!o.goods.gives_money){return false;}
+            if o.cannot().is_some()&&lot.qty<o.want_qty.into(){return false;}
+            !o.goods.gives_money||self.can_sell_amount(o.goods.want,o.want_qty.into())
+        };
+        let compare=|a:&Quote<'_>,b:&Quote<'_>|b.reply.cmp(&a.reply)
+            .then_with(||self.worth(coin,Order::seen(self,a),a.want_qty,Order::seen(self,b),b.want_qty));
+        let offers=ordered_022::Ordered::new(self,&related,&accept,&compare);
         let mut last=None;
-        for (o,key,single) in offers{
+        for o in offers{
+            let (key,lot)=stock[&o.goods.want];
+            let single=lot.qty>=o.want_qty.into();
             let qty=o.want_qty as i128;
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
@@ -472,11 +496,19 @@ impl Belief<'_>{
     }
 
     pub(super) fn buy(&self,needs:&[(usize,i64)],heard:bool)->Option<Plan>{
+        #[cfg(test)]
+        let before=streaming_022::begin_buy(self);
+        let actual=self.buy_stream(needs,heard);
+        #[cfg(test)]
+        streaming_022::buy(self,needs,heard,&actual,before);
+        actual
+    }
+
+    fn buy_stream(&self,needs:&[(usize,i64)],heard:bool)->Option<Plan>{
         let v=&self.view;
         if !self.has_money()||needs.is_empty()&&self.recall.market!=Some(self.location){return None;}
         let mut answer=None;
-        let mut asks=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money).peekable();
-        asks.peek()?;
+        if !v.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money){return None;}
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
         if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin.iter().all(|k|k.wants.is_empty()){
@@ -484,9 +516,16 @@ impl Belief<'_>{
         }
         // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。
         let mut budgets:Vec<(crate::trade::GoodsPair,Vec<Terms>)>=Vec::new();
-        let mut offers=Vec::new();
+        let related=|give:crate::index::Good,want:crate::index::Good|self.products.medium[want.0]&&!self.products.medium[give.0]
+            &&(needs.iter().any(|&(i,_)|self.nutrition_at(i,self.products.name(give))>0)
+                ||self.recall.market==Some(self.location)&&(self.wants(give)>0||materials.iter().any(|(g,_)|*g==give)));
+        let eligible=|o:&Quote<'_>|!o.mine&&!o.busy&&related(o.goods.give,o.goods.want);
+        let compare=|a:&Quote<'_>,b:&Quote<'_>|a.reply.cmp(&b.reply)
+            .then((i128::from(a.want_qty)*i128::from(b.qty)).cmp(&(i128::from(b.want_qty)*i128::from(a.qty))))
+            .then(a.seq.cmp(&b.seq));
+        let offers=ordered_022::Ordered::new(self,&related,&eligible,&compare);
         let mut payment=None;
-        for o in asks{
+        for o in offers{
             if !matches!(payment,Some((coin,_,_)) if coin==o.goods.want){
                 let mut total=0;
                 let batch=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
@@ -499,18 +538,13 @@ impl Belief<'_>{
                 budgets.push((o.goods,self.buy_terms(needs,o,wallet,&materials)));
                 budgets.len()-1
             });
-            if !budgets[budget].1.is_empty(){offers.push((o,key,lot,budget));}
-        }
-        // 只排序实际能补本人或同户缺口的卖单。仍先比较公开单，再按单价和原序号。
-        offers.sort_unstable_by(|(a,..),(b,..)|a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq)));
-        for (o,key,lot,budget) in offers{
             let terms=&budgets[budget].1;
             let g=o.qty as i128;
             let Some(t)=terms.iter().copied().reduce(|b,t|{
                 if t.willing(g,t.severity)*b.qty>b.willing(g,b.severity)*t.qty{t}else{b}
             }) else{continue;};
             let x=o.want_qty as i128;
-            if !o.reply&&o.cannot().is_none()&&x*t.qty<=t.willing(g,t.severity)*g{return self.selection(o,None);}
+            if !o.reply&&x*t.qty<=t.willing(g,t.severity)*g&&o.cannot().is_none(){return self.selection(o,None);}
             if o.reply!=heard||!self.can_reply(o){continue;}
             let offer=t.willing(g,self.concede(o,t.severity))*g/t.qty;
             let limit=t.willing(g,UNIT)*g/t.qty;
@@ -577,3 +611,9 @@ mod engine_hardening_013a;
 
 #[cfg(test)]
 mod lazy_payment_020;
+
+mod ordered_022;
+#[cfg(test)]
+mod reference_022;
+#[cfg(test)]
+pub(super) mod streaming_022;
