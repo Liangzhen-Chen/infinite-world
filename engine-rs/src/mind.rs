@@ -794,13 +794,19 @@ impl Game{
     }
 
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
-        self.believe(c,id,self.perceive_core(c,id),RecallView::new(&self.actors()[id].recall,None))
+        self.believe_with_timing(c,id,self.perceive_core(c,id),RecallView::new(&self.actors()[id].recall,None),true)
     }
 
-    fn believe<'a>(&'a self,c:&'a County,id:&'a str,mut v:SubjectiveView<'a>,recall:RecallView<'a>)->Result<Belief<'a>,Refusal>{
+    fn believe<'a>(&'a self,c:&'a County,id:&'a str,v:SubjectiveView<'a>,recall:RecallView<'a>)->Result<Belief<'a>,Refusal>{
+        self.believe_with_timing(c,id,v,recall,false)
+    }
+
+    fn believe_with_timing<'a>(&'a self,c:&'a County,id:&'a str,mut v:SubjectiveView<'a>,recall:RecallView<'a>,projection:bool)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
+        // 完整投影才记分项；覆盖层重建由调用处的 Memory 计时。
+        let detail=|phase:Phase|projection.then(||phase.start()).flatten();
         let a=&self.actors()[id];
-        let pantry_span=Phase::Household.start();
+        let pantry_span=detail(Phase::Household);
         let mut harvest=vec![];
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
@@ -835,10 +841,10 @@ impl Game{
             }).sum::<i64>()
         }).collect();
         drop(pantry_span);
-        let equipment=Phase::Equipment.start();
+        let equipment=detail(Phase::Equipment);
         let mut picking=vec![];
         let mut filled=vec![];
-        let itinerary=Phase::Itinerary.start();
+        let itinerary=detail(Phase::Itinerary);
         let carried=std::cell::OnceCell::new();
         let mass=||*carried.get_or_init(||self.ledger().mass(c,id));
         // 备货与途中补给共用脚下器具装载投影。补给可取盛物器具，待售不可。
@@ -847,12 +853,12 @@ impl Game{
             c.journey(a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
-        let packing=Phase::Packing.start();
+        let packing=detail(Phase::Packing);
         if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
             filled=self.ledger().project_vessels(c,&v.lots)?;
         }
         drop(packing);
-        let skills=Phase::Skills.start();
+        let skills=detail(Phase::Skills);
         let mut craft=vec![];
         let job_offer=v.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0]);
         if job_offer&&recall.market==Some(a.location())||
@@ -870,7 +876,7 @@ impl Game{
             }
         }
         drop(equipment);
-        let _draws=Phase::Draws.start();
+        let _draws=detail(Phase::Draws);
         let food=c.products.nourishing.get(&v.body.species);
         let assigned=agreements.iter().any(|r|r.counterparty.as_deref()==Some(id));
         for s in &v.here{
