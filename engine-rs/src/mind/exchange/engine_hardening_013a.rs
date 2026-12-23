@@ -18,7 +18,7 @@ impl Belief<'_>{
             // 按完整候选集取最小计价货币，只为本人有可交割货批的候选分配排序空间。
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
             // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
-            if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
+            if o.cannot().is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
             if self.recall.job().is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
             if let Some((key,_))=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l)&&l.qty>=o.want_qty as i128)
                 .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))){
@@ -32,12 +32,12 @@ impl Belief<'_>{
             let order=Order::seen(self,o);
             let delta=[(order.want,-qty)];
             if !o.goods.gives_money{
-                if o.cannot.is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
+                if o.cannot().is_none()&&self.may_sell(order,&delta,0){return self.selection(o,None);}
                 continue;
             }
             let Some((reserve,opening,floor))=self.reserve(o.want,o.give,qty) else{continue;};
             let Some((_,pressure))=talk else{
-                if o.qty as i128>=reserve&&o.cannot.is_none(){return self.selection(o,None);}
+                if o.qty as i128>=reserve&&o.cannot().is_none(){return self.selection(o,None);}
                 continue;
             };
             let ask=opening-(opening-floor)*self.concede(o,pressure) as i128/UNIT as i128;
@@ -46,7 +46,7 @@ impl Belief<'_>{
             let moved=last.is_none_or(|n|price<n);
             let they_moved=o.previous.is_none_or(|(coins,goods)|o.qty as i128*goods as i128>coins as i128*qty);
             if o.qty as i128>=price || (!moved||!they_moved)&&o.qty as i128>=floor{
-                if o.reply&&o.cannot.is_none(){return self.selection(o,None);}
+                if o.reply&&o.cannot().is_none(){return self.selection(o,None);}
                 continue;
             }
             if moved && o.answerable && answer.is_none(){answer=self.selection(o,Some((key,qty,price)));}
@@ -104,7 +104,7 @@ fn cached_quotes_match_the_original_search_for_real_listings(){
         for talk in [None,Some((false,UNIT)),Some((true,UNIT))]{
             assert_eq!(shown(b.sell(talk)),shown(b.original_sell(talk)));
         }
-        let denied=b.view.offers.iter().find(|o|!o.mine&&o.cannot.is_some()).map(|o|o.id.to_owned());
+        let denied=b.view.offers.iter().find(|o|!o.mine&&o.cannot().is_some()).map(|o|o.id.to_owned());
         drop(b);
         if let Some(offer)=denied{
             let mut accept=Selection::default();

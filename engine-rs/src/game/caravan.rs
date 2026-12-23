@@ -232,7 +232,7 @@ impl Game{
             #[cfg(test)]
             {self.metrics.at_stall.insert(id.into());}
             // 只吃当面可兑现、扣除外埠成本仍有盈余的单。成交复查双方实物和负重。
-            let bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot.is_none()&&(
+            let bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot().is_none()&&(
                 o.give==r.currency&&r.supply.get(o.want).is_some_and(|[p,q]|
                     o.qty as i128*(*q as i128)>o.want_qty as i128*(*p as i128)&&
                     self.ledger.carried(id).filter(|l|l.spendable&&l.resource==o.want).map(|l|l.qty).sum::<i128>()>=

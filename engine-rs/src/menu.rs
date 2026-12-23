@@ -68,7 +68,7 @@ impl Game {
             let mut deliveries=std::collections::BTreeMap::new();
             if matches!(op,"offer.accept"|"offer.counter"){
                 for offer in v.offers.iter().filter(|o|!o.mine){
-                    if let Some(reason)=offer.reason.or(offer.cannot){
+                    if let Some(reason)=offer.reason.or(offer.cannot()){
                         menu.blocked_targets.entry(action.clone()).or_default().insert(offer.id.to_owned(),reason);
                     }
                 }
@@ -214,7 +214,7 @@ impl Game {
                     "offer"=>v.offers.iter().filter(|o|match op {
                         "offer.cancel"=>o.mine,
                         "offer.renew"=>o.mine&&o.thread.is_none(),
-                        "offer.accept"=>!o.mine&&!o.busy&&o.cannot.is_none(),
+                        "offer.accept"=>!o.mine&&!o.busy&&o.cannot().is_none(),
                         "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&self.handover(c,id,k,1).is_ok()),
                         _=>false
                     }).map(|o|o.id.to_owned()).collect(),

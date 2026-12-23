@@ -1,6 +1,6 @@
 //! 只编译进测试。短局在云端执行；本机只选 overlay_guard / overlay_vessel。
 use super::*;
-use crate::{day0::Day0,index::Good,memory::{Recall,Trace},trade::Quote,view::LocalStock};
+use crate::{day0::Day0,index::Good,memory::{Recall,Trace},view::LocalStock};
 use serde_json::{Value,json};
 use std::{cell::Cell,fs,path::Path};
 
@@ -21,10 +21,7 @@ fn core_copy<'a>(v:&SubjectiveView<'a>)->SubjectiveView<'a>{
     SubjectiveView{id:v.id,site:v.site,body:v.body.clone(),motion:v.motion,lots:v.lots.clone(),
         here:v.here.iter().map(|s|LocalStock{point:s.point,tap:s.tap,row:s.row,available:s.available}).collect(),
         known:vec![],recalled:v.recalled.clone(),speed:0,minute:v.minute,
-        offers:v.offers.iter().map(|o|Quote{goods:o.goods,seq:o.seq,reason:o.reason,cannot:o.cannot,
-            id:o.id,place:o.place,mine:o.mine,reply:o.reply,give:o.give,want:o.want,qty:o.qty,want_qty:o.want_qty,
-            thread:o.thread,start:o.start,replied:o.replied,previous:o.previous,expires:o.expires,
-            hear:o.hear,busy:o.busy,answerable:o.answerable,paused:o.paused}).collect()}
+        offers:v.offers.clone()}
 }
 fn plan(p:&Plan)->Value{
     match p{
@@ -100,7 +97,7 @@ fn projection(b:&Belief<'_>)->Value{
         b.view.offers.iter().map(|o|o.shown(b.view.minute)).collect::<Vec<_>>()])
 }
 
-pub(super) fn reused(game:&Game,c:&County,id:&str,b:&mut Belief<'_>,overlay:&Overlay){
+pub(super) fn reused<'a>(game:&'a Game,c:&'a County,id:&'a str,b:&mut Belief<'a>,overlay:&Overlay){
     count(|n|n.reuses+=1);
     if COUNTS.get().is_none(){return;}
     // 独立物化原写回的 Recall，再全量投影。参考端不持有 overlay，能抓到漏接 Draws。
