@@ -259,7 +259,7 @@ impl Game{
             let dt=b.next_need().unwrap_or(due-v.minute).min(due-v.minute);
             return (v.site==r.place&&dt>0&&b.affords(dt)).then(||Step::Meet(v.minute+dt));
         }
-        if b.recall.job.is_some()||c.visitors.contains_key(id){return None;}
+        if b.recall.job().is_some()||c.visitors.contains_key(id){return None;}
         if b.recall.market!=Some(b.location)&&b.residence!=Some(v.site)&&b.agreements.is_empty(){return None;}
         if b.recall.market!=Some(b.location)&&v.body.needs.iter().enumerate().any(|(i,n)|
             n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&b.relief(i,n,b.left(n)).is_some()){return None;}
@@ -300,7 +300,7 @@ impl Game{
         // 分成只用于填补生理缺口。先从物种补给表排除无法摄入的货种，
         // 可食用时仍按原始时间、本人库存及真实转授权复核。
         let food=c.products.nourishing.get(&v.body.species);
-        for fact in &b.recall.stock{
+        for fact in b.recall.stock{
             let g=c.products.tap_good[fact.key.0];
             if food.is_some_and(|row|!row[g.0]){continue;}
             if fact.value<=0||!fact.time.fresh(&c.parameters,v.minute){continue;}

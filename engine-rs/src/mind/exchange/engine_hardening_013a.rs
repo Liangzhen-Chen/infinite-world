@@ -19,7 +19,7 @@ impl Belief<'_>{
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
             // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
             if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
-            if self.recall.job.is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
+            if self.recall.job().is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
             if let Some((key,_))=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l)&&l.qty>=o.want_qty as i128)
                 .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka))){
                 if o.goods.gives_money&&!self.can_sell_amount(o.goods.want,o.want_qty.into()){continue;}

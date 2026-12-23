@@ -1,13 +1,13 @@
 //! 共用出行和拿容器的行程估计。只用随身和在手财物、同地家人正在拿的量及本人记得的取用点。
 use super::*;
-use crate::{data::{Direction,Fit},index::Products,memory::Recall};
+use crate::{data::{Direction,Fit},index::Products};
 
 pub(super) fn holds(it:&Item,product:&str)->i128{
     match it.fits.get(product){Some(Fit::Count(n))=>*n as i128,_=>0}
 }
 
 // 记得求购某种器具，且另有同种逐件物时，未用过的散货留空。
-pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Products,p:&Parameters,product:&str)->i128{
+pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&RecallView<'_>,goods:&Products,p:&Parameters,product:&str)->i128{
     let mut room=0;
     for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()){
         if l.resource==product{room-=l.qty;}
@@ -15,7 +15,7 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Pro
         let Some(it)=items.get(&l.resource) else{continue};
         let per=holds(it,product);
         if per<=0{continue;}
-        if l.loose&&r.orders.iter().any(|&(g,_,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute))&&
+        if l.loose&&r.orders().iter().any(|&(g,_,t)|goods.name(g)==l.resource&&t.fresh(p,v.minute))&&
             v.lots.iter().any(|(_,k)|k.place.is_none()&&!k.loose&&k.resource==l.resource){continue;}
         room+=per*l.qty;
     }
@@ -25,7 +25,7 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&Recall,goods:&Pro
 impl Belief<'_>{
     pub(super) fn spare(&self,name:&str)->i128{
         let v=&self.view;
-        if self.products.needs_vessel(name){return free(v,self.items,self.recall,self.products,self.parameters,name);}
+        if self.products.needs_vessel(name){return free(v,self.items,&self.recall,self.products,self.parameters,name);}
         let mass=self.items[name].mass;
         if mass<=0{return 0;}
         let max=ceiling(v.motion.capacity as i128,mass) as i128+1;

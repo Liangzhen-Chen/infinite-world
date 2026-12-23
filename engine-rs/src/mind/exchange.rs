@@ -290,7 +290,7 @@ impl Belief<'_>{
         let mut units=0i128;
         let mut money=0i128;
         let mut last=None;
-        for d in &self.recall.deals{
+        for d in self.recall.deals{
             if d.sold!=seller || d.item!=good || d.currency!=coin || !self.recent(d){continue;}
             units+=d.pieces as i128;
             money+=d.amount as i128;
@@ -351,7 +351,7 @@ impl Belief<'_>{
             if o.goods.gives_money&&coin.is_none_or(|g|o.goods.give<g){coin=Some(o.goods.give);}
             // 交割已被本轮投影拒绝的单只可能走货币还价。实物公开单已在首次应卖时核过。
             if o.cannot.is_some()&&(talk.is_none()||!o.goods.gives_money){continue;}
-            if self.recall.job.is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
+            if self.recall.job().is_some_and(|j|j.want!=o.goods.want&&self.job_uses(o.goods.want)){continue;}
             let batch=if let Some((_,lot))=stock.iter().find(|(g,_)|*g==o.goods.want){*lot}else{
                 let lot=v.lots.iter().filter(|(k,l)|l.good==Some(o.goods.want)&&self.sale_lot(k,l))
                     .max_by(|(ka,a),(kb,b)|a.qty.cmp(&b.qty).then(kb.cmp(ka)));
