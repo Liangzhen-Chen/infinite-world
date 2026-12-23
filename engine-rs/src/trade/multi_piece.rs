@@ -159,10 +159,14 @@ fn pots(worn:i64,keep_water:bool)->(County,Game,String,String,String,String){
     g.write_take(&c,&payer,Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:water.clone(),qty:qty.into(),to:Some((payer.clone(),None))}).unwrap();
     let water_key=g.payment(&payer,&water,qty).unwrap();
     g.post(&c,&[Leg{from:Source::Lot(payer.clone(),water_key),resource:water.clone(),qty:i128::from(qty-i64::from(keep_water)),to:None}]).unwrap();
-    let (k,l)=g.ledger().held(&payer).find(|(_,l)|l.resource==good&&l.loose).unwrap();
-    let leave=i128::from(worn==1);
-    let put=Leg{from:Source::Lot(payer.clone(),k.clone()),resource:good.clone(),qty:l.qty-leave,to:Some((payer.clone(),Some(site.clone())))};
-    g.post(&c,&[put]).unwrap();
+    let fresh=g.ledger().held(&payer).filter(|(_,l)|l.place.is_none()&&l.resource==good&&l.wear.is_none()&&l.instance.is_some())
+        .map(|(k,l)|{assert_eq!(l.qty,1);assert!(!l.loose);k.clone()}).collect::<Vec<_>>();
+    let leave=usize::from(worn==1);
+    assert!(fresh.len()>=leave);
+    for key in fresh.into_iter().skip(leave){
+        g.post(&c,&[Leg{from:Source::Lot(payer.clone(),key.clone()),resource:good.clone(),qty:1,to:Some((payer.clone(),Some(site.clone())))}]).unwrap();
+        g.set_holding(&c,&payer,&payer,&key,None).unwrap();
+    }
     let (maker,owner,key)=c.inventory.iter().filter(|l|l.resource==good&&l.place.is_some()).find_map(|l|{
         let id=c.residents.keys().find(|id|**id!=payer&&g.actors()[*id].able(&c)&&g.may_take(id,&l.owner)&&l.place.as_ref()==Some(g.actors()[*id].site()))?;
         Some((id.clone(),l.owner.clone(),format!("{}/{}/{}",l.purpose,l.resource,l.key)))
@@ -180,7 +184,10 @@ fn new_bulk_and_worn_piece_pay_together(){
     assert_eq!(balance(&g,&payer,&good),2);
     let pay=g.payment_group(&c,&payer,&good,2).unwrap();
     assert_eq!(pay.pieces().len(),2);
-    assert_eq!(pay.pieces().iter().filter(|p|p.lot.loose).count(),1);
+    assert!(pay.pieces().iter().all(|p|!p.lot.loose&&p.lot.instance.is_some()));
+    assert_eq!(pay.pieces().iter().map(|p|p.lot.instance.as_deref().unwrap()).collect::<BTreeSet<_>>().len(),2);
+    assert_eq!(pay.pieces().iter().filter(|p|p.lot.wear.is_none()).count(),1);
+    assert_eq!(pay.pieces().iter().filter(|p|p.lot.wear.is_some_and(|w|w.0<c.scale)).count(),1);
     let totals=g.ledger().opening_totals(&c).unwrap();
     let money=coin(&c,&g,&maker);
     let key=post(&c,&mut g,&maker,&money,1,&good,2);

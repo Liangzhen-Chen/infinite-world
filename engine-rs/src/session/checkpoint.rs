@@ -3,6 +3,8 @@ use crate::{game::Action,ledger::Source};
 
 #[cfg(test)]
 mod engine_hardening_013a;
+#[cfg(test)]
+mod baishi_town_013b;
 
 impl Session {
     // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。

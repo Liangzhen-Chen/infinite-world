@@ -181,9 +181,22 @@ impl Game {
                     "recipe"=>{
                         let mut notes=Vec::new();
                         let mut choices=Vec::new();
-                        for name in c.recipes.keys(){
+                        for (name,recipe) in &c.recipes{
                             match self.craft_plan(c,id,name,1,self.minute,None){
                               Err("why_missing_fuel")=>why=Some("why_missing_fuel"),
+                              Err("why_missing_input")=>{
+                                // 只把当前确能使用的器具对应的缺料放在前面。仍由动作层核验器具，
+                                // 不在菜单重写随身、家户、固定工具和待修原件的可达规则。
+                                let tools=crate::data::Recipe{mend:recipe.mend,skill:recipe.skill.clone(),minimum:recipe.minimum,
+                                    minutes:recipe.minutes,outputs:vec![],inputs:recipe.inputs.iter()
+                                    .filter(|g|g.iter().all(|o|!o.consumed))
+                                    .map(|g|g.iter().map(|o|crate::data::Ingredient{items:o.items.clone(),qty:o.qty,consumed:false}).collect()).collect()};
+                                match self.craft_inputs(c,id,&tools,1){
+                                    Ok(_) if why!=Some("why_missing_fuel")=>why=Some("why_missing_input"),
+                                    Err(reason)=>{why.get_or_insert(reason);}
+                                    _=>{}
+                                }
+                              }
                               Err(reason)=>{why.get_or_insert(reason);}
                               Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
