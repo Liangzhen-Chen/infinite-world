@@ -94,6 +94,8 @@ impl Session {
                 }
                 out
             }
+            Err(_) if method=="snapshot" && !self.game.panicked && self.game.halt.is_none()=>
+                Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
             _=>{
                 // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
                 self.fault.get_or_insert(boundary);
