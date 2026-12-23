@@ -314,61 +314,95 @@ mod goods_index_tests{
         }
     }
 
-    #[test]
-    fn goods_index_two_seeds_cover_daily_and_real_market(){
-        // 此短局随 native CI 运行。本机只选另两条无推进的定向单测。
-        for seed in [0,7]{
-            let temporary=std::env::temp_dir().join(format!("county-goods-{seed}-{}-{}",std::process::id(),
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-            let mut day=if seed==0{
-                Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap()
-            }else{
-                // 完整生成种子 7 的真实 Day0，不在已生成的种子 0 世界上改 County.seed。
-                for dir in ["ontology","actions","rules","schema","geo","bake"]{
-                    copy_world(&Path::new("../world").join(dir),&temporary.join(dir));
-                }
-                let path=temporary.join("rules/tables/worldgen.json");
-                let mut doc:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-                doc["rows"].as_array_mut().unwrap().iter_mut().find(|row|row["key"]=="worldSeed").unwrap()["value"]=seed.into();
-                fs::write(path,serde_json::to_vec(&doc).unwrap()).unwrap();
-                Day0::grid(&temporary,Path::new("--write")).unwrap();
-                Day0::load(&temporary,&temporary.join("absent-snapshot")).unwrap()
-            };
-            assert_eq!(day.manifest.seed,seed);
-            assert_eq!(day.initial.state["genesis"]["worldSeed"],seed);
-            let c=County::take(&mut day).unwrap();
-            let mut game=Game::new(&c);
-            let opening=&day.initial.opening;
-            let row=&opening[0];
-            let town=row["slots"]["place"][0].as_str().unwrap();
-            let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
-            let result=game.act(&c,opening,&serde_json::json!({"payload":"act","act":row["act"],
-                "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}));
-            assert_eq!(result["result"],"ok");
-            let open=c.parameters.market.hours(game.minute,c.day).0;
-            let daily=game.minute+c.day;
-            assert!(daily<open);
-            for (phase,at) in [("daily",daily),("market",open)]{
-                game.advance(&c,at,None).unwrap();
-                let mut projections=0;
-                let mut sales=0;
-                let mut here=0;
-                for id in c.residents.keys().filter(|id|!game.actors()[*id].lost){
-                    let mut b=game.projected(&c,id).unwrap();
-                    exercise(&b);
-                    game.routes(&c,id,&mut b);
-                    exercise(&b);
-                    projections+=1;
-                    sales+=b.view.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money).count();
-                    here+=b.view.here.iter().filter(|s|s.available>0).count();
-                }
-                assert!(projections>0&&here>0);
-                if phase=="market"{assert!(sales>0);assert!(c.parameters.market.hours(at,c.day).1.is_some());}
-                game.verify_invariants(&c).unwrap();
-                println!("GOODS-SEED seed={seed} phase={phase} at={at} projections={projections} sales={sales} here={here} static=[1,1,1] heap_per_version=1");
+    fn sample(game:&Game,c:&County,seed:i64,phase:&str)->usize{
+        let mut projections=0;
+        let mut sales=0;
+        let mut here=0;
+        let mut witness=None;
+        for id in c.residents.keys().filter(|id|!game.actors()[*id].lost){
+            let mut b=game.projected(c,id).unwrap();
+            exercise(&b);
+            game.routes(c,id,&mut b);
+            exercise(&b);
+            projections+=1;
+            for o in b.view.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money){
+                sales+=1;
+                if witness.is_none(){witness=Some((id,b.view.site,o.seq,o.give,o.want));}
             }
-            if temporary.exists(){fs::remove_dir_all(temporary).unwrap();}
+            here+=b.view.here.iter().filter(|s|s.available>0).count();
         }
+        assert!(projections>0&&here>0);
+        game.verify_invariants(c).unwrap();
+        println!("GOODS-SEED seed={seed} phase={phase} at={} projections={projections} sales={sales} here={here} static=[1,1,1] heap_per_version=1 witness={witness:?}",game.minute);
+        sales
+    }
+
+    fn daily_and_real_market(seed:i64){
+        // 此短局随 native CI 运行。本机只选另两条无推进的定向单测。
+        let temporary=std::env::temp_dir().join(format!("county-goods-{seed}-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut day=if seed==0{
+            Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap()
+        }else{
+            // 完整生成种子 7 的真实 Day0，不在已生成的种子 0 世界上改 County.seed。
+            for dir in ["ontology","actions","rules","schema","geo","bake"]{
+                copy_world(&Path::new("../world").join(dir),&temporary.join(dir));
+            }
+            let path=temporary.join("rules/tables/worldgen.json");
+            let mut doc:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            doc["rows"].as_array_mut().unwrap().iter_mut().find(|row|row["key"]=="worldSeed").unwrap()["value"]=seed.into();
+            fs::write(path,serde_json::to_vec(&doc).unwrap()).unwrap();
+            Day0::grid(&temporary,Path::new("--write")).unwrap();
+            Day0::load(&temporary,&temporary.join("absent-snapshot")).unwrap()
+        };
+        assert_eq!(day.manifest.seed,seed);
+        assert_eq!(day.initial.state["genesis"]["worldSeed"],seed);
+        let c=County::take(&mut day).unwrap();
+        let mut game=Game::new(&c);
+        let opening=&day.initial.opening;
+        let row=&opening[0];
+        let town=row["slots"]["place"][0].as_str().unwrap();
+        let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+        let result=game.act(&c,opening,&serde_json::json!({"payload":"act","act":row["act"],
+            "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}));
+        assert_eq!(result["result"],"ok");
+        let open=c.parameters.market.hours(game.minute,c.day).0;
+        let daily=game.minute+c.day;
+        assert!(daily<open);
+        game.advance(&c,daily,None).unwrap();
+        assert_eq!(game.minute,daily);
+        sample(&game,&c,seed,"daily");
+        game.advance(&c,open,None).unwrap();
+        assert_eq!(game.minute,open);
+        let close=c.parameters.market.hours(game.minute,c.day).1.expect("first market must be open");
+        assert!(open<close);
+        let mut sales=sample(&game,&c,seed,"opening");
+        // 日历开门并不保证此刻已有可见卖单。只在首集营业窗口内等分采样，
+        // 最后一个样本仍在关门前；12 是采样段数上限，不改变模拟规则或时间。
+        let stride=((close-open-1)/12+1).max(1);
+        let mut samples=1;
+        while sales==0&&game.minute<close-1{
+            let at=(game.minute+stride).min(close-1);
+            game.advance(&c,at,None).unwrap();
+            assert_eq!(game.minute,at);
+            assert_eq!(c.parameters.market.hours(game.minute,c.day).1,Some(close));
+            sales=sample(&game,&c,seed,"market");
+            samples+=1;
+        }
+        assert!(samples<=13);
+        assert!(sales>0,"seed={seed} has no visible non-mine non-busy cash sale in first market [{open},{close})");
+        println!("GOODS-MARKET seed={seed} open={open} close={close} hit={} samples={samples} sales={sales}",game.minute);
+        if temporary.exists(){fs::remove_dir_all(temporary).unwrap();}
+    }
+
+    #[test]
+    fn goods_index_seed0_covers_daily_and_real_market(){
+        daily_and_real_market(0);
+    }
+
+    #[test]
+    fn goods_index_seed7_covers_daily_and_real_market(){
+        daily_and_real_market(7);
     }
 }
 
