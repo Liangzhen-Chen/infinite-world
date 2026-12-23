@@ -35,6 +35,7 @@ struct Belief<'a>{
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
     prices:std::cell::OnceCell<exchange::Prices>,
+    goods:goods::GoodsIndex,
     pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
     tools:&'a [String],
@@ -54,7 +55,7 @@ struct Belief<'a>{
     day:i64,
     home:&'a str,
     residence:Option<&'a str>,
-    trips:Vec<Trip<'a>>,
+    trips:goods::Trips<'a>,
     hours:(i64,Option<i64>),
     market_active:bool,
     order_active:bool,
@@ -97,6 +98,314 @@ struct Trip<'a>{
     tools:&'a [String],
 }
 
+// 派生表只活在本次 Belief 中。行程与依赖它的 heap 在同一私有容器内，
+// 子模块只能借用切片，不能 push、清空或绕过 setter 改行程。
+mod goods{
+    use super::{Belief,Trip};
+    use crate::index::Good;
+    use std::cell::OnceCell;
+
+    #[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
+    pub(super) struct Lots{
+        pub has:bool,
+        pub stored:bool,
+        pub carried:i128,
+        pub largest:Option<i128>,
+        pub sale:i128,
+        pub wallet:i128,
+    }
+    #[derive(Clone,Copy,Default,Debug,PartialEq,Eq)]
+    pub(super) struct Offers{pub sale:bool,pub buyer:bool}
+
+    #[derive(Default)]
+    pub(super) struct GoodsIndex{
+        lots:OnceCell<Vec<Lots>>,
+        offers:OnceCell<Vec<Offers>>,
+        here:OnceCell<Vec<bool>>,
+        #[cfg(test)]
+        builds:[std::cell::Cell<usize>;3],
+    }
+    #[derive(Default)]
+    pub(super) struct Trips<'a>{
+        rows:Vec<Trip<'a>>,
+        heap:OnceCell<Vec<bool>>,
+        #[cfg(test)]
+        builds:std::cell::Cell<usize>,
+    }
+    impl<'a> Trips<'a>{
+        pub(super) fn set(&mut self,rows:Vec<Trip<'a>>){
+            self.rows=rows;
+            self.heap.take();
+            #[cfg(test)]
+            self.builds.set(0);
+        }
+        pub(super) fn heap(&self,b:&Belief<'_>,g:Good)->bool{
+            let result=self.heap.get_or_init(||{
+                #[cfg(test)]
+                {self.builds.set(self.builds.get()+1);assert_eq!(self.builds.get(),1);}
+                let mut rows=vec![false;b.products.names.len()];
+                for (i,slot) in rows.iter_mut().enumerate(){*slot=b.here_has(Good(i));}
+                for t in self.rows.iter().filter(|t|t.town==b.town){
+                    for name in t.products.iter(){rows[b.products.id[*name].0]=true;}
+                }
+                for (i,slot) in rows.iter_mut().enumerate(){
+                    *slot&=b.town.is_some()&&(b.products.solid[i]||b.products.vessel[i]);
+                }
+                rows
+            })[g.0];
+            // 退场条件：同机 A/B 定案后可删除测试对拍副本和计数。生产编译不含二者。
+            #[cfg(test)]
+            {
+                let name=b.products.name(g);
+                let old=(b.products.solid[g.0]||b.products.vessel[g.0])&&b.town.is_some()&&
+                    (b.view.here.iter().any(|s|s.row.product==name&&s.available>0)||
+                    self.rows.iter().any(|t|t.town==b.town&&t.products.contains(&name)));
+                assert_eq!(result,old,"heap {g:?}");
+            }
+            result
+        }
+        #[cfg(test)]
+        pub(super) fn builds(&self)->usize{self.builds.get()}
+    }
+    impl<'a> std::ops::Deref for Trips<'a>{
+        type Target=[Trip<'a>];
+        fn deref(&self)->&Self::Target{&self.rows}
+    }
+    impl<'a,'b> IntoIterator for &'b Trips<'a>{
+        type Item=&'b Trip<'a>;
+        type IntoIter=std::slice::Iter<'b,Trip<'a>>;
+        fn into_iter(self)->Self::IntoIter{self.rows.iter()}
+    }
+    impl GoodsIndex{
+        pub(super) fn lots(&self,b:&Belief<'_>,g:Good)->Lots{
+            let result=self.lots.get_or_init(||{
+                #[cfg(test)]
+                {self.builds[0].set(self.builds[0].get()+1);assert_eq!(self.builds[0].get(),1);}
+                let mut rows=vec![Lots::default();b.products.names.len()];
+                for (key,l) in &b.view.lots{
+                    if let Some(g)=l.good{
+                        rows[g.0].has=true;
+                        rows[g.0].stored|=l.place.is_some();
+                    }
+                    // 数量谓词原来按 resource 比较，存在谓词原来按 good 比较。
+                    let Some(&g)=b.products.id.get(&l.resource) else{continue};
+                    let row=&mut rows[g.0];
+                    if l.place.is_none(){
+                        row.carried+=l.qty;
+                        row.largest=Some(row.largest.map_or(l.qty,|n|n.max(l.qty)));
+                    }
+                    if b.sale_lot(key,l){row.sale+=l.qty;}
+                    if l.owner==b.view.id{row.wallet+=l.qty;}
+                }
+                for l in b.view.recalled.iter().flat_map(|(_,o)|&o.stored).filter(|l|l.spendable){
+                    if let Some(g)=b.products.id.get(&l.resource){rows[g.0].wallet+=l.balance;}
+                }
+                rows
+            })[g.0];
+            #[cfg(test)]
+            {
+                let v=&b.view;
+                let name=b.products.name(g);
+                let old=Lots{
+                    has:v.lots.iter().any(|(_,l)|l.good==Some(g)),
+                    stored:v.lots.iter().any(|(_,l)|l.place.is_some()&&l.good==Some(g)),
+                    carried:v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum(),
+                    largest:v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).max(),
+                    sale:v.lots.iter().filter(|(k,l)|l.resource==name&&b.sale_lot(k,l)).map(|(_,l)|l.qty).sum(),
+                    wallet:v.lots.iter().filter(|(_,l)|l.owner==v.id&&l.resource==name).map(|(_,l)|l.qty)
+                        .chain(v.recalled.iter().flat_map(|(_,o)|&o.stored).filter(|l|l.spendable&&l.resource==name).map(|l|l.balance)).sum(),
+                };
+                assert_eq!(result,old,"lots {g:?}");
+            }
+            result
+        }
+        pub(super) fn offers(&self,b:&Belief<'_>,g:Good)->Offers{
+            let result=self.offers.get_or_init(||{
+                #[cfg(test)]
+                {self.builds[1].set(self.builds[1].get()+1);assert_eq!(self.builds[1].get(),1);}
+                let mut rows=vec![Offers::default();b.products.names.len()];
+                for o in b.view.offers.iter().filter(|o|!o.mine&&!o.busy){
+                    // source_path 原谓词包含可见回复单，不增添 reply、qty 或 cannot 筛选。
+                    if o.goods.wants_money{rows[o.goods.give.0].sale=true;}
+                    if !o.reply&&!o.goods.gives_money{rows[b.products.id[o.want].0].buyer=true;}
+                }
+                rows
+            })[g.0];
+            #[cfg(test)]
+            {
+                let name=b.products.name(g);
+                assert_eq!(result,Offers{
+                    sale:b.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.give==g&&o.goods.wants_money),
+                    buyer:b.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.want==name&&!o.goods.gives_money),
+                },"offers {g:?}");
+            }
+            result
+        }
+        pub(super) fn here(&self,b:&Belief<'_>,g:Good)->bool{
+            let result=self.here.get_or_init(||{
+                #[cfg(test)]
+                {self.builds[2].set(self.builds[2].get()+1);assert_eq!(self.builds[2].get(),1);}
+                let mut rows=vec![false;b.products.names.len()];
+                for s in b.view.here.iter().filter(|s|s.available>0){rows[b.products.id[&s.row.product].0]=true;}
+                rows
+            })[g.0];
+            #[cfg(test)]
+            assert_eq!(result,b.view.here.iter().any(|s|s.row.product==b.products.name(g)&&s.available>0),"here {g:?}");
+            result
+        }
+        #[cfg(test)]
+        pub(super) fn builds(&self)->[usize;3]{std::array::from_fn(|i|self.builds[i].get())}
+    }
+}
+
+#[cfg(test)]
+mod goods_index_tests{
+    use super::*;
+    use crate::{day0::Day0,index::Good};
+    use std::{fs,path::Path};
+
+    fn exercise(b:&Belief<'_>){
+        for _ in 0..2{
+            for i in 0..b.products.names.len(){
+                let g=Good(i);
+                b.goods.lots(b,g);
+                b.goods.offers(b,g);
+                b.here_has(g);
+                b.heap(g);
+            }
+        }
+        assert_eq!(b.goods.builds(),[1,1,1]);
+        assert_eq!(b.trips.builds(),1);
+    }
+
+    #[test]
+    fn goods_index_empty_trips_invalidate_heap(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let mut game=Game::new(&c);
+        game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        for id in c.residents.keys(){
+            let mut b=game.projected(&c,id).unwrap();
+            // 开局尚无买单时生产投影会省略手艺。这里读本人真实已知手艺来检查路线写口。
+            b.craft=game.available_crafts(&c,id);
+            assert!(b.trips.is_empty());
+            exercise(&b);
+            let before:Vec<_>=(0..c.products.names.len()).map(|i|b.heap(Good(i))).collect();
+            game.routes(&c,id,&mut b);
+            assert_eq!(b.trips.builds(),0);
+            exercise(&b);
+            if let Some(i)=(0..before.len()).find(|&i|!before[i]&&b.heap(Good(i))){
+                assert!(b.trips.iter().any(|t|t.town==b.town&&t.products.contains(&c.products.name(Good(i)))));
+                println!("GOODS-INVALIDATION {id} {} false->true static={:?} heap_per_version={}",
+                    c.products.name(Good(i)),b.goods.builds(),b.trips.builds());
+                return;
+            }
+        }
+        panic!("no real route changes the empty-trip heap");
+    }
+
+    fn copy_world(from:&Path,to:&Path){
+        fs::create_dir_all(to).unwrap();
+        for row in fs::read_dir(from).unwrap(){
+            let row=row.unwrap();
+            let path=to.join(row.file_name());
+            if row.file_type().unwrap().is_dir(){copy_world(&row.path(),&path);}
+            else{fs::copy(row.path(),path).unwrap();}
+        }
+    }
+
+    fn sample(game:&Game,c:&County,seed:i64,phase:&str)->usize{
+        let mut projections=0;
+        let mut sales=0;
+        let mut here=0;
+        let mut witness=None;
+        for id in c.residents.keys().filter(|id|!game.actors()[*id].lost){
+            let mut b=game.projected(c,id).unwrap();
+            exercise(&b);
+            game.routes(c,id,&mut b);
+            exercise(&b);
+            projections+=1;
+            for o in b.view.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money){
+                sales+=1;
+                if witness.is_none(){witness=Some((id,b.view.site,o.seq,o.give,o.want));}
+            }
+            here+=b.view.here.iter().filter(|s|s.available>0).count();
+        }
+        assert!(projections>0&&here>0);
+        game.verify_invariants(c).unwrap();
+        println!("GOODS-SEED seed={seed} phase={phase} at={} projections={projections} sales={sales} here={here} static=[1,1,1] heap_per_version=1 witness={witness:?}",game.minute);
+        sales
+    }
+
+    fn daily_and_real_market(seed:i64){
+        // 此短局随 native CI 运行。本机只选另两条无推进的定向单测。
+        let temporary=std::env::temp_dir().join(format!("county-goods-{seed}-{}-{}",std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let mut day=if seed==0{
+            Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap()
+        }else{
+            // 完整生成种子 7 的真实 Day0，不在已生成的种子 0 世界上改 County.seed。
+            for dir in ["ontology","actions","rules","schema","geo","bake"]{
+                copy_world(&Path::new("../world").join(dir),&temporary.join(dir));
+            }
+            let path=temporary.join("rules/tables/worldgen.json");
+            let mut doc:serde_json::Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            doc["rows"].as_array_mut().unwrap().iter_mut().find(|row|row["key"]=="worldSeed").unwrap()["value"]=seed.into();
+            fs::write(path,serde_json::to_vec(&doc).unwrap()).unwrap();
+            Day0::grid(&temporary,Path::new("--write")).unwrap();
+            Day0::load(&temporary,&temporary.join("absent-snapshot")).unwrap()
+        };
+        assert_eq!(day.manifest.seed,seed);
+        assert_eq!(day.initial.state["genesis"]["worldSeed"],seed);
+        let c=County::take(&mut day).unwrap();
+        let mut game=Game::new(&c);
+        let opening=&day.initial.opening;
+        let row=&opening[0];
+        let town=row["slots"]["place"][0].as_str().unwrap();
+        let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+        let result=game.act(&c,opening,&serde_json::json!({"payload":"act","act":row["act"],
+            "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}));
+        assert_eq!(result["result"],"ok");
+        let open=c.parameters.market.hours(game.minute,c.day).0;
+        let daily=game.minute+c.day;
+        assert!(daily<open);
+        game.advance(&c,daily,None).unwrap();
+        assert_eq!(game.minute,daily);
+        sample(&game,&c,seed,"daily");
+        game.advance(&c,open,None).unwrap();
+        assert_eq!(game.minute,open);
+        let close=c.parameters.market.hours(game.minute,c.day).1.expect("first market must be open");
+        assert!(open<close);
+        let mut sales=sample(&game,&c,seed,"opening");
+        // 日历开门并不保证此刻已有可见卖单。只在首集营业窗口内等分采样，
+        // 最后一个样本仍在关门前；12 是采样段数上限，不改变模拟规则或时间。
+        let stride=((close-open-1)/12+1).max(1);
+        let mut samples=1;
+        while sales==0&&game.minute<close-1{
+            let at=(game.minute+stride).min(close-1);
+            game.advance(&c,at,None).unwrap();
+            assert_eq!(game.minute,at);
+            assert_eq!(c.parameters.market.hours(game.minute,c.day).1,Some(close));
+            sales=sample(&game,&c,seed,"market");
+            samples+=1;
+        }
+        assert!(samples<=13);
+        assert!(sales>0,"seed={seed} has no visible non-mine non-busy cash sale in first market [{open},{close})");
+        println!("GOODS-MARKET seed={seed} open={open} close={close} hit={} samples={samples} sales={sales}",game.minute);
+        if temporary.exists(){fs::remove_dir_all(temporary).unwrap();}
+    }
+
+    #[test]
+    fn goods_index_seed0_covers_daily_and_real_market(){
+        daily_and_real_market(0);
+    }
+
+    #[test]
+    fn goods_index_seed7_covers_daily_and_real_market(){
+        daily_and_real_market(7);
+    }
+}
+
 enum Plan{
     Start(Action,i64),
     Negotiate(&'static str,Selection),
@@ -131,6 +440,8 @@ impl Choice{
 fn ceiling(x:i128,d:i64)->i64{((x+d as i128-1)/d as i128) as i64}
 
 impl Belief<'_>{
+    fn here_has(&self,g:crate::index::Good)->bool{self.goods.here(self,g)}
+    fn for_money_sale(&self,g:crate::index::Good)->bool{self.goods.offers(self,g).sale}
     fn carried_mass(&self)->i128{
         self.view.lots.iter().filter(|(_,l)|l.place.is_none())
             .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum()
@@ -500,12 +811,12 @@ impl Game{
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
         Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
-            sale_limit:Default::default(),
+            sale_limit:Default::default(),goods:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft,tools:&c.geo.tools[a.location().0],town,picking,recall:&a.recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
-            home:a.work_at(c),residence:a.home.as_deref(),trips:vec![],hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
+            home:a.work_at(c),residence:a.home.as_deref(),trips:Default::default(),hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
             routes_ready:false,can_gather:false,harvest})
     }
 
@@ -535,7 +846,7 @@ impl Game{
         let mut familiar=a.familiar.iter().copied().peekable();
         let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
         let edible=c.products.nourishing.get(&v.body.species);
-        belief.trips.reserve(v.known.len());
+        let mut trips=Vec::with_capacity(v.known.len());
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
             let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
@@ -591,7 +902,7 @@ impl Game{
             if let Ok((time,landing))=journey(site){
                 let town=c.geo.town[site.0];
                 let hidden=!taps.is_empty()&&products.is_empty();
-                belief.trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.geo.tools[site.0]});
+                trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.geo.tools[site.0]});
             }
         }
         // marketOf 沿组织归属找到的上级集市可以不在本村公共地标内。
@@ -604,6 +915,7 @@ impl Game{
                 }
             }
         }
+        belief.trips.set(trips);
         belief.routes_ready=true;
     }
 

@@ -59,7 +59,7 @@ impl Belief<'_>{
 
     pub(super) fn free_at_source(&self,name:&str)->bool{
         self.free.contains(&self.products.id[name])||
-            self.view.here.iter().any(|x|x.available>0&&x.row.product==name)
+            self.here_has(self.products.id[name])
     }
 
     // 同户代买只用本人听到的自报。按对方实际缺口向上取整，再折回本人单位。
@@ -150,11 +150,7 @@ impl Belief<'_>{
     }
 
     fn wallet(&self,coin:&str)->i128{
-        let v=&self.view;
-        let local=v.lots.iter().filter(|(_,l)|l.owner==v.id&&l.resource==coin).map(|(_,l)|l.qty);
-        let stored=v.recalled.iter().flat_map(|(_,o)|&o.stored)
-            .filter(|l|l.spendable&&l.resource==coin).map(|l|l.balance);
-        local.chain(stored).sum()
+        self.goods.lots(self,self.products.id[coin]).wallet
     }
 
     fn recent(&self,d:&crate::memory::Deal)->bool{
@@ -257,7 +253,7 @@ impl Belief<'_>{
         if wallet==0{
             return (self.recall.currencies.contains(&self.products.id[coin])||
                 self.recall.deals.iter().any(|d|d.currency==coin&&self.recent(d))||
-                self.view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.want==coin&&!o.goods.gives_money)).then_some(1);
+                self.goods.offers(self,self.products.id[coin]).buyer).then_some(1);
         }
         let b=&self.view.body;
         let highest=b.needs.iter().enumerate().filter_map(|(i,n)|{
