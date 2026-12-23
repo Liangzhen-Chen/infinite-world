@@ -254,6 +254,10 @@ pub struct County {
 }
 
 impl County {
+    pub(crate) fn known_actor(&self,id:&str,birth:Option<&Template>)->bool{
+        self.residents.contains_key(id)||self.visitors.contains_key(id)||birth.is_some_and(|t|t.subject==id)
+    }
+
     pub fn birth(&self,choice:&Table<String>)->Option<&Template>{
         self.births.get(choice.get("place")?)?.get(choice.get("lodge")?)?
             .get(choice.get("species")?)?.get(choice.get("origin")?)

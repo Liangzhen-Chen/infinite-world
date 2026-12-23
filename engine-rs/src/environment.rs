@@ -138,7 +138,10 @@ impl County {
             let z = quantile(&e["dist"],u,range,self.scale)?;
             let x = fixed(&dist["mu"],self.scale) + ratio(fixed(&dist["sigma"],self.scale),z,self.scale);
             let table = &e["dist"]["expTable"];
-            let whole = &table["expInt"]["values"][(x.div_euclid(self.scale)-number(&table["expInt"]["kMin"])) as usize];
+            let values = table["expInt"]["values"].as_array()?;
+            let idx = (x.div_euclid(self.scale)-number(&table["expInt"]["kMin"]))
+                .clamp(0,values.len().checked_sub(1)? as i64) as usize;
+            let whole = &values[idx];
             let int = whole.as_str().and_then(|s| s.parse::<i128>().ok()).or_else(|| whole.as_i64().map(i128::from))?;
             let frac = table["expFrac"]["values"].as_array()?;
             let off = x.rem_euclid(self.scale) * (frac.len()-1) as i64;
