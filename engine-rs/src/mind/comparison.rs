@@ -76,14 +76,14 @@ pub(super) fn record(g:&Game,c:&County,id:&str,actual:&Plan) {
     let house:Vec<_>=v.recalled.iter().filter(|(p,_)|Some(*p)==b.residence)
         .flat_map(|(_,o)|o.household.iter().map(|(g,_)|c.products.name(*g))).collect();
     let personal:Vec<_>=v.recalled.iter().flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|&l.resource)).collect();
-    let pantry:Vec<_>=b.pantry.iter().map(|(g,q)|(c.products.name(*g),*q)).collect();
+    let pantry:Vec<_>=b.pantry().iter().map(|(g,q)|(c.products.name(*g),*q)).collect();
     let daily:Vec<_>=(0..needs.len()).map(|i|b.daily(i)).collect();
     let lots:Vec<_>=v.lots.iter().map(|(_,l)|*l).collect();
     let orders:Vec<_>=a.recall.orders.iter().filter(|(_,_,t)|t.fresh(&c.parameters,g.minute)).map(|(k,_,_)|c.products.name(*k)).collect();
     let job=a.recall.job.filter(|_|!intent.drop_job).map(|o|c.products.name(o.want));
     let row=json!({"id":id,"at":g.minute,"site":v.site,"actual":eager,"needs":needs,"hand":hand,"recall":recall,
         "house":house,"personal":personal,"pantry":pantry,"daily":daily,"lots":lots,"picking":b.picking,"orders":orders,"job":job,"extra":intent.extra,
-        "sleep":v.body.sleep(c.day),"offers":v.offers.len(),"home":home,"harvest":b.harvest,
+        "sleep":v.body.sleep(c.day),"offers":v.offers.len(),"home":home,"harvest":b.harvest().unwrap(),
         "idle":v.body.alarm(c.day,false,true),"market":a.recall.market.map(|_|c.parameters.market.hours(g.minute,c.day).0-g.minute),
         "room":b.room,"stomach":v.body.stomach,"mass":v.body.mass,"capacity":v.body.capacity,"meals":v.body.meals,
         "trips":current,"previous":(current!=previous).then_some(previous)});

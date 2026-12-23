@@ -28,7 +28,7 @@ fn known_draws_survive_trip_pruning(){
                 // 开局未亲见的共知取用点未被告知枯竭。
                 assert!(b.free_at_source(&row.product),"{id} at {} missing {}",a.site(),row.product);
                 pruned+=1;
-                if b.has_money()&&!b.kin.is_empty(){payers+=1;}
+                if b.has_money()&&!b.kin().is_empty(){payers+=1;}
             }
         }
     }

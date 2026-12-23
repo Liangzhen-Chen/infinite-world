@@ -279,11 +279,11 @@ fn household_basis_survives_first_post_and_renewal(){
                 stock.push((c.products.id[&l.resource],l.qty));
             }
         }
-        assert_eq!(daily,b.daily);
+        assert_eq!(daily,*b.daily_values());
         for &(item,_) in &stock{
             assert_eq!(b.owned(c.products.name(item)),stock.iter().filter(|(k,_)|*k==item).map(|(_,q)|*q).sum::<i128>());
         }
-        (daily,b.pantry)
+        (daily,b.pantry().to_vec())
     };
     let before=basis(&game);
     let bid=||{
@@ -735,7 +735,7 @@ fn cross_town_packing_matches_the_actual_loaded_journey(){
             }
         }
         full+=expected.len();
-        assert_eq!(b.filled,expected,"{id} at {} loaded speed {speed}",a.site());
+        assert_eq!(*b.filled().unwrap(),expected,"{id} at {} loaded speed {speed}",a.site());
     }
     assert!(full>0);
 }

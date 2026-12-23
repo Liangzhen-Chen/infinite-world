@@ -91,8 +91,8 @@ fn decision<'a>(game:&'a Game,c:&'a County,id:&str,mut b:Belief<'a>)->Value{
         b.trips.iter().map(|t|json!([t.site,t.minutes,t.landing,t.products])).collect::<Vec<_>>()])
 }
 fn projection(b:&Belief<'_>)->Value{
-    json!([b.daily,b.pantry,b.payer,b.supply_contract,b.filled,b.kin,b.craft.iter().map(|(k,_,s)|(*k,*s)).collect::<Vec<_>>(),
-        b.harvest,b.unavailable,b.itinerary,b.market_active,b.order_active,b.room,
+    json!([b.daily_values(),b.pantry(),b.payer,b.supply_contract,b.filled().unwrap(),b.kin(),b.craft().iter().map(|(k,_,s)|(*k,*s)).collect::<Vec<_>>(),
+        b.harvest().unwrap(),b.unavailable(),b.itinerary,b.market_active,b.order_active,b.room,
         b.recall.orders(),b.recall.job(),b.view.known,b.view.speed,
         b.view.offers.iter().map(|o|o.shown(b.view.minute)).collect::<Vec<_>>()])
 }
@@ -228,7 +228,7 @@ fn overlay_vessel_reads_new_orders_before_recall_flush(){
     assert_eq!(before-after,per*qty);
     assert!(!old.order_active&&updated.order_active);
     let harvest=|b:&Belief<'_>|{
-        let rows=b.harvest.iter().filter(|(a,_,p,_)|a.point==point&&a.stock==stock&&*p==product).collect::<Vec<_>>();
+        let rows=b.harvest().unwrap().iter().filter(|(a,_,p,_)|a.point==point&&a.stock==stock&&*p==product).collect::<Vec<_>>();
         assert_eq!(rows.len(),1);
         let (draw,_,_,n)=rows[0];
         assert_eq!(draw.asked,*n);

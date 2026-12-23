@@ -119,7 +119,7 @@ impl Game{
                     let position=orders.binary_search_by_key(&g,|e|e.0);
                     if position.is_ok_and(|k|orders[k].1==qty&&b.actionable(g,orders[k].2)){continue;}
                     if b.goods_spare(g)<=0{
-                        if !c.products.solid[g.0]&&!b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
+                        if !c.products.solid[g.0]&&!b.craft().iter().any(|(_,r,s)|b.expected(r,*s,g)){continue;}
                         if !b.routes_ready{self.routes(c,id,b);}
                         if !b.can_supply(g){continue;}
                     }
@@ -141,7 +141,7 @@ impl Game{
 
 impl<'a> Belief<'a>{
     pub(super) fn wants(&self,g:Good)->i128{
-        self.recall.wants.iter().chain(self.kin.iter()
+        self.recall.wants.iter().chain(self.kin().iter()
             .flat_map(|k|&k.wants)).filter(|(id,_)|*id==g).map(|(_,n)|*n as i128).max().unwrap_or(0)
     }
     pub(super) fn feeling(&self,resource:&str)->bool{
@@ -161,9 +161,9 @@ impl<'a> Belief<'a>{
     }
 
     fn over(&self,i:usize)->i128{
-        let margins=self.margins.get_or_init(||vec![std::cell::OnceCell::new();self.daily.len()]);
+        let margins=self.margins.get_or_init(||vec![std::cell::OnceCell::new();self.daily_values().len()]);
         *margins[i].get_or_init(||{
-            let stock=self.pantry.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
+            let stock=self.pantry().iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
             self.recall.buffer.map_or(0,|days|stock-ratio(self.daily(i),days,UNIT) as i128)
         })
     }
@@ -187,7 +187,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn sale_lot(&self,key:&str,l:&crate::ledger::Lot)->bool{
-        l.owner==self.view.id&&l.place.is_none()&&l.spendable&&!self.unavailable.contains(&key)
+        l.owner==self.view.id&&l.place.is_none()&&l.spendable&&!self.unavailable().contains(&key)
     }
 
     // 家户自留量只由全户的补给与工具需要决定。
@@ -205,7 +205,7 @@ impl<'a> Belief<'a>{
         if item.fits.is_empty(){return wanted;}
         let sole=item.fits.keys().any(|r|{
             super::vessel::holds(item,r)>0&&self.items[r].supply[&self.view.body.species].iter().any(|(_,v)|*v>0)
-                &&!self.pantry.iter().any(|&(k,n)|n>0&&k!=g&&super::vessel::holds(&self.items[self.products.name(k)],r)>0)
+                &&!self.pantry().iter().any(|&(k,n)|n>0&&k!=g&&super::vessel::holds(&self.items[self.products.name(k)],r)>0)
         });
         if sole{wanted.max(1)}else{wanted}
     }
@@ -238,7 +238,7 @@ impl<'a> Belief<'a>{
     pub(super) fn sale_stock(&self,index:usize)->bool{
         let (key,l)=self.view.lots[index];
         if l.place.is_none(){return self.sale_lot(key,l);}
-        l.spendable&&!self.filled.iter().any(|&(i,_)|i==index)
+        l.spendable&&match self.filled(){Ok(rows)=>!rows.iter().any(|&(i,_)|i==index),Err(_)=>false}
     }
 
     fn goods_spare(&self,g:Good)->i128{
@@ -250,7 +250,7 @@ impl<'a> Belief<'a>{
     }
     fn pledged(&self,g:Good)->i128{
         if self.products.medium[g.0]{return 0;}
-        let family=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128);
+        let family=self.kin().iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128);
         let own=self.view.offers.iter().filter(|o|o.mine&&o.goods.give==g).map(|o|o.qty as i128);
         family.chain(own).sum()
     }
@@ -322,7 +322,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn sought(&self,g:Good)->i128{
-        self.kin.iter().flat_map(|r|&r.bids).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128).sum()
+        self.kin().iter().flat_map(|r|&r.bids).filter(|(k,_)|*k==g).map(|(_,n)|*n as i128).sum()
     }
     pub(super) fn lacks(&self,g:Good)->i128{
         (self.wants(g)-self.stock(g)-self.sought(g)).max(0)
@@ -355,15 +355,15 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn stalled(&self,g:Good,spare:i128)->bool{
-        self.recall.stall.iter().chain(self.kin.iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare)
+        self.recall.stall.iter().chain(self.kin().iter().flat_map(|r|&r.stall)).any(|(k,n)|*k==g&&*n as i128>=spare)
     }
 
     // 记得要交的成品会占用燃料。例如窑料既能烧饭又能供作坊，
     // 把备好的余料交回家，下一刻又会按同一张单取出。
     pub(super) fn preparing(&self,g:Good)->bool{
-        if self.craft.is_empty()||!self.order_active{return false;}
+        if self.craft().is_empty()||!self.order_active{return false;}
         let item=&self.items[self.products.name(g)];
-        self.craft.iter().any(|(_,r,_)|r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)
+        self.craft().iter().any(|(_,r,_)|r.outputs.iter().any(|o|self.order_qty(self.products.id[&o.resource])>0)
             &&r.inputs.iter().flatten().any(|o|o.consumed&&o.items.iter().any(|it|it==&item.item||
                 self.products.container[g.0]&&self.products.physical.get(it).is_some_and(|&need|
                     super::vessel::holds(item,self.products.name(need))>0))))
@@ -473,7 +473,7 @@ impl<'a> Belief<'a>{
         // 本人背不动一件也不能改走一遍到同一堆的路。
         if self.local_town==self.town&&self.town.is_some()&&self.view.here.iter().any(|x|
             x.row.product==name&&x.available>0){
-            let &(mut draw,_,_,max)=self.harvest.iter().find(|(_,_,product,_)|*product==name)?;
+            let &(mut draw,_,_,max)=match self.harvest(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|(_,_,product,_)|*product==name)?;
             let rate=self.parameters.methods[draw.method].rate;
             let mass=self.items[name].mass;
             let minutes=ceiling(wanted.min(max as i128)*mass as i128,rate);
@@ -583,7 +583,7 @@ impl<'a> Belief<'a>{
                 }else if job.is_some(){return None;}
                 else if let Some(plan)=self.gather(key,short){return Some((plan,duration));}
                 else{
-                    return self.craft.iter().find_map(|(up,r,s)|self.make(up,r,*s,key,None,&mut path.clone()));
+                    return self.craft().iter().find_map(|(up,r,s)|self.make(up,r,*s,key,None,&mut path.clone()));
                 }
             }
         }
@@ -605,7 +605,7 @@ impl<'a> Belief<'a>{
             let t=self.trips.iter().find(|t|t.site==o.site)?;
             return Some((Self::go(t),t.minutes));
         }
-        self.craft.iter().find_map(|(key,r,s)|self.produce(key,r,*s,name,Some(o)))
+        self.craft().iter().find_map(|(key,r,s)|self.produce(key,r,*s,name,Some(o)))
     }
 
     pub(super) fn work_order(&self)->Option<(Plan,Order)>{
@@ -618,13 +618,13 @@ impl<'a> Belief<'a>{
     }
 
     fn work_order_pairs(&self)->Option<(Plan,Order)>{
-        if self.recall.job().is_none()&&self.craft.is_empty(){return None;}
+        if self.recall.job().is_none()&&self.craft().is_empty(){return None;}
         let v=&self.view;
         let mut orders=Vec::new();
         if let Some(job)=self.recall.job(){orders.push((0,job));}
         else{
             for (&(_,want),ids) in self.offer_book.place_pairs(v.site){
-                if !self.products.made[want.0]||!self.craft.iter().any(|(_,r,_)|
+                if !self.products.made[want.0]||!self.craft().iter().any(|(_,r,_)|
                     r.outputs.iter().any(|o|self.products.id[&o.resource]==want)){continue;}
                 for id in ids{
                     let Ok(i)=v.offers.binary_search_by_key(&id.as_str(),|o|o.id) else{continue};
@@ -643,10 +643,10 @@ impl<'a> Belief<'a>{
         #[cfg(test)]
         super::exchange::streaming_022::actual_coin(coin);
         // All feasible jobs contribute to coin; elapsed work time remains the divisor.
-        jobs.into_iter().min_by(|(i,_,a,x),(j,_,b,y)|{
+        jobs.into_iter().min_by(|(_,_,a,x),(_,_,b,y)|{
             #[cfg(test)]
             super::exchange::streaming_022::new_comparison();
-            self.worth(coin,*a,*x,*b,*y).then(i.cmp(j))
+            self.worth(coin,*a,*x,*b,*y)
         }).map(|(_,step,o,_)|(step,o))
     }
 
@@ -675,7 +675,7 @@ impl<'a> Belief<'a>{
         if self.heap(g)||self.goods.lots(self,g).has||self.for_money_sale(g){return true;}
         if !self.products.made[g.0]{return false;}
         path.push(g);
-        let feasible=self.craft.iter().any(|(_,r,s)|self.expected(r,*s,g)&&self.ingredients(r,path));
+        let feasible=self.craft().iter().any(|(_,r,s)|self.expected(r,*s,g)&&self.ingredients(r,path));
         path.pop();
         feasible
     }
@@ -690,16 +690,16 @@ impl<'a> Belief<'a>{
     }
 
     fn can_supply(&self,g:Good)->bool{
-        self.heap(g)||self.products.made[g.0]&&self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
+        self.heap(g)||self.products.made[g.0]&&self.craft().iter().any(|(_,r,s)|self.possible_recipe(r,*s,Some(g)))
     }
 
     // 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，求购时再减库存。
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
-        if self.craft.is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
+        if self.craft().is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
         for &(g,n,t) in self.recall.orders(){
             if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
-            let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
+            let Some((_,r,s))=self.craft().iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
             // 旧行情可以自己备货。花钱求料要有眼前来得及做完、送回的单。
             let Some(station)=self.station(r,self.local_town) else{continue;};
             let travel=station.map_or(0,|t|t.minutes as i128*2);
@@ -730,7 +730,7 @@ impl<'a> Belief<'a>{
         if path.contains(&g){return;}
         let short=n-self.stock(g);
         if short>0&&!self.heap(g)&&!self.for_money_sale(g){
-            if let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))){
+            if let Some((_,r,s))=self.craft().iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))){
                 let qty=r.outputs.iter().find(|o|o.resource==self.products.name(g)).unwrap().qty;
                 if let Some(run)=self.parameters.production(self.scale,r,*s,qty,short){
                     path.push(g);
@@ -757,7 +757,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn visit(&self)->bool{
-        !self.has_money()&&self.can_gather||self.buyer()||self.craft.iter().any(|(_,r,s)|self.possible_recipe(r,*s,None))
+        !self.has_money()&&self.can_gather||self.buyer()||self.craft().iter().any(|(_,r,s)|self.possible_recipe(r,*s,None))
     }
 
     // 离家前先核实整条链的原料。只有市集现货时仍可求购，但手头尚不能
@@ -775,7 +775,7 @@ impl<'a> Belief<'a>{
                 }
                 if self.heap(g){return true;}
                 path.push(g);
-                let make=self.craft.iter().any(|(_,recipe,skill)|{
+                let make=self.craft().iter().any(|(_,recipe,skill)|{
                     let Some(out)=recipe.outputs.iter().find(|v|v.resource==name) else{return false};
                     let Some(run)=self.parameters.production(self.scale,recipe,*skill,out.qty,required-self.carried(name)) else{return false};
                     self.provisioned(recipe,run.batches,path)
@@ -800,7 +800,7 @@ impl<'a> Belief<'a>{
             if spare>bulk{
                 if let Some((step,_))=self.pickups(name,short.min(spare-bulk),Pickup::ForSale){return Some(step);}
             }
-            if let Some((k,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
+            if let Some((k,r,s))=self.craft().iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(key))){
                 if self.stock(key)>=qty&&self.margin(key).next().is_some(){continue;}
                 if self.view.site==self.home&&!self.provisioned(r,1,&mut vec![key]){continue;}
                 if let Some((step,_))=self.produce(k,r,*s,name,None){return Some(step);}
@@ -828,7 +828,7 @@ impl<'a> Belief<'a>{
         let journey=self.market_only.as_ref().or_else(||self.trips.iter().find(|t|t.site==market));
         let buy=||{
             if !self.has_money(){return None;}
-            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).any(|&(g,_)|{
+            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants)).any(|&(g,_)|{
                 self.should_bid(g)&&self.lacks(g)>0
             });
             if !missing&&(shopping.is_empty()||!open&&!supply){return None;}
@@ -838,7 +838,7 @@ impl<'a> Belief<'a>{
         let mut fetch=None;
         let mut home=false;
         if self.location==market||journey.is_some_and(|t|self.affords(t.minutes)){
-            for &(g,_) in &self.pantry{
+            for &(g,_) in self.pantry(){
                 let name=self.products.name(g);
                 let it=&self.items[name];
                 if !it.trade||it.medium{continue;}
@@ -888,7 +888,7 @@ mod goods_path_tests{
             b.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.give==g&&o.goods.wants_money){return true;}
         if !b.products.made[g.0]{return false;}
         path.push(g);
-        let answer=b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)&&ingredients(b,r,path,cycles));
+        let answer=b.craft().iter().any(|(_,r,s)|b.expected(r,*s,g)&&ingredients(b,r,path,cycles));
         path.pop();
         answer
     }
@@ -902,7 +902,7 @@ mod goods_path_tests{
         used&&b.station(r,b.town).is_some()
     }
     fn supply(b:&Belief<'_>,g:Good,cycles:&mut usize)->bool{
-        heap(b,g)||b.products.made[g.0]&&b.craft.iter().any(|(_,r,s)|{
+        heap(b,g)||b.products.made[g.0]&&b.craft().iter().any(|(_,r,s)|{
             r.outputs.iter().any(|o|{
                 let k=b.products.id[&o.resource];
                 k==g&&b.expected(r,*s,k)&&ingredients(b,r,&mut vec![k],cycles)
@@ -922,7 +922,7 @@ mod goods_path_tests{
         for id in c.residents.keys(){
             // 真实 Day0 配方不变：先查空路径，再查含自己的路径，再查空路径。
             let mut real=game.projected(&c,id).unwrap();
-            real.craft=game.available_crafts(&c,id);
+            real.craft=std::cell::OnceCell::from(game.available_crafts(&c,id));
             for (i,_) in c.products.names.iter().enumerate(){
                 let g=Good(i);
                 for initial in [vec![],vec![g],vec![]]{
@@ -937,7 +937,7 @@ mod goods_path_tests{
             }
             // msg_c17af73987e0 的书面裁定：只在本单测克隆真实 Recipe，改一条消耗边。
             // 从已知配方的实际依赖 A -> B 选两个节点，不按物品或配方名称特判。
-            for &(a_name,a_recipe,_) in &real.craft{
+            for &(a_name,a_recipe,_) in real.craft(){
                 for output in &a_recipe.outputs{
                     let a=c.products.id[&output.resource];
                     if heap(&real,a)||real.view.lots.iter().any(|(_,l)|l.good==Some(a))||real.for_money_sale(a){continue;}
@@ -945,14 +945,14 @@ mod goods_path_tests{
                         .flat_map(|group|group.iter()).flat_map(|o|&o.items)
                         .filter_map(|it|c.products.physical.get(it).copied()).find(|&b|b!=a&&c.products.made[b.0]&&
                             !heap(&real,b)&&!real.view.lots.iter().any(|(_,l)|l.good==Some(b))&&!real.for_money_sale(b)) else{continue};
-                    let Some(&(b_name,_,_))=real.craft.iter().find(|(_,r,_)|r.outputs.iter().any(|o|c.products.id[&o.resource]==b)) else{continue};
+                    let Some(&(b_name,_,_))=real.craft().iter().find(|(_,r,_)|r.outputs.iter().any(|o|c.products.id[&o.resource]==b)) else{continue};
                     let mut back:Recipe=serde_json::from_value(recipes[b_name].clone()).unwrap();
                     let edge=back.inputs.iter_mut().filter(|group|group.iter().all(|o|o.consumed))
                         .flat_map(|group|group.iter_mut()).find(|o|o.items.len()==1).unwrap();
                     edge.items[0]=c.products.item[a.0].clone();
                     let mut cycle=game.projected(&c,id).unwrap();
-                    cycle.craft=game.available_crafts(&c,id);
-                    cycle.craft.iter_mut().find(|(name,_,_)|*name==b_name).unwrap().1=&back;
+                    cycle.craft=std::cell::OnceCell::from(game.available_crafts(&c,id));
+                    cycle.craft.get_mut().unwrap().iter_mut().find(|(name,_,_)|*name==b_name).unwrap().1=&back;
                     let mut hits=0;
                     for g in [a,b]{
                         for initial in [vec![],vec![a],vec![b],vec![]]{
@@ -1001,9 +1001,9 @@ fn wet_chain_prepares_vessel_intermediate_and_liquid(){
     let product=&r.outputs[0].resource;
     let plan=|g:&Game,id:&str|{
         let mut b=g.projected(&c,id).ok()?;
-        b.craft=g.available_crafts(&c,id);
+        b.craft=std::cell::OnceCell::from(g.available_crafts(&c,id));
         g.routes(&c,id,&mut b);
-        let skill=b.craft.iter().find(|(name,_,_)|*name==recipe.as_str())?.2;
+        let skill=b.craft().iter().find(|(name,_,_)|*name==recipe.as_str())?.2;
         let (Plan::Start(action,dt),_)=b.produce(recipe,r,skill,product,None)? else{return None};
         Some((action,dt))
     };

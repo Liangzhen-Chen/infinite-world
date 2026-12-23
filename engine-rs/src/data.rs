@@ -290,6 +290,7 @@ impl County {
             }
         }
         if profiles.len()!=c.growth.people.len(){return Err("growth profile coverage".into());}
+        c.validate_projection_data()?;
         for (name,item) in &c.items{
             if item.volume_parts.len()!=item.volumes.len()||item.volume_parts.values().flatten().any(|[w,d]|*w<0||*d<=0)
                 ||item.portion_volumes(1).any(|(key,n)|item.volumes.get(key).copied().map(i128::from)!=Some(n)){
@@ -321,6 +322,9 @@ impl County {
         }
         c.geo=crate::index::Geography::compile(&c);
         c.products=crate::index::Products::compile(&c);
+        if c.sources.values().flatten().any(|s|!c.products.id.contains_key(&s.product)){
+            return Err("missing source product index".into());
+        }
         c.outdoors=crate::travel::Ground::compile(&mut c);
         c.validate_routes()?;
         let mut names:Vec<_>=c.residents.keys().chain(c.visitors.keys()).cloned().chain(c.births.values().flat_map(|homes|homes.values())
@@ -388,6 +392,28 @@ impl County {
         Ok(c)
     }
 
+    // K5 裁定 A：只校验运行依赖的已编译元数据。fits=0 表示不兼容；
+    // 非食物的空 volumes 合法，不从它反推原始容器体积或承重。
+    fn validate_projection_data(&self)->Result<(),Box<dyn std::error::Error>>{
+        for (name,item) in &self.items{
+            for (product,fit) in &item.fits{
+                if !self.items.contains_key(product)||!matches!(fit,Fit::Count(n) if *n>=0){
+                    return Err(format!("invalid vessel capacity: {name}/{product}").into());
+                }
+            }
+            if item.volumes.values().any(|n|*n<=0){return Err(format!("invalid item volume: {name}").into());}
+        }
+        for source in self.sources.values().flatten(){
+            let item=self.items.get(&source.product).filter(|it|it.mass>0)
+                .ok_or_else(||format!("invalid source product: {}",source.product))?;
+            if source.vessel&&(item.volumes.is_empty()||
+                self.items.values().filter(|it|!it.fits.is_empty()).any(|it|!it.fits.contains_key(&source.product))){
+                return Err(format!("missing vessel product metadata: {}",source.product).into());
+            }
+        }
+        Ok(())
+    }
+
     pub fn draw(&self, stream: &str, subject: &str, at: i64, site: &str) -> (u128, u128) {
         crate::day0::draw(self.seed,self.parameters.digits,stream,subject,at,site)
     }
@@ -395,5 +421,59 @@ impl County {
     pub fn primitive(&self, id: &str) -> Option<&Value> {
         let family = self.actions.get(id)?["effects"]["success"][0]["family"].as_str()?;
         self.effects.get(family)?["outputs"].get(0)
+    }
+}
+
+#[cfg(test)]
+mod projection_validation_023{
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn projection_load_rejects_invalid_metadata_and_accepts_incompatibility(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let trial=|change:fn(&mut Value)|{
+            let mut initial:crate::day0::Opening=serde_json::from_value(serde_json::to_value(&day.initial).unwrap()).unwrap();
+            change(&mut initial.county);
+            let mut copy=Day0{manifest:serde_json::from_value(serde_json::to_value(&day.manifest).unwrap()).unwrap(),
+                initial,rules:day.rules.clone(),place_rows:day.place_rows.clone(),wire:day.wire.clone()};
+            County::take(&mut copy)
+        };
+        let valid=trial(|_|{}).unwrap();
+        assert!(valid.items.values().any(|it|!it.fits.is_empty()&&it.volumes.is_empty()));
+        assert!(valid.items.values().flat_map(|it|it.fits.values()).any(|f|matches!(f,Fit::Count(0))));
+        let mass=trial(|county|{
+            let product=county["sources"].as_object().unwrap().values().flat_map(|v|v.as_array().unwrap()).next().unwrap()["product"].as_str().unwrap().to_owned();
+            county["items"][product]["mass"]=0.into();
+        }).err().unwrap().to_string();
+        assert!(mass.starts_with("invalid source product:"),"{mass}");
+        let missing=trial(|county|{
+            let product=county["sources"].as_object().unwrap().values().flat_map(|v|v.as_array().unwrap()).next().unwrap()["product"].as_str().unwrap().to_owned();
+            county["items"].as_object_mut().unwrap().remove(&product);
+        }).err().unwrap().to_string();
+        assert!(missing.starts_with("invalid source product:")||missing.starts_with("invalid vessel capacity:"),"{missing}");
+        for (value,prefix) in [(serde_json::json!("unknown"),"invalid vessel capacity:"),(serde_json::json!(-1),"invalid vessel capacity:")]{
+            let mut initial:crate::day0::Opening=serde_json::from_value(serde_json::to_value(&day.initial).unwrap()).unwrap();
+            let fits=initial.county["items"].as_object_mut().unwrap().values_mut().find(|it|!it["fits"].as_object().unwrap().is_empty()).unwrap()["fits"].as_object_mut().unwrap();
+            *fits.values_mut().next().unwrap()=value;
+            let mut copy=Day0{manifest:serde_json::from_value(serde_json::to_value(&day.manifest).unwrap()).unwrap(),initial,
+                rules:day.rules.clone(),place_rows:day.place_rows.clone(),wire:day.wire.clone()};
+            let error=County::take(&mut copy).err().unwrap().to_string();
+            assert!(error.starts_with(prefix),"{error}");
+        }
+        let volume=trial(|county|{
+            let product=county["sources"].as_object().unwrap().values().flat_map(|v|v.as_array().unwrap())
+                .find(|s|s["vessel"]==true).unwrap()["product"].as_str().unwrap().to_owned();
+            county["items"][&product]["volumes"]=serde_json::json!({});
+            county["items"][&product]["volumeParts"]=serde_json::json!({});
+        }).err().unwrap().to_string();
+        assert!(volume.starts_with("missing vessel product metadata:"),"{volume}");
+        let key=trial(|county|{
+            let product=county["sources"].as_object().unwrap().values().flat_map(|v|v.as_array().unwrap())
+                .find(|s|s["vessel"]==true).unwrap()["product"].as_str().unwrap().to_owned();
+            let fits=county["items"].as_object_mut().unwrap().values_mut().find(|it|it["fits"].as_object().unwrap().len()>1).unwrap()["fits"].as_object_mut().unwrap();
+            fits.remove(&product);
+        }).err().unwrap().to_string();
+        assert!(key.starts_with("missing vessel product metadata:"),"{key}");
     }
 }
