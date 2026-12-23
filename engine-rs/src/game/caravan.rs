@@ -13,7 +13,7 @@ pub(crate) struct Member{pub(crate) id:String,wage:Option<String>}
 pub(crate) struct Route{
     node:String,gate:String,currency:String,pub(crate) journey_days:i64,recruit_share:[i64;2],
     warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
-    loads:Table<i64>,supply:Table<[i64;2]>,demand:Table<[i64;2]>,
+    loads:Table<i64>,pub(crate) supply:Table<[i64;2]>,demand:Table<[i64;2]>,
     #[serde(default)]
     demand_loads:Option<i64>,
 }
@@ -31,7 +31,7 @@ impl Route{
         }
         Some(wanted)
     }
-    fn arrival(&self,c:&County,start:i64)->i64{
+    pub(crate) fn arrival(&self,c:&County,start:i64)->i64{
         // 走完县外路程后赶下一集。集日从子夜入境，余下县内路程按负重实走。
         let day=start/c.day+i64::from(start%c.day!=0)+self.journey_days;
         let period=c.parameters.market.period_days;

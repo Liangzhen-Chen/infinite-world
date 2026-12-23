@@ -596,7 +596,9 @@ impl Game {
     fn side(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(missing)?;
-        self.side_lot(c,who,key,lot,qty,take,n,maker)
+        self.side_lot(c,who,key,lot,qty,take,n,maker)?;
+        if c.visitors.contains_key(who){self.mobile_goods(c,who,&lot.resource,qty,take,n,maker)?;}
+        Ok(())
     }
     fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         self.side_payment(c,who,&[PaymentPiece{key,lot,qty}],take,n,maker)
@@ -632,9 +634,9 @@ impl Game {
     fn mobile_goods(&self,c:&County,who:&str,give:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
         let extra=mass(take)*i128::from(n)-mass(give)*i128::from(qty);
-        self.caravan_exchange(c,who,self.ledger().mass(c,who)+extra).map_err(|why|
-            if maker&&why=="why_too_heavy"{"why_maker_too_heavy"}else{why})?;
         if extra>0{
+            self.caravan_exchange(c,who,self.ledger().mass(c,who)+extra).map_err(|why|
+                if maker&&why=="why_too_heavy"{"why_maker_too_heavy"}else{why})?;
             let actor=&self.actors()[who];
             let motion=if actor.settled==self.minute{actor.motion(c,&actor.body)}else{actor.motion(c,&actor.body_at(c,self.minute))};
             if motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,who)+extra).1<=0{
@@ -646,6 +648,8 @@ impl Game {
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
+        // 行商返程还依赖当前体能和位置，不能复用只按账本版本失效的缓存。
+        if c.visitors.contains_key(&o.maker){return self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);}
         // 缓存只为散货建立。先验持有人版本，再查可能已经移走的批次。
         if let Some((slot,version,out))=o.checked.get(){
             if version==self.ledger().version(slot){

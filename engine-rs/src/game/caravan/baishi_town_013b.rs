@@ -397,10 +397,106 @@ fn baishi_013b_exchange_capacity_and_strict_return_deadline(){
     let cash=&c.routes[route].currency;
     let key=g.payment(&id,cash,1).unwrap();
     assert!(c.items[cash].mass>c.items["res_salt"].mass);
-    assert_eq!(g.mobile_exchange(&c,&id,&key,1,"res_salt",1,false),Err("why_too_heavy"));
-    assert_eq!(g.mobile_exchange(&c,&id,&key,1,"res_salt",1,true),Err("why_maker_too_heavy"));
+    assert_eq!(g.mobile_exchange(&c,&id,&key,1,"res_salt",1,false),Ok(()));
+    assert_eq!(g.mobile_exchange(&c,&id,&key,1,"res_salt",1,true),Ok(()));
+    let salt_key=g.payment(&id,"res_salt",1).unwrap();
+    assert!(i128::from(c.items[cash].mass)>i128::from(c.items["res_salt"].mass));
+    assert_eq!(g.mobile_exchange(&c,&id,&salt_key,1,cash,1,false),Err("why_too_heavy"));
+    assert_eq!(g.mobile_exchange(&c,&id,&salt_key,1,cash,1,true),Err("why_maker_too_heavy"));
     c.parameters.market.close_minute-=1;
     assert!(g.caravan_exchange(&c,&id,0).is_ok());
     let resident=c.residents.keys().next().unwrap();
     assert!(g.caravan_exchange(&c,resident,i128::from(capacity)+1).is_ok());
+}
+
+#[test]
+fn baishi_013b_tired_caravan_unloads_but_heavier_quotes_recheck_motion(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    let arrival=c.routes[0].arrival(&c,c.at);
+    g.advance(&c,arrival+c.parameters.market.open_minute,None).unwrap();
+    let delta=|o:&crate::trade::Offer|i128::from(c.items[&o.want].mass)*i128::from(o.want_qty)
+        -i128::from(c.items[&o.give].mass)*i128::from(o.qty);
+    let witness=loop{
+        for id in c.visitors.keys(){
+            if let Some(a)=g.actors.get_mut(id){
+                if !a.busy()&&c.visitors[id].market.as_ref()==Some(a.site()){
+                    a.project_body(&c,g.minute,false,true);
+                }
+            }
+        }
+        let found=c.visitors.keys().find_map(|id|{
+            let a=&g.actors[id];
+            if a.busy()||!a.able(&c)||c.visitors[id].market.as_ref()!=Some(a.site()){return None;}
+            let sale=g.posted(g.actors.id(id)).find(|o|delta(o)<0)?;
+            let buy=g.posted(g.actors.id(id)).find(|o|delta(o)>0&&g.mobile_exchange(&c,id,&o.from,o.qty,&o.want,o.want_qty,true).is_ok())?;
+            let buyer=c.residents.keys().find(|peer|{
+                let p=&g.actors[*peer];
+                p.visible_at(a.site())&&!p.busy()&&p.able(&c)&&g.payment(peer,&sale.want,sale.want_qty).is_some_and(|key|
+                    g.mobile_exchange(&c,peer,&key,sale.want_qty,&sale.give,sale.qty,false).is_ok())
+            })?;
+            let mass=g.ledger.mass(&c,id);
+            assert!(a.anchor.is_none());
+            let current=a.body.clone();
+            let normal=a.motion(&c,&current).capacity;
+            let tired=current.needs.iter().enumerate().find_map(|(need,n)|{
+                n.marks.iter().copied().filter(|&s|s>0&&s<=crate::body::UNIT&&n.lethal.is_none_or(|limit|s<limit)).find_map(|severity|{
+                    let mut body=current.clone();body.needs[need].severity=severity;
+                    let motion=a.motion(&c,&body);
+                    (motion.capacity>0&&motion.capacity<normal&&motion.stride>0&&i128::from(motion.capacity)<mass).then_some((need,severity))
+                })
+            })?;
+            Some((id.clone(),buyer.clone(),sale.id.clone(),buy.id.clone(),tired))
+        });
+        if let Some(found)=found{break found;}
+        assert!(g.minute+1<arrival+c.parameters.market.close_minute,"real first-market unload, purchase and legal fatigue witness must exist");
+        g.advance(&c,g.minute+1,None).unwrap();
+    };
+    let (seller,buyer,sale_id,buy_id,(need,severity))=witness;
+    g.actors.get_mut(&seller).unwrap().project_body(&c,g.minute,false,true);
+    assert!(g.actors[&seller].departure(&c).is_some(),"real caravan return deadline exists");
+    assert!(g.actors[&seller].anchor.is_none(),"fatigue fixture uses committed body readings");
+    let site=g.actors[&seller].site().clone();
+    let reason=|g:&Game,key:&str|{
+        let lots=g.ledger().held(&buyer).collect::<Vec<_>>();
+        g.visible_terms(&c,&buyer,&site,&lots).into_iter().find(|q|q.id==key).expect("posted quote is visible").reason
+    };
+    assert_eq!(reason(&g,&sale_id),None);
+    assert_eq!(reason(&g,&buy_id),None);
+    assert!(g.standing(&c,&buyer,&site).any(|o|o.id==buy_id));
+    let slot=c.agent_names[&seller];
+    let version=g.ledger().version(slot);
+    let totals=g.ledger().opening_totals(&c).unwrap();
+    let original=g.actors[&seller].body.clone();
+    let normal=g.actors[&seller].motion(&c,&original).capacity;
+    g.actors.get_mut(&seller).unwrap().body.needs[need].severity=severity;
+    assert!(g.actors[&seller].anchor.is_none());
+    let tired=g.actors[&seller].motion(&c,&g.actors[&seller].body).capacity;
+    assert!(tired>0&&tired<normal&&i128::from(tired)<g.ledger().mass(&c,&seller));
+    println!("FATIGUE024 {}",json!({"id":seller,"minute":g.minute,"need":g.actors[&seller].body.needs[need].id,
+        "severity":severity,"normal_capacity":normal,"tired_capacity":tired,"mass":g.ledger().mass(&c,&seller),
+        "departure":g.actors[&seller].departure(&c),"anchor_none":g.actors[&seller].anchor.is_none()}));
+    assert!(g.actors[&seller].able(&c));
+    assert_eq!(g.ledger().version(slot),version,"fatigue changes no ledger version");
+    let buy=&g.offers()[&buy_id];
+    assert!(delta(buy)>0);
+    assert_eq!(g.mobile_exchange(&c,&seller,&buy.from,buy.qty,&buy.want,buy.want_qty,false),Err("why_too_heavy"));
+    assert_eq!(g.mobile_exchange(&c,&seller,&buy.from,buy.qty,&buy.want,buy.want_qty,true),Err("why_maker_too_heavy"));
+    assert_eq!(reason(&g,&buy_id),Some("why_maker_too_heavy"));
+    assert!(!g.standing(&c,&buyer,&site).any(|o|o.id==buy_id),"standing maker_side and shown refusal agree without ledger invalidation");
+    let sale=&g.offers()[&sale_id];
+    let change=delta(sale);
+    assert!(change<0);
+    assert_eq!(reason(&g,&sale_id),None);
+    let mass=g.ledger().mass(&c,&seller);
+    assert_eq!(g.caravan_exchange(&c,&seller,mass),Err("why_too_heavy"));
+    let mut selection=Selection::default();selection.targets.insert("offer".into(),sale_id);
+    g.trade(&c,&buyer,"offer.accept",&selection).unwrap();
+    assert_eq!(g.ledger().mass(&c,&seller),mass+change,"real unloading trade reduces carried mass");
+    assert_eq!(g.ledger().opening_totals(&c).unwrap(),totals);
+    g.actors.get_mut(&seller).unwrap().body=original;
+    assert_eq!(reason(&g,&buy_id),None);
+    g.verify_routes(&c).unwrap();g.verify_invariants(&c).unwrap();
 }

@@ -6,15 +6,94 @@ mod quotes;
 #[cfg(test)]
 mod engine_hardening_013a;
 use crate::ledger::{Lot,Source};
-use serde::Deserialize;
+use serde::{Deserialize,Deserializer,Serializer,ser::{SerializeSeq,SerializeStruct,SerializeTuple}};
 
 const REFUSED:Refusal="why_obligation";
+
+#[cfg(test)]
+mod history_codec_tests{
+    use super::*;
+    fn sample(some:bool)->Agreement{
+        Agreement{id:"agreement_水".into(),issuer:"issuer".into(),counterparty:some.then(||"worker".into()),place:"market".into(),
+            deliver:Delivery{resource:"food".into(),qty:7,source:some.then(||"field".into()),receiver:"receiver".into()},
+            reward:Reward{resource:"coin".into(),qty:2,account:some.then(||"escrow".into()),purpose:some.then(||"reserved".into())},
+            remaining:0,created_at_minute:11,expires_at_minute:33,duration:19,deadline_minute:some.then_some(44),
+            status:if some{"fulfilled"}else{"cancelled"}.into(),closed_at_minute:some.then_some(55),expired:!some}
+    }
+    fn compact()->Value{
+        let mut history=History::default();history.push_back(sample(true));serde_json::to_value(history).unwrap()
+    }
+    #[test]
+    fn history_codec_twenty_columns_preserve_every_memory_field(){
+        for some in [false,true]{
+            let source=sample(some);let memory=serde_json::to_value(&source).unwrap();
+            let mut history=History::default();history.push_back(source);
+            let bytes=serde_json::to_string(&history).unwrap();
+            let wire:Value=serde_json::from_str(&bytes).unwrap();
+            assert_eq!(wire["version"],1);assert_eq!(wire["rows"][0].as_array().unwrap().len(),20);
+            let restored:History=serde_json::from_str(&bytes).unwrap();
+            assert!(!restored.legacy);assert_eq!(serde_json::to_value(&restored[0]).unwrap(),memory);
+            assert_eq!(serde_json::to_string(&restored).unwrap(),bytes);
+        }
+    }
+    #[test]
+    fn history_codec_legacy_objects_and_index_restore_keep_original_format(){
+        let rows=std::collections::VecDeque::from([sample(true),sample(false)]);
+        let objects=serde_json::to_string(&rows).unwrap();
+        let old=format!("{{\"next\":3,\"live\":{{}},\"history\":{objects}}}");
+        let mut book:Book=serde_json::from_str(&old).unwrap();
+        assert!(book.history.legacy);book.restore();book.verify_index().unwrap();
+        assert_eq!(serde_json::to_string(&book).unwrap(),old);
+        let expected=serde_json::to_value(book.history.back().unwrap()).unwrap();
+        book.history.pop_front().unwrap();assert!(!book.history.legacy);
+        assert_eq!(serde_json::to_value(&book.history[0]).unwrap(),expected);
+        assert_eq!(serde_json::to_value(&book.history).unwrap()["version"],1);
+        let mut history:History=serde_json::from_str(&objects).unwrap();
+        history.push_back(sample(true));assert!(!history.legacy);
+    }
+    #[test]
+    fn history_codec_empty_arrays_are_compatible_and_noop_reads_do_not_migrate(){
+        assert_eq!(serde_json::to_string(&History::default()).unwrap(),"[]");
+        let mut old:History=serde_json::from_str("[]").unwrap();
+        assert!(old.legacy&&old.is_empty());assert!(old.pop_front().is_none());assert!(old.legacy);
+        assert_eq!(serde_json::to_string(&old).unwrap(),"[]");
+        old.push_back(sample(false));assert!(!old.legacy);
+        old.pop_front().unwrap();assert_eq!(serde_json::to_string(&old).unwrap(),"[]");
+    }
+    #[test]
+    fn history_codec_rejects_versions_lengths_and_types(){
+        let valid=compact();
+        for version in [json!(0),json!(2),json!("1"),json!(1.0),json!(null)]{
+            let mut bad=valid.clone();bad["version"]=version;
+            assert!(serde_json::from_value::<History>(bad).is_err());
+        }
+        for len in 0..20{
+            let mut bad=valid.clone();bad["rows"][0].as_array_mut().unwrap().truncate(len);
+            assert!(serde_json::from_value::<History>(bad).is_err(),"missing columns {len}");
+        }
+        let mut extra=valid.clone();extra["rows"][0].as_array_mut().unwrap().push(json!(0));
+        assert!(serde_json::from_value::<History>(extra).is_err());
+        for column in 0..20{
+            let mut bad=valid.clone();
+            bad["rows"][0][column]=if matches!(column,5|9|12|13|14|15|16|18){json!("wrong integer")}else{json!(123)};
+            assert!(serde_json::from_value::<History>(bad).is_err(),"wrong type column {column}");
+        }
+        for value in [json!(1.5),json!(u64::MAX)]{
+            let mut bad=valid.clone();bad["rows"][0][5]=value;
+            assert!(serde_json::from_value::<History>(bad).is_err());
+        }
+        for bad in [json!(null),json!([false]),json!([valid["rows"][0].clone()]),json!({"rows":[]}),
+            json!({"version":1}),json!({"version":1,"rows":null}),json!({"version":1,"rows":[],"unknown":true})]{
+            assert!(serde_json::from_value::<History>(bad).is_err());
+        }
+    }
+}
 
 #[derive(Default,Serialize,Deserialize)]
 pub(super) struct Book {
     next:u64,
     live:Table<Agreement>,
-    history:std::collections::VecDeque<Agreement>,
+    history:History,
     #[serde(skip)]
     expiry:Option<i64>,
     #[serde(skip)]
@@ -22,6 +101,114 @@ pub(super) struct Book {
     #[cfg(test)]
     #[serde(skip)]
     cash_posts:Vec<CashPost>,
+}
+
+// 只改变持久化投影。旧对象数组保留来源，索引恢复和只读访问不触发格式迁移。
+#[derive(Default)]
+struct History{rows:std::collections::VecDeque<Agreement>,legacy:bool}
+impl std::ops::Deref for History{
+    type Target=std::collections::VecDeque<Agreement>;
+    fn deref(&self)->&Self::Target{&self.rows}
+}
+impl<'a> IntoIterator for &'a History{
+    type Item=&'a Agreement;
+    type IntoIter=std::collections::vec_deque::Iter<'a,Agreement>;
+    fn into_iter(self)->Self::IntoIter{self.rows.iter()}
+}
+impl History{
+    fn push_back(&mut self,row:Agreement){self.legacy=false;self.rows.push_back(row);}
+    fn pop_front(&mut self)->Option<Agreement>{
+        let row=self.rows.pop_front();
+        if row.is_some(){self.legacy=false;}
+        row
+    }
+}
+
+struct HistoryRow<'a>(&'a Agreement);
+impl Serialize for HistoryRow<'_>{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        let r=self.0;
+        let mut row=s.serialize_tuple(20)?;
+        row.serialize_element(&r.id)?;
+        row.serialize_element(&r.issuer)?;
+        row.serialize_element(&r.counterparty)?;
+        row.serialize_element(&r.place)?;
+        row.serialize_element(&r.deliver.resource)?;
+        row.serialize_element(&r.deliver.qty)?;
+        row.serialize_element(&r.deliver.source)?;
+        row.serialize_element(&r.deliver.receiver)?;
+        row.serialize_element(&r.reward.resource)?;
+        row.serialize_element(&r.reward.qty)?;
+        row.serialize_element(&r.reward.account)?;
+        row.serialize_element(&r.reward.purpose)?;
+        row.serialize_element(&r.remaining)?;
+        row.serialize_element(&r.created_at_minute)?;
+        row.serialize_element(&r.expires_at_minute)?;
+        row.serialize_element(&r.duration)?;
+        row.serialize_element(&r.deadline_minute)?;
+        row.serialize_element(&r.status)?;
+        row.serialize_element(&r.closed_at_minute)?;
+        row.serialize_element(&r.expired)?;
+        row.end()
+    }
+}
+
+#[derive(Deserialize)]
+struct StoredHistoryRow(String,String,Option<String>,String,String,i64,Option<String>,String,
+    String,i64,Option<String>,Option<String>,i64,i64,i64,i64,Option<i64>,String,Option<i64>,bool);
+impl From<StoredHistoryRow> for Agreement{
+    fn from(row:StoredHistoryRow)->Self{
+        let StoredHistoryRow(id,issuer,counterparty,place,resource,qty,source,receiver,
+            money,reward,account,purpose,remaining,created_at_minute,expires_at_minute,duration,
+            deadline_minute,status,closed_at_minute,expired)=row;
+        Self{id,issuer,counterparty,place,deliver:Delivery{resource,qty,source,receiver},
+            reward:Reward{resource:money,qty:reward,account,purpose},remaining,created_at_minute,
+            expires_at_minute,duration,deadline_minute,status,closed_at_minute,expired}
+    }
+}
+struct HistoryRows<'a>(&'a History);
+impl Serialize for HistoryRows<'_>{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        let mut rows=s.serialize_seq(Some(self.0.len()))?;
+        for row in self.0{rows.serialize_element(&HistoryRow(row))?;}
+        rows.end()
+    }
+}
+impl Serialize for History{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        // 空盘恢复会重建Game；统一空数组避免无历史内容时仅因来源产生字节差异。
+        if self.legacy||self.rows.is_empty(){return self.rows.serialize(s);}
+        let mut format=s.serialize_struct("History",2)?;
+        format.serialize_field("version",&1u8)?;
+        format.serialize_field("rows",&HistoryRows(self))?;
+        format.end()
+    }
+}
+impl<'de> Deserialize<'de> for History{
+    fn deserialize<D:Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Compact{version:u64,rows:std::collections::VecDeque<StoredHistoryRow>}
+        struct Stored;
+        impl<'de> serde::de::Visitor<'de> for Stored{
+            type Value=History;
+            fn expecting(&self,f:&mut std::fmt::Formatter)->std::fmt::Result{f.write_str("legacy agreement objects or versioned history rows")}
+            fn visit_seq<A:serde::de::SeqAccess<'de>>(self,mut seq:A)->Result<History,A::Error>{
+                let mut rows=std::collections::VecDeque::new();
+                while let Some(value)=seq.next_element::<Value>()?{
+                    if !value.is_object(){return Err(serde::de::Error::custom("legacy history row must be an object"));}
+                    rows.push_back(serde_json::from_value(value).map_err(serde::de::Error::custom)?);
+                }
+                Ok(History{rows,legacy:true})
+            }
+            fn visit_map<A:serde::de::MapAccess<'de>>(self,map:A)->Result<History,A::Error>{
+                let Compact{version,rows}=Compact::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                if version!=1{return Err(serde::de::Error::custom("unsupported obligation history version"));}
+                Ok(History{rows:rows.into_iter().map(Agreement::from).collect(),legacy:false})
+            }
+        }
+        d.deserialize_any(Stored)
+    }
 }
 
 // 每局独立的测试观测，不进入生产构建或存档；保留同分钟关闭的约及重复观测。

@@ -89,14 +89,39 @@ fn market_escrow_is_paid_for_food_without_a_source(){
     assert_eq!(money(&s.game),0);
     let id=s.game.known_agreements(buyer).find(|r|r.issuer==buyer).unwrap().id.clone();
     s.game.advance(c,close,None).unwrap();
-    let book=json!(&s.game);
-    let row=book["obligations"]["history"].as_array().unwrap().iter().find(|r|r["id"]==id);
-    assert!(row.is_some_and(|r|r["counterparty"].is_string()&&r["status"]=="fulfilled"),"{row:?}");
+    let row=s.game.personal_agreements(buyer).find(|r|r.id==id);
+    assert!(row.is_some_and(|r|r.counterparty.is_some()&&r.status=="fulfilled"));
     assert_eq!(money(&s.game),0);
     assert_eq!(delivered(&s.game),before+1);
     assert!(s.game.payment(buyer,food,1).is_some());
     s.game.verify_invariants(c).unwrap();
     s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    // 从真实内存记录按原历史顺序构造旧对象数组，整包仍须逐字节回编。
+    let mut old=serde_json::to_value(&s.game).unwrap();
+    let mut records=std::collections::BTreeMap::new();
+    for who in s.game.actors().ids(){
+        for r in s.game.personal_agreements(s.game.actors().name(who)){
+            if matches!(r.status.as_str(),"fulfilled"|"cancelled"|"breached"){
+                records.insert(r.id.clone(),serde_json::to_value(r).unwrap());
+            }
+        }
+    }
+    let history=old["obligations"]["history"]["rows"].as_array().unwrap().iter()
+        .map(|row|records[row[0].as_str().unwrap()].clone()).collect::<Vec<_>>();
+    old["obligations"]["history"]=json!(history);
+    let legacy:Game=serde_json::from_value(old).unwrap();
+    let bytes=s.encode(&legacy,0).unwrap();
+    let restored=s.restore(&bytes).unwrap();
+    assert_eq!(s.encode(&restored,0).unwrap(),bytes);
+}
+
+#[test]
+fn compact_history_empty_package_restore_preserves_bytes(){
+    let s=open("empty-history");
+    assert_eq!(json!(&s.game)["obligations"]["history"],json!([]));
+    let bytes=s.encode(&s.game,0).unwrap();
+    let restored=s.restore(&bytes).unwrap();
+    assert_eq!(s.encode(&restored,0).unwrap(),bytes);
 }
 
 #[test]
