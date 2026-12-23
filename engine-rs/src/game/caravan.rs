@@ -103,11 +103,12 @@ impl Game{
 
     // 行商按交割后的实际携重和当前体能核算散集回程，居民沿用原来的准入。
     pub(crate) fn caravan_exchange(&self,c:&County,id:&str,mass:i128)->Result<(),Refusal>{
+        self.caravan_exchange_motion(c,id,mass,self.actors[id].effective_motion(c,self.minute))
+    }
+    pub(crate) fn caravan_exchange_motion(&self,c:&County,id:&str,mass:i128,motion:crate::motion::Motion)->Result<(),Refusal>{
         let a=&self.actors[id];
         let Some(close)=a.departure(c) else{return Ok(());};
         let r=&c.routes[c.visitors[id].route.ok_or(UNKNOWN)?];
-        let body=if a.settled==self.minute{None}else{Some(a.body_at(c,self.minute))};
-        let motion=a.motion(c,body.as_ref().unwrap_or(&a.body));
         Self::caravan_return(c,r,a.site(),a.pos(),motion,close,a.visit.as_ref().unwrap().entered+c.day,mass)
     }
 

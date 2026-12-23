@@ -37,8 +37,12 @@ impl Profile {
     }
 
     fn readings(&self,b:&Body,anchor:Option<&[i64]>)->&[i64]{
+        self.readings_at(|i|anchor.map_or(b.needs[i].severity,|values|values[i]))
+    }
+
+    fn readings_at(&self,level:impl Fn(usize)->i64)->&[i64]{
         let index=self.axes.iter().fold(0,|index,a|{
-            let level=anchor.map_or(b.needs[a.index].severity,|values|values[a.index]);
+            let level=level(a.index);
             let stage=if level<=0{0}else{a.floors.iter().rposition(|&x|x<=level).map_or(0,|i|i+1)};
             index*(a.floors.len()+1)+stage
         });
@@ -54,7 +58,7 @@ impl Profile {
 }
 
 // M-2 与 M-4 分别在最后一个能力因子处应用状态档。不能先将两项比例合并后取整。
-#[derive(Clone,Copy)]
+#[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub struct Motion {
     pub capacity:i64,
     pub stride:i64,
@@ -74,6 +78,36 @@ impl Phase<'_>{
 }
 
 impl Actor {
+    // 只投影运动所需的数值，成长和亏空溢出仍调用身体的权威计算；不复制Body。
+    pub(crate) fn effective_motion(&self,c:&County,now:i64)->Motion{
+        if self.settled==now||self.lost||self.outside(){return self.motion(c,&self.body);}
+        let profile=&c.parameters.motion[&self.body.species];
+        let mut capacity=self.body.capacity;
+        let values=if let Some((_,levels))=&self.anchor{
+            if let Some((_,n,_))=c.growth.rates(self.body.profile,now,Some(self.settled),c.scale,|_,_,_,_,_|{}){capacity=n;}
+            profile.readings_at(|i|levels[i])
+        }else{
+            struct Current<'a>{row:&'a crate::body::Need,severity:i64,reserve:i64,awake:i64,asleep:i64}
+            impl crate::body::Course for Current<'_>{
+                fn row(&self)->&crate::body::Need{self.row}
+                fn levels(&self)->(i64,i64,i64,i64){(self.severity,self.reserve,self.awake,self.asleep)}
+                fn set(&mut self,s:i64){self.severity=s;}
+            }
+            let mut rows:Vec<_>=self.body.needs.iter().map(|row|Current{row,severity:row.severity,
+                reserve:row.reserve,awake:row.awake,asleep:row.asleep}).collect();
+            if let Some((_,n,_))=c.growth.rates(self.body.profile,now,Some(self.settled),c.scale,|i,_,reserve,rates,_|{
+                rows[i].reserve=reserve;
+                if let Some((awake,asleep))=rates{rows[i].awake=awake;rows[i].asleep=asleep;}
+            }){capacity=n;}
+            let asleep=self.activity().as_ref().is_some_and(|a|matches!(a.action,Action::Sleep));
+            crate::body::settle_needs(&mut rows,now-self.settled,c.day,asleep);
+            profile.readings_at(|i|rows[i].severity)
+        };
+        let out=Motion::from_readings(capacity,self.body.speed,values,c.scale);
+        #[cfg(test)]
+        assert_eq!(out,self.motion(c,&self.body_at(c,now)),"effective motion projection");
+        out
+    }
     // 活动开工、交付和决策共用。睡眠状态随活动进入和退出，不在存档维护第二个标志。
     pub(crate) fn able(&self,c:&County)->bool{
         self.incapacity(c).is_none()
@@ -106,13 +140,15 @@ impl Body {
     pub fn motion(&self,c:&County,anchor:Option<&[i64]>)->Motion{
         let profile=&c.parameters.motion[&self.species];
         let values=profile.readings(self,anchor);
-        let (haul,walk)=(values[0],values[1]);
-        let apply=|base,k|if k==c.scale{base}else{ratio(base,k,c.scale)};
-        Motion{capacity:apply(self.capacity,haul),stride:apply(self.speed,walk)}
+        Motion::from_readings(self.capacity,self.speed,values,c.scale)
     }
 }
 
 impl Motion {
+    fn from_readings(capacity:i64,speed:i64,values:&[i64],scale:i64)->Self{
+        let apply=|base,k|if k==scale{base}else{ratio(base,k,scale)};
+        Self{capacity:apply(capacity,values[0]),stride:apply(speed,values[1])}
+    }
     pub fn load(self,points:&[[i64;2]],scale:i64,mass:i128)->(i64,i64){
         let load=if self.capacity>0{
             let scaled=mass*scale as i128;

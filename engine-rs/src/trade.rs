@@ -375,7 +375,10 @@ pub struct Offer{
     #[serde(skip)]
     publisher:Option<Person>,
     #[serde(skip)]
-    checked:std::cell::Cell<Option<(usize,u64,Result<(),Refusal>)>>,
+    checked:std::cell::Cell<Option<(usize,u64,Option<MobileCheck>,Result<(),Refusal>)>>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) checked_counts:std::cell::Cell<(usize,usize)>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub words:Vec<Word>,
     pub seq:u64,
@@ -394,6 +397,12 @@ pub struct Offer{
     pub replied:Option<(i64,i64)>,
     pub previous:Option<(i64,i64)>,
     pub expires:i64,
+}
+#[derive(Clone,Copy,PartialEq,Eq)]
+struct MobileCheck{departure:Option<i64>,location:crate::index::Site,pos:[i64;3],motion:crate::motion::Motion}
+fn extra_mass(c:&County,give:&str,qty:i64,take:&str,n:i64)->i128{
+    let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
+    mass(take)*i128::from(n)-mass(give)*i128::from(qty)
 }
 
 // 决策和网页只拿公开报价。出物账户和当事人标识留在交易写者内。
@@ -632,36 +641,50 @@ impl Game {
     }
     // 同种付款货按整组总量计净重，义务履约仍通过原有单来源接口调用。
     fn mobile_goods(&self,c:&County,who:&str,give:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
-        let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
-        let extra=mass(take)*i128::from(n)-mass(give)*i128::from(qty);
+        let extra=extra_mass(c,give,qty,take,n);
         if extra>0{
-            self.caravan_exchange(c,who,self.ledger().mass(c,who)+extra).map_err(|why|
+            self.mobile_load(c,who,extra,maker,self.actors()[who].effective_motion(c,self.minute))?;
+        }
+        Ok(())
+    }
+    fn mobile_load(&self,c:&County,who:&str,extra:i128,maker:bool,motion:crate::motion::Motion)->Result<(),Refusal>{
+            let mass=self.ledger().mass(c,who)+extra;
+            self.caravan_exchange_motion(c,who,mass,motion).map_err(|why|
                 if maker&&why=="why_too_heavy"{"why_maker_too_heavy"}else{why})?;
-            let actor=&self.actors()[who];
-            let motion=if actor.settled==self.minute{actor.motion(c,&actor.body)}else{actor.motion(c,&actor.body_at(c,self.minute))};
-            if motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,who)+extra).1<=0{
+            if motion.load(&c.parameters.speed,c.scale,mass).1<=0{
                 return Err(if maker{"why_maker_too_heavy"}else{"why_too_heavy"});
             }
-        }
         Ok(())
     }
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
-        // 行商返程还依赖当前体能和位置，不能复用只按账本版本失效的缓存。
-        if c.visitors.contains_key(&o.maker){return self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true);}
+        let cached=o.checked.get();
+        let valid=cached.is_some_and(|(slot,version,_,_)|version==self.ledger().version(slot));
+        let mut extra=0;
+        let state=if valid&&cached.unwrap().2.is_none(){None}else{
+            if c.visitors.contains_key(&o.maker){extra=extra_mass(c,&o.give,o.qty,&o.want,o.want_qty);}
+            if extra>0{
+                let a=&self.actors()[&o.maker];let p=a.pos();
+                Some(MobileCheck{departure:a.departure(c),location:a.location(),pos:[p.w,p.x,p.y],motion:a.effective_motion(c,self.minute)})
+            }else{None}
+        };
         // 缓存只为散货建立。先验持有人版本，再查可能已经移走的批次。
-        if let Some((slot,version,out))=o.checked.get(){
-            if version==self.ledger().version(slot){
+        if let Some((_,_,previous,out))=cached{
+            if valid&&previous==state{
                 #[cfg(test)]
-                assert_eq!(out,self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true),"stale maker side {}",o.id);
+                {let (hit,miss)=o.checked_counts.get();o.checked_counts.set((hit+1,miss));
+                assert_eq!(out,self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true),"stale maker side {}",o.id);}
                 return out;
             }
         }
         let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
-        let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true);
+        #[cfg(test)]
+        {let (hit,miss)=o.checked_counts.get();o.checked_counts.set((hit,miss+1));}
+        let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true).and_then(|()|
+            if let Some(state)=state{self.mobile_load(c,&o.maker,extra,true,state.motion)}else{Ok(())});
         if let Some(&slot)=c.agent_names.get(&o.maker).filter(|_|lot.loose){
-            o.checked.set(Some((slot,self.ledger().version(slot),result)));
+            o.checked.set(Some((slot,self.ledger().version(slot),state,result)));
         }
         result
     }
@@ -877,7 +900,7 @@ impl Game {
                     self.side_payment(c,id,pay.pieces(),&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
                     self.mobile_goods(c,id,&o.want,o.want_qty,&o.give,o.qty,false)?;
-                    self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
+                    if !c.visitors.contains_key(&o.maker){self.mobile_exchange(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;}
                     let maker=Leg{from:Source::Lot(o.maker.clone(),o.from.clone()),resource:o.give.clone(),qty:o.qty.into(),to:Some((id.into(),None))};
                     let payment=|p:&PaymentPiece<'_>|Leg{from:Source::Lot(id.into(),p.key.into()),resource:o.want.clone(),qty:p.qty.into(),to:Some((o.maker.clone(),None))};
                     // 常见散货仍用栈上两腿；多批一次性提交给同一交割写者。
@@ -964,6 +987,7 @@ impl Game {
         let seq=self.offer_seq()+1;
         let tag=format!("offer_{seq}");
         let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(self.actors().id(id)),checked:Default::default(),
+            #[cfg(test)] checked_counts:Default::default(),
             words:Vec::new(),seq,id:tag,place:site.clone(),maker:id.into(),from:key.to_owned(),give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{

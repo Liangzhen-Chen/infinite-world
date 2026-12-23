@@ -410,6 +410,79 @@ fn baishi_013b_exchange_capacity_and_strict_return_deadline(){
 }
 
 #[test]
+fn baishi_013b_standing_caravan_gain_cache_tracks_version_and_same_minute_motion(){
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    let peer=c.residents.keys().next().unwrap().clone();
+    g.resident_start(&c,BTreeSet::from([peer.clone()])).unwrap();
+    let arrival=c.routes[0].arrival(&c,c.at);
+    g.advance(&c,arrival+c.parameters.market.open_minute,None).unwrap();
+    let (seller,key,need,severity)=loop{
+        for id in c.visitors.keys(){
+            let a=g.actors.get_mut(id).unwrap();
+            if !a.busy(){a.project_body(&c,g.minute,false,true);}
+        }
+        let found=c.visitors.keys().find_map(|id|{
+            let a=&g.actors[id];
+            if a.busy()||!a.able(&c)||!a.visible_at(a.site())||a.departure(&c).is_none(){return None;}
+            let o=g.posted(g.actors.id(id)).find(|o|{
+                g.ledger.goods()[id][&o.from].loose&&extra_mass_for_test(&c,o)>0
+                    &&g.standing(&c,&peer,a.site()).any(|row|row.id==o.id)
+            })?;
+            let mass=g.ledger.mass(&c,id);
+            let normal=a.motion(&c,&a.body).capacity;
+            a.body.needs.iter().enumerate().find_map(|(need,n)|{
+                n.marks.iter().copied().filter(|&s|s>0&&s<=crate::body::UNIT&&n.lethal.is_none_or(|limit|s<limit)).find_map(|severity|{
+                    let mut body=a.body.clone();body.needs[need].severity=severity;
+                    let motion=a.motion(&c,&body);
+                    (motion.capacity>0&&motion.capacity<normal&&i128::from(motion.capacity)<mass)
+                        .then(||(id.clone(),o.id.clone(),need,severity))
+                })
+            })
+        });
+        if let Some(found)=found{break found;}
+        assert!(g.minute+1<arrival+c.parameters.market.close_minute,"native loose gain and fatigue witness exists");
+        g.advance(&c,g.minute+1,None).unwrap();
+    };
+    let site=g.actors[&seller].site().clone();
+    let visible=|g:&Game|g.standing(&c,&peer,&site).any(|o|o.id==key);
+    assert!(visible(&g));
+    let before=g.offers()[&key].checked_counts.get();
+    assert!(visible(&g));assert!(visible(&g));
+    let hits=g.offers()[&key].checked_counts.get();
+    assert_eq!(hits,(before.0+2,before.1),"standing reuses the same gain offer twice");
+    let slot=c.agent_names[&seller];
+    let version=g.ledger.version(slot);let minute=g.minute;
+    let old=g.actors[&seller].body.needs[need].severity;
+    assert!(g.actors[&seller].anchor.is_none());
+    g.actors.get_mut(&seller).unwrap().body.needs[need].severity=severity;
+    assert!(!visible(&g));
+    let tired=g.offers()[&key].checked_counts.get();
+    assert_eq!(tired.1,hits.1+1,"same minute/version crosses the motion key");
+    assert_eq!(g.minute,minute);assert_eq!(g.ledger.version(slot),version);
+    assert!(!visible(&g));
+    assert_eq!(g.offers()[&key].checked_counts.get(),(tired.0+1,tired.1));
+    g.actors.get_mut(&seller).unwrap().body.needs[need].severity=old;
+    assert!(visible(&g));
+    let restored=g.offers()[&key].checked_counts.get();
+    assert_eq!(restored.1,tired.1+1);
+    let (lot,resource)=g.ledger.held(&seller).find(|(_,l)|l.loose&&l.qty>0).map(|(k,l)|(k.clone(),l.resource.clone())).unwrap();
+    let totals=g.ledger.opening_totals(&c).unwrap();
+    g.post(&c,&[crate::ledger::Leg{from:crate::ledger::Source::Lot(seller.clone(),lot),resource,qty:1,to:Some((seller.clone(),None))}]).unwrap();
+    assert_ne!(g.ledger.version(slot),version);
+    assert!(visible(&g));
+    assert_eq!(g.offers()[&key].checked_counts.get().1,restored.1+1,"ledger version invalidates gain cache");
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),totals);
+    g.verify_routes(&c).unwrap();g.verify_invariants(&c).unwrap();
+    println!("MAKER_CACHE024 gain_hits=2 same_minute_motion_invalidated=true version_invalidated=true full_side_oracle=true");
+}
+
+fn extra_mass_for_test(c:&County,o:&crate::trade::Offer)->i128{
+    i128::from(c.items[&o.want].mass)*i128::from(o.want_qty)-i128::from(c.items[&o.give].mass)*i128::from(o.qty)
+}
+
+#[test]
 fn baishi_013b_tired_caravan_unloads_but_heavier_quotes_recheck_motion(){
     let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
     let c=County::take(&mut day).unwrap();
