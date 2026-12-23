@@ -154,6 +154,10 @@ impl Game{
         let a=entry.as_ref().unwrap_or_else(||&self.actors[id]);
         let mut room=i128::from(a.motion(c,&a.body).capacity);
         if enter{
+            if r.equipment.iter().any(|(good,n)|self.ledger.held(from)
+                .filter(|(_,l)|l.resource==*good).map(|(_,l)|l.qty).sum::<i128>()<i128::from(*n)){
+                return Ok(false);
+            }
             // 装备先留全；体能下降时只减少商业货量，不能把装水器具和随队饮食挤掉。
             let gear=r.equipment.iter().map(|(good,n)|i128::from(*n)*i128::from(c.items[good].mass)).sum::<i128>();
             if gear>room{return Ok(false);}
@@ -243,6 +247,11 @@ impl Game{
                 if self.minute<r.arrival(c,out){continue;}
             }else{
                 if self.minute<r.arrival(c,c.at){continue;}
+            }
+            // 缺装或体能不足的趟次只在下一集日重试，与首达和返程的到达序列一致。
+            if self.minute%(c.parameters.market.period_days*c.day)!=0{
+                if self.actors.find(id).is_none(){deferred+=1;}
+                continue;
             }
             // 只暂存这一人的状态。账本装载核验通过后才安装人物、visit 和占位。
             let existing=self.actors.find(id).is_some();
@@ -411,9 +420,10 @@ impl Game{
                 let Some(a)=self.actors.find(id) else{continue};
                 let v=a.visit.as_ref().ok_or("missing visit")?;
                 let interval=r.arrival(c,first+1)-first;
-                if v.first!=first||v.entered<first||v.entered>self.minute||v.trips<1
-                    ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-first)/interval
-                    ||(v.trips==1)!=(v.entered==first)
+                if v.first<first||v.first%(c.parameters.market.period_days*c.day)!=0
+                    ||v.entered<v.first||v.entered>self.minute||v.trips<1
+                    ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-v.first)/interval
+                    ||(v.trips==1)!=(v.entered==v.first)
                     ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate
                         ||a.activity.is_some()||a.wake.is_some()||self.ledger.held(id).next().is_some()
                         ||self.posted(self.actors.id(id)).next().is_some()){return Err(format!("invalid crossing {id}"));}

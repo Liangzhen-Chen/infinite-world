@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ("createSession", _) => Err((-32602, "Invalid session creation")),
                     (_, None) => Err((-32001, "Session not created")),
                     (method, Some(session)) => session.dispatch(method, req.params),
-                })).unwrap_or(Err((-32603,"Session request failed")));
+                })).unwrap_or_else(|_|{live=None;Err((-32603,"Session request failed"))});
                 match response {
                     Ok(result) => json!({"jsonrpc":"2.0","id":req.id,"result":result}),
                     Err((code, message)) => error(req.id.into(), code, message),

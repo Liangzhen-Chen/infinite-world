@@ -451,7 +451,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }
     }finally{moving=false;}
   }
-  canvas.onclick=e=>{if(level!=='county')go(cursor.from(e.offsetX,e.offsetY));};
+  canvas.onclick=e=>{if(level!=='county'){const p=cursor?.from(e.offsetX,e.offsetY);if(p)go(p);}};
   canvas.onpointermove=e=>{
     const p=cursor?.from(e.offsetX,e.offsetY),s=details();
     if(!p||!s)return;

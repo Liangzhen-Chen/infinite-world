@@ -9,6 +9,27 @@ mod baishi_town_013b;
 impl Session {
     // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。
     pub(super) fn checked_state(&self,mut point:Game)->Result<Game,&'static str>{
+        self.validate_structure(&point)?;
+        if point.actors().is_empty(){
+            let mut empty=Game::new(&self.data);
+            empty.inputs=point.inputs;
+            empty.events=point.events;
+            empty.offset=point.offset;
+            return Ok(empty);
+        }
+        point.restore_indexes(&self.data).map_err(|_|CORRUPT)?;
+        self.validate_actors(&point)?;
+        Ok(point)
+    }
+
+    // 存盘与读档共用结构判据；在籍内存直接核验，不重复序列化或重建索引。
+    pub(super) fn validate_state(&self,point:&Game)->Result<(),&'static str>{
+        self.validate_structure(point)?;
+        if point.actors().is_empty(){return Ok(());}
+        self.validate_actors(point)
+    }
+
+    fn validate_structure(&self,point:&Game)->Result<(),&'static str>{
         let c=&self.data;
         let n=point.offset.checked_add(point.inputs.len()).ok_or(CORRUPT)?;
         let now=point.minute;
@@ -17,7 +38,7 @@ impl Session {
             ||!point.event_capacity_valid(c)
             ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false&&!(e["ok"]==true&&
                 // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色或本局化身。
-                e["actor"].as_str().is_some_and(|id|c.residents.contains_key(id)||point.birth.as_ref().and_then(|choice|c.birth(choice)).is_some_and(|t|t.subject==id))&&
+                e["actor"].as_str().is_some_and(|id|c.known_actor(id,point.birth.as_ref().and_then(|choice|c.birth(choice))))&&
                 e["minute"].as_i64().is_some_and(|t|(c.at..=now).contains(&t))&&
                 (e.get("fact").is_some()||e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
                     Some("notice_firing"|"notice_heating")=>c.usage.home.fuels.contains_key(r)&&e["qty"].as_i64().is_some_and(|q|q>0),
@@ -42,11 +63,7 @@ impl Session {
         }
         if point.actors().is_empty(){
             point.verify_invariants(c).map_err(|_|CORRUPT)?;
-            let mut empty=Game::new(c);
-            empty.inputs=point.inputs;
-            empty.events=point.events;
-            empty.offset=point.offset;
-            return Ok(empty);
+            return Ok(());
         }
         let birth=match &point.birth{
             Some(choice) if choice.len()==4=>Some(c.birth(choice).ok_or(CORRUPT)?),
@@ -59,14 +76,27 @@ impl Session {
             created[&t.subject]["props"]["pos"]=json!(t.spot);
             if point.seats.len()!=1||!point.seats.contains(&t.subject){return Err(CORRUPT);}
         }
+        let mut visitors=0;
+        for (id,t) in &c.visitors{
+            if point.actors().find(id).is_none(){continue;}
+            if t.route.and_then(|i|c.routes.get(i)).is_none_or(|r|now<r.arrival(c,c.at)){return Err(CORRUPT);}
+            visitors+=1;
+        }
         if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
-            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())+c.expected_visitors(now)
+            ||visitors>c.expected_visitors(now)
+            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())+visitors
             ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
         if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
                 t.parse::<i64>().is_ok_and(|at|(c.at..=now).contains(&at)))
         }){return Err(CORRUPT);}
-        point.restore_indexes(c).map_err(|_|CORRUPT)?;
+        Ok(())
+    }
+
+    fn validate_actors(&self,point:&Game)->Result<(),&'static str>{
+        let c=&self.data;
+        let now=point.minute;
+        let birth=point.birth.as_ref().and_then(|choice|c.birth(choice));
         if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
         let mut pieces=std::collections::BTreeSet::new();
         for lot in point.ledger().goods().values().flat_map(|row|row.values()){
@@ -150,7 +180,7 @@ impl Session {
             }
         }
         point.verify_invariants(c).map_err(|_|CORRUPT)?;
-        Ok(point)
+        Ok(())
     }
 }
 

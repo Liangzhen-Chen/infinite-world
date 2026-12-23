@@ -21,6 +21,8 @@ mod hardening;
 mod listings;
 #[cfg(test)]
 mod hardening_017;
+#[cfg(test)]
+mod hardening_026;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
@@ -254,10 +256,7 @@ impl Session {
                 } else { None };
                 let source = loaded.as_ref().unwrap_or(&self.game);
                 let started=std::time::Instant::now();
-                source.verify_invariants(&self.data).map_err(|e|{
-                    eprintln!("invariants failed: {e}");
-                    CORRUPT
-                })?;
+                self.validate_state(source)?;
                 if self.metrics{eprintln!("INVARIANTS minute={} elapsed={:?}",source.minute,started.elapsed());}
                 let bytes = self.encode(source, slot)?;
                 const WRITE:&str="E-SAVE-WRITE-FAIL";
@@ -284,9 +283,9 @@ impl Session {
                     Ok((bytes,game))
                 };
                 let (bytes,restored)=match read(&path){
-                    Err(CORRUPT) if op=="load"=>{
+                    Err(code @ (NO_SAVE|CORRUPT)) if op=="load"=>{
                         previous=true;
-                        read(&path.with_extension("prev")).map_err(|_|CORRUPT)?
+                        read(&path.with_extension("prev")).map_err(|_|code)?
                     }
                     other=>other?,
                 };
@@ -327,6 +326,8 @@ fn replace_file(path:&std::path::Path,text:&str)->std::io::Result<()>{
     drop(file);
     let result=write.and_then(|_|fs::rename(&tmp,path));
     if result.is_err(){let _=fs::remove_file(tmp);}
+    #[cfg(unix)]
+    let result=result.and_then(|_|fs::File::open(path.parent().unwrap_or(std::path::Path::new(".")))?.sync_all());
     result
 }
 

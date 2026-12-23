@@ -227,7 +227,8 @@ impl Game {
     pub(in crate::game) fn verify_memory(&self,c:&County)->Result<(),String>{
         if !self.event_capacity_valid(c){return Err("event capacity".into());}
         let mut uses:BTreeMap<Person,Vec<Stamp>>=BTreeMap::new();
-        let person=|id:&str|self.actors.find(id).is_some();
+        let birth=self.birth.as_ref().and_then(|choice|c.birth(choice));
+        let person=|id:&str|c.known_actor(id,birth)&&self.actors.find(id).is_some();
         let goods=|k:&str|c.items.contains_key(k);
         for row in &self.events {
             if row["ok"]!=true{
