@@ -4,9 +4,7 @@ use std::{path::Path,collections::BTreeSet};
 
 fn actions(root:&Path)->Result<Value,Error>{
     let mut actions=Object::new();
-    for entry in std::fs::read_dir(root.join("actions"))?{
-        let p=entry?.path();
-        if !p.extension().is_some_and(|e|e=="json"){continue;}
+    for p in super::json_files(&root.join("actions"))?{
         for (id,row) in obj(&read_doc(&p)?){
             let mut action=row.clone();
             if let Some(optional)=action.as_object_mut().unwrap().remove("optionalSlots"){

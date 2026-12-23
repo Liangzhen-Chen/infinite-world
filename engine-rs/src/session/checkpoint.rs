@@ -1,5 +1,5 @@
 use super::*;
-use crate::{body::UNIT,game::Action,ledger::Source};
+use crate::{game::Action,ledger::Source};
 
 #[cfg(test)]
 mod engine_hardening_013a;
@@ -83,10 +83,7 @@ impl Session {
             let b=&a.body;
             let resident=c.residents.get(id).or_else(||c.visitors.get(id));
             let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
-            if b.profile!=initial.profile{return Err(CORRUPT);}
-            let mut aged=initial.starting_body();
-            c.growth.apply(&mut aged,a.settled,None,c.scale);
-            let initial=&aged;
+            a.verify_body(c,initial,now).map_err(|_|CORRUPT)?;
             let seated=point.seats.contains(id);
             let edges=b.holdings.iter().filter(|h|h["kind"]==c.parameters.seat);
             if edges.clone().any(|h|h["subject"]!=id)||edges.count()!=usize::from(seated)
@@ -122,20 +119,7 @@ impl Session {
                     k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
                 ||b.grants.iter().any(|h|!initial.grants.contains(h))||b.household.iter().any(|h|!initial.household.contains(h))
-                ||b.species!=initial.species||b.speed!=initial.speed||b.mass!=initial.mass
-                ||b.capacity!=initial.capacity||b.stomach!=initial.stomach||!b.opening_factors.is_empty()
-                ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0||m.liters>b.stomach||m.at<c.at||m.at>now)
-                ||!c.learning.valid_skills(b)
-                ||b.needs.len()!=initial.needs.len(){return Err(CORRUPT);}
-            for (need,base) in b.needs.iter().zip(&initial.needs){
-                let mut expected=base.clone();
-                expected.severity=need.severity;
-                if *need!=expected||!(0..=UNIT).contains(&need.severity){return Err(CORRUPT);}
-            }
-            if let Some((start,values))=&a.anchor{
-                if *start<c.at||*start>=a.settled||a.lost||values.len()!=b.needs.len()||
-                    values.iter().any(|s|!(0..=UNIT).contains(s))||a.body_at(c,a.settled).needs!=b.needs{return Err(CORRUPT);}
-            }
+                ||!c.learning.valid_skills(b){return Err(CORRUPT);}
             if let Some(x)=a.activity(){
                 if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}
                 if !x.extra.is_empty(){

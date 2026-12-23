@@ -19,6 +19,8 @@ mod fault;
 mod hardening;
 #[cfg(test)]
 mod listings;
+#[cfg(test)]
+mod hardening_017;
 use std::{fs, io::Write, path::PathBuf};
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
@@ -85,13 +87,15 @@ impl Session {
         let boundary=(self.game.minute,self.game.seq());
         let answer=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)));
         match answer{
-            Ok(out) if !self.game.panicked=>{
+            Ok(out) if !self.game.panicked && self.game.halt.is_none()
+                && !matches!(&out,Err((-32603,_)))=>{
                 if recovery && out.as_ref().is_ok_and(|v|v["result"]=="ok" && v["save"].is_object()){
                     self.fault=None;
                 }
                 out
             }
-            Err(_) if method=="snapshot"=>Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
+            Err(_) if method=="snapshot" && !self.game.panicked && self.game.halt.is_none()=>
+                Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
             _=>{
                 // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
                 self.fault.get_or_insert(boundary);

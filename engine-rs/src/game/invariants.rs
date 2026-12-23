@@ -1,4 +1,30 @@
 use super::*;
+use crate::body::UNIT;
+
+impl Actor{
+    pub(crate) fn verify_body(&self,c:&County,initial:&Body,now:i64)->Result<(),String>{
+        let b=&self.body;
+        let mut aged=initial.starting_body();
+        c.growth.apply(&mut aged,self.settled,None,c.scale);
+        if self.settled<c.at||self.settled>now||b.profile!=aged.profile
+            ||b.species!=aged.species||b.speed!=aged.speed||b.mass!=aged.mass
+            ||b.capacity!=aged.capacity||b.stomach!=aged.stomach||!b.opening_factors.is_empty()
+            ||b.needs.len()!=aged.needs.len()
+            ||b.needs.iter().zip(&aged.needs).any(|(need,base)|{
+                let mut expected=base.clone();
+                expected.severity=need.severity;
+                *need!=expected||!(0..=UNIT).contains(&need.severity)
+            })
+            ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0
+                ||m.liters>b.stomach||m.at<c.at||m.at>now){return Err("invalid body projection".into());}
+        if let Some((start,values))=&self.anchor{
+            if *start<c.at||*start>=self.settled||self.lost||values.len()!=b.needs.len()
+                ||values.iter().any(|s|!(0..=UNIT).contains(s))
+                ||self.body_at(c,self.settled).needs!=b.needs{return Err("invalid body anchor".into());}
+        }
+        Ok(())
+    }
+}
 
 impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
@@ -55,6 +81,10 @@ impl Game{
         for i in self.actors.ids(){
             let id=self.actors.name(i);
             let a=&self.actors[i];
+            let initial=c.residents.get(id).or_else(||c.visitors.get(id)).map(|r|&r.body)
+                .or_else(||self.birth.as_ref().and_then(|choice|c.birth(choice))
+                    .filter(|t|t.subject==id).map(|t|&t.body)).ok_or("unknown body origin")?;
+            a.verify_body(c,initial,self.minute).map_err(|e|format!("{e} {id}"))?;
             if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }

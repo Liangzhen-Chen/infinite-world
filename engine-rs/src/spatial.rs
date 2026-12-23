@@ -277,6 +277,7 @@ impl Game {
         let (x,y)=(region(pos.x),region(pos.y));
         let travel=a.on_road();
         let mut marker=None;
+        let mut road_to=None;
         let available=|name:&str|known.contains(name) && c.places.get(name).is_some_and(|p|p.town.as_deref()==Some(name));
         for (name,p) in &c.places {
             if available(name) {
@@ -287,8 +288,10 @@ impl Game {
                             let points:Vec<_>=path.iter().filter_map(|(k,_)|
                                 c.places.get(*k)?.anchor.as_ref()).collect();
                             if points.len()==path.len() {
-                                if let Some((_,start,due))=travel.filter(|t|t.0==name.as_str()){
-                                    marker=c.road_marker(pos,&path,v.minute-start,due-start);
+                                if let Some((to,start,due))=travel.filter(|t|
+                                    c.places.get(t.0).and_then(|p|p.town.as_deref())==Some(name.as_str())){
+                                    marker=c.road_marker(pos,&path,to,v.minute-start,due-start);
+                                    road_to=Some(name);
                                 }
                                 roads.push(json!({"to":name,"points":points}));
                             }
@@ -334,7 +337,7 @@ impl Game {
             if travel.is_none()&&(home==Some(town)||nearby||shore(t)) {tiles.push(tile.clone());}
             if home.is_some_and(available)&&!t.cover.is_empty(){country.push(tile);}
         }
-        let journey=travel.map(|(dest,start,due)|json!({"to":dest,"marker":marker,"elapsed":v.minute-start,"duration":due-start}));
+        let journey=travel.map(|(dest,start,due)|json!({"to":dest,"roadTo":road_to,"marker":marker,"elapsed":v.minute-start,"duration":due-start}));
         let local=travel.is_none().then(||json!({"pos":pos,"x":x,"y":y,"exits":exits}));
         let settlement=travel.is_none().then(||json!({"id":town,"buildings":buildings,"districts":districts,"tiles":tiles}));
         let currencies:Vec<_>=c.items.iter().filter_map(|(k,item)|item.medium.then_some(k)).collect();

@@ -159,9 +159,10 @@ export async function mount(caps) {
   };
 
   // 最近一次操作的反馈（成败、原因、用时），样式上固定在窗口底部。
-  const recovery = el('section', { cls: 'recovery' });
+  const recovery = el('dialog', { cls: 'recovery' });
   recovery.hidden = true;
   recovery.setAttribute('role', 'alert');
+  recovery.addEventListener('cancel', (event) => event.preventDefault());
   root.append(recovery);
   /** @type {(code:string)=>void} */
   let showRecovery;
@@ -314,6 +315,7 @@ export async function mount(caps) {
       if (!panel.firstElementChild) panel.append(list);
       while (list.childElementCount > logBlock.keep) list.lastChild.remove();
     }
+    return layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined;
   };
 
   /** 数的一格：列带 token 时在数前画它的显示名（如「剩余分钟 2」），不带的只画数。 @param {any} col @param {any} n 数值节点 */
@@ -369,14 +371,7 @@ export async function mount(caps) {
     /** @type {Map<string, string>} */
     const out = new Map();
     for (const row of view.obligations ?? []) {
-      const title = (id) => labels.labelOf(id).text;
-      const term = row.deadlineMinute ?? row.expiresAtMinute;
-      const goods = (leg) => title(leg.resource) + ' ×' + leg.qty;
-      out.set(row.id, [title(row.issuer), title(row.place), title('uitok_delivery') + ' ' + goods(row.deliver),
-        title(row.reward.locked ? 'uitok_locked' : 'uitok_split') + ' ' + goods(row.reward),
-        ...(row.deliver.source ? [title(row.deliver.source), title('uitok_take_left') + ' ' + row.remaining] : []),
-        title(row.deadlineMinute == null ? 'uitok_expiry' : 'uitok_deadline') + ' ' + chronicle.formatInstant(term, view.spatial.day),
-        title('duration') + ' ' + chronicle.formatGameDuration(row.duration)].join(' · '));
+      out.set(row.id, chronicle.formatAgreement(row, {...labels, amountOf}, view));
     }
     for (const d of block.describe ?? []) {
       const t = blockOf[d.block].tables.find((/** @type {any} */ x) => x.token === d.table);
@@ -578,7 +573,7 @@ export async function mount(caps) {
           if (parent === undefined || target === undefined) continue;
           const apply = () => {
             const ok = new Set(allow[Number(parent.value)] ?? []);
-            for (const opt of Array.from(target.options)) { const off = parent.value !== '' && !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
+            for (const opt of Array.from(target.options)) { const off = opt.value !== '' && parent.value !== '' && !ok.has(Number(opt.value)); opt.hidden = off; opt.disabled = off; }
             // 原来选着的不合格了（或原来就没得选）：换成第一个合格的；一个合格的也没有就空着。
             if (target.selectedOptions[0]?.disabled !== false) target.selectedIndex = Array.from(target.options).findIndex((o) => !o.disabled);
           };
@@ -608,7 +603,8 @@ export async function mount(caps) {
           if (hint !== null) label.append(hint);
           const showHint = () => {
             if (hint === null) return;
-            const chosenAt = Number(selects.get(spec.of)?.value);
+            const val = selects.get(spec.of)?.value;
+            const chosenAt = val !== '' && val !== undefined ? Number(val) : NaN;
             const resource = spec.ofResources === undefined ? a.slots[spec.of]?.[chosenAt] : spec.ofResources[chosenAt] ?? undefined;
             const shown = resource === undefined ? null : amountOf(String(resource), input.value);
             if (shown === null || shown.unit === null) { hint.replaceChildren(); return; }
@@ -622,7 +618,9 @@ export async function mount(caps) {
           if (fits && draft?.typed && (sg?.by ?? []).every((/** @type {string} */ s) => drafts.get(a.act)?.get(s)?.code === selects.get(s)?.selectedOptions[0]?.dataset.code)) input.dataset.typed = '';
           const suggested = () => {
             if (sg === undefined) return;
-            const v = sg.values[Number(selects.get(sg.by[0])?.value)]?.[sg.by.length > 1 ? Number(selects.get(sg.by[1])?.value) : 0];
+            const values = sg.by.map(s => selects.get(s)?.value);
+            if (values.some(val => val === '' || val === undefined)) return;
+            const v = sg.values[Number(values[0])]?.[sg.by.length > 1 ? Number(values[1]) : 0];
             if (typeof v === 'number' && v >= spec.min && v <= spec.max) input.value = String(v);
           };
           // 默认量按哪几样算的：只有玩家换了其中一样，手填的数才作废、换成新那样的默认量（搜索框敲字、别的槽变动不算）。
@@ -666,7 +664,7 @@ export async function mount(caps) {
                 const raw = await send('menu', intent);
                 if (raw === null) return;
                 const reply = json(raw);
-                record(a.act, reply, intent.targets);
+                if (record(a.act, reply, intent.targets)) return;
                 const view = await refresh();
                 if (reply.code === STALE) { setNotice('stale'); return; }
                 // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
@@ -683,7 +681,7 @@ export async function mount(caps) {
               }
             } finally {
               // 自然收尾（动作不在菜单了、没推进、出错）：重画一次，卡片上不再留「停止」键；是玩家点的停止则键已摘掉。
-              if (looping.delete(a.actionId)) await refresh();
+              if (looping.delete(a.actionId) && recovery.hidden) await refresh();
             }
           });
         });
@@ -791,6 +789,7 @@ export async function mount(caps) {
         if (valid) recovery.replaceChildren(message, button(layout.recovery.import, doImport), restart, label, button(b.load, saveOp('load')));
         else recovery.replaceChildren(message, named('p', layout.notices.slots), restart);
         recovery.hidden = false;
+        if (!recovery.open) recovery.showModal();
         restart.scrollIntoView?.({block:'center'});
       };
       if (!valid) {
@@ -847,6 +846,7 @@ export async function mount(caps) {
       const slot = recovery.querySelector('label');
       if (slot && !bodies[block.block].querySelector('select') && bodies[block.block].dataset.count) bodies[block.block].prepend(slot);
       recovery.hidden = true;
+      recovery.close();
       recovery.replaceChildren();
       intents.clear();
     }
@@ -866,7 +866,7 @@ export async function mount(caps) {
             const raw=await send('menu',{payload:'act',act:a.act,actionId:a.actionId,stateSeq,...params});
             if(!raw)return null;
             const reply=json(raw);
-            record(a.act,reply,params.targets);
+            if(record(a.act,reply,params.targets))return {view:null,reply};
             const next=await refresh();
             if(reply.code===STALE)setNotice('stale');
             return { view: next, reply };

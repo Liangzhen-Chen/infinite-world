@@ -93,6 +93,38 @@ export function amountText(value) {
   if (typeof value === 'string' && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return value;
 }
 
+/** @param {Dictionary} labels @param {string} id @param {any} [view] @param {boolean} [mine] */
+export function personLabel(labels, id, view, mine = false) {
+  return mine || typeof id === 'string' && id === view?.self?.subject
+    ? zh.memory.self : displayLabel(labels, id);
+}
+
+/** @param {any} row @param {Dictionary} labels @param {any} [view] @param {typeof zh} [copy] */
+export function formatAgreement(row, labels, view, copy = zh, text = chronicleText(labels, copy, () => {})) {
+  const words = copy.memory;
+  const person = id => personLabel(labels, id, view) ?? text.name(id, 'person');
+  const amount = (leg, field) => leg.unit === undefined && !('amountOf' in labels)
+    ? amountText(leg.qty) : text.amount(leg.qty, leg.unit ?? leg.resource, field);
+  const values = {issuer:person(row.issuer), place:text.name(row.place, 'place'),
+    item:text.name(row.deliver.resource, 'item'), quantity:amount(row.deliver, 'deliver')};
+  const split = row.reward.locked === false && row.reward.resource !== undefined;
+  const promise = row.counterparty == null
+    ? fillCopy(split ? words.agreementOutput : row.status === 'open' || row.status === undefined ? words.agreementOpen : words.agreementPending, values)
+    : fillCopy(split ? words.agreementOutputAccepted : words.agreementAccepted, {...values,counterparty:person(row.counterparty)});
+  const reward = row.reward.resource === undefined ? words.noEscrow : fillCopy(row.reward.locked
+    ? row.status === 'expired' ? words.escrowRefunded : words.escrow : words.splitReward,
+    {item:text.name(row.reward.resource, 'item', 'reward.resource'), amount:amount(row.reward, 'reward')});
+  const net = row.reward.locked || row.reward.resource === undefined ? '' : fillCopy(words.netDelivery,
+    {...values,quantity:amount({...row.deliver,qty:String(BigInt(row.deliver.qty)-BigInt(row.reward.qty))}, 'deliver')});
+  const source = row.deliver.source ? text.name(row.deliver.source, 'place') : '';
+  const remaining = row.remaining == null ? '' : fillCopy(words.takeLeft,
+    {amount:amount({...row.deliver,qty:row.remaining}, 'deliver')});
+  const term = row.deadlineMinute ?? row.expiresAtMinute;
+  const due = term === undefined ? '' : fillCopy(copy.agreementDue, {time:formatInstant(term, view.spatial.day)});
+  const duration = row.duration === undefined ? '' : fillCopy(copy.agreementDuration, {duration:formatGameDuration(row.duration, copy)});
+  return [promise,reward,net,source,remaining,due,duration].filter(Boolean).join(' ');
+}
+
 /**
  * Only the copy supplies placeholders. Substitutions are single-pass, including when a name contains braces.
  * @param {string} template @param {Readonly<Record<string, string | number>>} values
@@ -273,7 +305,7 @@ export function formatRefusal(labels, reply, view, targets = {}) {
   const reason = reply.facts?.reason ?? reply.code;
   const text = displayLabel(labels, reason);
   const facts = reply.facts;
-  const subject = displayLabel(labels, facts?.busySubject);
+  const subject = personLabel(labels, facts?.busySubject, view, facts?.busyMine === true);
   const activity = zh.activity[facts?.busyActivity];
   if (!subject || !activity || !isGameMinute(facts.busyUntilDay) || !isGameMinute(facts.busyUntilMinuteOfDay)
       || typeof facts.busyMine !== 'boolean' || typeof facts.busyCanStop !== 'boolean') return text;

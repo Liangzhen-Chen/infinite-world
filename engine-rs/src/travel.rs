@@ -285,9 +285,9 @@ impl County{
         Ok((out+road+into)*elapsed as i128/duration as i128-out)
     }
 
-    pub(crate) fn road_marker(&self,pos:&Cell,path:&[(&str,i128)],elapsed:i64,duration:i64)->Option<f64>{
+    pub(crate) fn road_marker(&self,pos:&Cell,path:&[(&str,i128)],to:&str,elapsed:i64,duration:i64)->Option<f64>{
         let &(far,road)=path.last()?;
-        let along=self.road_offset(pos,path.first()?.0,far,far,road,elapsed,duration).ok()?.clamp(0,road);
+        let along=self.road_offset(pos,path.first()?.0,far,to,road,elapsed,duration).ok()?.clamp(0,road);
         path.windows(2).enumerate().find_map(|(i,pair)|{
             let (a,b)=(pair[0].1,pair[1].1);
             (along<=b&&b>a).then(||i as f64+(along-a) as f64/(b-a) as f64)
@@ -330,6 +330,30 @@ mod tests{
     use super::*;
     use crate::day0::Day0;
     use std::path::Path;
+
+    #[test]
+    fn subplace_marker_accounts_for_the_walk_beyond_the_gate(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let (pos,path,to,into)=c.parameters.roads.iter().find_map(|edge|{
+            let pos=c.places.get(&edge.from)?.anchor.as_ref()?;
+            let path=c.road(&edge.from,&edge.to,c.at).ok()?;
+            let far=path.last()?.0;
+            let road=path.last()?.1;
+            c.places.iter().find_map(|(to,p)|{
+                if to==far||p.town.as_deref()!=Some(far){return None;}
+                let into=c.line(c.places[far].anchor.as_ref()?,to).ok()?.metres();
+                (into>0&&into<road).then(||(pos.clone(),path.clone(),to.clone(),into))
+            })
+        }).unwrap();
+        let f=c.road_marker(&pos,&path,&to,1,2).unwrap();
+        let k=(f.floor() as usize).min(path.len()-2);
+        let (start,end)=(path[k].1,path[k+1].1);
+        let distance=start as f64+(end-start) as f64*(f-k as f64);
+        let road=path.last().unwrap().1;
+        assert!((distance-((road+into)/2) as f64).abs()<1.0);
+        assert!(f>c.road_marker(&pos,&path,path.last().unwrap().0,1,2).unwrap());
+    }
 
     #[test]
     fn road_closing_at_midnight_does_not_rewrite_departure(){

@@ -193,6 +193,7 @@ impl Game {
     }
 
     pub fn snapshot_as(&self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
+        if body["panel"]=="restart"{return rejected("E-WIRE-ENVELOPE");}
         let id=match self.subject(seat){Ok(a)=>a,Err(code)=>return rejected(code)};
         let mut screen=json!({});
         for key in ["panel","subject"] {if let Some(v)=body.get(key){screen[key]=v.clone();}}

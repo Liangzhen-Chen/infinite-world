@@ -7,10 +7,10 @@ const noise = (x,y) => {
 const mix = (a,b,f) => a+(b-a)*f;
 const blend = (a,b,t) => ({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t)});
 
-function fit(points,w,h,pad,ratio) {
+function fit(points,w,h,pad,ratio,minSpan) {
   const xs=points.map(p=>p.x), ys=points.map(p=>p.y);
   const l=Math.min(...xs), r=Math.max(...xs), t=Math.max(...ys), b=Math.min(...ys);
-  return {x:(l+r)/2,y:(b+t)/2,z:Math.min((w-pad)/(r-l||1),(h-pad)/((t-b||1)*ratio))};
+  return {x:(l+r)/2,y:(b+t)/2,z:Math.min((w-pad)/Math.max(r-l,minSpan),(h-pad)/(Math.max(t-b,minSpan)*ratio))};
 }
 
 function surface(canvas,dpr) {
@@ -147,7 +147,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   if(!countyMap&&pose)bounds.push(pose);
   if(!countyMap)bounds.push(...tiles.filter(t=>t.wet));
   if(!bounds.length)bounds.push(pose);
-  const cam=street?{...pose,z:Math.max(8,Math.min(17,w/80,h/46))}:fit(bounds,w,h,mini?12:135,ratio);
+  const cam=street?{...pose,z:Math.max(8,Math.min(17,w/80,h/46))}:fit(bounds,w,h,mini?12:135,ratio,n);
   const z=cam.z, sy=z*ratio, hits=[];
   const xy=p=>[w/2+(p.x-cam.x)*z,h/2-(p.y-cam.y)*sy];
   const from=(x,y)=>({x:Math.round(cam.x+(x-w/2)/z),y:Math.round(cam.y-(y-h/2)/sy)});
@@ -251,7 +251,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     for(const road of county.roads){
       const path=road.points.map(xy);
       line('#755439',5,...path);line('#f2ddad',2,...path);
-      if(county.travel?.to===road.to&&county.travel.marker!=null){
+      if(county.travel?.roadTo===road.to&&county.travel.marker!=null){
         const f=county.travel.marker,j=Math.min(Math.floor(f),path.length-2);
         marker=blend(road.points[j],road.points[j+1],f-j);
       }

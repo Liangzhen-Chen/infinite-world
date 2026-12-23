@@ -30,11 +30,8 @@ pub(super) struct World<'a>{
 impl<'a> World<'a>{
     pub fn read(root:&Path,rules:&'a Table<Value>)->Result<Self,Error>{
         let mut dims:Table<Value>=Table::new();
-        for file in std::fs::read_dir(root.join("ontology/dimensions"))?{
-            let p=file?.path();
-            if p.extension().is_some_and(|v|v=="json"){
-                dims.insert(p.file_stem().unwrap().to_str().ok_or("invalid dimension path")?.to_string(),read_doc(&p)?);
-            }
+        for p in super::json_files(&root.join("ontology/dimensions"))?{
+            dims.insert(p.file_stem().unwrap().to_str().ok_or("invalid dimension path")?.to_string(),read_doc(&p)?);
         }
         for doc in dims.values_mut(){
             if let Some(overlays)=doc["generated"].as_object().cloned(){

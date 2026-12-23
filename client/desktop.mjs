@@ -1,5 +1,5 @@
 import { paintMap } from './landscape.mjs';
-import { formatGameTime, formatGameDuration, formatObservation, formatRefusal } from './chronicle.mjs';
+import { formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -124,7 +124,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
   function showMemory(){
     const id=view.self.subject;
-    const words={amountOf,labelOf:key=>key===id?{text:copy.memory.self,translated:true}:labels.labelOf(key,'chronicle')};
+    const words={amountOf,labelOf:key=>key===id?{text:personLabel(labels,key,view),translated:true}:labels.labelOf(key,'chronicle')};
     try{
       let incomplete=false;
       const book=projectMemoryBook(id,view.memory,error=>{
@@ -176,7 +176,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(!form)return;
     for(const [key,index] of Object.entries(selected)){
       const select=form.querySelector('select[data-code="'+key+'"]');
-      const choice=Array.from(select.options).find(o=>Number(o.value)===index);
+      const choice=Array.from(select.options).find(o=>o.value===String(index));
       if(!choice||choice.disabled)return;
       select.value=String(index);select.dispatchEvent(new viewport.Event('change'));
     }
@@ -263,9 +263,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     };
     for(const r of view.obligations??[]){
       if(person&&person.id!==r.issuer&&person.id!==r.counterparty)continue;
-      const source=r.deliver.source?name(r.deliver.source)+' · ':'';
-      facts.append(node('p','',source+name('uitok_delivery')+' '+lot(r.deliver)+' · '+
-        name(r.reward.locked?'uitok_locked':'uitok_split')+' '+lot(r.reward)+' · '+name(r.place)));
+      facts.append(node('p','',formatAgreement(r,{...labels,amountOf},view)));
       const blocked=view.unavailable?.find(a=>a.slots?.id===r.id);
       if(blocked)facts.append(node('p','refusal',name(blocked.act)+' · '+refused(blocked)));
       for(const a of view.menu){
