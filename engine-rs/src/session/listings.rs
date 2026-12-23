@@ -5,7 +5,7 @@ use std::path::Path;
 
 fn verify(g:&Game){
     let mut rebuilt=OfferIndex::default();
-    for o in g.offers().values(){rebuilt.add(g.actors(),o);}
+    for o in g.offers().values(){rebuilt.add(g.actors(),o,|key|&g.offers()[key]);}
     assert_eq!(&rebuilt,g.book());
     for i in g.actors().ids(){
         let name=g.actors().name(i);
