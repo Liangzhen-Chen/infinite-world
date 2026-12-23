@@ -23,15 +23,19 @@ fn residents_vary_payment_and_deadlines(){
     for day in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
+            for post in std::mem::take(&mut g.obligations.cash_posts){
+                let r=g.obligations.live.get(&post.id).or_else(||g.obligations.history.iter().find(|r|r.id==post.id))
+                    .expect("observed cash escrow missing from agreement book");
+                assert_eq!(post.minute,r.created_at_minute,"cash escrow observation time {}",r.id);
+                assert_eq!(post.minute,g.minute,"cash escrow observation delayed {}",r.id);
+                let end_visible=g.local(&c,&r.issuer).offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==r.deliver.resource&&o.want==r.reward.resource);
+                // 每笔均留现场记录，包含无差异的约；同分钟结案也须逐笔核对。
+                println!("CASH POST {} at {} recent={} visible={} post_site={} end_visible={} end_site={}",
+                    r.id,g.minute,post.recent,post.visible,post.site,end_visible,g.actors()[&r.issuer].site());
+                assert!(post.recent||post.visible,"cash escrow without known price {} at {}",r.id,g.minute);
+                assert!(priced.insert(r.id.clone()),"duplicate cash escrow observation {}",r.id);
+            }
             for r in g.obligations.live.values(){
-                // 发约当分钟按本人近期成交和现场可见报价独立核对，不调用估价函数。
-                if r.created_at_minute==g.minute&&r.reward.account.is_some()&&c.items[&r.reward.resource].medium&&c.residents.contains_key(&r.issuer){
-                    let recent=g.actors()[&r.issuer].recall.deals.iter().any(|d|d.item==r.deliver.resource&&d.currency==r.reward.resource&&
-                        g.minute-d.minute<c.parameters.history&&g.minute-d.minute<=c.parameters.stability);
-                    let visible=g.local(&c,&r.issuer).offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==r.deliver.resource&&o.want==r.reward.resource);
-                    assert!(recent||visible,"cash escrow without known price {} at {}",r.id,g.minute);
-                    priced.insert(r.id.clone());
-                }
                 let accepted=r.deadline_minute==Some(g.minute+r.duration);
                 for who in std::iter::once(r.issuer.as_str()).chain(r.counterparty.as_deref()){
                     let actor=&g.actors()[who];
@@ -61,6 +65,8 @@ fn residents_vary_payment_and_deadlines(){
         }
     }
     assert_eq!(records.len() as u64,g.obligations.next);
+    assert_eq!(priced.len(),records.values().filter(|r|r.reward.account.is_some()&&
+        c.items[&r.reward.resource].medium&&c.residents.contains_key(&r.issuer)).count(),"cash escrow observation coverage");
     let mut split=false;
     let mut cash=false;
     let mut deadlines=BTreeSet::new();
@@ -115,4 +121,50 @@ fn residents_vary_payment_and_deadlines(){
     assert!(records.values().all(|r|r.status!="breached"||r.share_due().is_none()||!walks.contains_key(&r.id)),
         "collected share missed its meeting");
     assert_eq!(duplicate,None,"unchanged contract reposted at its own expiry");
+}
+
+#[test]
+fn direct_cash_post_records_unknown_price(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    let opening=&day.initial.opening;
+    let row=&opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    assert_eq!(g.act(&c,opening,&json!({"payload":"act","act":row["act"],
+        "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
+    let (issuer,payment,want)=c.residents.keys().find_map(|id|{
+        let a=&g.actors()[id];
+        if !a.able(&c)||a.away()||a.busy(){return None;}
+        let view=g.local(&c,id);
+        g.ledger.held(id).filter(|(k,l)|l.place.is_none()&&c.items[&l.resource].medium&&g.handover(&c,id,k,1).is_ok()).find_map(|(k,l)|{
+            c.items.iter().find(|(good,item)|item.trade&&**good!=l.resource&&
+                !a.recall.deals.iter().any(|d|d.item==**good&&d.currency==l.resource&&
+                    g.minute-d.minute<c.parameters.history&&g.minute-d.minute<=c.parameters.stability)&&
+                !view.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.give==**good&&o.want==l.resource))
+                .map(|(good,_)|(id.clone(),k.clone(),good.clone()))
+        })
+    }).expect("real resident with cash and no known price");
+    let mut s=Selection::default();
+    s.lot=Some((issuer.clone(),payment));
+    s.targets.insert("want".into(),want);
+    for (key,n) in [("qty",2),("reward",1),("minutes",1),("duration",1)]{s.numbers.insert(key.into(),n);}
+    let facts=g.mutate_obligation(&c,&issuer,"obligation.post",&s).unwrap();
+    let id=facts["id"].as_str().unwrap();
+    let row=&g.obligations.live[id];
+    assert!(row.reward.account.is_some()&&c.items[&row.reward.resource].medium);
+    assert_eq!(g.obligations.cash_posts.len(),1);
+    let post=&g.obligations.cash_posts[0];
+    assert_eq!((&post.id,post.minute,&post.site),(&row.id,g.minute,g.actors()[&issuer].site()));
+    assert_eq!((post.recent,post.visible),(false,false));
+    println!("DIRECT CASH POST {} at {} recent={} visible={} post_site={}",post.id,post.minute,post.recent,post.visible,post.site);
+    let other=Game::new(&c);
+    assert!(other.obligations.cash_posts.is_empty(),"cash observations crossed games");
+    let mut cancel=Selection::default();
+    cancel.targets.insert("id".into(),id.into());
+    g.mutate_obligation(&c,&issuer,"obligation.cancel",&cancel).unwrap();
+    assert_eq!(g.obligations.history.back().unwrap().closed_at_minute,Some(g.minute));
+    assert_eq!(g.obligations.cash_posts.len(),1,"same-minute close lost post observation");
+    g.verify_invariants(&c).unwrap();
 }

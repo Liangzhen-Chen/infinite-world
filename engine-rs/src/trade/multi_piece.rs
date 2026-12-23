@@ -1,0 +1,255 @@
+use super::*;
+use crate::{data::Direction,day0::Day0,game::Action};
+use std::path::Path;
+
+fn start()->(County,Game){
+    let mut d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut d).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    (c,g)
+}
+
+fn stow(c:&County,g:&mut Game,id:&str,owner:&str,key:&str,direction:Direction){
+    let end=g.minute+c.parameters.stow_minutes;
+    g.begin(c,id,Action::Stow{direction,owner:owner.into(),key:key.into(),qty:1,to:None},end).unwrap();
+    g.advance(c,end,Some(id)).unwrap();
+    assert!(!g.actors()[id].busy());
+}
+
+fn together(c:&County,g:&mut Game,id:&str,peer:&str){
+    let a=&g.actors()[peer];
+    g.land(c,id,a.site().clone(),a.pos().clone(),None);
+}
+
+fn post(c:&County,g:&mut Game,maker:&str,give:&str,qty:i64,want:&str,want_qty:i64)->String{
+    let mut s=Selection::default();
+    s.lot=Some((maker.into(),g.payment(maker,give,qty).unwrap()));
+    s.targets.insert("want".into(),want.into());
+    s.numbers.extend([("qty".into(),qty),("wantQty".into(),want_qty),("minutes".into(),c.parameters.expiry)]);
+    g.trade(c,maker,"offer.post",&s).unwrap();
+    g.posted(g.actors().id(maker)).last().unwrap().id.clone()
+}
+
+fn accept(key:&str)->Selection{
+    let mut s=Selection::default();s.targets.insert("offer".into(),key.into());s
+}
+
+fn cannot(c:&County,g:&Game,id:&str,key:&str)->Option<Refusal>{
+    let lots=g.perceive(c,id).lots;
+    g.visible_terms(c,id,g.actors()[id].site(),&lots).into_iter().find(|q|q.id==key).unwrap().cannot
+}
+
+fn coin(c:&County,g:&Game,id:&str)->String{
+    c.items.iter().find(|(name,it)|it.medium&&g.payment(id,name,1).is_some()).unwrap().0.clone()
+}
+
+fn tools()->(County,Game,String,String,String){
+    let (c,mut g)=start();
+    // 从同一处居民各自有权取用的旧工具中选两件，取出后经磨损写者真实使用。
+    let candidates:Vec<_>=c.inventory.iter().filter(|l|l.instance.is_some()&&l.place.is_some()&&
+        c.items[&l.resource].trade&&c.items[&l.resource].fits.is_empty()&&
+        c.usage.rules.get(&l.resource).is_some_and(|r|!r.days&&r.into.is_empty()))
+        .filter_map(|l|{
+            let id=c.residents.keys().find(|id|g.actors()[*id].able(&c)&&l.place.as_ref()==Some(g.actors()[*id].site())&&g.may_take(id,&l.owner))?;
+            Some((id.clone(),l.owner.clone(),format!("{}/{}/{}",l.purpose,l.resource,l.key),l.resource.clone(),l.place.clone()))
+        }).collect();
+    let (a,b)=candidates.iter().enumerate().find_map(|(i,a)|candidates[i+1..].iter()
+        .find(|b|a.0!=b.0&&a.3==b.3&&a.4==b.4&&g.ledger().carried(&b.0)
+            .any(|l|l.qty>0&&c.items.get(&l.resource).is_some_and(|it|it.medium))).map(|b|(a.clone(),b.clone()))).expect("two local old tools");
+    for p in [&a,&b]{
+        stow(&c,&mut g,&p.0,&p.1,&p.2,Direction::Pick);
+        g.use_pieces(&c,&p.0,vec![],&[(p.0.clone(),p.2.clone(),1)]).unwrap();
+    }
+    g.hand_over(&c,&[Leg{from:Source::Lot(b.0.clone(),b.2),resource:a.3.clone(),qty:1,to:Some((a.0.clone(),None))}]).unwrap();
+    g.verify_invariants(&c).unwrap();
+    (c,g,a.0,b.0,a.3)
+}
+
+fn balance(g:&Game,id:&str,good:&str)->i128{
+    g.ledger().carried(id).filter(|l|l.resource==good).map(|l|l.qty).sum()
+}
+
+#[test]
+fn posting_and_countering_worn_tools_require_the_selected_lot_quantity(){
+    for op in ["offer.post","offer.counter"]{
+        let (c,mut g,payer,maker,good)=tools();
+        together(&c,&mut g,&maker,&payer);
+        let money=coin(&c,&g,&maker);
+        let pieces:Vec<_>=g.ledger().held(&payer).filter(|(_,l)|l.resource==good&&payment_eligible(&payer,l))
+            .map(|(k,l)|{assert_eq!(l.qty,1);assert!(l.instance.is_some()&&l.wear.is_some_and(|w|w.0<c.scale));k.clone()}).collect();
+        assert_eq!(pieces.len(),2);
+        let mut s=Selection::default();
+        s.lot=Some((payer.clone(),pieces[0].clone()));
+        s.targets.insert("want".into(),money.clone());
+        s.numbers.extend([("wantQty".into(),1),("minutes".into(),c.parameters.expiry)]);
+        if op=="offer.counter"{
+            let key=post(&c,&mut g,&maker,&money,1,&good,1);
+            s.targets.insert("offer".into(),key);
+        }
+        for (qty,reason) in [(2,"why_single_lot_limit"),(3,"why_not_enough")]{
+            s.numbers.insert("qty".into(),qty);
+            let before=serde_json::to_vec(&g).unwrap();
+            assert_eq!(g.trade(&c,&payer,op,&s),Err(reason),"{op} qty={qty}");
+            assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+        }
+        s.numbers.insert("qty".into(),1);
+        g.trade(&c,&payer,op,&s).unwrap();
+        let offer=g.posted(g.actors().id(&payer)).last().unwrap();
+        assert_eq!((offer.from.as_str(),offer.qty),(pieces[0].as_str(),1));
+        assert_eq!(balance(&g,&payer,&good),2);
+        g.verify_invariants(&c).unwrap();
+    }
+}
+
+#[test]
+fn two_worn_tools_settle_once_with_instances_and_holdings_conserved(){
+    let (c,mut g,payer,maker,good)=tools();
+    let money=coin(&c,&g,&maker);
+    let before=[balance(&g,&payer,&money),balance(&g,&maker,&money),balance(&g,&payer,&good),balance(&g,&maker,&good)];
+    let pieces:Vec<_>=g.ledger().held(&payer).filter(|(_,l)|l.resource==good)
+        .map(|(k,l)|(k.clone(),l.instance.clone().unwrap(),l.wear)).collect();
+    assert_eq!(pieces.len(),2);
+    assert!(g.payment(&payer,&good,2).is_none(),"single-source contracts cannot use a group as one key");
+    let totals=g.ledger().opening_totals(&c).unwrap();
+    let key=post(&c,&mut g,&maker,&money,1,&good,2);
+    assert_eq!(cannot(&c,&g,&payer,&key),None);
+    g.trade(&c,&payer,"offer.accept",&accept(&key)).unwrap();
+    assert_eq!([balance(&g,&payer,&money),balance(&g,&maker,&money),balance(&g,&payer,&good),balance(&g,&maker,&good)],
+        [before[0]+1,before[1]-1,before[2]-2,before[3]+2]);
+    for (k,instance,wear) in pieces{
+        let l=&g.ledger().goods()[&maker][&k];
+        assert_eq!((l.qty,l.instance.as_deref(),l.wear),(1,Some(instance.as_str()),wear));
+        assert!(!g.ledger().goods()[&payer].contains_key(&k));
+        assert_eq!(g.actors()[&maker].body.holdings.iter().filter(|e|e["subject"]==instance).count(),1);
+        assert!(!g.actors()[&payer].body.holdings.iter().any(|e|e["subject"]==instance));
+    }
+    assert_eq!(g.ledger().opening_totals(&c).unwrap(),totals);
+    g.verify_invariants(&c).unwrap();
+    let settled=serde_json::to_vec(&g).unwrap();
+    assert_eq!(g.trade(&c,&payer,"offer.accept",&accept(&key)),Err(DENIED));
+    assert_eq!(serde_json::to_vec(&g).unwrap(),settled);
+}
+
+// 用真实配方、原料来源和制作用损生成新散货，再取水把其中的容器拆成旧单件。
+fn pots(worn:i64,keep_water:bool)->(County,Game,String,String,String,String){
+    let (c,mut g)=start();
+    let (recipe,r)=c.recipes.iter().find(|(_,r)|r.outputs.iter().any(|o|
+        c.items[&o.resource].trade&&!c.items[&o.resource].fits.is_empty()&&c.usage.rules.contains_key(&o.resource))&&r.mend.is_none()).unwrap();
+    let good=r.outputs.iter().find(|o|!c.items[&o.resource].fits.is_empty()).unwrap().resource.clone();
+    let (water,per)=c.items[&good].fits.iter().find_map(|(k,v)|match v{
+        crate::data::Fit::Count(n) if *n>0&&c.sources.values().flatten().any(|s|s.product==*k)=>Some((k.clone(),*n)),_=>None}).unwrap();
+    let site=c.places.iter().find(|(_,p)|r.inputs.iter().flatten().filter(|o|!o.consumed)
+        .all(|o|o.items.iter().any(|item|p.tools.contains(item)))).unwrap().0.clone();
+    let payer=c.residents.keys().filter(|id|g.actors()[*id].able(&c)&&g.ledger().room(&c,id,&water,None)==Ok(0))
+        .max_by_key(|id|g.actors()[*id].score(&c,&r.skill,g.minute).1).unwrap().clone();
+    let landing=c.places[&site].landing.clone().or_else(||c.places[&site].anchor.clone()).unwrap();
+    g.land(&c,&payer,site.clone(),landing,None);
+    for input in r.inputs.iter().flatten().filter(|o|o.consumed){
+        let src=c.sources.values().flatten().find(|s|input.items.contains(&c.items[&s.product].item)).unwrap();
+        g.post(&c,&[Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:src.product.clone(),qty:input.qty.into(),to:Some((payer.clone(),None))}]).unwrap();
+    }
+    let plan=g.craft_plan(&c,&payer,recipe,1,g.minute,None).unwrap();
+    assert!(plan.legs.iter().any(|l|l.resource==good&&l.to.as_ref()==Some(&(payer.clone(),None))&&l.qty>=3));
+    let end=g.minute+plan.minutes;
+    g.begin(&c,&payer,Action::Craft{recipe:recipe.clone(),batches:1,skill:plan.skill},end).unwrap();
+    g.advance(&c,end,Some(&payer)).unwrap();
+    let src=c.sources.values().flatten().find(|s|s.product==water).unwrap();
+    let qty=if worn==1{1}else{per+1};
+    g.write_take(&c,&payer,Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:water.clone(),qty:qty.into(),to:Some((payer.clone(),None))}).unwrap();
+    let water_key=g.payment(&payer,&water,qty).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(payer.clone(),water_key),resource:water.clone(),qty:i128::from(qty-i64::from(keep_water)),to:None}]).unwrap();
+    let (k,l)=g.ledger().held(&payer).find(|(_,l)|l.resource==good&&l.loose).unwrap();
+    let leave=i128::from(worn==1);
+    let put=Leg{from:Source::Lot(payer.clone(),k.clone()),resource:good.clone(),qty:l.qty-leave,to:Some((payer.clone(),Some(site.clone())))};
+    g.post(&c,&[put]).unwrap();
+    let (maker,owner,key)=c.inventory.iter().filter(|l|l.resource==good&&l.place.is_some()).find_map(|l|{
+        let id=c.residents.keys().find(|id|**id!=payer&&g.actors()[*id].able(&c)&&g.may_take(id,&l.owner)&&l.place.as_ref()==Some(g.actors()[*id].site()))?;
+        Some((id.clone(),l.owner.clone(),format!("{}/{}/{}",l.purpose,l.resource,l.key)))
+    }).unwrap();
+    stow(&c,&mut g,&maker,&owner,&key,Direction::Pick);
+    together(&c,&mut g,&maker,&payer);
+    g.write_take(&c,&maker,Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:water.clone(),qty:1,to:Some((maker.clone(),None))}).unwrap();
+    g.verify_invariants(&c).unwrap();
+    (c,g,payer,maker,good,water)
+}
+
+#[test]
+fn new_bulk_and_worn_piece_pay_together(){
+    let (c,mut g,payer,maker,good,_)=pots(1,false);
+    assert_eq!(balance(&g,&payer,&good),2);
+    let pay=g.payment_group(&c,&payer,&good,2).unwrap();
+    assert_eq!(pay.pieces().len(),2);
+    assert_eq!(pay.pieces().iter().filter(|p|p.lot.loose).count(),1);
+    let totals=g.ledger().opening_totals(&c).unwrap();
+    let money=coin(&c,&g,&maker);
+    let key=post(&c,&mut g,&maker,&money,1,&good,2);
+    assert_eq!(cannot(&c,&g,&payer,&key),None);
+    g.trade(&c,&payer,"offer.accept",&accept(&key)).unwrap();
+    assert_eq!(balance(&g,&payer,&good),0);
+    assert_eq!(g.ledger().opening_totals(&c).unwrap(),totals);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn both_given_pots_are_subtracted_before_receiving_liquid(){
+    let (c,mut g,payer,maker,good,water)=pots(2,false);
+    let key=post(&c,&mut g,&maker,&water,1,&good,2);
+    assert_eq!(cannot(&c,&g,&payer,&key),Some("why_container_given_away"));
+    let before=serde_json::to_vec(&g).unwrap();
+    assert_eq!(g.trade(&c,&payer,"offer.accept",&accept(&key)),Err("why_container_given_away"));
+    assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn full_piece_has_precise_refusal_even_with_an_empty_piece(){
+    let (c,mut g,payer,maker,good,_)=pots(2,true);
+    let money=coin(&c,&g,&maker);
+    let key=post(&c,&mut g,&maker,&money,1,&good,2);
+    assert_eq!(cannot(&c,&g,&payer,&key),Some("why_vessel_not_empty"));
+    let before=serde_json::to_vec(&g).unwrap();
+    assert_eq!(g.trade(&c,&payer,"offer.accept",&accept(&key)),Err("why_vessel_not_empty"));
+    assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn wearing_one_of_two_pieces_reports_how_to_release_it(){
+    let (c,mut g)=start();
+    let clothes:Vec<_>=c.residents.keys().filter(|id|g.actors()[*id].able(&c)).flat_map(|id|
+        g.ledger().held(id).filter(|(_,l)|l.instance.is_some()&&c.wearable(l).is_some()&&l.holding.as_deref()==c.wearable(l))
+            .map(|(k,l)|(id.clone(),k.clone(),l.resource.clone(),g.actors()[id].site().clone())).collect::<Vec<_>>()).collect();
+    let (a,b)=clothes.iter().enumerate().find_map(|(i,a)|clothes[i+1..].iter()
+        .find(|b|a.0!=b.0&&a.2==b.2&&a.3==b.3).map(|b|(a.clone(),b.clone()))).unwrap();
+    stow(&c,&mut g,&b.0,&b.0,&b.1,Direction::Doff);
+    g.hand_over(&c,&[Leg{from:Source::Lot(b.0.clone(),b.1),resource:a.2.clone(),qty:1,to:Some((a.0.clone(),None))}]).unwrap();
+    let money=coin(&c,&g,&b.0);
+    let key=post(&c,&mut g,&b.0,&money,1,&a.2,2);
+    assert_eq!(cannot(&c,&g,&a.0,&key),Some("why_held_piece"));
+    let before=serde_json::to_vec(&g).unwrap();
+    assert_eq!(g.trade(&c,&a.0,"offer.accept",&accept(&key)),Err("why_held_piece"));
+    assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn payment_order_is_stable_and_failed_multi_leg_delivery_is_atomic(){
+    let (c,mut g,payer,maker,good)=tools();
+    let lots:Vec<_>=g.ledger().held(&payer).filter(|(_,l)|l.resource==good).collect();
+    let mut stock=PaymentStock::default();
+    for &(k,l) in &lots{stock.add(&g,&c,&payer,k,l);}
+    let forward=stock.select(&g,&c,&payer,&good,2,lots.iter().copied()).unwrap();
+    let backward=stock.select(&g,&c,&payer,&good,2,lots.iter().copied().rev()).unwrap();
+    let keys=|p:&Payment<'_>|p.pieces().iter().map(|p|(p.key.to_owned(),p.qty)).collect::<Vec<_>>();
+    assert_eq!(keys(&forward),keys(&backward));
+    let mut expected=lots.iter().map(|(k,_)|(k.to_string(),1)).collect::<Vec<_>>();expected.sort();
+    assert_eq!(keys(&forward),expected);
+    assert!(matches!(g.payment_group(&c,&payer,&good,1).unwrap(),Payment::One(_)));
+    let mut legs:Vec<_>=forward.pieces().iter().map(|p|Leg{from:Source::Lot(payer.clone(),p.key.into()),resource:good.clone(),qty:p.qty.into(),to:Some((maker.clone(),None))}).collect();
+    legs.push(legs[0].clone());
+    let before=serde_json::to_vec(&g).unwrap();
+    assert!(g.hand_over(&c,&legs).is_err());
+    assert_eq!(serde_json::to_vec(&g).unwrap(),before);
+    g.verify_invariants(&c).unwrap();
+}
