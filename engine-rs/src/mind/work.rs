@@ -424,7 +424,7 @@ impl<'a> Belief<'a>{
         Plan::Start(Action::Walk{place:t.place.into(),landing:t.landing.clone()},t.minutes)
     }
     fn carried(&self,name:&str)->i128{
-        self.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum()
+        self.goods.lots(self,self.products.id[name]).carried
     }
 
     pub(super) fn pack_tool(&self,c:&County,place:&str)->Option<Plan>{
@@ -598,7 +598,9 @@ impl<'a> Belief<'a>{
 
     pub(super) fn work_step(&self,o:Order)->Option<(Plan,i64)>{
         let name=self.products.name(o.want);
-        if self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.resource==name&&l.qty>=o.count.into()){
+        if self.goods.lots(self,o.want).largest.is_some_and(|n|n>=o.count.into()){
+            #[cfg(test)]
+            assert!(self.view.lots.iter().any(|(_,l)|l.place.is_none()&&l.resource==name&&l.qty>=o.count.into()));
             if self.recall.job.is_none()||!self.may_sell(o,&[(o.want,-(o.count as i128))],0){return None;}
             let t=self.trips.iter().find(|t|t.site==o.site)?;
             return Some((Self::go(t),t.minutes));
@@ -623,10 +625,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn heap(&self,g:Good)->bool{
-        if !(self.products.solid[g.0]||self.products.vessel[g.0])||self.town.is_none(){return false;}
-        let name=self.products.name(g);
-        self.view.here.iter().any(|s|s.row.product==name&&s.available>0)||
-            self.trips.iter().any(|t|t.town==self.town&&t.products.contains(&name))
+        self.trips.heap(self,g)
     }
 
     fn expected(&self,r:&Recipe,skill:i64,product:Good)->bool{
@@ -647,8 +646,7 @@ impl<'a> Belief<'a>{
 
     fn source_path(&self,g:Good,path:&mut Vec<Good>)->bool{
         if path.contains(&g){return false;}
-        if self.heap(g)||self.view.lots.iter().any(|(_,l)|l.good==Some(g))||
-            self.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.give==g&&o.goods.wants_money){return true;}
+        if self.heap(g)||self.goods.lots(self,g).has||self.for_money_sale(g){return true;}
         if !self.products.made[g.0]{return false;}
         path.push(g);
         let feasible=self.craft.iter().any(|(_,r,s)|self.expected(r,*s,g)&&self.ingredients(r,path));
@@ -705,7 +703,7 @@ impl<'a> Belief<'a>{
     fn require_input(&self,g:Good,n:i128,path:&mut Vec<Good>,out:&mut Vec<(Good,i128)>){
         if path.contains(&g){return;}
         let short=n-self.stock(g);
-        if short>0&&!self.heap(g)&&!self.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.give==g&&o.goods.wants_money){
+        if short>0&&!self.heap(g)&&!self.for_money_sale(g){
             if let Some((_,r,s))=self.craft.iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))){
                 let qty=r.outputs.iter().find(|o|o.resource==self.products.name(g)).unwrap().qty;
                 if let Some(run)=self.parameters.production(self.scale,r,*s,qty,short){
@@ -746,7 +744,7 @@ impl<'a> Belief<'a>{
                 if path.contains(&g){return false;}
                 let name=self.products.name(g);
                 if self.carried(name)>=required{return true;}
-                if self.view.lots.iter().any(|(_,l)|l.place.is_some()&&l.good==Some(g)){
+                if self.goods.lots(self,g).stored{
                     return self.surplus_of(g)>=required&&self.pickups(name,required-self.carried(name),Pickup::FullBatch).is_some();
                 }
                 if self.heap(g){return true;}
@@ -766,7 +764,7 @@ impl<'a> Belief<'a>{
         for &(key,qty,t) in &self.recall.orders{
             if !self.actionable(key,t){continue;}
             let name=self.products.name(key);
-            let bulk=self.view.lots.iter().filter(|(k,l)|l.resource==name&&self.sale_lot(k,l)).map(|(_,l)|l.qty).sum::<i128>();
+            let bulk=self.goods.lots(self,key).sale;
             let short=qty-bulk.min(self.stock(key)-self.reserve_goods(key));
             // 加工会先扣料，不能将原料和产物视为同时背在身上。
             if short<=0||!self.products.made[key.0]&&self.unslowed(name,1)<1{continue;}
@@ -842,6 +840,119 @@ impl<'a> Belief<'a>{
         let trip=journey?;
         if open&&(if broke{self.buyer()}else{self.visit()}){return self.depart(trip,&[]);}
         None
+    }
+}
+
+#[cfg(test)]
+mod goods_path_tests{
+    use super::*;
+    use crate::day0::Day0;
+    use std::path::Path;
+
+    // 原扫描和递归独立保留。退场条件与 GoodsIndex 的测试对拍相同。
+    fn heap(b:&Belief<'_>,g:Good)->bool{
+        if !(b.products.solid[g.0]||b.products.vessel[g.0])||b.town.is_none(){return false;}
+        let name=b.products.name(g);
+        b.view.here.iter().any(|s|s.row.product==name&&s.available>0)||
+            b.trips.iter().any(|t|t.town==b.town&&t.products.contains(&name))
+    }
+    fn source(b:&Belief<'_>,g:Good,path:&mut Vec<Good>,cycles:&mut usize)->bool{
+        if path.contains(&g){*cycles+=1;return false;}
+        if heap(b,g)||b.view.lots.iter().any(|(_,l)|l.good==Some(g))||
+            b.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.give==g&&o.goods.wants_money){return true;}
+        if !b.products.made[g.0]{return false;}
+        path.push(g);
+        let answer=b.craft.iter().any(|(_,r,s)|b.expected(r,*s,g)&&ingredients(b,r,path,cycles));
+        path.pop();
+        answer
+    }
+    fn ingredients(b:&Belief<'_>,r:&Recipe,path:&mut Vec<Good>,cycles:&mut usize)->bool{
+        let mut used=false;
+        for group in r.inputs.iter().filter(|g|g.iter().all(|x|x.consumed)){
+            used=true;
+            if !group.iter().flat_map(|o|&o.items).any(|k|b.products.physical.get(k)
+                .is_some_and(|&g|source(b,g,path,cycles))){return false;}
+        }
+        used&&b.station(r,b.town).is_some()
+    }
+    fn supply(b:&Belief<'_>,g:Good,cycles:&mut usize)->bool{
+        heap(b,g)||b.products.made[g.0]&&b.craft.iter().any(|(_,r,s)|{
+            r.outputs.iter().any(|o|{
+                let k=b.products.id[&o.resource];
+                k==g&&b.expected(r,*s,k)&&ingredients(b,r,&mut vec![k],cycles)
+            })
+        })
+    }
+
+    #[test]
+    fn goods_index_keeps_path_sensitive_recipe_cycles(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let recipes=day.initial.county["recipes"].clone();
+        let c=County::take(&mut day).unwrap();
+        let mut game=Game::new(&c);
+        game.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let mut blocked=0;
+        let mut witnessed=0;
+        for id in c.residents.keys(){
+            // 真实 Day0 配方不变：先查空路径，再查含自己的路径，再查空路径。
+            let mut real=game.projected(&c,id).unwrap();
+            real.craft=game.available_crafts(&c,id);
+            for (i,_) in c.products.names.iter().enumerate(){
+                let g=Good(i);
+                for initial in [vec![],vec![g],vec![]]{
+                    let (mut old,mut new)=(initial.clone(),initial.clone());
+                    let answer=source(&real,g,&mut old,&mut 0);
+                    assert_eq!(real.source_path(g,&mut new),answer);
+                    assert_eq!(new,initial);
+                    assert_eq!(old,initial);
+                }
+                if real.source_path(g,&mut vec![]){blocked+=1;assert!(!real.source_path(g,&mut vec![g]));}
+                assert_eq!(real.can_supply(g),supply(&real,g,&mut 0));
+            }
+            // msg_9b86693ee221 的书面裁定：只在本单测克隆真实 Recipe，改一条消耗边。
+            // 从已知配方的实际依赖 A -> B 选两个节点，不按物品或配方名称特判。
+            for &(a_name,a_recipe,_) in &real.craft{
+                for output in &a_recipe.outputs{
+                    let a=c.products.id[&output.resource];
+                    if heap(&real,a)||real.view.lots.iter().any(|(_,l)|l.good==Some(a))||real.for_money_sale(a){continue;}
+                    let Some(b)=a_recipe.inputs.iter().filter(|group|group.iter().all(|o|o.consumed))
+                        .flat_map(|group|group.iter()).flat_map(|o|&o.items)
+                        .filter_map(|it|c.products.physical.get(it).copied()).find(|&b|b!=a&&c.products.made[b.0]&&
+                            !heap(&real,b)&&!real.view.lots.iter().any(|(_,l)|l.good==Some(b))&&!real.for_money_sale(b)) else{continue};
+                    let Some(&(b_name,_,_))=real.craft.iter().find(|(_,r,_)|r.outputs.iter().any(|o|c.products.id[&o.resource]==b)) else{continue};
+                    let mut back:Recipe=serde_json::from_value(recipes[b_name].clone()).unwrap();
+                    let edge=back.inputs.iter_mut().filter(|group|group.iter().all(|o|o.consumed))
+                        .flat_map(|group|group.iter_mut()).find(|o|o.items.len()==1).unwrap();
+                    edge.items[0]=c.products.item[a.0].clone();
+                    let mut cycle=game.projected(&c,id).unwrap();
+                    cycle.craft=game.available_crafts(&c,id);
+                    cycle.craft.iter_mut().find(|(name,_,_)|*name==b_name).unwrap().1=&back;
+                    let mut hits=0;
+                    for g in [a,b]{
+                        for initial in [vec![],vec![a],vec![b],vec![]]{
+                            let (mut old,mut new)=(initial.clone(),initial.clone());
+                            let answer=source(&cycle,g,&mut old,&mut hits);
+                            assert_eq!(cycle.source_path(g,&mut new),answer);
+                            assert_eq!(new,initial);
+                            assert_eq!(old,initial);
+                        }
+                        assert_eq!(cycle.can_supply(g),supply(&cycle,g,&mut hits));
+                    }
+                    // 空路径必须真的沿 A -> B -> A 到达阻断点，不能仅靠预填 path 命中。
+                    let mut empty_hits=0;
+                    assert!(!source(&cycle,a,&mut vec![],&mut empty_hits));
+                    assert!(empty_hits>0&&hits>empty_hits);
+                    assert!(!cycle.source_path(a,&mut vec![]));
+                    println!("GOODS-CYCLE {id} {a_name} {b_name} empty_path_hits={empty_hits}");
+                    witnessed+=1;
+                    break;
+                }
+                if witnessed>0{break;}
+            }
+            if witnessed>0{break;}
+        }
+        assert!(blocked>0&&witnessed>0);
+        println!("GOODS-PATH real_blocked={blocked} cyclic_fixtures={witnessed}");
     }
 }
 
