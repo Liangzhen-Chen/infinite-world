@@ -46,7 +46,12 @@ const days=pure.days.map((d,i)=>{
   for(const [name,row] of Object.entries(parts))cost[name]=row.meanUs;
   // 投影分项嵌套在 Projection 里，不能再加进总时长。
   for(const [name,row] of Object.entries(projectionDetails)){
-    assert.equal(row.calls,parts.Projection.calls);
+    // 四项在首次读取时计时；overlay 可新建 Belief，调用数不等于 Projection。
+    if(['Household','Packing','Skills','Draws'].includes(name)){
+      assert.ok(Number.isSafeInteger(row.calls)&&row.calls>=0);
+      cost[name+'Calls']=row.calls;
+      cost[name+'Ms']=row.us/1000;
+    }else assert.equal(row.calls,parts.Projection.calls);
     cost[name]=row.meanUs;
   }
   for(const [name,row] of Object.entries(settlementDetails)){

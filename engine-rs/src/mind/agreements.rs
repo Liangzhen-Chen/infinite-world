@@ -226,7 +226,7 @@ impl Game{
                 let (a,t)=trip(point)?;
                 return Some(Step::Go(a,t));
             }
-            let &(mut draw,_,_,max)=b.harvest.iter().find(|(a,_,name,_)|a.point==point&&*name==d.resource)?;
+            let &(mut draw,_,_,max)=match b.harvest(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|(a,_,name,_)|a.point==point&&*name==d.resource)?;
             draw.asked=r.remaining.min(max);
             let rate=c.parameters.methods[draw.method].rate;
             let dt=ceiling(i128::from(draw.asked)*i128::from(c.items[&d.resource].mass),rate);

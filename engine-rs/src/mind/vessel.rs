@@ -165,10 +165,10 @@ impl Belief<'_>{
             };
             let have=v.lots.iter().filter(|(_,l)|l.place.is_none()).map(|(_,l)|piece(&l.resource) as i128*l.qty).sum::<i128>();
             if n.awake>0&&have>0&&ceiling(have*self.day as i128,n.awake)>=2*trip-until{continue;}
-            if let Some(&(i,_))=self.filled.iter().find(|&&(i,g)|self.available_vessel(i)&&piece(self.products.name(g))>0){
+            if let Some(&(i,_))=match self.filled(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|&&(i,g)|self.available_vessel(i)&&piece(self.products.name(g))>0){
                 return Some(pick(i));
             }
-            if let Some((a,time,_,_))=self.harvest.iter().find(|(_,_,r,_)|piece(r)>0){
+            if let Some((a,time,_,_))=match self.harvest(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|(_,_,r,_)|piece(r)>0){
                 return Some(Plan::Start((*a).into(),*time));
             }
             let near=|t:&Trip<'_>|(t.minutes<trip||self.local_town.is_some()&&t.town==self.local_town)&&

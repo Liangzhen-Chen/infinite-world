@@ -296,7 +296,9 @@ impl OfferIndex{
             self.talk.entry(people.id(to)).or_default().insert(o.id.clone());
         }else{
             let goods=o.goods();
-            let ids=self.pairs.entry(o.place.clone()).or_default().entry((goods.give,goods.want)).or_default();
+            let pairs=if let Some(pairs)=self.pairs.get_mut(o.place.as_str()){pairs}
+                else{self.pairs.entry(o.place.clone()).or_default()};
+            let ids=pairs.entry((goods.give,goods.want)).or_default();
             // want_qty/qty 升序与买序一致；worth 同货对化简也同向，再按 seq 升序。
             // 两量均为正且不超过 MAX_SAFE < 2^53，交叉乘积 < 2^106，不溢出 i128。
             let at=ids.binary_search_by(|id|{
@@ -1141,6 +1143,15 @@ mod price_ordered_021{
         let remaining=offers.len() as u64;
         assert_eq!(offers.expire(g.actors(),MAX_SAFE),remaining);
         assert!(offers.book.pairs.is_empty());
+    }
+
+    #[test]
+    fn independent_pair_verify_rejects_empty_place_bucket(){
+        let (c,g,_,_)=fixture();
+        let mut offers=restored(&c,&g);
+        let place=c.places.keys().find(|p|!offers.book.pairs.contains_key(p.as_str())).unwrap();
+        assert!(offers.book.pairs.insert(place.clone(),BTreeMap::new()).is_none());
+        assert_eq!(offers.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),"empty place pair index");
     }
 
     #[test]

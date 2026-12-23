@@ -27,7 +27,7 @@ impl Terms{
 
 impl Belief<'_>{
     pub(super) fn daily(&self,index:usize)->i64{
-        self.daily[index]
+        self.daily_values()[index]
     }
 
     pub(super) fn buffer(&self,index:usize,piece:i64)->Option<i128>{
@@ -42,7 +42,7 @@ impl Belief<'_>{
     }
 
     pub(super) fn stock(&self,good:crate::index::Good)->i128{
-        self.pantry.binary_search_by_key(&good,|p|p.0).map_or(0,|k|self.pantry[k].1)
+        self.pantry().binary_search_by_key(&good,|p|p.0).map_or(0,|k|self.pantry()[k].1)
     }
 
     pub(super) fn has_money(&self)->bool{
@@ -66,7 +66,7 @@ impl Belief<'_>{
     pub(super) fn shopping(&self,mut needs:Vec<(usize,i64)>)->Vec<(usize,i64)>{
         let b=&self.view.body;
         if self.has_money()||self.recall.market==Some(self.location){
-            for k in self.kin.iter().filter(|k|!k.medium){
+            for k in self.kin().iter().filter(|k|!k.medium){
                 for (i,course) in k.courses.iter().enumerate().filter(|(_,n)|n.felt){
                     let n=&b.needs[i];
                     let peer=self.products.supply.get(&k.species).and_then(|rows|rows.get(i)).filter(|(id,_)|*id==n.id);
@@ -75,7 +75,7 @@ impl Belief<'_>{
                             |(_,units)|units[g.0]);
                         if unit==0{0}else{ratio(unit,UNIT,course.reserve)}
                     };
-                    if self.pantry.iter().any(|&(g,q)|q>0&&piece(g)>0){continue;}
+                    if self.pantry().iter().any(|&(g,q)|q>0&&piece(g)>0){continue;}
                     let Some(name)=self.known_item(i) else{continue};
                     let each=piece(self.products.id[name]);
                     let unit=self.nutrition_at(i,name);
@@ -106,7 +106,7 @@ impl Belief<'_>{
             if !cash{
                 if !self.items[&l.resource].trade||self.feeling(&l.resource)||self.job_uses(g)||materials.iter().any(|(k,_)|*k==g){return None;}
                 if intent.listings.iter().any(|(_,s)|s.want!=want&&v.lots.iter().any(|(k,a)|**k==s.from&&a.good==Some(g))){return None;}
-                let held=self.kin.iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
+                let held=self.kin().iter().flat_map(|r|&r.asks).filter(|(k,_)|*k==g).map(|(_,q)|*q as i128).sum::<i128>();
                 balance=balance.min(self.ready_to_sell(g)-held);
             }
             (balance>0).then_some((key.as_str(),l.resource.as_str(),balance,l.qty))
@@ -114,7 +114,7 @@ impl Belief<'_>{
     }
 
     pub(super) fn missing_goods(&self,intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
-        let mut missing:Vec<_>=self.recall.wants.iter().chain(self.kin.iter().flat_map(|k|&k.wants)).map(|&(g,_)|g)
+        let mut missing:Vec<_>=self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants)).map(|&(g,_)|g)
             .chain(materials.iter().map(|&(g,_)|g)).collect();
         missing.sort_unstable();
         missing.dedup();
@@ -143,7 +143,7 @@ impl Belief<'_>{
             let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
-            let committed=self.kin.iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
+            let committed=self.kin().iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
             if l.qty<deal.pieces.into()||self.ready_to_sell(good)-committed<deal.pieces.into(){continue;}
             intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
         }
@@ -459,11 +459,11 @@ impl Belief<'_>{
             if self.focus{
                 let n=&v.body.needs[i];
                 let g=self.products.id[good];
-                let family:Vec<_>=self.kin.iter().map(|k|{
+                let family:Vec<_>=self.kin().iter().map(|k|{
                     let a=k.courses[i];
                     (a.awake,a.reserve,k.bids.iter().filter(|(id,_)|*id==g).map(|(_,q)|i128::from(*q)).sum::<i128>(),a.severity,a.felt,k.medium,&k.species)
                 }).collect();
-                let pantry:Vec<_>=self.pantry.iter().map(|&(g,q)|(self.products.name(g),q)).collect();
+                let pantry:Vec<_>=self.pantry().iter().map(|&(g,q)|(self.products.name(g),q)).collect();
                 eprintln!("BID {}",serde_json::json!({"at":v.minute,"id":v.id,"good":good,"need":n.id,"species":v.body.species,
                     "awake":n.awake,"reserve":n.reserve,"feel":n.feel,"severity":n.severity,"family":family,"pantry":pantry,
                     "days":self.recall.buffer,"stock":self.owned(good),"wallet":balance,"deadly":self.deadly(n),
@@ -511,7 +511,7 @@ impl Belief<'_>{
         if !v.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money){return None;}
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
-        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin.iter().all(|k|k.wants.is_empty()){
+        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin().iter().all(|k|k.wants.is_empty()){
             return None;
         }
         // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。

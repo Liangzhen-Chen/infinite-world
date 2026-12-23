@@ -1,3 +1,4 @@
+// 退场：Item #234 K5 合入并完成南京同机整体 A/B 验收后，由专门清理单移除。
 //! Baseline 7e68cef full-scan reference; retire after the approved A/B comparison.
 use super::*;
 impl Belief<'_>{
@@ -78,7 +79,7 @@ impl Belief<'_>{
         asks.peek()?;
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
-        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin.iter().all(|k|k.wants.is_empty()){
+        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin().iter().all(|k|k.wants.is_empty()){
             return None;
         }
         // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。
@@ -126,7 +127,7 @@ impl Belief<'_>{
         answer
     }
     pub(super) fn reference_work_order(&self)->Option<(Plan,Order)>{
-        if self.recall.job().is_none()&&self.craft.is_empty(){return None;}
+        if self.recall.job().is_none()&&self.craft().is_empty(){return None;}
         let v=&self.view;
         let orders=self.recall.job().into_iter().chain(v.offers.iter().filter(|o|
             self.recall.job().is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
