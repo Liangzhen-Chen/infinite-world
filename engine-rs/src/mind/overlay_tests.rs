@@ -48,7 +48,15 @@ fn step(s:agreements::Step)->Value{
 }
 fn decision<'a>(game:&'a Game,c:&'a County,id:&str,mut b:Belief<'a>)->Value{
     if b.supply_contract||b.agreements.iter().any(|r|r.status=="active"){game.routes(c,id,&mut b);}
-    if let Some(s)=game.agreement_step(c,id,&b){return step(s);}
+    if let Some(s)=game.agreement_step(c,id,&b){
+        if let agreements::Step::Go(Action::Walk{place,..},_)=&s{
+            match game.agreement_tool(c,id,&b,place){
+                Ok(Some(Plan::Start(a,t)))=>return json!(["go",a,t]),
+                Err(e)=>return json!(["error",e]),_=>{}
+            }
+        }
+        return step(s);
+    }
     if let Some(close)=game.actors()[id].departure(c){
         let mut best=None;
         for (i,n) in b.view.body.needs.iter().enumerate(){
@@ -78,7 +86,9 @@ fn decision<'a>(game:&'a Game,c:&'a County,id:&str,mut b:Belief<'a>)->Value{
             match b.evaluate(&mut i){Some(p)=>p,None=>return json!(["error",UNKNOWN])}
         }
     };
-    if let Plan::Start(Action::Walk{place,..},_)=&selected{selected=b.pack_tool(c,place).unwrap_or(selected);}
+    if let Plan::Start(Action::Walk{place,..},_)=&selected{
+        match game.walk_tool(c,id,&b,place,None){Ok(pack)=>selected=pack.unwrap_or(selected),Err(e)=>return json!(["error",e])}
+    }
     let mut refused=None;
     if let Plan::Start(a@Action::Stow{..},_)=&selected{
         if let Err(e)=game.prepare_stow(c,id,a){

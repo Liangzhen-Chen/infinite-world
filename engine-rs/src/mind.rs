@@ -29,6 +29,7 @@ struct Belief<'a>{
     skills_enabled:bool,
     orders:bool,
     mass:std::cell::OnceCell<i128>,
+    load:Option<i128>,
     #[cfg(test)]
     builds:lazy_belief_023::Builds,
     view:SubjectiveView<'a>,
@@ -90,6 +91,7 @@ struct Overlay{
 mod recall{
     use super::*;
     use crate::{index::{Good,Tap},memory::{Recall,Order,Trace,Fact,Tally,Deal,Bargain}};
+    #[derive(Clone)]
     pub(super) struct RecallView<'a>{
         base:&'a Recall,
         overlay:Option<std::sync::Arc<Overlay>>,
@@ -163,6 +165,8 @@ impl Drop for Decision<'_>{
 
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod tool_load_tests;
 
 // 候选只在本次感知中借用取用点和方法。选中开工或导出对照时才构造自有的动作。
 #[derive(Clone,Copy,serde::Serialize)]
@@ -503,15 +507,18 @@ mod goods_index_tests{
     }
 }
 
+#[derive(Clone)]
 enum Plan{
     Start(Action,i64),
     Negotiate(&'static str,Selection),
     Idle(Option<i64>)
 }
 
+#[derive(Clone)]
 struct Choice{goal:Option<(Site,usize)>,plan:Plan, benefit:i128,cost:i128}
 // 议价时当面卖成一笔后，原版沿用这轮已经排好的行动与采购需要。
 // 只重读已变动的手边账和挂单，不再次开谈。
+#[derive(Clone)]
 struct AfterSale{
     choice:Option<Choice>,
     shopping:Vec<(usize,i64)>,
@@ -537,11 +544,29 @@ impl Choice{
 fn ceiling(x:i128,d:i64)->i64{((x+d as i128-1)/d as i128) as i64}
 
 impl Belief<'_>{
+    // 只复核额外工具重量；物品、持有状态和真实决策均保持原样。
+    fn checked_tool(&self,c:&County,place:&str,replay:impl FnOnce(&mut Belief<'_>)->Result<bool,Refusal>)->Result<Option<Plan>,Refusal>{
+        let Some(candidate)=self.pack_tool(c,place) else{return Ok(None)};
+        let Plan::Start(Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty:1,..},_)=&candidate else{return Ok(None)};
+        let Some((_,lot))=self.view.lots.iter().find(|(k,l)|*k==key&&l.owner==*owner) else{return Ok(None)};
+        let mass=self.carried_mass()+i128::from(c.items[&lot.resource].mass);
+        let v=&self.view;
+        let speed=v.motion.speed(&c.parameters.speed,c.scale,mass);
+        if speed<=0{return Ok(None);}
+        let core=SubjectiveView{id:v.id,site:v.site,body:v.body.clone(),motion:v.motion,lots:v.lots.clone(),
+            here:v.here.iter().map(|s|crate::view::LocalStock{point:s.point,tap:s.tap,row:s.row,available:s.available}).collect(),
+            known:vec![],recalled:v.recalled.clone(),offers:self.game.visible_terms(c,v.id,v.site,&v.lots),speed,minute:v.minute};
+        let mut probe=self.game.believe_with_timing(c,core.id,core,self.recall.clone(),false,Some(mass))?;
+        if self.routes_ready{self.game.routes(c,self.view.id,&mut probe);}
+        let keep=match replay(&mut probe){Ok(keep)=>keep,Err(e) if crate::ledger::precondition(e)=>return Ok(None),Err(e)=>return Err(e)};
+        match probe.check(){Ok(())=>{},Err(e) if crate::ledger::precondition(e)=>return Ok(None),Err(e)=>return Err(e)}
+        Ok(keep.then_some(candidate))
+    }
     fn here_has(&self,g:crate::index::Good)->bool{self.goods.here(self,g)}
     fn for_money_sale(&self,g:crate::index::Good)->bool{self.goods.offers(self,g).sale}
     fn carried_mass(&self)->i128{
-        self.view.lots.iter().filter(|(_,l)|l.place.is_none())
-            .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum()
+        self.load.unwrap_or_else(||self.view.lots.iter().filter(|(_,l)|l.place.is_none())
+            .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum())
     }
 
     // 只读物品和物种表。摄入收益仍用本人当前的储备、胃容量及曲线计算。
@@ -786,6 +811,35 @@ impl Belief<'_>{
 }
 
 impl Game{
+    fn choose_plan<'a>(&'a self,c:&'a County,id:&str,b:&mut Belief<'a>,intent:&mut work::Intent,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
+        use crate::phases::Phase;
+        if !b.routes_ready&&(after.is_some()||b.view.offers.iter().any(|o|!o.mine)||b.requires_route()){
+            let _span=Phase::Travel.start();self.routes(c,id,b);
+        }
+        let local=Phase::LocalChoice.start();
+        let choice=match after{Some(state)=>b.after_talk(intent,state.clone()),None=>b.evaluate(intent)};
+        drop(local);b.check()?;
+        match choice{
+            Some(plan)=>Ok(Some(plan)),
+            None=>{
+                *intent=work::Intent{resume:intent.resume.take(),..Default::default()};
+                let travel=Phase::Travel.start();self.routes(c,id,b);drop(travel);
+                let _span=Phase::FullChoice.start();
+                let choice=b.evaluate(intent);b.check()?;Ok(choice)
+            }
+        }
+    }
+    fn walk_tool(&self,c:&County,id:&str,b:&Belief<'_>,place:&str,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
+        b.checked_tool(c,place,|probe|{
+            let game=probe.game;let county=probe.county;
+            let plan=game.choose_plan(county,id,probe,&mut work::Intent::default(),after)?;
+            Ok(matches!(plan,Some(Plan::Start(Action::Walk{place:ref next,..},_)) if next==place))
+        })
+    }
+    fn agreement_tool(&self,c:&County,id:&str,b:&Belief<'_>,place:&str)->Result<Option<Plan>,Refusal>{
+        b.checked_tool(c,place,|probe|Ok(matches!(probe.game.agreement_step(probe.county,id,probe),
+            Some(agreements::Step::Go(Action::Walk{place:ref next,..},_)) if next==place)))
+    }
     // 现金交割已落账，只在集市营业、本人未忙且确有下一笔买卖时提前醒来。
     pub(crate) fn cash_continuation(&self,c:&County,id:&str)->bool{
         let a=&self.actors()[id];
@@ -796,8 +850,16 @@ impl Game{
 
     fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
+        let mut skills:Vec<(&str,Option<i64>)>=Vec::new();
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
-            let skill=a.score(c,&r.skill,self.minute).1?;
+            let skill=match skills.iter().find(|(name,_)|*name==r.skill.as_str()){
+                Some((_,value))=>*value,
+                None=>{
+                    let value=a.score(c,&r.skill,self.minute).1;
+                    skills.push((r.skill.as_str(),value));
+                    value
+                }
+            }?;
             c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
             r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
                 .then_some((name.as_str(),r,skill))
@@ -814,14 +876,14 @@ impl Game{
     }
 
     fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
-        self.believe_with_timing(c,id,self.perceive_core(c,id),RecallView::new(&self.actors()[id].recall,None),true)
+        self.believe_with_timing(c,id,self.perceive_core(c,id),RecallView::new(&self.actors()[id].recall,None),true,None)
     }
 
     fn believe<'a>(&'a self,c:&'a County,id:&'a str,v:SubjectiveView<'a>,recall:RecallView<'a>)->Result<Belief<'a>,Refusal>{
-        self.believe_with_timing(c,id,v,recall,false)
+        self.believe_with_timing(c,id,v,recall,false,None)
     }
 
-    fn believe_with_timing<'a>(&'a self,c:&'a County,id:&'a str,mut v:SubjectiveView<'a>,recall:RecallView<'a>,projection:bool)->Result<Belief<'a>,Refusal>{
+    fn believe_with_timing<'a>(&'a self,c:&'a County,id:&'a str,mut v:SubjectiveView<'a>,recall:RecallView<'a>,projection:bool,load:Option<i128>)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         // 完整投影才记分项；覆盖层重建由调用处的 Memory 计时。
         let detail=|phase:Phase|projection.then(||phase.start()).flatten();
@@ -840,7 +902,7 @@ impl Game{
         let equipment=detail(Phase::Equipment);
         let mut picking=vec![];
         let itinerary=detail(Phase::Itinerary);
-        let carried=std::cell::OnceCell::new();
+        let carried=load.map_or_else(std::cell::OnceCell::new,std::cell::OnceCell::from);
         let mass=||*carried.get_or_init(||self.ledger().mass(c,id));
         // 备货与途中补给共用脚下器具装载投影。补给可取盛物器具，待售不可。
         let route=recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
@@ -866,7 +928,7 @@ impl Game{
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
-        Ok(Belief{game:self,county:c,household_enabled,packing_enabled,skills_enabled,orders,mass:carried,
+        Ok(Belief{game:self,county:c,household_enabled,packing_enabled,skills_enabled,orders,mass:carried,load,
             #[cfg(test)]
             builds:lazy_belief_023::Builds::new(),
             household:Default::default(),unavailable:Default::default(),agreements,offer_book:self.book(),view:v,supply_contract:supply,
@@ -1044,7 +1106,7 @@ impl Decision<'_>{
             let step=game.agreement_step(c,id,&belief);
             belief.check()?;
             if let Some(step)=step{
-                let pack=if let agreements::Step::Go(Action::Walk{place,..},_)=&step{belief.pack_tool(c,place)}else{None};
+                let pack=if let agreements::Step::Go(Action::Walk{place,..},_)=&step{game.agreement_tool(c,id,&belief,place)?}else{None};
                 belief.check()?;
                 drop(belief);
                 match step{
@@ -1113,33 +1175,11 @@ impl Decision<'_>{
             let spoke=sold.is_some();
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
             // 在第一遍估价前准备它，避免先生成一份随即丢弃的挂单计划。
-            if !belief.routes_ready&&(spoke||belief.view.offers.iter().any(|o|!o.mine)||belief.requires_route()){
-                let _span=Phase::Travel.start();
-                game.routes(c,id,&mut belief);
-            }
-            let local=Phase::LocalChoice.start();
-            let choice=match sold.take(){
-                Some(state)=>belief.after_talk(&mut intent,state),
-                None=>belief.evaluate(&mut intent),
-            };
-            drop(local);
-            belief.check()?;
-            let plan=match choice{
-                Some(plan)=>plan,
-                None=>{
-                    intent=work::Intent{resume:intent.resume.take(),..Default::default()};
-                    let travel=Phase::Travel.start();
-                    game.routes(c,id,&mut belief);
-                    drop(travel);
-                    let _span=Phase::FullChoice.start();
-                    let choice=belief.evaluate(&mut intent);
-                    belief.check()?;
-                    choice.ok_or(UNKNOWN)?
-                }
-            };
+            let after=sold.take();
+            let plan=game.choose_plan(c,id,&mut belief,&mut intent,after.as_ref())?.ok_or(UNKNOWN)?;
             // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
             let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
-                belief.pack_tool(c,place).unwrap_or(plan)
+                game.walk_tool(c,id,&belief,place,after.as_ref())?.unwrap_or(plan)
             }else{plan};
             // errand 开工被拒时，原版接着安顿器具或等下一个需要、集日等唤醒点。
             // 不把未通过的尝试挂成活动，也不在本刻重试。

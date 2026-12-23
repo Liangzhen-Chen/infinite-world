@@ -33,7 +33,7 @@ pub struct Menu {
     pub keys: Table<Vec<(String,String)>>,
 }
 
-#[derive(Default)]
+#[derive(Default,Clone)]
 pub struct Selection {
     pub targets: Table<String>,
     pub numbers: Table<i64>,
