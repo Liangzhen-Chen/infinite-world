@@ -609,19 +609,45 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn work_order(&self)->Option<(Plan,Order)>{
+        #[cfg(test)]
+        super::exchange::streaming_022::begin_coin();
+        let actual=self.work_order_pairs();
+        #[cfg(test)]
+        super::exchange::streaming_022::work(self,&actual);
+        actual
+    }
+
+    fn work_order_pairs(&self)->Option<(Plan,Order)>{
         if self.recall.job().is_none()&&self.craft.is_empty(){return None;}
         let v=&self.view;
-        let orders=self.recall.job().into_iter().chain(v.offers.iter().filter(|o|
-            self.recall.job().is_none()&&!o.mine&&!o.reply&&!o.busy&&self.products.made[o.goods.want.0])
-            .map(|o|Order::seen(self,o)));
+        let mut orders=Vec::new();
+        if let Some(job)=self.recall.job(){orders.push((0,job));}
+        else{
+            for (&(_,want),ids) in self.offer_book.place_pairs(v.site){
+                if !self.products.made[want.0]||!self.craft.iter().any(|(_,r,_)|
+                    r.outputs.iter().any(|o|self.products.id[&o.resource]==want)){continue;}
+                for id in ids{
+                    let Ok(i)=v.offers.binary_search_by_key(&id.as_str(),|o|o.id) else{continue};
+                    let o=&v.offers[i];
+                    if !o.mine&&!o.reply&&!o.busy{orders.push((i,Order::seen(self,o)));}
+                }
+            }
+        }
         let mut coin=None;
-        let jobs:Vec<_>=orders.filter_map(|o|{
+        let jobs:Vec<_>=orders.into_iter().filter_map(|(i,o)|{
             let (step,dt)=self.work_step(o)?;
             if o.expires-v.minute<=dt{return None;}
             if self.products.medium[o.give.0]&&coin.is_none_or(|g|o.give<g){coin=Some(o.give);}
-            Some((step,o,dt))
+            Some((i,step,o,dt))
         }).collect();
-        jobs.into_iter().min_by(|(_,a,x),(_,b,y)|self.worth(coin,*a,*x,*b,*y)).map(|(step,o,_)|(step,o))
+        #[cfg(test)]
+        super::exchange::streaming_022::actual_coin(coin);
+        // All feasible jobs contribute to coin; elapsed work time remains the divisor.
+        jobs.into_iter().min_by(|(i,_,a,x),(j,_,b,y)|{
+            #[cfg(test)]
+            super::exchange::streaming_022::new_comparison();
+            self.worth(coin,*a,*x,*b,*y).then(i.cmp(j))
+        }).map(|(_,step,o,_)|(step,o))
     }
 
     pub(super) fn heap(&self,g:Good)->bool{

@@ -34,7 +34,8 @@ struct Belief<'a>{
     next_need:std::cell::OnceCell<Option<i64>>,
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
-    prices:std::cell::OnceCell<exchange::Prices>,
+    prices:std::cell::RefCell<exchange::Prices>,
+    offer_book:&'a crate::trade::OfferIndex,
     goods:goods::GoodsIndex,
     pantry:Vec<(crate::index::Good,i128)>,
     scale:i64,
@@ -912,7 +913,7 @@ impl Game{
         let unavailable=v.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
             (!l.loose||l.good.is_some_and(|g|c.products.container[g.0]))&&
             (!l.loose&&l.holding.as_deref()!=c.parameters.stow["carryKind"].as_str()||!self.can_pay(c,id,k,l))).map(|(k,_)|k.as_str()).collect();
-        Ok(Belief{unavailable,agreements,view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
+        Ok(Belief{unavailable,agreements,offer_book:self.book(),view:v,supply_contract:supply,daily,next_need:Default::default(),margins:Default::default(),prices:Default::default(),filled,local_town,kin,pantry,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),goods:Default::default(),
             focus:self.metrics.focus.contains(id),
             flow:self.metrics.flow,
@@ -1059,6 +1060,8 @@ impl Decision<'_>{
             use crate::phases::Phase;
             let project=Phase::Projection.start();
             let mut intent=work::Intent::default();
+            #[cfg(test)]
+            pending.assert_flushed();
             let mut belief=game.projected(c,id)?;
             drop(project);
             // 订单只重建信念；成交、签约后仍重建核心。覆盖层不会跨决定保留。

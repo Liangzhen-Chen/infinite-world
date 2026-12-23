@@ -94,9 +94,15 @@ fn first_market(seed:i64){
     assert!(open<close);assert!(!game.metrics.flow&&game.metrics.trace.is_none());
     // 只统计实际推进产生的投影和首次缓存求值。K2 对拍计数默认关闭，
     // 本测试没有测试副本；急算参考直接调用 evaluate，不进入统计入口。
-    payment::start();COIN.set(Some(0));
+    payment::start();COIN.set(Some(0));super::streaming_022::start();
     game.advance(&c,close-1,None).unwrap();
     let n=payment::finish();let coin_witnesses=COIN.replace(None).unwrap();
+    let merged=super::streaming_022::finish();
+    assert!(coin_witnesses>0);
+    assert!(merged.calls.iter().all(|n|*n>0));
+    assert!(merged.new*2<merged.old,"stream comparisons must fall by more than half: {merged:?}");
+    assert!(merged.buy_new<merged.buy_old,"buy cheap filters must reduce payment evaluations: {merged:?}");
+    println!("STREAM-MARKET seed={seed} counts={merged:?} selected_equal=true coin_equal=true price_fraction_equal=true buy_rate={:.6} old_buy_rate={:.6}",merged.buy_new as f64/merged.buy_rows as f64,merged.buy_old as f64/merged.buy_rows as f64);
     assert!(n.rows>0&&n.evaluated>0&&n.projections>0&&n.evaluated<n.eager);
     println!("LAZY-MARKET seed={seed} open={open} close={close} at={} rows={} eager={} evaluated={} ratio={:.6} projections={} coin_witnesses={coin_witnesses} eager_equal=true once=true",
         game.minute,n.rows,n.eager,n.evaluated,n.evaluated as f64/n.rows as f64,n.projections);
