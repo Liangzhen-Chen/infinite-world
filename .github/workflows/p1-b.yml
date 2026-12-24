@@ -1,0 +1,108 @@
+name: P1-B 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/p1-b-1']
+permissions:
+  contents: read
+env:
+  A_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
+  B_SHA: 808807cd3a97d040c08543c674084551367a9d3d
+defaults:
+  run:
+    shell: bash
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [windows-0, windows-7, heat-0, heat-7, save]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 取证补丁
+        if: startsWith(matrix.part, 'heat')
+        run: python3 h/.github/p1b/heat.py && git -C b diff
+      - name: 同机构建两侧
+        run: |
+          mkdir proof
+          seed=0; [[ "${{ matrix.part }}" = *-7 ]] && seed=7
+          bash h/.github/p1b/build.sh $seed
+      - name: 四窗五字段与逐日计数
+        if: startsWith(matrix.part, 'windows')
+        run: |
+          set -euo pipefail
+          part=${{ matrix.part }}
+          for d in 10 30 90 140; do
+            pids=()
+            for s in a b; do
+              (cd $s/engine-rs; COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days $d) > proof/$s-$d.log 2>&1 & pids+=($!)
+            done
+            for p in "${pids[@]}"; do wait $p || { tail -n 12 proof/*-$d.log; exit 1; }; done
+          done
+          python3 h/.github/p1b/report.py windows ${part#windows-} | tee proof/result.txt
+      - name: 一百四十日逐次取暖对拍
+        if: startsWith(matrix.part, 'heat')
+        run: |
+          set -euo pipefail
+          (cd b/engine-rs; node offline/cloud.mjs --days 140) > proof/heat.log 2>&1 || { tail -n 12 proof/heat.log; exit 1; }
+          python3 h/.github/p1b/heat_report.py proof/heat.log | tee proof/result.txt
+          gzip proof/heat.log
+      - name: 一百四十日整包存档，另按基线世界摘要归一
+        if: matrix.part == 'save'
+        run: |
+          set -euo pipefail
+          old=$(python3 -c "import json;print(json.load(open('a/engine-rs/target/day0/manifest.json'))['worldDigest'])")
+          new=$(python3 -c "import json;print(json.load(open('b/engine-rs/target/day0/manifest.json'))['worldDigest'])")
+          for s in a b; do
+            sed -i "s/^    println!(\"SAVE day=.*/&\n    println!(\"NORM day={day} bytes={} digest={}\",expected.len(),digest(\&expected.replace(\"$new\",\"$old\")));/" $s/engine-rs/src/session/health.rs
+            git -C $s diff
+            (cd $s/engine-rs; cargo test --release --locked --lib --no-run 2>&1 | tail -1)
+          done
+          pids=()
+          for s in a b; do
+            (cd $s/engine-rs; cargo test --release --locked --lib real_county_140_days -- --nocapture) > proof/save-$s.log 2>&1 & pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait $p || { tail -n 20 proof/save-*.log; exit 1; }; done
+          for s in a b; do
+            grep 'test result: ok. 1 passed' proof/save-$s.log
+            grep -E '^SAVE day=(45|140) ' proof/save-$s.log | sed "s/^/$s /"
+            grep -E '^NORM day=(45|140) ' proof/save-$s.log > proof/norm-$s.txt
+            test "$(wc -l < proof/norm-$s.txt)" = 2
+            sed "s/^/$s /" proof/norm-$s.txt
+          done | tee proof/result.txt
+          cmp proof/norm-a.txt proof/norm-b.txt && echo 'SAVE PASS' | tee -a proof/result.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: 'p1b-${{ matrix.part }}', path: proof/}
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        defect: [whitelist, mass, carrier, carrier-call, float, glob]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 逐项拔除，目标测试必须先绿后红
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin $B_SHA
+          git diff --exit-code $B_SHA HEAD -- engine-rs world
+          target=$(python3 .github/p1b/mutate.py ${{ matrix.defect }})
+          git diff | tee /tmp/m.patch
+          test -s /tmp/m.patch
+          git checkout -q engine-rs
+          (cd engine-rs; cargo test --release --locked --lib "$target") > /tmp/green.log 2>&1 || { tail -30 /tmp/green.log; exit 1; }
+          grep -E "$target.* ok$" /tmp/green.log
+          python3 .github/p1b/mutate.py ${{ matrix.defect }}
+          if (cd engine-rs; cargo test --release --locked --lib "$target") > /tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
+          grep -A3 'panicked at' /tmp/red.log || true
+          grep -E "$target.*FAILED" /tmp/red.log
