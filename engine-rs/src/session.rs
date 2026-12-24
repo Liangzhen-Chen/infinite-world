@@ -337,3 +337,5 @@ type Table = serde_json::Map<String, Value>;
 mod health;
 #[cfg(test)]
 mod second_push_013b;
+#[cfg(test)]
+mod spawn;

@@ -186,7 +186,7 @@ fn county_day_accounting(){
     let mut expected_events=Vec::new();
     let mut opened=Table::<i128>::new();
     let mut checks=0usize;
-    let mut decisions=vec![0;c.agent_names.len()];
+    let mut decisions=vec![0;g.actors().len()];
     let mut departure=0;
     let mut overlap=0;
     let mut settled=0;

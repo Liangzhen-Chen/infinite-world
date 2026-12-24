@@ -133,9 +133,13 @@ impl Game{
                     legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:l.resource.clone(),qty:1,to:None});
                     legs.push(Leg{from:Source::Craft,resource:rule.into.clone(),qty:rule.qty as i128,to:Some((id.into(),Some(actor.site().clone())))});
                 }else if l.loose{
-                    let stem=c.usage.stems.get(id).ok_or(UNKNOWN)?;
+                    // 开局名册里的人用登记的词干，件号以数字结尾。新来的人用全名并加后缀，三类件号天然不重。
+                    let stem=c.usage.stems.get(id);
                     let inst=loop{
-                        let name=format!("{}{stem}_{issued}",rule.infix);
+                        let name=match stem{
+                            Some(stem)=>format!("{}{stem}_{issued}",rule.infix),
+                            None=>format!("{}{id}_{issued}_drawn",rule.infix),
+                        };
                         issued+=1;
                         if !c.usage.taken.contains(&name)&&self.created.get(&name).is_none(){break name;}
                     };

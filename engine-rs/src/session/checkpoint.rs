@@ -1,5 +1,5 @@
 use super::*;
-use crate::{game::Action,ledger::Source};
+use crate::{game::{Action,verify_actor_body},ledger::Source};
 
 #[cfg(test)]
 mod engine_hardening_013a;
@@ -39,8 +39,8 @@ impl Session {
             ||point.offset>0&&point.inputs.len()!=c.day as usize+1
             ||!point.event_capacity_valid(c)
             ||point.events.iter().any(|e|e["kind"]!="event"||e["ok"]!=false&&!(e["ok"]==true&&
-                // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色或本局化身。
-                e["actor"].as_str().is_some_and(|id|c.known_actor(id,point.birth.as_ref().and_then(|choice|c.birth(choice))))&&
+                // 事件发生时的玩家席可在存档前交回居民。只接受真实在籍角色。
+                e["actor"].as_str().is_some_and(|id|point.actors().find(id).is_some())&&
                 e["minute"].as_i64().is_some_and(|t|(c.at..=now).contains(&t))&&
                 (e.get("fact").is_some()||e["resource"].as_str().is_some_and(|r|match e["code"].as_str(){
                     Some("notice_firing"|"notice_heating")=>c.usage.home.fuels.contains_key(r)&&e["qty"].as_i64().is_some_and(|q|q>0),
@@ -86,7 +86,7 @@ impl Session {
         }
         if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
             ||visitors>c.expected_visitors(now)
-            ||point.actors().ids().count()!=c.residents.len()+usize::from(birth.is_some())+visitors
+            ||point.actors().len()<c.residents.len()+usize::from(birth.is_some())+visitors
             ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
         if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
@@ -113,20 +113,19 @@ impl Session {
         let goods=c.products.names.len();
         // 入户与授权不再绑定本人开局的那一户，只认世上确有的户和人。
         let houses:std::collections::BTreeSet<_>=c.residents.values().chain(c.visitors.values()).map(|r|&r.body)
-            .chain(birth.map(|t|&t.body)).flat_map(|b|&b.household).collect();
+            .chain(birth.map(|t|&t.body)).flat_map(|b|&b.household)
+            .chain(point.actors().ids().flat_map(|i|point.actors()[i].entry_houses())).collect();
         let distinct=|keys:&[String]|keys.iter().enumerate().all(|(k,h)|!keys[..k].contains(h));
         for i in point.actors().ids(){
             let id=point.actors().name(i);
             let a=&point.actors()[i];
             let b=&a.body;
-            let resident=c.residents.get(id).or_else(||c.visitors.get(id));
-            let initial=resident.map(|r|&r.body).or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body)).ok_or(CORRUPT)?;
-            a.verify_body(c,initial,now).map_err(|_|CORRUPT)?;
+            verify_actor_body(c,a,point.opening_body(c,id),now).map_err(|_|CORRUPT)?;
             let seated=point.seats.contains(id);
             let edges=b.holdings.iter().filter(|h|h["kind"]==c.parameters.seat);
             if edges.clone().any(|h|h["subject"]!=id)||edges.count()!=usize::from(seated)
                 ||seated&&(a.autonomous.is_some()||a.alarm_time().is_some())
-                ||a.autonomous.is_some()&&a.autonomous!=resident.map(|r|r.since)
+                ||a.autonomous.is_some_and(|t|!(c.at..=now).contains(&t))
                 ||a.reshape.is_some()&&!a.lost
                 ||a.recall.haggle.iter().any(|h|h.site.0>=site_count||h.minute>now||h.cost<=0||h.qty<=0
                     ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){return Err(CORRUPT);}
@@ -144,7 +143,7 @@ impl Session {
                 ||a.recall.markets.iter().any(|m|m.key.0>=site_count||m.time.minute>now||
                     m.value.bids.iter().chain(&m.value.asks).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
-                ||a.recall.buffer!=resident.map(|r|r.buffer)&&a.autonomous.is_some()
+                ||a.recall.buffer.is_some_and(|n|n<0)
                 ||a.recall.market.is_some_and(|k|k.0>=site_count)
                 ||a.recall.currencies.iter().any(|g|c.products.medium.get(g.0)!=Some(&true))
                 ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq())

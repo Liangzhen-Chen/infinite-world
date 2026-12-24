@@ -231,7 +231,9 @@ fn a_death_elsewhere_keeps_other_offers_checked(){
     g.terminate(&c,&dying.0).unwrap();
     assert!(mine(&g,&dying.0).is_none());
     assert_eq!(seen(&g),(before.0+2,before.1));
-    assert!(!c.agent_names.contains_key(c.reshape["root"].as_str().unwrap()));
+    let root=c.reshape["root"].as_str().unwrap();
+    assert!(g.actors.find(root).is_none()&&!c.residents.contains_key(root)&&!c.visitors.contains_key(root)
+        &&!c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values()).any(|t|t.subject==root));
     let site=g.actors[dying.0.as_str()].site.clone();
     g.ledger.rebuild_body(&c,&site,&[],"body",[1,1],false).unwrap();
     assert_eq!(seen(&g),(before.0+3,before.1));

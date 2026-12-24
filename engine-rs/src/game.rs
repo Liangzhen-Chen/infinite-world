@@ -6,7 +6,10 @@ mod observation;
 pub(crate) use observation::chronicle::{Journal,Event,Use,Change,Seen,PriceKey,Stamp};
 pub(crate) mod regrowth;
 mod invariants;
+pub(crate) use invariants::verify_actor_body;
 mod custody;
+mod spawn;
+pub(crate) use spawn::ActorSpec;
 pub(crate) use custody::Sealed;
 mod event_log;
 #[cfg(test)]
@@ -89,7 +92,7 @@ impl Action {
     }
 }
 
-#[derive(Serialize,serde::Deserialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Actor {
     pub body: Body,
     site: String,
@@ -124,7 +127,15 @@ pub struct Actor {
     visit:Option<caravan::Visit>,
     pub lost: bool,
     pub reshape: Option<crate::reshape::Reshape>,
+    // 固有面貌的种子，留给 S4-2 展开面貌向量。有开局模板的人为零，不进存档。
+    #[serde(default,skip_serializing_if="unset")]
+    pub(crate) appearance_seed:u64,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) calendar:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    entry:Option<spawn::Entry>,
 }
+fn unset(n:&u64)->bool{*n==0}
 
 #[derive(Serialize, Clone,serde::Deserialize)]
 pub struct Observation {
@@ -143,7 +154,7 @@ pub struct Observation {
 pub struct Stored{
     pub resource:String,pub purpose:String,pub balance:i128,pub spendable:bool
 }
-#[derive(Serialize,serde::Deserialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Experience{
     pub seen:crate::memory::Trace,
     pub stuck:Option<usize>,
@@ -249,8 +260,6 @@ pub struct Game {
     pub offset: usize,
     pub birth: Option<Table<String>>,
     #[serde(skip)]
-    names:std::sync::Arc<[String]>,
-    #[serde(skip)]
     pub metrics:crate::metrics::Counts,
     actors: Population,
     pub(crate) seats: BTreeSet<String>,
@@ -292,7 +301,7 @@ pub struct Game {
 
 impl Game {
     pub fn new(c: &County) -> Self {
-        Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
+        Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:Sealed::new(c.abandoned.clone()),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
             occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
@@ -357,7 +366,7 @@ impl Game {
         }
     }
 
-    pub(crate) fn names(&self)->&std::sync::Arc<[String]>{&self.names}
+    pub(crate) fn names(&self)->&std::sync::Arc<Vec<String>>{self.actors.names()}
     pub fn actors(&self)->&Population{&self.actors}
     pub fn ledger(&self)->&Ledger{&self.ledger}
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
@@ -381,11 +390,10 @@ impl Game {
     }
 
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
-        self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
-        self.ledger.restore_indexes(c);
+        self.ledger.restore_owners(c,self.actors.names());
         self.restore_agreements();
         self.index_actors(c);
-        self.offers.restore(c,&self.actors,&self.names,self.offer_seq,self.minute)
+        self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq,self.minute)
     }
     pub fn offer_seq(&self)->u64{self.offer_seq}
 
@@ -564,7 +572,7 @@ impl Game {
 
     pub(crate) fn daily_memory(&mut self,c:&County){
         self.events.retain(|row|row["ok"]!=true||Stamp::recent(row,&c.parameters,self.minute));
-        let names=self.names.clone();
+        let names=self.names().clone();
         for i in self.actors.ids(){
             if self.actors[i].lost{continue;}
             self.actors[i].expire_memories(&c.parameters,self.minute);
@@ -579,10 +587,10 @@ impl Game {
         if a.lost || a.outside() || a.settled==self.minute{return Ok(());}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
-        if a.body.fatal(){self.terminate(c,&self.names.clone()[i.0])?;}
+        if a.body.fatal(){self.terminate(c,&self.names().clone()[i.0])?;}
         else if a.activity.as_ref().is_some_and(|x|crate::motion::Phase::Running(&x.action).refusal(a.incapacity(c)).is_some()){
-            self.interrupt(c,&self.names.clone()[i.0])?;
-            if self.actors[i].autonomous.is_some(){self.wake(&self.names.clone()[i.0],self.minute);}
+            self.interrupt(c,&self.names().clone()[i.0])?;
+            if self.actors[i].autonomous.is_some(){self.wake(&self.names().clone()[i.0],self.minute);}
         }
         Ok(())
     }
@@ -731,7 +739,7 @@ impl Game {
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<(),Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
         self.interrupt(c,id)?;
-        if self.metrics.flow&&c.residents.contains_key(id){self.trace_estate(c,id);}
+        if self.metrics.flow&&!self.actors[id].visiting(){self.trace_estate(c,id);}
         self.terminate_agreements(c,id)?;
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
@@ -783,34 +791,16 @@ impl Game {
         self.due.clear();
         self.dependent.clear();
         self.ledger.clear_watch();
-        for i in self.actors.ids(){
-            let a=&self.actors[i];
-            if !a.lost&&!a.outside(){self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
-            self.track(i);
-        }
+        for i in self.actors.ids(){self.index_actor(i);}
     }
 
-    fn residents(c:&County)->Table<Actor>{
-        c.residents.iter().map(|(id,r)| (id.clone(),Self::from_entry(c,r))).collect()
-    }
-    fn from_entry(c:&County,r:&crate::data::Resident)->Actor{
-        let mut actor=Actor{
-            visit:None,body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
-            recall:crate::memory::Recall{
-                currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
-                wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
-                buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
-            known:Sealed::new(BTreeSet::new()), memory:r.memory.clone(), observations:vec![],familiar:Sealed::new(vec![]),trials:vec![],location:c.geo.by_name[&r.place],
-            autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
-            family:vec![],origin_houses:r.body.household.to_vec()
-        };
-        actor.learn_names(c,&r.known);
-        actor
+    fn residents(c:&County)->Result<Table<Actor>,Refusal>{
+        c.residents.iter().map(|(id,r)|Ok((id.clone(),Actor::from_entry(c,r)?))).collect()
     }
 
     pub fn resident_start(&mut self,c:&County,seats:BTreeSet<String>)->Result<(),Refusal>{
         if seats.is_empty()||!self.actors.is_empty(){return Err("E-DISPLAY-SUBJECT");}
-        let mut actors=Self::residents(c);
+        let mut actors=Self::residents(c)?;
         for name in &seats {
             let actor=actors.get_mut(name).ok_or("E-DISPLAY-SUBJECT")?;
             actor.autonomous=None;
@@ -834,11 +824,8 @@ impl Game {
         let ledger=Ledger::open(c,&template.lots)?;
         let mut known=BTreeSet::from([home.clone()]);
         if let Some(town)=&place.town {known.extend(c.landmarks(town));}
-        let mut actors=Self::residents(c);
-        let mut avatar=Actor{visit:None,origin_houses:body.household.to_vec(),body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
-            recall:Default::default(),
-            known:Sealed::new(BTreeSet::new()),memory:json!({}),observations:vec![],familiar:Sealed::new(vec![]),trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
-            activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![]};
+        let mut actors=Self::residents(c)?;
+        let mut avatar=Actor::blank(c,body,home,pos.clone(),Some(home.clone()))?;
         avatar.learn_names(c,&known);
         actors.insert(subject.clone(),avatar);
         let mut created = template.created.clone();
@@ -848,17 +835,11 @@ impl Game {
         Ok(json!({}))
     }
 
-    // 过渡期存档不含曾属的户。按开局户籍在前、当前户籍在后的次序补齐，已有记录不动。
+    // 过渡期存档不含曾属的户。按初始户籍在前、当前户籍在后的次序补齐，已有记录不动。
     fn restore_houses(&mut self,c:&County){
-        let birth=self.birth.as_ref().and_then(|choice|c.birth(choice));
         for i in self.actors.ids(){
-            let id=self.actors.name(i);
-            let opening=c.residents.get(id).or_else(||c.visitors.get(id)).map(|r|&r.body)
-                .or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body));
-            let a=&mut self.actors[i];
-            for house in opening.into_iter().flat_map(|b|&b.household).chain(&a.body.household){
-                if !a.origin_houses.contains(house){a.origin_houses.push(house.clone());}
-            }
+            let opening=self.opening_body(c,self.actors.name(i));
+            self.actors[i].trace_houses(opening);
         }
     }
 
@@ -885,23 +866,14 @@ impl Game {
         })
     }
 
-    fn install(&mut self,c:&County,mut actors:Table<Actor>,ledger:Ledger,seats:BTreeSet<String>,created:Value)->Result<(),Refusal>{
-        self.names=actors.keys().cloned().collect();
-        for (id,a) in &mut actors{
-            a.compile(c)?;
-            for (_,l) in ledger.held(id){
-                if let Some(&g)=c.products.id.get(&l.resource).filter(|g|c.products.medium[g.0]){
-                    a.recall.currencies.insert(g);
-                }
-            }
-        }
-        self.actors=actors.into();
-        // 做工登记落在账本里，须先换上新账本再重建。
+    // 开局的人按姓名升序进世界，编号由此确定。
+    fn install(&mut self,c:&County,actors:Table<Actor>,ledger:Ledger,seats:BTreeSet<String>,created:Value)->Result<(),Refusal>{
+        // 建人要在账本里开户，须先换上新账本。
         self.ledger = ledger;
-        self.index_actors(c);
+        for (id,actor) in actors{self.instantiate(c,ActorSpec{id,actor})?;}
         self.fields=c.regrowth.open(c);
         // 开局在登记自主资格之后让同住者互报近况。
-        for id in c.residents.keys(){self.meet(c,id);}
+        for i in self.actors.ids(){self.meet(c,&self.names().clone()[i.0]);}
         self.seats = seats;
         self.created = created;
         for id in self.seats.clone(){

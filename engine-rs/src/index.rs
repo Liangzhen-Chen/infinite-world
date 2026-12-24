@@ -1,7 +1,7 @@
 use crate::{body::Table, data::{County,Source},game::Actor};
 use serde::{Serialize,Serializer};
 use std::ops::{Index,IndexMut};
-use std::collections::HashMap;
+use std::{collections::HashMap,sync::Arc};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
@@ -13,7 +13,8 @@ pub struct Tap(pub usize);
 #[derive(Default)]
 pub struct Population{
     rows:Vec<Actor>,
-    names:Vec<String>,
+    // 全引擎唯一的人名表。调度时整份借出，只加一次引用计数。
+    names:Arc<Vec<String>>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
     lookup:HashMap<String,Person>,
     recent:std::cell::Cell<Option<Person>>,
@@ -21,9 +22,12 @@ pub struct Population{
 impl Population{
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
     pub fn is_empty(&self)->bool{self.rows.is_empty()}
+    pub fn len(&self)->usize{self.rows.len()}
+    pub fn names(&self)->&Arc<Vec<String>>{&self.names}
+    pub fn contains(&self,id:&str)->bool{self.locate(id).is_some()}
     pub(crate) fn append(&mut self,name:String,row:Actor){
         assert!(self.lookup.insert(name.clone(),Person(self.rows.len())).is_none());
-        self.names.push(name);
+        Arc::make_mut(&mut self.names).push(name);
         self.rows.push(row);
     }
     // 同一人结算和开工会连续穿过菜单、账本与观察入口。索引只做名称到行号的映射，不缓存任何可变状态。
@@ -46,11 +50,17 @@ impl Population{
 impl From<Table<Actor>> for Population{
     fn from(people:Table<Actor>)->Self{
         // 进县后追加，存读用首次到达时刻和姓名恢复编号，旧居民的记忆引用不移位。
-        let mut entries:Vec<_>=people.into_iter().collect();
+        let (mut entries,mut later):(Vec<_>,Vec<_>)=people.into_iter().partition(|(_,actor)|actor.entry_slot().is_none());
         entries.sort_by_key(|(_,actor)|actor.first_arrival());
+        // 运行期新建的人按存档记下的编号插回原位。编号被改过时由整盘核验报出。
+        later.sort_by_key(|(_,actor)|actor.entry_slot());
+        for row in later{
+            let slot=row.1.entry_slot().unwrap().min(entries.len());
+            entries.insert(slot,row);
+        }
         let (names,rows):(Vec<_>,Vec<_>)=entries.into_iter().unzip();
         let lookup=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
-        Self{names,rows,lookup,recent:Default::default()}
+        Self{names:Arc::new(names),rows,lookup,recent:Default::default()}
     }
 }
 impl Index<Person> for Population{

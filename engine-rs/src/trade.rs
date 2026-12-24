@@ -375,7 +375,7 @@ pub struct Offer{
     #[serde(skip)]
     publisher:Option<Person>,
     #[serde(skip)]
-    checked:std::cell::Cell<Option<(usize,u64,Option<MobileCheck>,Result<(),Refusal>)>>,
+    checked:std::cell::Cell<Option<(crate::ledger::Owner,u64,Option<MobileCheck>,Result<(),Refusal>)>>,
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) checked_counts:std::cell::Cell<(usize,usize)>,
@@ -683,7 +683,7 @@ impl Game {
         {let (hit,miss)=o.checked_counts.get();o.checked_counts.set((hit,miss+1));}
         let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true).and_then(|()|
             if let Some(state)=state{self.mobile_load(c,&o.maker,extra,true,state.motion)}else{Ok(())});
-        if let Some(&slot)=c.agent_names.get(&o.maker).filter(|_|lot.loose){
+        if let Some(slot)=self.ledger().owner(&o.maker).filter(|_|lot.loose){
             o.checked.set(Some((slot,self.ledger().version(slot),state,result)));
         }
         result
