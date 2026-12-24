@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   A_SHA: f20c9777732690c452c33d64cf739c5d19f4f3ec
-  B_SHA: c4312bbb41707bdb7737e5de3c153d586138c4d0
+  B_SHA: c482d2d7c587c566483cac037cadaa106a608ac2
 defaults:
   run:
     shell: bash
@@ -24,7 +24,7 @@ jobs:
         with: {path: h}
       - uses: actions/checkout@v4
         with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: w}
-      - name: 六处住处各跑满 140 天，检查只记录
+      - name: 六种一克盐扰动各跑满 140 天，检查只记录
         run: |
           set -euo pipefail
           cd w/engine-rs
@@ -34,5 +34,5 @@ jobs:
           python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
           seq 0 5 | xargs -P 3 -I{} sh -c "EV_LODGE={} $bin real_county_140_days --show-output > ../../{}.log 2>&1 || true"
           for k in 0 1 2 3 4 5; do
-            grep -E '^WEEKLY_NUTRITION week=[1-6] |^HEALTH day=(45|90|140)|^BREACH|panicked|^SAVE' ../../$k.log | cut -c1-260 | sed "s/^/${{ matrix.side }} seed=$(( ${{ matrix.seed }} * 100 + k )) /"
+            grep -E '^WEEKLY_NUTRITION week=[1-6] |^HEALTH day=(45|90|140)|^PERTURB|^BREACH|panicked|^SAVE' ../../$k.log | cut -c1-260 | sed "s/^/${{ matrix.side }} seed=$(( ${{ matrix.seed }} * 100 + k )) /"
           done
