@@ -803,9 +803,9 @@ fn outland_025b_thirst_outside_is_a_plain_death(){
     g.verify_invariants(&c).unwrap();
 }
 
-// 二百天、每趟盐货都卖光。外埠靠自己的井、田、盐坑撑住行装和货源，登记规模不随天数增长。
+// 九百天、每趟盐货都卖光。开局余粮只够半年多，之后全靠自己的井、田、盐坑，跨过三次收成仍装得齐行装，登记规模不随天数增长。
 #[test]
-fn outland_025b_settlement_sustains_two_hundred_days(){
+fn outland_025b_settlement_outlasts_its_opening_stock(){
     let c=outland();
     let mut g=opening(&c);
     let total=g.ledger.opening_totals(&c).unwrap();
@@ -814,7 +814,7 @@ fn outland_025b_settlement_sustains_two_hundred_days(){
     let opened:Vec<_>=c.routes.iter().map(|r|size(&g,r)).collect();
     let yields=|r:&Route|r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]).map(|s|s.product.clone()).collect::<BTreeSet<_>>();
     let mut sold=vec![Table::<i128>::new();c.routes.len()];
-    let end=c.at/c.day*c.day+200*c.day;
+    let end=c.at/c.day*c.day+900*c.day;
     while g.minute<end{
         for (i,r) in c.routes.iter().enumerate(){
             let load=r.loadout().unwrap();
@@ -848,6 +848,13 @@ fn outland_025b_settlement_sustains_two_hundred_days(){
         let trips=1+(g.minute-first)/(r.arrival(&c,first+1)-first);
         for m in &r.party{assert_eq!(g.actors[&m.id].visit.as_ref().unwrap().trips,trips,"{}",m.id);}
         for (good,n) in &sold[i]{assert!(*n>i128::from(r.warehouse[good]),"{} {good} only {n}",r.node);}
+        // 收成确实入账，吃掉的粮已超过开局的全部存粮。
+        for s in r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]).filter(|s|feeds(&c,&g,&r.party[0].id,&s.product,&["bneed_satiety"])){
+            assert!(g.ledger.credited(&c,&s.unit)>0,"no harvest {}",s.unit);
+            let had=c.inventory.iter().filter(|l|(l.owner==r.node||l.owner==r.settlement.household)&&l.resource==s.product).map(|l|l.qty).sum::<i128>();
+            let used=r.party.iter().map(|m|i128::from(g.actors[&m.id].visit.as_ref().unwrap().eaten[&s.product])).sum::<i128>();
+            assert!(used>had,"{} {used} {had}",r.node);
+        }
         // 每种地里的出产在外仓和家里至多各多占一批。
         assert!(size(&g,r)<=opened[i]+2*yields(r).len(),"{} {} {}",r.node,opened[i],size(&g,r));
         println!("OUTLAND025 {}",json!({"node":r.node,"trips":trips,"sold":sold[i].iter().map(|(k,n)|(k.clone(),*n as i64)).collect::<Table<i64>>(),

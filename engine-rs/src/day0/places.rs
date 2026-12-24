@@ -40,6 +40,7 @@ impl World<'_>{
             let spec=&plant["byMaterial"][stock];
             let kg=val(&self.table("item")[text(&catalog.items[&pair.product]["item"])]["massKg"]);
             let cap=(val(&source["targetAreaM2"])/10000.*val(&spec["yieldKgPerHa"])/(pair.count as f64*kg)).floor() as i64;
+            assert!(cap>0,"crop plot below one stock unit {source}");
             let floor=int(&spec["activeMinGdd"])*1000;
             plot["cap"]=json!(cap);
             plot["crop"]=json!({"floor":floor,"ripe":int(&spec["maturityGdd"])*1000});
