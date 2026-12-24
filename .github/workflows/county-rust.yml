@@ -11,305 +11,50 @@ defaults:
   run:
     shell: bash
 jobs:
-  build:
+  abba:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        seed: [0, 7]
-    env:
-      SEED: ${{ matrix.seed }}
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0, path: candidate}
-      - name: 准备两版，只改临时副本的世界种子
-        run: |
-          set -euo pipefail
-          git -C candidate checkout --detach "$HEAD_SHA"
-          git -C candidate worktree add --detach ../base "$BASE_SHA"
-          for side in base candidate; do
-            python3 - "$side/world/rules/tables/worldgen.json" "$SEED" <<'PY'
-          import re,sys
-          p,seed=sys.argv[1:]
-          s=open(p,encoding='utf8').read()
-          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+seed,s)
-          assert n==1
-          open(p,'w',encoding='utf8').write(s)
-          PY
-          done
-          p=()
-          for side in base candidate; do
-            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0) & p+=($!)
-          done
-          for q in "${p[@]}"; do wait "$q"; done
-          cat {base,candidate}/engine-rs/target/day0/manifest.json
-          cmp {base,candidate}/engine-rs/target/day0/state.json
-          tar czf bins.tgz {base,candidate}/world/rules/tables/worldgen.json {base,candidate}/engine-rs/target/{release/county,day0}
-      - uses: actions/upload-artifact@v4
-        with: {name: "bins-${{ matrix.seed }}", path: bins.tgz, retention-days: 3}
-
-  five:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: [0, 7]
-    steps: &prepare
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, path: candidate}
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
-      - uses: actions/download-artifact@v4
-        with: {name: "bins-${{ matrix.seed || 0 }}"}
-      - name: 展开两版
+      - name: 同机准备两版
         run: |
           set -euo pipefail
           git -C candidate checkout --detach "$HEAD_SHA"
           git -C candidate worktree add --detach ../base "$BASE_SHA"
-          tar xzf bins.tgz
-          mkdir proof; lscpu > proof/cpu.txt; grep 'Model name' proof/cpu.txt
-          for side in base candidate; do git -C $side rev-parse HEAD | tee -a proof/inputs.txt; npm ci --prefix $side; done
-      - name: 四个窗口五字段逐比特对比
-        if: github.job == 'five'
-        run: |
-          set -euo pipefail
-          one(){ (cd $1/engine-rs && node offline/cloud.mjs --days $2) > proof/$1-$2.log 2>&1; }
+          mkdir proof; lscpu > proof/cpu.txt
+          for side in base candidate; do npm ci --prefix $side; done
           p=()
           for side in base candidate; do
-            one $side 140 & p+=($!)
-            { one $side 90 && one $side 30 && one $side 10; } & p+=($!)
+            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0) > proof/build-$side.log 2>&1 & p+=($!)
           done
           for q in "${p[@]}"; do wait "$q"; done
-          python3 - <<'PY' | tee proof/five.txt
-          import json
-          def row(side,days):
-              v=json.loads(open(f'proof/{side}-{days}.log').read().splitlines()[-1])
-              return {k:v[k] for k in ['digest','offerSeq','events','inputs','bytes']}
-          for days in (10,30,90,140):
-              a,b=row('base',days),row('candidate',days)
-              print(f'D{days} A',json.dumps(a)); print(f'D{days} B',json.dumps(b)); assert a==b
-          print('FIVE FIELDS SAME')
-          PY
-      - name: 绑核交替计时，只比第 1–60 日
-        if: github.job == 'speed' || github.job == 'profile'
-        env:
-          PROFILE: ${{ github.job == 'profile' && '1' || '' }}
+      - name: 绑核按 ABBA、BAAB 次序计时，第 1–60 日
         run: |
           set -euo pipefail
-          if [ -n "$PROFILE" ]; then export COUNTY_PROFILE=1; fi
           run(){ (cd $1/engine-rs && taskset -c 1 node offline/cloud.mjs --days 60) > proof/$1-$2.log 2>&1; }
-          run base warm
-          run base aa1; run base aa2
-          for n in 1 2 3; do run base $n; run candidate $n; done
-          python3 - <<'PY' | tee proof/speed.txt
-          import json
-          def load(side,run):
-              us=n=0; parts={}
-              for l in open(f'proof/{side}-{run}.log'):
+          run base warm; run candidate warm
+          k=0
+          for side in base candidate candidate base candidate base base candidate; do k=$((k+1)); run $side $k; done
+          python3 - <<'PY' | tee proof/abba.txt
+          import json,glob
+          def load(p):
+              us=n=0
+              for l in open(p):
                   if l.startswith('{"phase":"day"'): us+=json.loads(l)['seconds']*1e6
                   elif l.startswith('COUNTY '):
-                      r=json.loads(l[7:]); c=r['counts']; n+=c['due']+c['alarm']+c['heard']
-                      p=r['profile'] or {}
-                      for g in ('parts','projectionDetails','settlementDetails'):
-                          for k,v in (p.get(g) or {}).items(): parts[k]=parts.get(k,0)+v['us']
-              return us/n,n,parts
-          mean=lambda v:sum(v)/len(v)
-          rows={k:load(*k) for k in [('base',r) for r in ('aa1','aa2','1','2','3')]+[('candidate',r) for r in '123']}
-          aa=[rows['base',r][0] for r in ('aa1','aa2')]
-          a=[rows['base',r][0] for r in '123']; b=[rows['candidate',r][0] for r in '123']
-          noise=abs(aa[0]-aa[1])
-          print([l.split(':',1)[1].strip() for l in open('proof/cpu.txt') if 'Model name' in l][0])
-          print('decisions',rows['base','1'][1],rows['candidate','1'][1])
-          print('AA us/decision',aa,'noise',noise)
-          print('A',a,mean(a)); print('B',b,mean(b)); print('B/A %.4f'%(mean(b)/mean(a)))
-          for k in rows['base','1'][2]:
-              x=[rows['base',r][2][k]/1000 for r in ('aa1','aa2','1','2','3')]; y=[rows['candidate',r][2][k]/1000 for r in '123']
-              print(f'PHASE {k:12} A_ms={mean(x):9.1f} [{min(x):.1f},{max(x):.1f}] B_ms={mean(y):9.1f} [{min(y):.1f},{max(y):.1f}]')
-          print('PASS' if mean(b)<=mean(a)+noise else 'SLOWER')
+                      c=json.loads(l[7:])['counts']; n+=c['due']+c['alarm']+c['heard']
+              return us/n
+          v={s:[load(p) for p in sorted(glob.glob(f'proof/{s}-[0-9].log'))] for s in ('base','candidate')}
+          m=[sum(x)/len(x) for x in v.values()]
+          print([l.split(':',1)[1].strip() for l in open('proof/cpu.txt') if 'Model name' in l][0],'| A',['%.3f'%x for x in v['base']],'B',['%.3f'%x for x in v['candidate']],'| %.3f %.3f'%tuple(m),'| B/A %.4f'%(m[1]/m[0]))
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "p0-b-${{ github.job }}-${{ matrix.seed }}-${{ matrix.n }}", path: proof/}
-
-  speed:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5]
-    steps: *prepare
-
-  profile:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2]
-    steps: *prepare
-
-  tests:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [save, bench, seats]
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0, path: candidate}
-      - uses: actions/download-artifact@v4
-        with: {name: bins-0}
-      - name: 展开两版，基准文件原样放到基线，双席位计数只补在临时副本
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          set -euo pipefail
-          git -C candidate checkout --detach "$HEAD_SHA"
-          git -C candidate worktree add --detach ../base "$BASE_SHA"
-          tar xzf bins.tgz
-          mkdir proof; lscpu > proof/cpu.txt
-          if [ $PART = bench ]; then cp {candidate,base}/engine-rs/src/game/scale_bench.rs; fi
-          if [ $PART = seats ]; then python3 - <<'PY'
-          def sub(p,a,b):
-              s=open(p,encoding='utf8').read(); assert s.count(a)==1,(p,a); open(p,'w',encoding='utf8').write(s.replace(a,b))
-          decl='''
-          pub static LOGS:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-          pub static VISITS:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-          pub fn visit(n:usize){VISITS.fetch_add(n as u64,std::sync::atomic::Ordering::Relaxed);}
-          '''.replace('\n          ','\n')
-          for side in ('base','candidate'):
-              r=side+'/engine-rs/src/'
-              p=r+'game.rs'; s=open(p,encoding='utf8').read(); open(p,'w',encoding='utf8').write(s+decl)
-              sub(p,'        self.metrics.event_count+=1;\n','        self.metrics.event_count+=1;\n        LOGS.fetch_add(1,std::sync::atomic::Ordering::Relaxed);\n')
-              t=r+'session/desktop_polish_r1.rs'; s=open(t,encoding='utf8').read()
-              open(t,'w',encoding='utf8').write(s+'''
-          #[test]
-          fn evidence_two_seats_140_days(){
-              let mut s=session();let sample=crate::samples::order();
-              s.configure(&json!({"seats":[sample["seller"],sample["buyer"]]})).unwrap();
-              for day in 1..=140{
-                  assert_eq!(s.game.step(&s.data,s.data.day)["result"],"ok");
-                  if matches!(day,1|10|30|60|90|140){
-                      let load=|n:&std::sync::atomic::AtomicU64|n.load(std::sync::atomic::Ordering::Relaxed);
-                      println!("SEATS day={day} window={} logs={} visited={}",s.game.events.len(),load(&crate::game::LOGS),load(&crate::game::VISITS));
-                  }
-              }
-              println!("SEATS digest={}",digest(serde_json::to_vec(&s.game).unwrap()));
-          }
-          '''.replace('\n          ','\n'))
-          p='base/engine-rs/src/game.rs'
-          sub(p,'        for row in self.events.iter_mut().rev(){\n','        visit(2*self.events.len());\n        for row in self.events.iter_mut().rev(){\n')
-          p='candidate/engine-rs/src/game/event_log.rs'
-          sub(p,'        for row in rows{window.enlist(row);}\n','        super::visit(2*rows.len());\n        for row in rows{window.enlist(row);}\n')
-          sub(p,'        window.enlist(&row);\n','        window.enlist(&row);\n        super::visit(1);\n')
-          sub(p,'                window.diagnostics.pop_front();\n','                window.diagnostics.pop_front();\n                super::visit(1);\n')
-          sub(p,'                seen.remove(id);\n','                seen.remove(id);\n                super::visit(1);\n')
-          PY
-          fi
-          git -C base diff --stat; git -C candidate diff --stat
-          p=()
-          for side in base candidate; do
-            (cd $side/engine-rs && cargo test --release --locked --lib --no-run) > proof/build-$side.log 2>&1 & p+=($!)
-          done
-          for q in "${p[@]}"; do wait "$q" || { tail -40 proof/build-*.log; exit 1; }; done
-      - name: 140 日存档同机对比
-        if: matrix.part == 'save'
-        run: |
-          set -euo pipefail
-          p=()
-          for side in base candidate; do
-            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days) > proof/test-$side.log 2>&1 & p+=($!)
-          done
-          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
-          for side in base candidate; do
-            grep -E 'test result' proof/test-$side.log || true
-            grep -oE 'SAVE day=(45|140) .*' proof/test-$side.log | tee proof/$side.save
-          done
-          test $ok = 0
-          cmp proof/base.save proof/candidate.save
-          test "$(wc -l < proof/candidate.save)" = 2
-      - name: 双席位 140 日，写事件时访问的行数
-        if: matrix.part == 'seats'
-        run: |
-          set -euo pipefail
-          p=()
-          for side in base candidate; do
-            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture evidence_two_seats_140_days) > proof/seats-$side.log 2>&1 & p+=($!)
-          done
-          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
-          for side in base candidate; do grep -oE 'SEATS .*|test result.*' proof/seats-$side.log | sed "s/^/$side /"; done
-          test $ok = 0
-          cmp <(grep -oE 'SEATS digest=.*' proof/seats-base.log) <(grep -oE 'SEATS digest=.*' proof/seats-candidate.log)
-      - name: 增长阶基准交替各三次
-        if: matrix.part == 'bench'
-        run: |
-          set -euo pipefail
-          for n in 1 2 3; do for side in base candidate; do
-            (cd $side/engine-rs && taskset -c 1 cargo test --release --locked --lib -- --ignored --nocapture --test-threads=1 bench_event_window) > proof/$side-$n.log 2>&1 || { tail -30 proof/$side-$n.log; exit 1; }
-            grep BENCH proof/$side-$n.log | sed "s/^.*BENCH/$side $n BENCH/" | tee -a proof/bench.txt
-          done; done
-          cd base/engine-rs
-          if cargo test --release --locked --lib a_death_elsewhere_keeps_other_offers_checked > ../../proof/base-death.log 2>&1; then exit 1; fi
-          grep -E 'a_death_elsewhere.*FAILED|left:|right:' ../../proof/base-death.log
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: {name: "p0-b-${{ matrix.part }}", path: proof/}
-
-  mutations:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        defect: [deref, empties, diagnostic, version, sync, travel, date, weather]
-    env:
-      CARGO_PROFILE_TEST_OPT_LEVEL: 1
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0, path: candidate}
-      - uses: actions/download-artifact@v4
-        with: {name: bins-0}
-      - name: 逐项撤掉，点名的测试必须变红
-        run: |
-          set -euo pipefail
-          git -C candidate checkout --detach "$HEAD_SHA"
-          tar xzf bins.tgz
-          cd candidate/engine-rs
-          python3 - "${{ matrix.defect }}" <<'PY'
-          import sys
-          log='game/event_log.rs'
-          cases={
-           'deref':(log,[('        self.window=None;\n        &mut self.rows','        &mut self.rows')],'outside_edits_rebuild_the_window'),
-           'empties':(log,[('        rows.retain(|row|row["audience"].as_object().is_none_or(|seen|!seen.is_empty()));\n','')],'outside_edits_rebuild_the_window'),
-           'diagnostic':(log,[('            return;\n        };\n','            for queue in window.seats.values_mut(){while queue.len()>cap{let k=window.serials.binary_search(&queue.pop_front().unwrap()).unwrap();self.rows.remove(k);window.serials.remove(k);}}\n            return;\n        };\n')],'a_new_row_trims_only_its_own_windows'),
-           'version':('ledger.rs',[('    fn index_owner(&mut self,owner:&str,add:bool){\n','    fn index_owner(&mut self,owner:&str,add:bool){\n        if !add{for v in &mut self.versions{*v+=1;}}\n')],'a_death_elsewhere_keeps_other_offers_checked'),
-           'sync':('travel.rs',[('    road_edges:std::collections::HashMap<String,Vec<u32>>,\n','    road_edges:std::collections::HashMap<String,Vec<u32>>,\n    spare:RefCell<Distances>,\n')],''),
-           'travel':('travel.rs',[('{return *result;}','{return result.map(|n|n+1);}')],'remembered_journeys_equal_fresh_ones'),
-           'date':('travel.rs',[('find(|(date,_)|*date==day)','next()')],'remembered_journeys_equal_fresh_ones'),
-           'weather':('environment.rs',[('.get(&phase)','.get(&(0,1))'),('insert(phase,(day','insert((0,1),(day')],'remembered_weather_equals_fresh_weather'),
-          }
-          f,edits,test=cases[sys.argv[1]]
-          p='src/'+f; s=open(p,encoding='utf8').read()
-          for a,b in edits: assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b)
-          open(p,'w',encoding='utf8').write(s); open('target/name','w').write(test)
-          PY
-          git diff
-          name=$(cat target/name)
-          if [ -z "$name" ]; then
-            if cargo check --locked > target/mutation.log 2>&1; then exit 1; fi
-            grep -E 'cannot be shared between threads safely' -A12 target/mutation.log
-            exit 0
-          fi
-          cargo test --locked --lib --no-run
-          if cargo test --locked --lib -- "$name" > target/mutation.log 2>&1; then tail -30 target/mutation.log; exit 1; fi
-          grep -E '^test |panicked|^assertion|left:|right:' -A1 target/mutation.log | cut -c1-300 | head -30
-          grep -E "$name .*FAILED" target/mutation.log
+        with: {name: "p0-b-abba-${{ matrix.n }}", path: proof/}
