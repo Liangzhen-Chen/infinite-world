@@ -130,6 +130,8 @@ impl Game{
         }
         if occupants!=self.occupants{return Err("occupants".into());}
         if dependent!=self.dependent{return Err("dependent crafts".into());}
+        // 登记的户必须等于当刻取料的户，做工期间同户关系、住处或地点一旦改变就在这里报出。
+        if !self.ledger.watches(dependent.iter().map(|&i|(i,self.craft_accounts(i))).collect()){return Err("craft watchers".into());}
         for (&at,ids) in &self.due{
             if ids.is_empty(){return Err(format!("empty due time {at}"));}
             for i in ids{
