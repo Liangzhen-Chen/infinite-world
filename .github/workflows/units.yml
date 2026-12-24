@@ -1,0 +1,47 @@
+name: 028-2 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/028-2-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: engine-rs
+jobs:
+  units:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mutate: [none, delete, felt, carried, relay, household, sweep, check]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 按需改坏临时副本
+        run: |
+          python3 - "${{ matrix.mutate }}" <<'PY'
+          import sys
+          m=sys.argv[1]
+          def sub(p,a,b):
+              s=open(p,encoding='utf8').read(); assert s.count(a)==1,(p,s.count(a)); open(p,'w',encoding='utf8').write(s.replace(a,b))
+          M='src/memory.rs'
+          if m=='delete': sub(M,'if !fresh{relatives.keep(e);}','')
+          if m=='felt': sub(M,'Reported{awake:r.awake,reserve:r.reserve,..Default::default()}','*r')
+          if m=='carried': sub(M,'medium:false,carried:vec![]','medium:false,carried:self.carried.clone()')
+          if m=='relay': sub(M,'if report.id==to||self.minute-report.seen.minute>c.parameters.stability||','if report.id==to||')
+          if m=='household': sub(M,'!present.contains(&r.id)&&\n            self.actors()[r.id].shares_household(&self.actors()[me])','!present.contains(&r.id)')
+          if m=='sweep': sub(M,'if self.seen.fresh(p,now){Cow::Borrowed(self)}else{Cow::Owned(self.faded())}','let _=(p,now);Cow::Borrowed(self)')
+          if m=='check': sub('src/session/checkpoint.rs','||*k!=k.faded()','')
+          PY
+          git diff
+      - run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+      - name: 定向单测
+        run: |
+          code=0
+          cargo test --release --locked -- mind::expiry:: game::persist:: game::observation::expiry:: session::save_v2:: session::checkpoint:: mind::continuity:: mind::lazy_belief_023:: session::spawn:: capability:: > target/u.log 2>&1 || code=$?
+          grep -E '^(error|warning)|panicked|test result|^test .*(FAILED|ok)$' -A4 target/u.log | head -200
+          if [ "${{ matrix.mutate }}" = none ]; then exit $code; fi
+          test $code != 0 && grep 'test result: FAILED' target/u.log
