@@ -53,8 +53,6 @@ impl<T> Roster<T>{
     // 编号按名字升序发出的行，直接按编号取。
     pub(crate) fn at(&self,i:usize)->&T{&self.rows[i].1}
     pub fn contains_key(&self,name:&str)->bool{self.lookup.contains_key(name)}
-    pub fn len(&self)->usize{self.rows.len()}
-    pub fn is_empty(&self)->bool{self.rows.is_empty()}
     pub fn iter(&self)->RosterIter<'_,T>{self.rows.iter().map(|(name,row)|(name,row))}
     pub fn keys(&self)->impl DoubleEndedIterator<Item=&String>+ExactSizeIterator+Clone{self.rows.iter().map(|(name,_)|name)}
     pub fn values(&self)->impl DoubleEndedIterator<Item=&T>+ExactSizeIterator+Clone{self.rows.iter().map(|(_,row)|row)}
@@ -386,4 +384,34 @@ impl Products{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])
     }
     pub fn name(&self,g:Good)->&str{&self.names[g.0]}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::day0::Day0;
+    use std::{path::Path,ptr::eq};
+
+    // 热路径按编号取行，不再按名查。编号若与名字错位，会悄悄取到别的货、别处的路口或别门手艺。
+    #[test]
+    fn a_numbered_row_is_the_row_of_that_name(){
+        let c=County::take(&mut Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap()).unwrap();
+        for (name,item) in &c.items{
+            assert!(eq(c.items.at(c.products.id[name].0),item)&&eq(&c.items[name],item),"{name}");
+        }
+        let cell=|at:&Option<crate::data::Cell>|serde_json::to_value(at).unwrap();
+        for (name,place) in &c.places{assert_eq!(cell(&c.geo.gates[c.geo.by_name[name].0]),cell(&place.anchor),"{name}");}
+        let crafts:Vec<_>=c.recipes.values().zip(&c.products.recipe_skill).collect();
+        assert_eq!(crafts.len(),c.recipes.iter().count());
+        for (a,i) in &crafts{
+            assert!(**i<c.products.skills);
+            for (b,k) in &crafts{assert_eq!(a.skill==b.skill,i==k,"{} {}",a.skill,b.skill);}
+        }
+        let world=crate::game::Game::new(&c);
+        for name in c.residents.keys(){
+            let who=name.whom(world.actors());
+            assert_eq!((who.name(),world.actors().name(who.i())),(name.as_str(),name.as_str()));
+        }
+        assert!("nobody".seek(world.actors()).is_none());
+    }
 }
