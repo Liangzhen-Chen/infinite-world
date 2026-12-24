@@ -231,6 +231,8 @@ pub struct County {
     pub environment: Value,
     #[serde(skip)]
     pub(crate) weather:crate::environment::Weather,
+    #[serde(skip)]
+    pub(crate) exp:crate::numeric::FixedExp,
     pub reshape: Value,
     pub parameters: Parameters,
     pub usage:crate::wear::Usage,
@@ -272,6 +274,7 @@ impl County {
         let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
         c.weather=crate::environment::Weather::compile(&mut c.environment)?;
+        c.exp=crate::numeric::FixedExp::compile(&c.environment["dist"]["expTable"],&c.environment["tables"]["exp"])?;
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。
         c.parameters.roads.retain(|e|day.place_rows.contains(&e.from)&&day.place_rows.contains(&e.to));
         let mut profiles=std::collections::BTreeSet::new();

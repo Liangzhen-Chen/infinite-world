@@ -137,17 +137,7 @@ impl County {
             let (u,range) = self.draw("weather",cell,day*self.day,key);
             let z = quantile(&e["dist"],u,range,self.scale)?;
             let x = fixed(&dist["mu"],self.scale) + ratio(fixed(&dist["sigma"],self.scale),z,self.scale);
-            let table = &e["dist"]["expTable"];
-            let values = table["expInt"]["values"].as_array()?;
-            let idx = (x.div_euclid(self.scale)-number(&table["expInt"]["kMin"]))
-                .clamp(0,values.len().checked_sub(1)? as i64) as usize;
-            let whole = &values[idx];
-            let int = whole.as_str().and_then(|s| s.parse::<i128>().ok()).or_else(|| whole.as_i64().map(i128::from))?;
-            let frac = table["expFrac"]["values"].as_array()?;
-            let off = x.rem_euclid(self.scale) * (frac.len()-1) as i64;
-            let i = (off / self.scale) as usize;
-            let f = number(&frac[i]) + ratio(number(&frac[i+1])-number(&frac[i]), off%self.scale,self.scale);
-            let raw = (int*f as i128/UNIT as i128/self.scale as i128) as i64;
+            let raw=i64::try_from(self.exp.exp(x,self.scale,self.scale).ok()?).ok()?;
             let clamped = raw.clamp(fixed(&dist["clamp"][0],self.scale), fixed(&dist["clamp"][1],self.scale));
             Some(clamped as f64 / self.scale as f64)
         };
