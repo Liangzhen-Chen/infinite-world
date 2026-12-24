@@ -47,17 +47,24 @@ pub struct Day0 {
     pub wire: Value,
 }
 
+// 创世实际读取的世界表，依次为目录、必备表、可缺表。新表接上读取方时在此登记，加载与摘要同时生效。
+// 可缺表的读取方已经接好，正式世界尚未建表，放入即生效。
+const TABLES:[(&str,&[&str],&[&str]);2]=[
+    ("ontology/dimensions",&["_distributions","_effects","_units","_vocab","body_plan","facility_type","item","material",
+        "org","person","place","recipe","skill","species","status"],&["culture","skill_group"]),
+    ("actions",&["core"],&[]),
+];
+
 fn json_files(dir:&Path)->Result<Vec<PathBuf>,Error>{
-    let mut files=Vec::new();
-    for entry in fs::read_dir(dir)?{
-        let path=entry?.path();
-        if path.extension().is_some_and(|e|e=="json"){files.push(path);}
-    }
-    files.sort();
+    let (_,required,optional)=TABLES.iter().find(|(at,_,_)|dir.ends_with(at)).ok_or("unregistered world directory")?;
+    let at=|name:&&str|dir.join(format!("{name}.json"));
+    let mut files:Vec<_>=required.iter().map(at).collect();
+    if let Some(path)=files.iter().find(|p|!p.is_file()){return Err(format!("missing world table {}",path.display()).into());}
+    files.extend(optional.iter().map(at).filter(|p|p.is_file()));
     Ok(files)
 }
 
-// 与加载入口共用文件枚举。离线源件和展示词表不参与模拟身份。
+// 与加载入口共用文件清单。未登记的草稿、离线源件和展示词表既不进世界，也不参与模拟身份。
 fn world_digest(root:&Path)->Result<String,Error>{
     let mut paths=json_files(&root.join("ontology/dimensions"))?;
     paths.extend(json_files(&root.join("actions"))?);
@@ -174,6 +181,54 @@ mod tests {
         assert_eq!(rebuilt.manifest.state_digest,d.manifest.state_digest);
         assert_eq!(d.initial.state["genesis"]["openingMinute"], d.initial.state["genesis"]["genesisMinute"]);
         assert!(d.initial.state["genesis"]["openingMinute"].is_i64());
+        Ok(())
+    }
+
+    fn copy(from:&Path,to:&Path)->Result<(),Error>{
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)?{
+            let entry=entry?;
+            let dest=to.join(entry.file_name());
+            if entry.file_type()?.is_dir(){copy(&entry.path(),&dest)?;}else{fs::copy(entry.path(),dest)?;}
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unregistered_drafts_stay_out_of_the_world_and_its_digest()->Result<(),Error>{
+        let real=Path::new("../world");
+        let d=Day0::load(real,Path::new("target/day0"))?;
+        let root=std::env::temp_dir().join(format!("county-drafts-{}",std::process::id()));
+        copy(real,&root)?;
+        // 草稿照抄一条真实动作和一整张真实表。若被读入，动作表与创世摘要都会变。
+        let core=json(&root.join("actions/core.json"))?;
+        fs::write(root.join("actions/draft_test.json"),serde_json::json!({"act_draft_test":core["act_wait"]}).to_string())?;
+        fs::copy(root.join("ontology/dimensions/status.json"),root.join("ontology/dimensions/draft_test.json"))?;
+        let drafted=Day0::read(&root,None)?;
+        assert!(drafted.initial.county["actions"].get("act_wait").is_some());
+        assert!(drafted.initial.county["actions"].get("act_draft_test").is_none());
+        assert_eq!(drafted.manifest.state_digest,d.manifest.state_digest);
+        assert_eq!(drafted.manifest.world_digest,d.manifest.world_digest);
+        // 登记在册的表改动一个字节就换身份，缺表则拒载。
+        for name in ["actions/core.json","ontology/dimensions/status.json"]{
+            let path=root.join(name);
+            let bytes=fs::read(&path)?;
+            fs::write(&path,[bytes.as_slice(),b"\n"].concat())?;
+            assert_ne!(world_digest(&root)?,d.manifest.world_digest,"{name}");
+            fs::remove_file(&path)?;
+            assert!(world_digest(&root).unwrap_err().to_string().starts_with("missing world table"),"{name}");
+            fs::write(&path,bytes)?;
+        }
+        assert_eq!(world_digest(&root)?,d.manifest.world_digest);
+        // 读取方已接好的可缺表一旦放入，就进世界并换身份。
+        for name in ["culture","skill_group"]{
+            let path=root.join(format!("ontology/dimensions/{name}.json"));
+            fs::write(&path,r#"{"rows":{}}"#)?;
+            assert!(world::World::read(&root,&d.rules)?.dims.contains_key(name));
+            assert_ne!(world_digest(&root)?,d.manifest.world_digest,"{name}");
+            fs::remove_file(path)?;
+        }
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 }

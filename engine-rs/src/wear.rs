@@ -1,5 +1,5 @@
 //! 取用时只磨损装入量增加的容器。使用前已盛的量和新增量按逐件物、散货顺序落入连续区间。
-use crate::{body::Table,data::County,game::Game,ledger::{Ledger,Leg,Source,Refusal,UNKNOWN}};
+use crate::{body::{Table,UNIT},data::County,environment::fixed,game::Game,ledger::{Ledger,Leg,Source,Refusal,UNKNOWN}};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -25,7 +25,16 @@ impl Usage{
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Household{
-    pub fuels:Table<i64>,pub energy_need:String,pub cold_fraction:f64,pub clothing:f64,pub heat_kj:i64,pub comfort:f64,pub efficiency:f64,
+    pub fuels:Table<i64>,pub energy_need:String,pub heat_kj:i64,
+    // 四项比例按 UNIT 定点，世界表仍写小数。
+    #[serde(deserialize_with="share")] pub cold_fraction:i64,
+    #[serde(deserialize_with="share")] pub clothing:i64,
+    #[serde(deserialize_with="share")] pub comfort:i64,
+    #[serde(deserialize_with="share")] pub efficiency:i64,
+}
+fn share<'de,D:serde::Deserializer<'de>>(d:D)->Result<i64,D::Error>{
+    let v=serde_json::Value::deserialize(d)?;
+    if v.is_number(){Ok(fixed(&v,UNIT))}else{Err(serde::de::Error::custom("invalid household share"))}
 }
 
 #[derive(Deserialize)]
@@ -230,14 +239,14 @@ impl Game{
         if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()||elapsed<=0{return Ok(());}
         let Some(town)=c.places[a.site()].town.as_deref() else{return Ok(())};
         let h=&c.usage.home;
-        let warmth=c.season(town,start/c.day).and_then(|(_,s)|s["warmth"].as_f64()).ok_or(UNKNOWN)?;
-        let cold=(1.-warmth/h.comfort).clamp(0.,1.);
-        if cold<=0.{return Ok(());}
+        let warmth=c.season(town,start/c.day).map(|(_,s)|&s["warmth"]).filter(|w|w.is_number()).ok_or(UNKNOWN)?;
+        let warmth=fixed(warmth,UNIT);
+        if warmth>=h.comfort{return Ok(());}
         let Some(index)=a.body.needs.iter().position(|n|n.id==h.energy_need) else{return Ok(())};
         let rate=a.body.needs[index].asleep;
         let dressed=self.ledger().carried(id).any(|l|l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)
             &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
-        let extra=(rate as f64*h.cold_fraction*cold*if dressed{1.-h.clothing}else{1.}*elapsed as f64/c.day as f64).round() as i64;
+        let extra=h.extra(rate,warmth,dressed,elapsed,c.day).ok_or(UNKNOWN)?;
         if extra<=0{return Ok(());}
         let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
         let end=start+elapsed;
@@ -295,8 +304,16 @@ impl Household{
         self.fuels.keys().filter_map(|name|self.minutes(c,name)).max().unwrap_or_default()
     }
     fn minutes(&self,c:&County,name:&str)->Option<i64>{
-        let time=(self.energy(c,name)? as f64*self.efficiency*c.day as f64/self.heat_kj as f64).floor() as i64;
-        (time>0).then_some(time)
+        let time=self.energy(c,name)?*i128::from(self.efficiency)*i128::from(c.day)/(i128::from(self.heat_kj)*i128::from(UNIT));
+        i64::try_from(time).ok().filter(|t|*t>0)
+    }
+    // 睡眠额外耗能与低于舒适线的幅度成正比，衣物按比例减免。末位四舍五入。
+    fn extra(&self,rate:i64,warmth:i64,dressed:bool,elapsed:i64,day:i64)->Option<i64>{
+        let lack=(self.comfort-warmth).clamp(0,self.comfort);
+        let bare=if dressed{UNIT-self.clothing}else{UNIT};
+        let num=[self.cold_fraction,lack,bare,elapsed].iter().try_fold(i128::from(rate),|n,&k|n.checked_mul(k.into()))?;
+        let den=[UNIT,UNIT,day].iter().try_fold(i128::from(self.comfort),|n,&k|n.checked_mul(k.into()))?;
+        i64::try_from(num.checked_add(den/2)?/den).ok()
     }
     pub(crate) fn heat(&self,name:&str,mass:i64,scale:i64)->Option<i128>{
         let kj=i128::from(*self.fuels.get(name)?)*i128::from(mass)/i128::from(scale);
@@ -376,12 +393,12 @@ fn sleep_uses_real_hearth_and_only_offsets_cold(){
     let id=id.clone();
     let at=r.place.clone();
     let town=c.places[&at].town.as_deref().unwrap();
-    let ambient=c.season(town,c.at/c.day).unwrap().1["warmth"].as_f64().unwrap();
+    let ambient=fixed(&c.season(town,c.at/c.day).unwrap().1["warmth"],UNIT);
     let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
     let fuel=src.product.clone();
     let field=Source::Field(src.unit.clone(),src.stock.clone());
     // 将对照副本的一根燃料热量折合两小时，以便在同一时段覆盖半程或全程。
-    c.usage.home.heat_kj=(c.usage.home.energy(&c,&fuel).unwrap() as f64*c.usage.home.efficiency*12.).round() as i64;
+    c.usage.home.heat_kj=i64::try_from((c.usage.home.energy(&c,&fuel).unwrap()*i128::from(c.usage.home.efficiency)*12+i128::from(UNIT/2))/i128::from(UNIT)).unwrap();
     let span=c.usage.home.minutes(&c,&fuel).unwrap();
     let run=|c:&County,count:i128,stop:bool|{
         let mut g=Game::new(c);
@@ -415,7 +432,7 @@ fn sleep_uses_real_hearth_and_only_offsets_cold(){
     c.usage.home.comfort=ambient;
     let baseline=run(&c,2,false);
     assert_eq!(baseline.1,0);
-    c.usage.home.comfort=1.;
+    c.usage.home.comfort=UNIT;
     let none=run(&c,0,false);
     let part=run(&c,1,false);
     let full=run(&c,2,false);
@@ -423,4 +440,26 @@ fn sleep_uses_real_hearth_and_only_offsets_cold(){
     println!("THERMAL base={baseline:?} no_fuel={none:?} partial={part:?} full={full:?} interrupted={interrupted:?}");
     assert_eq!((none.1,part.1,full.1,interrupted.1),(0,1,2,1));
     assert!(none.0>part.0&&part.0>full.0&&full.0==baseline.0);
+}
+
+#[cfg(test)]
+#[test]
+fn heating_is_exact_at_half_units_and_refuses_bad_shares(){
+    let row=serde_json::json!({"fuels":{"res_wood":16000},"energyNeed":"bneed_satiety","heatKj":24000,
+        "coldFraction":0.25,"clothing":0.5,"comfort":0.8,"efficiency":0.22});
+    let h:Household=serde_json::from_value(row.clone()).unwrap();
+    assert_eq!([h.cold_fraction,h.clothing,h.comfort,h.efficiency],[UNIT/4,UNIT/2,UNIT/5*4,UNIT/50*11]);
+    // 1497600×0.25×(1−0.1123/0.8)×0.5×400÷1440＝44700.5，恰在半值。二进制浮点会落到 44700。
+    let warmth=fixed(&serde_json::json!(0.1123),UNIT);
+    assert_eq!(h.extra(1497600,warmth,true,400,1440),Some(44701));
+    assert_eq!(h.extra(1497600,warmth,false,400,1440),Some(89401));
+    // 不低于舒适线不耗能。再冷也只计到全额。
+    assert_eq!(h.extra(1497600,h.comfort,false,400,1440),Some(0));
+    assert_eq!(h.extra(1440,-UNIT,false,400,1440),Some(100));
+    assert_eq!(h.extra(i64::MAX,0,false,i64::MAX,1),None);
+    for value in [serde_json::json!("0.5"),serde_json::json!(null)]{
+        let mut bad=row.clone();
+        bad["comfort"]=value;
+        assert!(serde_json::from_value::<Household>(bad).is_err());
+    }
 }

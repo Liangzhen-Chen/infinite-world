@@ -306,8 +306,8 @@ impl County {
         }
         let h=&c.usage.home;
         if h.fuels.is_empty()||h.fuels.iter().any(|(k,v)|*v<=0||c.items.get(k).is_none_or(|it|it.mass<=0||!it.trade))||
-            h.heat_kj<=0||!(0.<h.cold_fraction&&h.cold_fraction<=1.&&0.<=h.clothing&&h.clothing<=1.)||
-            c.residents.values().any(|r|!r.body.needs.iter().any(|n|n.id==h.energy_need&&n.asleep>0))||!(0.<h.efficiency&&h.efficiency<=1.&&0.<h.comfort&&h.comfort<=1.){
+            h.heat_kj<=0||!(0..=UNIT).contains(&h.clothing)||[h.cold_fraction,h.efficiency,h.comfort].iter().any(|n|!(1..=UNIT).contains(n))||
+            c.residents.values().any(|r|!r.body.needs.iter().any(|n|n.id==h.energy_need&&n.asleep>0)){
             return Err("invalid household heating".into());
         }
         for (name,r) in &c.usage.rules{
@@ -321,6 +321,7 @@ impl County {
                 return Err("invalid wear or residue mass".into());
             }
         }
+        c.verify_recipe_mass()?;
         if c.usage.aged.values().any(|&(n,d)|n<=0||n>c.scale||d<0||d>c.at/c.day){return Err("invalid initial durability".into());}
         for place in c.places.values(){
             if let Some(town)=&place.town{
@@ -397,6 +398,42 @@ impl County {
             }
         }
         Ok(c)
+    }
+
+    // 创制腿只认登记配方的产物与失败残料，以及器具磨尽后的残料。
+    pub(crate) fn craftable(&self,resource:&str)->bool{
+        self.recipes.values().flat_map(|r|&r.outputs).any(|o|o.resource==resource||o.broken.as_ref().is_some_and(|(residue,_)|residue==resource))
+            ||self.usage.rules.values().any(|r|!r.into.is_empty()&&r.into==resource||r.salvage.as_deref()==Some(resource))
+    }
+
+    // 每组投料按最轻的合法选择计，产出不得重于投入。工艺损耗允许，不消耗的工具不计。
+    fn verify_recipe_mass(&self)->Result<(),Box<dyn std::error::Error>>{
+        let physical:std::collections::BTreeMap<_,_>=self.items.values().map(|it|(it.item.as_str(),i128::from(it.mass8))).collect();
+        for (name,r) in &self.recipes{
+            let mut spent=0;
+            for group in &r.inputs{
+                let mut least=None;
+                for option in group{
+                    if option.qty<=0{return Err(format!("invalid recipe quantity: {name}").into());}
+                    for item in &option.items{
+                        let mass=if option.consumed{
+                            physical.get(item.as_str()).ok_or_else(||format!("unknown recipe input: {name}/{item}"))?*i128::from(option.qty)
+                        }else{0};
+                        least=Some(least.map_or(mass,|n:i128|n.min(mass)));
+                    }
+                }
+                spent+=least.unwrap_or(0);
+            }
+            let mut made=0;
+            for out in &r.outputs{
+                if out.qty<=0{return Err(format!("invalid recipe quantity: {name}").into());}
+                let mass=|resource:&str|self.items.get(resource).map(|it|i128::from(it.mass8)).ok_or_else(||format!("unknown recipe output: {name}/{resource}"));
+                let residue=out.broken.as_ref().map_or(Ok(0),|(resource,n)|mass(resource).map(|m|m*i128::from(*n)))?;
+                made+=mass(&out.resource)?.max(residue)*i128::from(out.qty);
+            }
+            if made>spent{return Err(format!("recipe mass gain: {name} {spent}<{made}").into());}
+        }
+        Ok(())
     }
 
     // K5 裁定 A：只校验运行依赖的已编译元数据。fits=0 表示不兼容；
@@ -483,4 +520,35 @@ mod projection_validation_023{
         }).err().unwrap().to_string();
         assert!(key.starts_with("missing vessel product metadata:"),"{key}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn recipes_that_gain_mass_are_refused_at_mount(){
+    use serde_json::json;
+    use std::path::Path;
+    let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let county=&day.initial.county;
+    // 真实物件里挑一件公斤货和一件更轻的货。
+    let find=|test:&dyn Fn(i64)->bool|county["items"].as_object().unwrap().iter()
+        .find(|(_,it)|test(it["mass8"].as_i64().unwrap())).map(|(k,it)|(k.clone(),it["item"].clone(),it["mass8"].as_i64().unwrap())).unwrap();
+    let (kilo,item,_)=find(&|m|m==UNIT);
+    let (_,light,_)=find(&|m|m>0&&m<UNIT);
+    let name=county["recipes"].as_object().unwrap().iter().find(|(_,r)|r["mend"].is_null()).unwrap().0.clone();
+    let mount=|inputs:Value,qty:i64|{
+        let mut initial:crate::day0::Opening=serde_json::from_value(serde_json::to_value(&day.initial).unwrap()).unwrap();
+        let row=&mut initial.county["recipes"][&name];
+        row["inputs"]=inputs;
+        row["outputs"]=json!([{"resource":kilo,"qty":qty,"broken":null}]);
+        County::take(&mut Day0{manifest:serde_json::from_value(serde_json::to_value(&day.manifest).unwrap()).unwrap(),
+            initial,rules:day.rules.clone(),place_rows:day.place_rows.clone(),wire:day.wire.clone()}).map(|_|()).map_err(|e|e.to_string())
+    };
+    let one=json!({"items":[item],"qty":1,"consumed":true});
+    let gain=|r:Result<(),String>|assert!(r.as_ref().is_err_and(|e|e.starts_with(&format!("recipe mass gain: {name}"))),"{r:?}");
+    assert_eq!(mount(json!([[one]]),1),Ok(()));
+    assert_eq!(mount(json!([[one],[one],[one]]),2),Ok(()));
+    gain(mount(json!([[one]]),2));
+    // 可选投料按最轻的算，工具不能顶料。
+    gain(mount(json!([[one,{"items":[light],"qty":1,"consumed":true}]]),1));
+    gain(mount(json!([[one],[{"items":[item],"qty":1,"consumed":false}]]),2));
 }
