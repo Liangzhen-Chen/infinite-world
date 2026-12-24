@@ -1,6 +1,7 @@
-# perf script 的样本 → 带内联帧的折叠栈。二进制按非 PIE 构建，ip 就是文件里的虚拟地址。
+# perf script 的样本 → 带内联帧的折叠栈。关掉地址随机化后，PIE 固定装在 BASE。
 import sys,subprocess,collections,re
 script,binary,out=sys.argv[1:4]
+BASE=0x555555554000
 stacks=[];cur=None
 for line in open(script,encoding='utf8',errors='replace'):
     if not line.strip():
@@ -8,7 +9,7 @@ for line in open(script,encoding='utf8',errors='replace'):
         cur=None;continue
     if line[0] not in ' \t':cur=[];continue
     m=re.match(r'\s+([0-9a-f]+)\s+(.*)\s+\((.*)\)\s*$',line)
-    if m and cur is not None:cur.append((int(m[1],16),m[2],m[3]))
+    if m and cur is not None:cur.append((int(m[1],16)-(BASE if m[3].endswith('/county') else 0),m[2],m[3]))
 if cur:stacks.append(tuple(cur))
 want=set()
 for s in stacks:
