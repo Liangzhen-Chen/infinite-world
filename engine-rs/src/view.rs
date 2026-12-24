@@ -140,36 +140,29 @@ impl Game {
         if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,v.id));}
         if !v.known.is_empty(){return;}
         let chain=&c.geo.chain[a.location().0];
-        // 只合并本次能看见和记得的地点。编号升序就是地名字典序，
-        // 同一地点经多个地标出现时只置一次位，不反复排序整个地标表。
-        let mut bits=vec![0u64;c.geo.names.len().div_ceil(u64::BITS as usize)];
-        let mut include=|s:Site|bits[s.0/64]|=1u64<<(s.0%64);
-        for &site in a.familiar.iter().chain(chain){include(site);}
+        // 只合并本次能看见和记得的地点，与全县地点总数无关。编号升序就是地名字典序。
+        let mut seen:Vec<Site>=a.familiar.iter().chain(chain).copied().collect();
         // 亲见或当面听来的存量也指明了取用点。原事发时刻到期后不再据此指路。
         // 这里仅加入该点，不把转述当成到访，不展开周围地标或读取远处实存。
         for fact in &a.recall.stock{
-            if fact.time.fresh(&c.parameters,v.minute){include(c.geo.sources[fact.key.0].0);}
+            if fact.time.fresh(&c.parameters,v.minute){seen.push(c.geo.sources[fact.key.0].0);}
         }
         let mut expanded=None;
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location())){
             let near=&c.geo.adjacent[site.0];
-            include(site);
+            seen.push(site);
             // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
             if near.len()>1{
                 let town=c.geo.town[site.0];
                 if town.is_none()||expanded!=town{
                     expanded=town;
-                    for &other in &near[1..]{include(other);}
+                    seen.extend_from_slice(&near[1..]);
                 }
             }
         }
-        v.known.reserve(bits.iter().map(|word|word.count_ones() as usize).sum());
-        for (i,mut word) in bits.into_iter().enumerate(){
-            while word!=0{
-                v.known.push(Site(i*64+word.trailing_zeros() as usize));
-                word&=word-1;
-            }
-        }
+        seen.sort_unstable();
+        seen.dedup();
+        v.known=seen;
     }
 
     // 看板与居民都只能在本人所在地点看见尚未离场的人。
@@ -213,7 +206,7 @@ impl Game {
             let travelling=a.on_road().is_some();
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
-                out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"]=c.now_in(Some(&self.weather),v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 let people:Vec<_>=self.people_here(&v)
                     .map(|other|self.visible_person(other,&v)).collect();
                 let mut ground=std::collections::BTreeMap::new();
@@ -227,7 +220,7 @@ impl Game {
             }
             if travelling && !a.lost {
                 out["spatial"]=self.spatial(c,&v);
-                out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"]=c.now_in(Some(&self.weather),v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 out["now"].as_object_mut().unwrap().remove("weather");
             }
             // Send the larger public basemap only for the county map, including resumed trips.
