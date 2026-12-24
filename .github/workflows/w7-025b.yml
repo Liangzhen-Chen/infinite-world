@@ -1,0 +1,57 @@
+name: 025b 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/025b-1']
+permissions:
+  contents: read
+concurrency:
+  group: evidence-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  A_SHA: f20c9777732690c452c33d64cf739c5d19f4f3ec
+  B_SHA: ccfc493ff03f5dba444560d3e2a09ae809ee6671
+defaults:
+  run:
+    shell: bash
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [a, b]
+        seed: [0, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: w}
+      - name: 按种子创世并追加只读取证测试
+        run: |
+          set -euo pipefail
+          cat h/.github/w7-025b/evidence.rs >> w/engine-rs/src/session/health.rs
+          cd w/engine-rs
+          git rev-parse HEAD
+          cargo build --release --locked 2>&1 | tail -1
+          if [ "${{ matrix.seed }}" != 0 ]; then
+            python3 - "${{ matrix.seed }}" <<'PY'
+          import re,sys
+          p='../world/rules/tables/worldgen.json'
+          s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0,',lambda m:m[1]+sys.argv[1]+',',s)
+          assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          PY
+            target/release/county --grid ../world --write
+          fi
+          target/release/county --day0 ../world target/day0
+          cat target/day0/manifest.json
+      - name: 二百天真实日程
+        run: cd w/engine-rs && cargo test --release --locked evidence_025b -- --show-output | grep -E '^EV|^SAVE|panicked|day |test |error'
+        env: {RUST_BACKTRACE: '1'}
+        continue-on-error: ${{ matrix.side == 'a' }}
+      - name: 既有 140 天体检
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: cd w/engine-rs && cargo test --release --locked real_county_140_days -- --show-output
