@@ -9,9 +9,12 @@ const files=readdirSync(root,{recursive:true}).filter(n=>n.endsWith(sep+'county'
 assert.equal(files.length,1);
 const read=path=>readFileSync(path,'utf8');
 const checksum=text=>createHash('sha256').update(text).digest('hex');
-// 读档时引擎已按摘要核过各块，这里再核它报出的清单就是盘上那一份。
-const pack=inspect(join(root,dirname(files[0])));
+// 引擎读档时已核过各块。这里另算一遍盘上每块的摘要，并核它报出的清单就是盘上那一份。
+const slot=join(root,dirname(files[0]));
+const pack=inspect(slot);
 assert.deepEqual(pack.manifest,JSON.parse(read(join(root,files[0]))));
+for(const {rawSha256} of Object.values(pack.manifest.blocks))
+  assert.equal(checksum(readFileSync(join(slot,'blocks',rawSha256+'.bin'))),rawSha256);
 const bytes=pack.text;
 const minutePath=process.env.COUNTY_AUDIT_STATE;
 const minuteText=read(minutePath);
