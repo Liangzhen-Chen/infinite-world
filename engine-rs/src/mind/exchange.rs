@@ -166,7 +166,7 @@ impl Belief<'_>{
             return price;
         }
         let mut best:Option<(usize,i128,i128)>=None;
-        for id in self.offer_book.pair_offers(self.view.site,pair.0,pair.1){
+        for id in crate::capability::LocalOfferBook::seen_by(self.offer_book,&self.view).pair_offers(pair.0,pair.1){
             let Ok(i)=self.view.offers.binary_search_by_key(&id.as_str(),|o|o.id) else{continue};
             let o=&self.view.offers[i];
             if o.mine||o.reply||o.busy{continue;}
