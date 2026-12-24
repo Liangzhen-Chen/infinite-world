@@ -1,11 +1,6 @@
 //! 建人的唯一入口。开局居民、化身、入境访客和运行期新来的人都从这里进世界。
 use super::*;
 
-// 没有开局模板可查的人，自己记下编号和初始户籍，读档时据此插回原位并补回亲属。
-// 这是 A-57 的最小前置。P1-G 让全员持久化编号后，slot 随之清理。
-#[derive(Clone,Serialize,serde::Deserialize)]
-pub(super) struct Entry{slot:usize,houses:Vec<String>}
-
 // 已备好、尚未进世界的人。入境前要先拿他核负重，核不过就不建人。
 pub(crate) struct ActorSpec{pub(crate) id:String,pub(crate) actor:Actor}
 
@@ -17,7 +12,7 @@ impl Actor{
             known:Sealed::new(BTreeSet::new()),familiar:Sealed::new(vec![]),memory:json!({}),recall:Default::default(),
             observations:vec![],trials:vec![],family:vec![],origin_houses:vec![],
             autonomous:None,wake:None,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
-            appearance_seed:0,calendar:None,entry:None,
+            appearance_seed:0,calendar:None,
         })
     }
     pub(super) fn from_entry(c:&County,r:&crate::data::Resident)->Result<Self,Refusal>{
@@ -39,14 +34,13 @@ impl Actor{
     }
     // 初始户籍在前、当前户籍在后，已有记录不动。
     pub(super) fn trace_houses(&mut self,opening:Option<&Body>){
-        let first=opening.map_or(self.entry_houses(),|b|b.household.as_slice());
+        let first=opening.map_or(&[][..],|b|b.household.as_slice());
         let houses:Vec<_>=first.iter().chain(&self.body.household).cloned().collect();
         for house in houses{
             if !self.origin_houses.contains(&house){self.origin_houses.push(house);}
         }
     }
-    pub(crate) fn entry_slot(&self)->Option<usize>{self.entry.as_ref().map(|e|e.slot)}
-    pub(crate) fn entry_houses(&self)->&[String]{self.entry.as_ref().map_or(&[],|e|&e.houses)}
+    pub(crate) fn origin_houses(&self)->&[String]{&self.origin_houses}
     pub(crate) fn visiting(&self)->bool{self.visit.is_some()}
 }
 
@@ -86,7 +80,6 @@ impl Game{
             if self.ledger.goods().get(&id).is_some()||self.actors.ids().any(|p|self.actors[p].origin_houses.contains(&id)){
                 return Err(DENIED);
             }
-            a.entry=Some(Entry{slot:i.0,houses:a.origin_houses.clone()});
         }
         for (_,l) in self.ledger.held(&id){
             if let Some(&g)=c.products.id.get(&l.resource).filter(|g|c.products.medium[g.0]){a.recall.currencies.insert(g);}

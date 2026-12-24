@@ -18,9 +18,15 @@ fn error(id: Value, code: i32, message: &str) -> Value {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let [world, snapshot, saves]: [PathBuf; 3] = std::env::args_os().skip(1)
-        .map(PathBuf::from).collect::<Vec<_>>().try_into()
-        .map_err(|_| "usage: county WORLD DAY0 SAVE_ROOT | county --day0 WORLD DAY0 | county --grid WORLD --check|--write")?;
+    let args=std::env::args_os().skip(1).map(PathBuf::from).collect::<Vec<_>>();
+    if let [flag,world,snapshot,save]=&args[..]{
+        if flag.as_os_str()=="--inspect-save"{
+            let session=Session::open(Day0::load(world,snapshot)?,PathBuf::new())?;
+            return session.inspect(save,io::BufWriter::new(io::stdout().lock()));
+        }
+    }
+    let [world, snapshot, saves]: [PathBuf; 3] = args.try_into()
+        .map_err(|_| "usage: county WORLD DAY0 SAVE_ROOT | county --inspect-save WORLD DAY0 SAVE | county --day0 WORLD DAY0 | county --grid WORLD --check|--write")?;
     if world.as_os_str()=="--day0"{return Day0::build(&snapshot,&saves);}
     if world.as_os_str()=="--grid"{
         return Day0::grid(&snapshot,&saves);

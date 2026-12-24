@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { startHost, copyRepo, saveAt, loadAt, exportAt, importAt, unpack, tamperShardBytes } from '../../support/wire-host.mjs';
+import { startHost, copyRepo, saveAt, loadAt, exportAt, importAt, unpack, repack, tamperBlockByte } from '../../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot, writeUnderTempRoot } from '../../accept/temp-root.mjs';
 
 // 起一个用临时根做 saveRoot 的宿主；清理由调用方的 t.after 负责。
@@ -26,8 +26,9 @@ test('导出成功：save_export 响应头 wire_body 为 bytes，字节可解为
   assert.equal(e.status, 200, '导出成功应 200');
   assert.equal(e.wireBody, 'bytes', '导出成功的响应头 wire_body 应为 bytes（卷二:981）');
   const pkg = unpack(e.buf);
-  assert.equal(pkg.format, 'if-save-v1', '存档包 format 应为 if-save-v1（Q5）');
-  assert.equal(typeof pkg.manifest.shardDigests.state, 'string', '清单应含 saveDigest');
+  assert.equal(pkg.format, 'if-save-v2', '存档包 format 应为 if-save-v2（A-94）');
+  assert.match(pkg.manifest.saveDigest, /^[0-9a-f]{64}$/, '清单应含 saveDigest');
+  assert.match(pkg.manifest.merkleRoot, /^[0-9a-f]{64}$/, '清单应含 merkleRoot');
 });
 
 test('导出槽位越界：走 postReply 报 E-SAVE-SLOT-INVALID，响应头为 envelope，不发字节', async (t) => {
@@ -76,7 +77,7 @@ test('导入改一字节：分片摘要不符报 E-SAVE-SHARD-DIGEST', async (t)
   const { B } = await fresh(t, 's13b-save-tamper-');
   await saveAt(B, 1);
   const e = await exportAt(B, 1);
-  const imp = await importAt(B, 2, tamperShardBytes(e.buf));
+  const imp = await importAt(B, 2, tamperBlockByte(e.buf));
   assert.match(imp.text, /E-SAVE-SHARD-DIGEST/, '改一字节的导入应报 E-SAVE-SHARD-DIGEST');
 });
 
@@ -85,10 +86,10 @@ test('导入规则指纹不同：清单规则指纹被改即报 E-SAVE-RULES-MIS
   await saveAt(B, 1);
   const e = await exportAt(B, 1);
   const pkg = unpack(e.buf);
-  const key = Object.keys(pkg.manifest).find(k=>k==='world');
-  assert.ok(key, '清单中应有规则指纹字段（world）');
+  const key = Object.keys(pkg.manifest).find(k=>k==='dataPacksDigest');
+  assert.ok(key, '清单中应有规则指纹字段（dataPacksDigest）');
   pkg.manifest[key] = 'mismatch-s13b';
-  const imp = await importAt(B, 2, Buffer.from(JSON.stringify(pkg), 'utf8'));
+  const imp = await importAt(B, 2, repack(pkg));
   assert.match(imp.text, /E-SAVE-RULES-MISMATCH/, '规则指纹不同应报 E-SAVE-RULES-MISMATCH');
 });
 
@@ -97,10 +98,10 @@ test('导入不改当前 state：导入前后即时存档的 saveDigest 相同',
   await saveAt(B, 1);
   const src = await exportAt(B, 1);
   await saveAt(B, 4);
-  const before = unpack((await exportAt(B, 4)).buf).manifest.shardDigests.state;
+  const before = unpack((await exportAt(B, 4)).buf).manifest.saveDigest;
   const imp = await importAt(B, 3, src.buf);
   assert.equal(imp.json?.result, 'ok', `导入应 ok：${imp.text}`);
   await saveAt(B, 5);
-  const after = unpack((await exportAt(B, 5)).buf).manifest.shardDigests.state;
+  const after = unpack((await exportAt(B, 5)).buf).manifest.saveDigest;
   assert.equal(after, before, '导入不应改当前 state（导入前后 saveDigest 相同）');
 });

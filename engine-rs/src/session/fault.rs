@@ -54,12 +54,12 @@ fn panic_discards_partial_payment_and_only_verified_saves_recover(){
     let mut wrong=s.restore(&bytes).unwrap();
     wrong.corrupt_quantity();
     let inconsistent=s.encode(&wrong,0).unwrap();
-    for broken in ["{}",bytes.trim_end_matches('}'),inconsistent.as_str()]{
+    for broken in ["{}",&bytes[..bytes.len()-4],inconsistent.as_str()]{
         assert_eq!(s.dispatch("act",import(broken)).unwrap()["code"],CORRUPT);
         assert_eq!(s.fault,Some(boundary));
         assert_eq!(s.dispatch("step",step.clone()).unwrap(),failure);
     }
-    assert_eq!(fs::read_to_string(s.root.join("0.json")).unwrap(),bytes);
+    assert_eq!(s.stored(0,"manifest.json").unwrap(),bytes);
     assert_eq!(s.dispatch("act",storage("load",s.slots)).unwrap()["code"],SLOT);
     assert_eq!(s.dispatch("step",step.clone()).unwrap(),failure);
     assert_eq!(s.dispatch("act",load.clone()).unwrap()["result"],"ok");

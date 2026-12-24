@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRouterCaps, codeOf, routes } from '../tools/host/transport/router.mjs';
 import { mountClient } from '../tools/host/transport/client-route.mjs';
-import { installByteConstants, base64ToBytes, utf8ToText } from '../tools/host/transport/bytes.mjs';
+import { installByteConstants } from '../tools/host/transport/bytes.mjs';
 
 const repo = new URL('../', import.meta.url);
 const file = path => fileURLToPath(new URL(path, repo));
@@ -124,12 +124,6 @@ export async function initRust(router, saveRoot, client) {
           if (codeOf(error) !== 'E-WIRE-ENVELOPE') throw error;
           return replyCap.postReply(reply, { result: 'rejected', code: codeOf(error) });
         }
-        if (route === routes.save_import) {
-          const bytes = base64ToBytes(body.bytes);
-          const text = bytes && utf8ToText(bytes);
-          if (text === null) return replyCap.postReply(reply, { result: 'rejected', code: 'E-SAVE-SHARD-DIGEST' });
-          body.bytes = text;
-        }
         const method = body.payload === 'ui' ? 'snapshot' : 'act';
         // 连接丢失时无法断言时间或成果已经保留。只有引擎明确返回推进停机才附那条提示。
         let result;
@@ -156,7 +150,7 @@ export async function initRust(router, saveRoot, client) {
           return replyCap.postReply(reply, { result:'error', code });
         }
         if (route === routes.save_export && typeof result.bytes === 'string') {
-          return replyCap.send(reply, Buffer.from(result.bytes), 'bytes');
+          return replyCap.send(reply, Buffer.from(result.bytes, 'base64'), 'bytes');
         }
         replyCap.postReply(reply, result);
       }, contract);

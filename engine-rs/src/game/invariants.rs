@@ -77,22 +77,17 @@ impl Game{
             self.ledger.verify(c,starting)?;
             let mut instances=BTreeSet::new();
             let carry=c.parameters.stow["carryKind"].as_str().ok_or("missing carry kind")?;
-            let mut edges=BTreeSet::new();
-            for i in self.actors.ids(){
-                for edge in &self.actors[i].body.holdings{
-                    if edge["kind"]==carry&&!edges.insert((self.actors.name(i),edge["subject"].as_str().ok_or("carry target")?)){
-                        return Err("duplicate carry edge".into());
-                    }
-                }
+            // 随身携带只记在账本批次上，身上不许再有一份。
+            if let Some(i)=self.actors.ids().find(|&i|self.actors[i].body.holdings.iter().any(|e|e["kind"]==carry)){
+                return Err(format!("carry edge on body {}",self.actors.name(i)));
             }
             for lot in self.ledger.goods().values().flat_map(|row|row.values()){
                 let Some(instance)=&lot.instance else{continue};
                 if lot.loose||lot.qty!=1||!instances.insert(instance){return Err(format!("duplicate instance {instance}"));}
-                if lot.holding.as_deref()==Some(carry)&&(lot.place.is_some()||!edges.remove(&(lot.owner.as_str(),instance.as_str()))){
-                    return Err(format!("missing carry edge {instance}"));
+                if lot.holding.as_deref()==Some(carry)&&(lot.place.is_some()||!self.actors.contains(&lot.owner)){
+                    return Err(format!("carried piece without a carrier {instance}"));
                 }
             }
-            if !edges.is_empty(){return Err("orphan carry edge".into());}
         }
 
         let mut occupants=Table::<BTreeSet<String>>::new();
@@ -103,14 +98,19 @@ impl Game{
             for house in &self.actors[i].origin_houses{families.entry(house.clone()).or_default().insert(i);}
         }
         if self.names().len()!=self.actors.len(){return Err("population size".into());}
+        // 编号随人持久化。开局的人按姓名升序占满最前，后来的人依次接在后面。
+        let settled=if self.actors.is_empty(){0}else{c.residents.len()+usize::from(self.birth.is_some())};
+        if self.actors.misplaced()||self.names().len()<settled||self.names()[..settled].windows(2).any(|w|w[0]>=w[1]){
+            return Err("person slots".into());
+        }
         for i in self.actors.ids(){
             let id=self.actors.name(i);
             let a=&self.actors[i];
             let initial=self.opening_body(c,id);
             verify_actor_body(c,a,initial,self.minute).map_err(|e|format!("{e} {id}"))?;
-            // 编号只归没有开局模板的人自记，且必须排在全部开局人员之后。
-            let settled=c.residents.len()+usize::from(self.birth.is_some());
-            if a.entry_slot()!=initial.is_none().then_some(i.0)||a.entry.is_some()&&i.0<settled{return Err(format!("entry slot {id}"));}
+            // 行商和新来的人都在开局之后进世界。行程只归名册里的行商。
+            let opened=c.residents.contains_key(id)||initial.is_some()&&!c.visitors.contains_key(id);
+            if opened!=(i.0<settled)||a.visiting()!=c.visitors.contains_key(id){return Err(format!("entry slot {id}"));}
             if self.ledger.owner(id).is_none(){return Err(format!("unopened account {id}"));}
             if self.actors.id(id)!=i||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));

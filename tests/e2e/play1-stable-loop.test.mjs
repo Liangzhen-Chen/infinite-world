@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { startHost, view, menu, saveAt, loadAt, exportAt, unpack } from '../support/wire-host.mjs';
+import { startHost, view, menu, saveAt, loadAt, exportAt, unpack, inspect } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 const REPO = new URL('../../', import.meta.url);
@@ -167,8 +167,7 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   v = await V();
   const inputs=async()=>{
     assert.equal((await saveAt(base,0)).json.result,'ok');
-    const pack=unpack((await exportAt(base,0)).buf);
-    return JSON.parse(pack.shards[pack.manifest.shardDigests.state]).inputs;
+    return inspect((await exportAt(base,0)).buf).state.inputs;
   };
   const entries = await inputs();
   const staleReply = await A({ ...v, stateSeq: v.stateSeq - 1 }, waitOf(v), {}, { [Object.keys(waitOf(v).numbers)[0]]: 5 });
@@ -179,11 +178,11 @@ test('PLAY1 稳定线端到端：基础生存循环全程走 actionId + targets 
   // 11 存档 → 再走几步 → 读档 → 立刻再存：两份 saveDigest 逐字节相同；读档后的 view（此刻、身上、序号）与存档时相同。
   const atSave = await V();
   assert.equal((await saveAt(base, 1)).json.result, 'ok');
-  const d1 = unpack((await exportAt(base, 1)).buf).manifest.shardDigests.state;
+  const d1 = unpack((await exportAt(base, 1)).buf).manifest.saveDigest;
   assert.equal((await A(atSave, waitOf(atSave), {}, { [Object.keys(waitOf(atSave).numbers)[0]]: 7 })).result, 'ok');
   assert.equal((await loadAt(base, 1)).json.result, 'ok');
   assert.equal((await saveAt(base, 2)).json.result, 'ok');
-  assert.equal(unpack((await exportAt(base, 2)).buf).manifest.shardDigests.state, d1);
+  assert.equal(unpack((await exportAt(base, 2)).buf).manifest.saveDigest, d1);
   const loaded = await V();
   assert.deepEqual({ now: loaded.now, self: loaded.self, here: loaded.here, stateSeq: loaded.stateSeq }, { now: atSave.now, self: atSave.self, here: atSave.here, stateSeq: atSave.stateSeq });
   // 读档后接着玩：旧页面的序号仍对得上（同一份日志），按 actionId 提交照样成。

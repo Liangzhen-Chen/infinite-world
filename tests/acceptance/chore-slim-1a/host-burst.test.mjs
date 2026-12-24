@@ -83,7 +83,7 @@ test('3. 宿主连发 20 个提案不崩、每个都有回应；存档、读档�
     const exp = await fetch(routeOf(started.ready, 'save_export'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slot: 0 }) });
     assert.equal(exp.status, 200, 'save_export 应为 200');
     const buf = Buffer.from(await exp.arrayBuffer());
-    const savedDigest = unpack(buf).manifest.shardDigests.state;
+    const savedDigest = unpack(buf).manifest.saveDigest;
     assert.equal(typeof savedDigest, 'string', '清单应带 saveDigest');
 
     // 读档复演（产品入口，同一存档根）：复演得到的 saveDigest 须与存盘时逐字节相同。
@@ -92,7 +92,7 @@ test('3. 宿主连发 20 个提案不崩、每个都有回应；存档、读档�
     assert.equal((await postJson(menu,{payload:'act',save:'save',saveSlot:0})).json.result,'ok');
     const again=await fetch(routeOf(started.ready,'save_export'),{method:'POST',body:JSON.stringify({slot:0})});
     const replayed=Buffer.from(await again.arrayBuffer());
-    assert.equal(unpack(replayed).manifest.shardDigests.state,savedDigest);
+    assert.equal(unpack(replayed).manifest.saveDigest,savedDigest);
     assert.deepEqual(replayed,buf);
   } finally {
     if (child) await stopChild(child);

@@ -1,10 +1,17 @@
 use crate::{body::Table, data::{County,Source},game::Actor};
-use serde::{Serialize,Serializer};
+use serde::{ser::SerializeMap,Serialize,Serializer};
 use std::ops::{Index,IndexMut};
 use std::{collections::HashMap,sync::Arc};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
+// 人物的稳定身份，就是人物 id。编号只在一份世界里有效，跨分片或跨档引用用它。
+#[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+pub(crate) struct ActorKey(String);
+impl ActorKey{
+    pub(crate) fn of(id:&str)->Self{Self(id.to_owned())}
+    pub(crate) fn names(&self,id:&str)->bool{self.0==id}
+}
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Site(pub usize);
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
@@ -18,6 +25,8 @@ pub struct Population{
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
     lookup:HashMap<String,Person>,
     recent:std::cell::Cell<Option<Person>>,
+    // 读入的编号不是从零起逐一相连。
+    misplaced:bool,
 }
 impl Population{
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
@@ -47,21 +56,17 @@ impl Population{
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
 }
-impl From<Table<Actor>> for Population{
-    fn from(people:Table<Actor>)->Self{
-        // 进县后追加，存读用首次到达时刻和姓名恢复编号，旧居民的记忆引用不移位。
-        let (mut entries,mut later):(Vec<_>,Vec<_>)=people.into_iter().partition(|(_,actor)|actor.entry_slot().is_none());
-        entries.sort_by_key(|(_,actor)|actor.first_arrival());
-        // 运行期新建的人按存档记下的编号插回原位。编号被改过时由整盘核验报出。
-        later.sort_by_key(|(_,actor)|actor.entry_slot());
-        for row in later{
-            let slot=row.1.entry_slot().unwrap().min(entries.len());
-            entries.insert(slot,row);
-        }
-        let (names,rows):(Vec<_>,Vec<_>)=entries.into_iter().unzip();
-        let lookup=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
-        Self{names:Arc::new(names),rows,lookup,recent:Default::default()}
+impl Population{
+    // 按存下的编号还原。编号有缺口、重复或重名时照样排好，由整盘核验报出。
+    pub(crate) fn from_indexed(mut rows:Vec<(Person,String,Actor)>)->Self{
+        rows.sort_by_key(|row|row.0);
+        let slots=rows.iter().enumerate().all(|(i,row)|row.0.0==i);
+        let (names,rows):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
+        let lookup:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
+        let misplaced=!slots||lookup.len()!=names.len();
+        Self{names:Arc::new(names),rows,lookup,recent:Default::default(),misplaced}
     }
+    pub(crate) fn misplaced(&self)->bool{self.misplaced}
 }
 impl Index<Person> for Population{
     type Output=Actor;
@@ -78,11 +83,19 @@ impl Index<&String> for Population{
     type Output=Actor;
     fn index(&self,id:&String)->&Actor{&self[id.as_str()]}
 }
+// 查档与诊断用的 JSON 以姓名为键，编号另写在各人名下。
 impl Serialize for Population{
     fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
-        s.collect_map(self.names.iter().zip(&self.rows))
+        let mut rows=s.serialize_map(Some(self.rows.len()))?;
+        for i in self.ids(){
+            let mut row=serde_json::to_value(&self[i]).map_err(serde::ser::Error::custom)?;
+            row[SLOT]=i.0.into();
+            rows.serialize_entry(self.name(i),&row)?;
+        }
+        rows.end()
     }
 }
+const SLOT:&str="person_slot";
 
 // 静态拓扑只编译一次。这里只保存取用点与商品类型，余量必须在观察现场时从账本取得。
 #[derive(Default)]
@@ -144,8 +157,12 @@ impl Geography{
 }
 impl<'de> serde::Deserialize<'de> for Population{
     fn deserialize<D:serde::Deserializer<'de>>(input:D)->Result<Self,D::Error>{
-        let people:Table<Actor>=serde::Deserialize::deserialize(input)?;
-        Ok(people.into())
+        let people:Table<serde_json::Value>=serde::Deserialize::deserialize(input)?;
+        let rows=people.into_iter().map(|(name,row)|{
+            let slot=row[SLOT].as_u64().map_or(usize::MAX,|n|n as usize);
+            Ok((Person(slot),name,serde_json::from_value(row)?))
+        }).collect::<Result<_,serde_json::Error>>().map_err(serde::de::Error::custom)?;
+        Ok(Self::from_indexed(rows))
     }
 }
 

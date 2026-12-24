@@ -13,9 +13,9 @@ fn storage(s:&mut Session,op:&str)->Value{
 
 fn roundtrip(s:&mut Session){
     assert_eq!(storage(s,"save")["result"],"ok");
-    let expected=fs::read_to_string(s.root.join("0.json")).unwrap();
+    let expected=s.stored(0,"manifest.json").unwrap();
     assert_eq!(storage(s,"save")["result"],"ok");
-    assert_eq!(fs::read_to_string(s.root.join("0.prev")).unwrap(),expected);
+    assert_eq!(s.stored(0,"manifest.prev.json").unwrap(),expected);
     let export=s.dispatch("act",json!({"route":"save_export","body":{"slot":0}})).unwrap();
     assert_eq!(export["bytes"],expected);
     let loaded=storage(s,"load");
@@ -117,16 +117,18 @@ fn structurally_invalid_live_save_preserves_primary_backup_and_cache(){
     let mut s=session("reject");
     s.configure(&json!({"seats":[s.data.residents.keys().next().unwrap()]})).unwrap();
     roundtrip(&mut s);
-    let primary=fs::read(s.root.join("0.json")).unwrap();
-    let backup=fs::read(s.root.join("0.prev")).unwrap();
+    let primary=s.stored(0,"manifest.json").unwrap();
+    let backup=s.stored(0,"manifest.prev.json").unwrap();
+    let files=s.files(0);
     let verified=s.verified.clone();
     s.game.events.push(json!({"kind":"invalid","ok":false,"seq":s.game.seq()}));
     s.game.verify_invariants(&s.data).unwrap();
     assert!(matches!(s.checked_state(serde_json::from_str(&serde_json::to_string(&s.game).unwrap()).unwrap()),Err(CORRUPT)));
     for _ in 0..2{
         assert_eq!(storage(&mut s,"save")["code"],CORRUPT);
-        assert_eq!(fs::read(s.root.join("0.json")).unwrap(),primary);
-        assert_eq!(fs::read(s.root.join("0.prev")).unwrap(),backup);
+        assert_eq!(s.stored(0,"manifest.json").unwrap(),primary);
+        assert_eq!(s.stored(0,"manifest.prev.json").unwrap(),backup);
+        assert!(s.files(0)==files);
         assert_eq!(s.verified,verified);
     }
 }
@@ -137,10 +139,10 @@ fn missing_primary_load_recovers_previous_and_preserves_original_error(){
     s.configure(&json!({"seats":[s.data.residents.keys().next().unwrap()]})).unwrap();
     assert_eq!(storage(&mut s,"load")["code"],NO_SAVE);
     roundtrip(&mut s);
-    fs::remove_file(s.root.join("0.json")).unwrap();
+    fs::remove_file(s.root.join("slot-0/manifest.json")).unwrap();
     let loaded=storage(&mut s,"load");
     assert_eq!(loaded["result"],"ok");
     assert_eq!(loaded["save"]["previous"],true);
-    fs::write(s.root.join("0.prev"),"damaged").unwrap();
+    fs::write(s.root.join("slot-0/manifest.prev.json"),"damaged").unwrap();
     assert_eq!(storage(&mut s,"load")["code"],NO_SAVE);
 }

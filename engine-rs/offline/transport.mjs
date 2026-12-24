@@ -6,6 +6,7 @@ import {copyFileSync,readFileSync,mkdtempSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {c,opening} from './browser.mjs';
+import {repack,unpack} from './save.mjs';
 
 const binary='./target/release/county'+(process.platform==='win32'?'.exe':'');
 const base=mkdtempSync(join(tmpdir(),'manifest-'));
@@ -79,9 +80,9 @@ const [bytes,view,after,next]=await visit(async(post,menu)=>{
 await visit(async(post,menu)=>{
   const imported=await post('import',{slot:0,bytes:bytes.toString('base64')});
   assert.equal(imported.result,'ok',String(imported.code));
-  const invalid=JSON.parse(bytes);
-  invalid.manifest.shardDigests.state=broken(invalid.manifest.shardDigests.state);
-  const bad=await post('import',{slot:0,bytes:Buffer.from(JSON.stringify(invalid)).toString('base64')});
+  const invalid=unpack(bytes);
+  invalid.manifest.saveDigest=broken(invalid.manifest.saveDigest);
+  const bad=await post('import',{slot:0,bytes:repack(invalid).toString('base64')});
   assert.equal(bad.result,'rejected');
   assert.equal(bad.code,'E-SAVE-SHARD-DIGEST');
   assert.ok((await post('export',{slot:0})).equals(bytes));

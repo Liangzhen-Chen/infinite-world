@@ -63,7 +63,7 @@ fn reshape_projects_age_before_a_real_save_and_load(){
     s.game.verify_invariants(c).unwrap();
     let op=|save|json!({"route":"menu","body":{"payload":"act","save":save,"saveSlot":0}});
     assert_eq!(s.dispatch("act",op("save")).unwrap()["result"],"ok");
-    let bytes=fs::read_to_string(s.root.join("0.json")).unwrap();
+    let bytes=s.stored(0,"manifest.json").unwrap();
     assert_eq!(s.dispatch("act",op("load")).unwrap()["result"],"ok");
     assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
 }

@@ -3,19 +3,24 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {join,dirname,sep} from 'node:path';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {inspect} from './save.mjs';
 const root=process.env.COUNTY_PROTOCOL_TEMP;
-const files=readdirSync(root,{recursive:true}).filter(n=>n.endsWith(sep+'county'+sep+'0.json'));
+const files=readdirSync(root,{recursive:true}).filter(n=>n.endsWith(sep+'county'+sep+'slot-0'+sep+'manifest.json'));
 assert.equal(files.length,1);
 const read=path=>readFileSync(path,'utf8');
 const checksum=text=>createHash('sha256').update(text).digest('hex');
-const pack=JSON.parse(read(join(root,files[0])));
-const bytes=pack.shards[pack.manifest.shardDigests.state];
-assert.equal(checksum(bytes),pack.manifest.shardDigests.state);
+// 引擎读档时已核过各块。这里另算一遍盘上每块的摘要，并核它报出的清单就是盘上那一份。
+const slot=join(root,dirname(files[0]));
+const pack=inspect(slot);
+assert.deepEqual(pack.manifest,JSON.parse(read(join(root,files[0]))));
+for(const {rawSha256} of Object.values(pack.manifest.blocks))
+  assert.equal(checksum(readFileSync(join(slot,'blocks',rawSha256+'.bin'))),rawSha256);
+const bytes=pack.text;
 const minutePath=process.env.COUNTY_AUDIT_STATE;
 const minuteText=read(minutePath);
 const minuteHash=read(minutePath+'.sha256').trim().split(/\s+/)[0];
 assert.equal(checksum(minuteText),minuteHash);
-console.log('AUDIT raw digests',pack.manifest.shardDigests.state,minuteHash);
+console.log('AUDIT raw digests',pack.manifest.saveDigest,minuteHash);
 
 const daily=JSON.parse(bytes),piecewise=JSON.parse(minuteText);
 const genesis=read('target/day0/state.json');

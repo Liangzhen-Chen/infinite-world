@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright-core';
+import { inspect } from './save.mjs';
 
 const json = path => JSON.parse(readFileSync(path,'utf8'));
 const sample = json('target/craft-case.json');
@@ -28,8 +29,7 @@ async function play(browser,tag,code,reason,batches,asked) {
   const original = tag==='zero';
   const {at,dt} = original ? {at:sample.start,dt:sample.dt} : json('target/craft-'+tag+'-time.json');
   const root = mkdtempSync(join(tmpdir(),'county-craft-save-'));
-  mkdirSync(join(root,'county'));
-  copyFileSync('target/craft-'+tag+'.json',join(root,'county','1.json'));
+  cpSync('target/craft-'+tag,join(root,'county'),{recursive:true});
   const host = spawn(process.execPath,[join(original?'..':site,'tools/host/serve.mjs')],{
     env:{...process.env,PORT:'0',IF_RESIDENT:sample.maker,IF_SAVE_ROOT:root},
     stdio:['ignore','pipe','inherit']
@@ -89,8 +89,7 @@ async function play(browser,tag,code,reason,batches,asked) {
       const expected = json('target/craft-expected.json');
       const [saved] = await click(page.locator('button[data-code="'+save.buttons.save+'"]'));
       assert.equal(saved.result,'ok');
-      const file = json(join(root,'county','1.json'));
-      const game = JSON.parse(file.shards[file.manifest.shardDigests.state]);
+      const game = inspect(join(root,'county','slot-1'),join(site,'engine-rs/target/day0')).state;
       assert.equal(game.minute,at+dt);
       const skill = game.actors[sample.maker].body.skills[expected.skill].stored;
       assert.equal(skill,expected.expected);

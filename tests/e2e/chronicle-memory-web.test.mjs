@@ -9,6 +9,7 @@ import { express } from '../support/express.mjs';
 import { installByteConstants } from '../../tools/host/transport/bytes.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 import { connect, initRust } from '../../engine-rs/bridge.mjs';
+import { unpack } from '../../engine-rs/offline/save.mjs';
 import { mountClient } from '../../tools/host/transport/client-route.mjs';
 import { createRouterCaps, routes } from '../../tools/host/transport/router.mjs';
 
@@ -193,7 +194,7 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   assert.match(pages[3],/59分钟/);
   t.diagnostic('四栏 DOM '+JSON.stringify(pages.map(text=>text.slice(0,230))));
   await b.slot('save');
-  const bytes=async()=>JSON.parse((await rpc.call('act',{route:'save_export',body:{slot:0}})).bytes);
+  const bytes=async()=>Buffer.from((await rpc.call('act',{route:'save_export',body:{slot:0}})).bytes,'base64');
   const packed=await bytes();
   await a.reload();
   await a.act('obligation.fulfill',{id:key,goods:food});
@@ -223,7 +224,7 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
   controls.set(maker,maker);
   await b.slot('load');
   assert.deepEqual(await b.book(),pages);
-  t.diagnostic('存读逐条一致 '+records.records.length+' '+packed.manifest.shardDigests.state);
+  t.diagnostic('存读逐条一致 '+records.records.length+' '+unpack(packed).manifest.saveDigest);
 
   // 正常往返完成后，仅破坏浏览器本次收到的一行，下一次从同一服务器重读。
   const damaged=records.records.find(r=>r.event?.type==='arrive');
@@ -343,7 +344,7 @@ test('从存粮加工、取水、采柴到开火，回退只读已核验的存�
   const saved=await p.slot('save');
   await p.act('time',{},{minutes:1});
   const latest=await p.slot('save');
-  writeFileSync(join(root,'county','0.json'),'partial');
+  writeFileSync(join(root,'county','slot-0','manifest.json'),'partial');
   const back=await p.slot('load');
   assert.equal(back.save.rollbackMinutes,latest.save.clockMinute-saved.save.clockMinute);
   assert.equal(back.save.clockMinute,saved.save.clockMinute);

@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
-import { saveAt, exportAt, unpack, findInShards } from '../support/wire-host.mjs';
+import { saveAt, exportAt, inspect, findInState } from '../support/wire-host.mjs';
 
 const REPO = new URL('../../', import.meta.url);
 const json = (/** @type {string} */ rel) => JSON.parse(readFileSync(new URL(rel, REPO), 'utf8'));
@@ -151,8 +151,8 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   const ledger = async (/** @type {number} */ slot) => {
     const saved = await saveAt(base, slot);
     assert.equal(saved.json?.result, 'ok', saved.text);
-    const pkg = unpack((await exportAt(base, slot)).buf);
-    const [st] = findInShards(pkg, (/** @type {any} */ o) => o.ledger?.goods !== undefined && o.minute === pkg.manifest.clockMinute);
+    const pkg = inspect((await exportAt(base, slot)).buf);
+    const [st] = findInState(pkg.state, (/** @type {any} */ o) => o.ledger?.goods !== undefined && o.minute === pkg.manifest.clockMinute);
     assert.ok(st, '导出包应有带账本键的状态');
     return st;
   };

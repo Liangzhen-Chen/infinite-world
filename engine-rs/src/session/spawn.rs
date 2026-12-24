@@ -182,8 +182,8 @@ fn invalid_newcomers_are_refused_without_touching_the_world(){
     // 存档里的编号、身体和自主时刻被改过，都不能读回。
     let state=json!(s.game);
     assert!(s.checked_state(serde_json::from_value(state.clone()).unwrap()).is_ok());
-    let slot=state["actors"][id]["entry"]["slot"].as_u64().unwrap();
-    for (path,value) in [("entry/slot",json!(slot+1)),("entry/slot",json!(0)),("entry",Value::Null),
+    let slot=state["actors"][id]["person_slot"].as_u64().unwrap();
+    for (path,value) in [("person_slot",json!(slot+1)),("person_slot",json!(0)),("person_slot",Value::Null),("origin_houses",json!([])),
         ("body/mass",json!(0)),("body/profile",json!(0)),("autonomous",json!(now+1)),("recall/buffer",json!(-1))]{
         let mut forged=state.clone();
         let actor=&mut forged["actors"][id];
@@ -191,8 +191,51 @@ fn invalid_newcomers_are_refused_without_touching_the_world(){
         else{*actor.pointer_mut(&format!("/{path}")).unwrap()=value.clone();}
         assert!(s.checked_state(serde_json::from_value(forged).unwrap()).is_err(),"accepted {path}={value}");
     }
-    // 居民不得自称新来的人。
+    // 居民不得和新来的人对调编号，也不得自报没有过的户。
     let mut forged=state.clone();
-    forged["actors"][&like]["entry"]=json!({"slot":0,"houses":[]});
+    forged["actors"][id]["person_slot"]=state["actors"][&like]["person_slot"].clone();
+    forged["actors"][&like]["person_slot"]=json!(slot);
     assert!(s.checked_state(serde_json::from_value(forged).unwrap()).is_err());
+    let mut forged=state.clone();
+    forged["actors"][&like]["origin_houses"].as_array_mut().unwrap().push(json!("household_forged"));
+    assert!(s.checked_state(serde_json::from_value(forged).unwrap()).is_err());
+}
+
+#[test]
+fn person_slot_preserved_across_v2_save_load(){
+    let mut s=session("slot");
+    let like=host(&s.data);
+    s.configure(&json!({"seats":[like]})).unwrap();
+    assert_eq!(s.game.step(&s.data,s.data.day)["result"],"ok");
+    let opened=s.game.names().to_vec();
+    // 姓名排在所有人之前。按姓名或到达时刻重排，全县编号都会后移一位。
+    let id="npc_a_first";
+    assert!(opened.iter().all(|n|id<n.as_str()));
+    let now=s.game.minute;
+    let home=json!(s.data.residents[&like].body.household.to_vec());
+    let slot=s.game.instantiate(&s.data,autonomous(spec(&s.data,id,&like,home,json!([])),now)).unwrap();
+    s.game.wake(id,now+1);
+    assert_eq!(slot.0,opened.len());
+    assert_eq!(s.game.step(&s.data,s.data.day)["result"],"ok");
+    // 每人记得的亲属，连同编号和它指的是谁。
+    let kin=|g:&Game|g.actors().ids().map(|i|g.actors()[i].recall.kin.iter()
+        .map(|k|(k.id,g.actors().name(k.id).to_owned())).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let before=kin(&s.game);
+    assert!(before.iter().flatten().any(|(i,_)|i.0>0),"no kin remembered yet");
+    let op=|op:&str|json!({"route":"menu","body":{"payload":"act","save":op,"saveSlot":0}});
+    assert_eq!(s.dispatch("act",op("save")).unwrap()["result"],"ok");
+    let names=s.game.names().to_vec();
+    assert_eq!(s.dispatch("act",op("load")).unwrap()["result"],"ok");
+    assert_eq!(s.game.names().to_vec(),names);
+    assert_eq!(names[..opened.len()],opened);
+    assert_eq!(s.game.actors().id(id),slot);
+    assert_eq!(kin(&s.game),before);
+    // 存档里逐人写着编号和稳定身份。
+    let raw=s.game.blocks(&s.data).unwrap();
+    let dict=save::Decoder::dictionary(&raw).unwrap();
+    #[derive(serde::Deserialize)]
+    struct Row{person_slot:usize,actor_key:String,id:String}
+    let rows:Vec<Row>=save::Decoder::new(&raw,&dict).block("actors").unwrap();
+    assert!(rows.iter().map(|r|(r.person_slot,&r.id)).eq(names.iter().enumerate()));
+    assert!(rows.iter().all(|r|r.actor_key==r.id));
 }

@@ -22,7 +22,7 @@ test('行为不变：开局、存槽、读档复演后，状态分片摘要 逐�
 
   const s1 = await saveAt(B, 1);
   assert.equal(s1.json?.result, 'ok', `存槽 1 未 ok：${s1.text}`);
-  const d1 = unpack((await exportAt(B, 1)).buf).manifest.shardDigests.state;
+  const d1 = unpack((await exportAt(B, 1)).buf).manifest.saveDigest;
   assert.equal(typeof d1, 'string', '存档清单缺 状态分片摘要');
 
   const w = await act(B, 'act_wait', {}, { minutes: 7 });
@@ -32,6 +32,6 @@ test('行为不变：开局、存槽、读档复演后，状态分片摘要 逐�
   assert.equal(l1.json?.result, 'ok', `读档 slot 1 未 ok（读档内部复演校验 状态分片摘要）：${l1.text}`);
   const s2 = await saveAt(B, 2);
   assert.equal(s2.json?.result, 'ok', `读档后存槽 2 未 ok：${s2.text}`);
-  const d2 = unpack((await exportAt(B, 2)).buf).manifest.shardDigests.state;
+  const d2 = unpack((await exportAt(B, 2)).buf).manifest.saveDigest;
   assert.equal(d2, d1, '读档复演后再存的 状态分片摘要 应与读档前存档逐字节相同');
 });

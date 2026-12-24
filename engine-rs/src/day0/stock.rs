@@ -95,7 +95,10 @@ impl Accounts{
                         (r["holder"]=="self"||r["holder"]=="worn_container"&&bag)).expect("no outfit slot");
                     lot["holding"]=slot["holdingKind"].clone();
                     if slot["holder"]=="self"{
-                        b["holdings"].as_array_mut().unwrap().push(json!({"kind":lot["holding"],"subject":id,"template":item}));
+                        // 随身携带由批次自己的 holding 说明，身上只登记穿戴。
+                        if lot["holding"]!=w.get("social","stow")["carryKind"]{
+                            b["holdings"].as_array_mut().unwrap().push(json!({"kind":lot["holding"],"subject":id,"template":item}));
+                        }
                         bag|=classes.contains(&rule["containerClass"]);
                     }
                 }

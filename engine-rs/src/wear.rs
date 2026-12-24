@@ -172,8 +172,7 @@ impl Game{
             if leg.qty>rest{legs.push(Leg{qty:leg.qty-rest,..leg});}
         }else{legs.push(leg);}
         let worn=updates.len()+split.len()+losses.len();
-        let holdings:Vec<_>=split.iter().map(|(_,_,lot)|serde_json::json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item})).collect();
-        self.post_take(c,id,&legs,Wear{issued,updates,split},holdings,losses.iter_mut().filter_map(|(inst,_,_)|inst.take()))?;
+        self.post_take(c,id,&legs,Wear{issued,updates,split},losses.iter_mut().filter_map(|(inst,_,_)|inst.take()))?;
         #[cfg(test)]
         if !losses.is_empty(){eprintln!("BREAK {} {id} {} spilled={spill}",self.minute,losses.len());}
         self.metrics.worn+=worn as u64;

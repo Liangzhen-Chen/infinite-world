@@ -1,10 +1,11 @@
 // 从仓库根运行 node engine-rs/offline/player-week.mjs。两版均先生成本版的 release 和 day0。
 // 每条采样只计 snapshot RPC 往返，测完再计算 UTF-8 字节数。没有见闻字段的旧版输出 null。
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { connect } from '../bridge.mjs';
+import { readSlot } from './save.mjs';
 import { testTempRoot, removeTempRoot } from '../../tests/support/temp-root.mjs';
 
 function itinerary(c,slots,markets){
@@ -137,7 +138,7 @@ export async function playerWeek(onView=(_view,_county)=>{}){
       assert.equal(saved.result,'ok',JSON.stringify(saved));
       assert.equal(saved.save.clockMinute,end);
       days.push({day:day+1,arrivals,job,slept:sleep.advancedMinutes,records:samples.at(-1).records,
-        viewBytes:samples.at(-1).viewBytes,saveBytes:statSync(join(root,'county','0.json')).size,
+        viewBytes:samples.at(-1).viewBytes,saveBytes:readSlot(join(root,'county','slot-0')).length,
         snapshots:stats(samples.slice(first))});
     }
     // 七日边界仍有效，另采一分钟确认单次见闻过期。这一帧单列，不计入七日均值。

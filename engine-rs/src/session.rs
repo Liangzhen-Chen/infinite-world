@@ -1,4 +1,4 @@
-use crate::{data::County, day0::{Day0, digest, rule}, game::Game, wire::{rejected, valid}};
+use crate::{data::County, day0::{Day0, digest, rule}, game::Game, save::{self,IdentityCodec,Layout,ManifestV2,Package,SaveCodec,Slot,Unreadable}, wire::{rejected, valid}};
 use serde_json::{json, Value};
 #[cfg(test)]
 mod digestion;
@@ -23,7 +23,9 @@ mod listings;
 mod hardening_017;
 #[cfg(test)]
 mod hardening_026;
-use std::{fs, io::Write, path::PathBuf};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::fs;
 
 const FORMAT: &str = "E-WIRE-ENVELOPE";
 const FAULT: &str = "E-ENGINE-FAULT";
@@ -33,6 +35,7 @@ const SIZE: &str = "E-SAVE-IMPORT-SIZE";
 const SLOT: &str = "E-SAVE-SLOT-INVALID";
 const NO_SAVE: &str = "E-SAVE-EMPTY";
 type Rpc = Result<Value, (i32, &'static str)>;
+const CODECS:[&dyn SaveCodec;1]=[&IdentityCodec];
 
 pub struct Session {
     d: Day0,
@@ -41,6 +44,7 @@ pub struct Session {
     slots: i64,
     limit: u64,
     root: PathBuf,
+    layout:Layout,
     controls:std::collections::BTreeSet<String>,
     // 仅记本会话写成或完整核验过的原文件摘要，不从磁盘旁证信任槽内容。
     verified:std::collections::BTreeMap<i64,(String,i64)>,
@@ -55,7 +59,8 @@ impl Session {
         let slots = rule(&d.rules, "host", "saveSlotCount")?.as_i64().ok_or(SLOT)?;
         let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
         if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
-        Ok(Self {game: Game::new(&data), d, data, root, slots, limit,verified:Default::default(),fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+        let layout=serde_json::from_value(rule(&d.rules,"saveLayout","files")?.clone())?;
+        Ok(Self {game: Game::new(&data), d, data, root, layout, slots, limit,verified:Default::default(),fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
     }
 
     // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
@@ -190,55 +195,84 @@ impl Session {
         Ok(result)
     }
 
+    #[cfg(test)]
     fn encode(&self, game: &Game, slot: i64) -> Result<String, &'static str> {
-        if game.panicked{return Err(FAULT);}
-        let shard = serde_json::to_string(game).map_err(|_| CORRUPT)?;
-        let hash = digest(&shard);
-        let manifest = json!({"slot":slot, "clockMinute":game.minute, "version":env!("CARGO_PKG_VERSION"),
-            "world": self.d.manifest.world_digest, "day0":self.d.manifest.state_digest,
-            "seed":self.d.manifest.seed,"shardDigests":{"state":hash}});
-        let shards=json!({(hash):shard});
-        let package = json!({"format":self.d.wire["exportFormat"],"manifest":manifest,"shards":shards});
-        let text = package.to_string();
-        let overhead = json!({"slot":self.slots,"bytes":""}).to_string().len() as u64;
-        if (text.len() as u64).div_ceil(3) * 4 + overhead > self.limit { return Err(SIZE); }
-        Ok(text)
+        Ok(save::to_base64(&self.pack(game,slot)?.bytes()))
     }
+
+    // 线上与导出文件同一份单文件包。协议是文本，外面套一层 base64。
+    fn pack(&self,game:&Game,slot:i64)->Result<Package,&'static str>{
+        if game.panicked{return Err(FAULT);}
+        let raw=game.blocks(&self.data).map_err(|e|{eprintln!("SAVE encode: {e}");CORRUPT})?;
+        let header=ManifestV2{format:self.format().into(),slot,clock_minute:game.minute,engine_version:env!("CARGO_PKG_VERSION").into(),
+            engine_rules_digest:save::engine_rules_digest(),data_packs_digest:self.d.manifest.world_digest.clone(),
+            day0:self.d.manifest.state_digest.clone(),seed:self.d.manifest.seed,
+            blocks:Default::default(),merkle_root:String::new(),save_digest:String::new()};
+        let package=Package::seal(header,&raw,&IdentityCodec);
+        let overhead = json!({"slot":self.slots,"bytes":""}).to_string().len() as u64;
+        if (package.bytes().len() as u64).div_ceil(3) * 4 + overhead > self.limit { return Err(SIZE); }
+        Ok(package)
+    }
+    fn format(&self)->&str{self.d.wire["exportFormat"].as_str().unwrap_or_default()}
 
     fn restore(&self, text: &str) -> Result<Game, &'static str> {
         if text.len() as u64 > self.limit { return Err(SIZE); }
-        let pack: Value = serde_json::from_str(text).map_err(|_| CORRUPT)?;
-        let m = &pack["manifest"];
-        if pack["format"] != self.d.wire["exportFormat"] { return Err(CORRUPT); }
-        if m["version"] != env!("CARGO_PKG_VERSION") || m["world"] != self.d.manifest.world_digest
-            || m["day0"] != self.d.manifest.state_digest || m["seed"] != self.d.manifest.seed {
+        self.unpack(&Package::parse(&save::from_base64(text).ok_or(CORRUPT)?).ok_or(CORRUPT)?)
+    }
+
+    // 读档的唯一入口。身份、摘要、局面与重编码逐项核过才交出局面，另核席位是否归本会话。
+    fn unpack(&self,package:&Package)->Result<Game,&'static str>{
+        let fresh=self.examine(package)?;
+        if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(CORRUPT);}
+        Ok(fresh)
+    }
+
+    fn examine(&self,package:&Package)->Result<Game,&'static str>{
+        let m=&package.manifest;
+        if m.format!=self.format(){return Err(CORRUPT);}
+        if m.engine_version!=env!("CARGO_PKG_VERSION")||m.engine_rules_digest!=save::engine_rules_digest()
+            ||m.data_packs_digest!=self.d.manifest.world_digest||m.day0!=self.d.manifest.state_digest||m.seed!=self.d.manifest.seed{
             return Err(MISMATCH);
         }
-        let slot = self.slot(&m["slot"])?;
-        let hash = m["shardDigests"]["state"].as_str().ok_or(CORRUPT)?;
-        let shard = pack["shards"][hash].as_str().ok_or(CORRUPT)?;
-        if digest(shard) != hash { return Err(CORRUPT); }
-        let persisted:Game=serde_json::from_str(shard).map_err(|_|CORRUPT)?;
-        let fresh=self.checked_state(persisted)?;
-        if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(CORRUPT);}
-        if self.encode(&fresh, slot)? != text { return Err(CORRUPT); }
+        self.slot(&json!(m.slot))?;
+        let raw=package.raw(&CODECS).ok_or(CORRUPT)?;
+        let fresh=self.checked_state(Game::from_blocks(&self.data,&raw).ok_or(CORRUPT)?)?;
+        // 清单与各块都要能由还原出的局面重新写出同样的字节。
+        if self.pack(&fresh,m.slot)?.bytes()!=package.bytes(){return Err(CORRUPT);}
         Ok(fresh)
+    }
+
+    // 只读查档。文件是导出的存档，目录是本地存档槽。核验与读档同一条路，不写任何东西。
+    // 不核席位归属：查档的人不接管这一局。
+    pub fn inspect(&self,path:&std::path::Path,mut out:impl std::io::Write)->Result<(),Box<dyn std::error::Error>>{
+        let package=if path.is_dir(){
+            let name=path.file_name().and_then(|n|n.to_str()).ok_or(NO_SAVE)?;
+            let slot=(0..self.slots).map(|n|Slot::new(std::path::Path::new(""),&self.layout,n,self.limit)).position(|s|s.is_named(name)).ok_or(SLOT)?;
+            let root=path.parent().unwrap_or(std::path::Path::new(""));
+            let package=Slot::new(root,&self.layout,slot as i64,self.limit).read(&self.layout.manifest).map_err(refusal)?;
+            if package.manifest.slot!=slot as i64{return Err(CORRUPT.into());}
+            package
+        }else{
+            if std::fs::metadata(path)?.len()>self.limit{return Err(SIZE.into());}
+            Package::parse(&std::fs::read(path)?).ok_or(CORRUPT)?
+        };
+        let game=self.examine(&package)?;
+        serde_json::to_writer(&mut out,&package.manifest)?;
+        out.write_all(b"\n")?;
+        serde_json::to_writer(&mut out,&game)?;
+        out.write_all(b"\n")?;
+        Ok(out.flush()?)
     }
 
     fn slot(&self, v: &Value) -> Result<i64, &'static str> {
         v.as_i64().filter(|n| (0..self.slots).contains(n)).ok_or(SLOT)
     }
 
-    fn slot_bytes(&self,path:&std::path::Path)->Result<String,&'static str>{
-        let meta=fs::symlink_metadata(path).map_err(|_|NO_SAVE)?;
-        if !meta.is_file()||meta.len()>self.limit{return Err(CORRUPT);}
-        fs::read_to_string(path).map_err(|_|CORRUPT)
-    }
-
-    fn verify_slot(&self,bytes:&str,slot:i64)->Result<Game,&'static str>{
-        let restored=self.restore(bytes)?;
-        if serde_json::from_str::<Value>(&bytes).map_err(|_|CORRUPT)?["manifest"]["slot"]!=slot{return Err(CORRUPT);}
-        Ok(restored)
+    fn read_slot(&self,at:&Slot<'_>,name:&str,slot:i64)->Result<(Package,Game),&'static str>{
+        let package=at.read(name).map_err(refusal)?;
+        if package.manifest.slot!=slot{return Err(CORRUPT);}
+        let game=self.unpack(&package)?;
+        Ok((package,game))
     }
 
     fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {
@@ -247,7 +281,7 @@ impl Session {
             body["save"].as_str().ok_or(FORMAT)?
         } else { route };
         let slot = self.slot(&body[if route == "menu" { "saveSlot" } else { "slot" }])?;
-        let path = self.root.join(format!("{slot}.json"));
+        let at=Slot::new(&self.root,&self.layout,slot,self.limit);
         let mut previous=false;
         let clock = match op {
             "save" | "save_import" => {
@@ -258,17 +292,17 @@ impl Session {
                 let started=std::time::Instant::now();
                 self.validate_state(source)?;
                 if self.metrics{eprintln!("INVARIANTS minute={} elapsed={:?}",source.minute,started.elapsed());}
-                let bytes = self.encode(source, slot)?;
-                const WRITE:&str="E-SAVE-WRITE-FAIL";
-                fs::create_dir_all(&self.root).map_err(|_| WRITE)?;
-                if let Ok(old)=self.slot_bytes(&path){
-                    // 常规覆盖只比完整文件摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
-                    if self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(&old))||self.verify_slot(&old,slot).is_ok(){
-                        replace_file(&path.with_extension("prev"),&old).map_err(|_|WRITE)?;
-                    }
+                let package=self.pack(source,slot)?;
+                // 离线比较压缩器用的未压缩规范包。只在诊断时打开，写不成不影响存档。
+                if let Some(dump)=std::env::var_os("COUNTY_DUMP_RAW_SAVE"){
+                    if let Err(e)=std::fs::write(&dump,package.bytes()){eprintln!("SAVE raw dump: {e}");}
                 }
-                replace_file(&path,&bytes).map_err(|_|WRITE)?;
-                self.verified.insert(slot,(digest(&bytes),source.minute));
+                // 常规覆盖只比整包摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
+                let old=at.read(&self.layout.manifest).ok().filter(|old|
+                    self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(old.bytes()))
+                        ||old.manifest.slot==slot&&self.unpack(old).is_ok());
+                at.write(&package,old.as_ref().map(|p|&p.manifest)).map_err(|_|"E-SAVE-WRITE-FAIL")?;
+                self.verified.insert(slot,(digest(package.bytes()),source.minute));
                 let minute=source.minute;
                 // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
                 if self.fault.is_some(){
@@ -277,20 +311,15 @@ impl Session {
                 minute
             }
             "load" | "save_export" => {
-                let read=|path:&std::path::Path|{
-                    let bytes=self.slot_bytes(path)?;
-                    let game=self.verify_slot(&bytes,slot)?;
-                    Ok((bytes,game))
-                };
-                let (bytes,restored)=match read(&path){
+                let (package,restored)=match self.read_slot(&at,&self.layout.manifest,slot){
                     Err(code @ (NO_SAVE|CORRUPT)) if op=="load"=>{
                         previous=true;
-                        read(&path.with_extension("prev")).map_err(|_|code)?
+                        self.read_slot(&at,&self.layout.prev_manifest,slot).map_err(|_|code)?
                     }
                     other=>other?,
                 };
-                if !previous{self.verified.insert(slot,(digest(&bytes),restored.minute));}
-                if op == "save_export" { return Ok(json!({"bytes":bytes})); }
+                if !previous{self.verified.insert(slot,(digest(package.bytes()),restored.minute));}
+                if op == "save_export" { return Ok(json!({"bytes":save::to_base64(&package.bytes())})); }
                 self.game = restored;
                 self.game.minute
             }
@@ -310,31 +339,14 @@ impl Session {
     }
 }
 
-fn replace_file(path:&std::path::Path,text:&str)->std::io::Result<()>{
-    use std::sync::atomic::{AtomicU64,Ordering};
-    static NEXT:AtomicU64=AtomicU64::new(0);
-    let (tmp,mut file)=loop{
-        let seq=NEXT.fetch_add(1,Ordering::Relaxed);
-        let tmp=path.with_extension(format!("{}.{seq}.tmp",std::process::id()));
-        match fs::File::create_new(&tmp){
-            Ok(f)=>break (tmp,f),
-            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>continue,
-            Err(e)=>return Err(e),
-        }
-    };
-    let write=file.write_all(text.as_bytes()).and_then(|_|file.sync_all());
-    drop(file);
-    let result=write.and_then(|_|fs::rename(&tmp,path));
-    if result.is_err(){let _=fs::remove_file(tmp);}
-    #[cfg(unix)]
-    let result=result.and_then(|_|fs::File::open(path.parent().unwrap_or(std::path::Path::new(".")))?.sync_all());
-    result
-}
+fn refusal(why:Unreadable)->&'static str{match why{Unreadable::Missing=>NO_SAVE,Unreadable::Corrupt=>CORRUPT}}
 
 type Table = serde_json::Map<String, Value>;
 
 #[cfg(test)]
 mod health;
+#[cfg(test)]
+mod save_v2;
 #[cfg(test)]
 mod second_push_013b;
 #[cfg(test)]

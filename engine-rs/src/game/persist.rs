@@ -1,0 +1,196 @@
+//! 世界状态与存档块的对应。块名和块内容是格式的一部分，2A 各卡按块接手。
+use super::*;
+use crate::{data::Parameters,index::ActorKey,save::{Blocks,Decoder,Encoder}};
+use serde::{Deserialize,Serializer};
+use std::collections::VecDeque;
+
+// 写端借用、读端取得所有权，字段只列一次。
+macro_rules! block{($view:ident,$row:ident{$($field:ident:$kind:ty),*$(,)?})=>{
+    #[derive(Serialize)]
+    struct $view<'a>{$($field:&'a $kind),*}
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct $row{$($field:$kind),*}
+}}
+block!{CoreView,Core{
+    minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,seats:BTreeSet<String>,created:Value,
+    abandoned:Sealed<BTreeSet<String>>,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
+}}
+block!{DealsView,Deals{obligations:obligation::Book,offers:Offers,offer_seq:u64}}
+block!{GroundView,Ground{fields:regrowth::Fields,hearths:Table<(i64,i64)>}}
+
+// 人物编号随人持久化。读档按编号还原，不靠姓名或到达时刻重排。
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row{person_slot:u32,actor_key:ActorKey,id:String,actor:Actor}
+
+struct Roster<'a>{people:&'a Population,c:&'a County,now:i64}
+impl Serialize for Roster<'_>{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        s.collect_seq(self.people.ids().map(|i|{
+            let id=self.people.name(i);
+            Row{person_slot:i.0 as u32,actor_key:ActorKey::of(id),id:id.into(),actor:self.people[i].stored(self.c,&self.c.parameters,self.now)}
+        }))
+    }
+}
+impl Actor{
+    // 写进存档的样子。过期即不存在，与内存何时清扫无关。原人不动。
+    fn stored(&self,c:&County,p:&Parameters,now:i64)->Self{
+        let mut a=Clone::clone(self);
+        a.forget_lapsed(p,now);
+        a.keep_foreign_names(c);
+        a
+    }
+}
+
+impl Game{
+    // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
+    pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
+        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields,abandoned,obligations,offers,offer_seq,
+            events,halt,stopped,metrics:_,panicked:_,watch_seat:_,occupants:_,due:_,dependent:_,travel:_,weather:_,
+            #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
+        let mut out=Encoder::default();
+        out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped})?;
+        out.block("actors",&Roster{people:actors,c,now:*minute})?;
+        out.block("ledger",ledger)?;
+        out.block("agreements_offers",&DealsView{obligations,offers,offer_seq})?;
+        out.block("fields_hearths",&GroundView{fields,hearths})?;
+        let mut blocks=out.seal();
+        // 遭遇（含秒级游标）与消息箱的位置先占好，由 2A-2 和 S7 填。
+        for name in RESERVED{blocks.insert(name.into(),vec![]);}
+        Ok(blocks)
+    }
+
+    // 只还原权威状态。派生索引和各项核验由读档入口统一做。
+    pub(crate) fn from_blocks(c:&County,blocks:&Blocks)->Option<Self>{
+        if blocks.len()!=BLOCKS||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
+        let dict=Decoder::dictionary(blocks)?;
+        let from=Decoder::new(blocks,&dict);
+        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped}=from.block("core").ok()?;
+        let Deals{obligations,offers,offer_seq}=from.block("agreements_offers").ok()?;
+        let Ground{fields,hearths}=from.block("fields_hearths").ok()?;
+        let rows=from.block::<Vec<Row>>("actors").ok()?.into_iter().map(|r|
+            r.actor_key.names(&r.id).then_some((Person(r.person_slot as usize),r.id,r.actor))).collect::<Option<Vec<_>>>()?;
+        Some(Self{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,fields,hearths,
+            actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?,..Self::new(c)})
+    }
+}
+const RESERVED:[&str;2]=["encounter","mailbox"];
+const BLOCKS:usize=8;
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    fn world()->(County,Game){
+        let mut d=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+        let c=County::take(&mut d).unwrap();
+        let mut g=Game::new(&c);
+        g.resident_start(&c,[c.residents.keys().next().unwrap().clone()].into()).unwrap();
+        (c,g)
+    }
+    fn copy(c:&County,g:&Game)->Game{
+        let mut g:Game=serde_json::from_value(json!(g)).unwrap();
+        g.restore_indexes(c).unwrap();
+        g
+    }
+
+    // 同一局面，清扫前后写出的字节一致。过期的行情、报价和见闻按 A-94 第 2、3 条照写，是登记在案的例外。
+    #[test]
+    fn saved_bytes_do_not_depend_on_when_memories_were_swept(){
+        let (c,mut g)=world();
+        let count=|g:&Game|g.actors.ids().map(|i|&g.actors[i]).fold([0usize;6],|mut n,a|{
+            let r=&a.recall;
+            for (n,k) in n.iter_mut().zip([r.people.len(),a.trials.len(),r.stock.len(),r.kin.len(),r.deals.len(),r.orders.len()]){*n+=k;}
+            n
+        });
+        let mut lapsed=[false;6];
+        // 各类记忆成形的日子不同。逐日往前走，每出现一类没验过的就验一次，直到六类都真的过期过。
+        while lapsed.contains(&false){
+            assert!(g.minute<c.at+c.parameters.stability,"some kind of memory never lapsed: {lapsed:?} {:?}",count(&g));
+            assert_eq!(g.step(&c,c.day)["result"],"ok");
+            let start=count(&g);
+            if start.iter().zip(&lapsed).all(|(n,done)|*done||*n==0){continue;}
+            for days in [0,1,10,400]{
+                let now=g.minute+days*c.day;
+                let [mut late,mut swept]=[copy(&c,&g),copy(&c,&g)];
+                for g in [&mut late,&mut swept]{g.minute=now;}
+                for i in swept.actors.ids(){
+                    let a=&mut swept.actors[i];
+                    a.expire_memories(&c.parameters,now);
+                    // 三类例外放回去。
+                    let b=&late.actors[i];
+                    a.recall.markets=b.recall.markets.clone();
+                    a.recall.prices=b.recall.prices.clone();
+                    a.observations=b.observations.clone();
+                }
+                let left=count(&swept);
+                for k in 0..6{lapsed[k]|=left[k]<start[k];}
+                assert_eq!(count(&late),start);
+                assert!(late.blocks(&c).unwrap()==swept.blocks(&c).unwrap(),"day {} later {days}",g.minute/c.day);
+            }
+        }
+    }
+
+    // 亲属按人物编号排，不按听到的先后。旧话全过期后，先听见编号大的，再听见或转述到编号小的。
+    #[test]
+    fn kin_reports_keep_person_order_however_they_were_heard(){
+        let (c,mut g)=world();
+        assert_eq!(g.step(&c,c.day)["result"],"ok");
+        g.minute+=c.parameters.stability*1000;
+        for i in g.actors.ids(){g.actors[i].expire_memories(&c.parameters,g.minute);}
+        let ids=|g:&Game,i:Person|g.actors[i].recall.kin.iter().map(|k|(k.id,k.direct)).collect::<Vec<_>>();
+        let names=g.names().clone();
+        let mut heard=0;
+        for i in g.actors.ids(){
+            let home=g.family_here(i).filter(|&j|j!=i&&!g.actors[j].lost&&g.actors[j].home.as_deref()==Some(g.actors[j].site())).collect::<Vec<_>>();
+            let &[low,..,high]=home.as_slice() else{continue};
+            for relayed in [false,true]{
+                let mut g=copy(&c,&g);
+                assert!(ids(&g,i).is_empty());
+                g.meet(&c,&names[high.0]);
+                assert_eq!(ids(&g,i),[(high,true)]);
+                if relayed{g.welcome(&c,&names[i.0]);}else{g.meet(&c,&names[low.0]);}
+                let kin=ids(&g,i);
+                assert!(kin.contains(&(low,!relayed))&&kin.contains(&(high,true)));
+                assert!(kin.is_sorted_by(|a,b|a.0<b.0),"{kin:?}");
+                heard+=1;
+            }
+            if heard>=8{break;}
+        }
+        assert!(heard>=8);
+    }
+
+    #[test]
+    fn carried_pieces_live_only_in_the_ledger_and_the_view_derives_them(){
+        let (c,mut g)=world();
+        for _ in 0..3{assert_eq!(g.step(&c,c.day)["result"],"ok");}
+        let carry=c.parameters.stow["carryKind"].as_str().unwrap();
+        // 玩家可选的每一种出身，开局模板里同样只有货物、没有随身边。
+        let births:Vec<_>=c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values()).collect();
+        assert!(births.iter().any(|t|t.lots.iter().any(|l|l.holding.as_deref()==Some(carry))));
+        for t in births{
+            assert!(t.body.holdings.iter().all(|e|e["kind"]!=carry),"{}",t.subject);
+        }
+        let mut pieces=0;
+        for i in g.actors().ids(){
+            let id=g.actors().name(i);
+            let own=&g.actors()[i].body.holdings;
+            assert!(own.iter().all(|e|e["kind"]!=carry),"{id}");
+            let held=g.ledger().held(id).filter(|(_,l)|l.place.is_none()&&l.holding.as_deref()==Some(carry)).collect::<Vec<_>>();
+            pieces+=held.len();
+            let shown=g.holdings(&c,id);
+            assert_eq!(shown[..own.len()],own[..]);
+            assert!(shown[own.len()..].iter().map(|e|e["subject"].as_str().unwrap()).eq(held.iter().map(|(_,l)|l.instance.as_deref().unwrap())));
+            assert!(shown[own.len()..].iter().all(|e|e["kind"]==carry&&e["template"].is_string()));
+        }
+        assert!(pieces>0);
+        let who=g.actors().ids().find(|&i|g.holdings(&c,g.actors().name(i)).iter().any(|e|e["kind"]==carry)).unwrap();
+        let edge=g.holdings(&c,g.actors().name(who)).into_iter().find(|e|e["kind"]==carry).unwrap();
+        g.verify_invariants(&c).unwrap();
+        let mut state=json!(g);
+        state["actors"][g.actors.name(who)]["body"]["holdings"].as_array_mut().unwrap().push(edge);
+        let mut forged:Game=serde_json::from_value(state).unwrap();
+        forged.restore_indexes(&c).unwrap();
+        assert!(forged.verify_invariants(&c).unwrap_err().contains("carry edge on body"));
+    }
+}

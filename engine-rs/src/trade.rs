@@ -712,12 +712,9 @@ impl Game {
         if !lot.spendable{return Err("why_set_aside");}
         if lot.place.is_some(){return Err("why_already_put_down");}
         if !lot.loose{
-            let instance=lot.instance.as_ref().ok_or("why_held_piece")?;
-            let actor=&self.actors()[owner];
             let carry=c.parameters.stow["carryKind"].as_str().ok_or(INVALID)?;
-            let mut edges=actor.body.holdings.iter().filter(|e|e["subject"]==*instance);
-            if lot.qty!=1||lot.holding.as_deref()!=Some(carry)||actor.activity().is_some()
-                ||edges.next().is_none_or(|e|e["kind"]!=carry)||edges.next().is_some(){return Err("why_held_piece");}
+            if lot.instance.is_none()||lot.qty!=1||lot.holding.as_deref()!=Some(carry)
+                ||self.actors()[owner].activity().is_some(){return Err("why_held_piece");}
         }
         if lot.good.is_some_and(|g|c.products.plain[g.0]){return Ok(());}
         let item=c.items.get(&lot.resource).filter(|r|r.trade).ok_or(DENIED)?;

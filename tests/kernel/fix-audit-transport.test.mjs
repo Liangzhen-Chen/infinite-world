@@ -6,7 +6,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { express } from '../support/express.mjs';
-import { startHost, view, act, saveAt, loadAt, exportAt, unpack } from '../support/wire-host.mjs';
+import { startHost, view, act, saveAt, loadAt, exportAt, unpack, inspect } from '../support/wire-host.mjs';
 import { testTempRoot } from '../support/temp-root.mjs';
 import { createRouterCaps } from '../../tools/host/transport/router.mjs';
 
@@ -182,7 +182,7 @@ test('空请求体也核上限：上限是 NaN 时流式与已解析两条路都
 
 // ===================== ② 读档后不留旧引用 =====================
 
-const slotState = (/** @type {any} */ pkg) => pkg.shards[pkg.manifest.shardDigests.state];
+const slotState = (/** @type {Buffer} */ buf) => inspect(buf).text;
 
 test('真实 HTTP：开局存槽 0 → 推进改状态 → 读槽 0 → 当前局存槽 1 → 导出槽 1，与槽 0 的摘要、时钟、state 一致，与推进后的不同', async () => {
   const h = await startHost({ saveRoot: testTempRoot('fat-load') });
@@ -195,15 +195,16 @@ test('真实 HTTP：开局存槽 0 → 推进改状态 → 读槽 0 → 当前�
     assert.equal((await loadAt(h.base, 0)).json.result, 'ok');
     assert.equal((await view(h.base)).json.self, null, '读档后回到开局：尚无化身');
     assert.equal((await saveAt(h.base, 1)).json.result, 'ok');
-    const slot0 = unpack((await exportAt(h.base, 0)).buf);
-    const slot1 = unpack((await exportAt(h.base, 1)).buf);
-    const advanced = unpack((await exportAt(h.base, 2)).buf);
-    assert.equal(slot1.manifest.shardDigests.state, slot0.manifest.shardDigests.state);
+    const bytes = [];
+    for (const slot of [0, 1, 2]) bytes.push((await exportAt(h.base, slot)).buf);
+    const [slot0, slot1, advanced] = bytes.map((buf) => unpack(buf));
+    const [state0, state1, stateAdvanced] = bytes.map(slotState);
+    assert.equal(slot1.manifest.saveDigest, slot0.manifest.saveDigest);
     assert.equal(slot1.manifest.clockMinute, slot0.manifest.clockMinute);
-    assert.equal(slotState(slot1), slotState(slot0));
-    assert.notEqual(slot1.manifest.shardDigests.state, advanced.manifest.shardDigests.state);
+    assert.equal(state1, state0);
+    assert.notEqual(slot1.manifest.saveDigest, advanced.manifest.saveDigest);
     assert.equal(advanced.manifest.clockMinute, slot0.manifest.clockMinute + 30);
-    assert.notEqual(slotState(slot1), slotState(advanced));
+    assert.notEqual(state1, stateAdvanced);
   } finally { await h.close(); }
 });
 

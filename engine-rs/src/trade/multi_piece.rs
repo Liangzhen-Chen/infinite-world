@@ -121,8 +121,10 @@ fn two_worn_tools_settle_once_with_instances_and_holdings_conserved(){
         let l=&g.ledger().goods()[&maker][&k];
         assert_eq!((l.qty,l.instance.as_deref(),l.wear),(1,Some(instance.as_str()),wear));
         assert!(!g.ledger().goods()[&payer].contains_key(&k));
-        assert_eq!(g.actors()[&maker].body.holdings.iter().filter(|e|e["subject"]==instance).count(),1);
-        assert!(!g.actors()[&payer].body.holdings.iter().any(|e|e["subject"]==instance));
+        assert_eq!(g.ledger().carried(&maker).filter(|l|l.instance.as_ref()==Some(&instance)).count(),1);
+        assert!(!g.ledger().carried(&payer).any(|l|l.instance.as_ref()==Some(&instance)));
+        assert_eq!(g.holdings(&c,&maker).iter().filter(|e|e["subject"]==instance).count(),1);
+        assert!(!g.holdings(&c,&payer).iter().any(|e|e["subject"]==instance));
     }
     assert_eq!(g.ledger().opening_totals(&c).unwrap(),totals);
     g.verify_invariants(&c).unwrap();

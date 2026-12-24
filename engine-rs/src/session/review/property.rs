@@ -32,9 +32,11 @@ fn used_container_follows_payment_and_checkpoint(){
         g.verify_invariants(c).unwrap();
         let l=&g.ledger().goods()[buyer.as_str()][&key];
         assert_eq!((l.instance.as_ref(),l.wear,&l.resource,l.qty),(Some(&instance),wear,&resource,1));
-        let owners:Vec<_>=g.actors().ids().filter(|&i|g.actors()[i].body.holdings.iter().any(|e|e["subject"]==instance))
-            .map(|i|g.actors().name(i).to_owned()).collect();
+        let owners:Vec<_>=g.ledger().goods().into_iter().filter(|(_,row)|row.values().any(|l|l.instance.as_ref()==Some(&instance)))
+            .map(|(who,_)|who.clone()).collect();
         assert_eq!(owners,[buyer.clone()]);
+        let shown:Vec<_>=g.actors().ids().map(|i|g.actors().name(i)).filter(|who|g.holdings(c,who).iter().any(|e|e["subject"]==instance)).collect();
+        assert_eq!(shown,[buyer.as_str()]);
         assert!(!g.ledger().held(seller).any(|(_,l)|l.instance.as_ref()==Some(&instance)));
     };
     check(&s.game);

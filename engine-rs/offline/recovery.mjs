@@ -2,7 +2,7 @@
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
-import {readFileSync,mkdtempSync,readlinkSync,copyFileSync,mkdirSync} from 'node:fs';
+import {readFileSync,mkdtempSync,readlinkSync,cpSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -92,8 +92,7 @@ await verify(seat);
 // 只用云端单测产生的真实在途快照。HTTP 端从菜单选择制作，检查报错、时钟与再次读档一致。
 const sample=JSON.parse(readFileSync('target/craft-case.json'));
 const root=mkdtempSync(join(tmpdir(),'county-craft-'));
-mkdirSync(join(root,'county'));
-copyFileSync('target/craft-before.json',join(root,'county','0.json'));
+cpSync('target/craft-before',join(root,'county'),{recursive:true});
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env:{...process.env,PORT:'0',IF_SAVE_ROOT:root,IF_RESIDENT:sample.maker},stdio:['ignore','pipe','inherit']});
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('网页宿主启动失败');})]);

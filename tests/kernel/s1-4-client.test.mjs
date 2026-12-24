@@ -128,7 +128,11 @@ test('menuOf 的 self：无化身为 null；有化身时账户与持有取自公
       const byAccount=(a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b));
       assert.deepEqual(self.accounts.map(({resource,purpose,balance})=>({resource,purpose,balance})).sort(byAccount),want.sort(byAccount));
       assert.ok(want.length>0);
-      assert.deepEqual(self.holdings,choice.body.holdings);
+      // 开局模板里的随身件只写在货物上，界面接在身上关系之后按货物键序列出。
+      const packed=choice.lots.filter(l=>l.owner===self.subject&&l.place===null&&l.holding===data.parameters.stow.carryKind)
+        .sort((a,b)=>a.key<b.key?-1:1).map(l=>({kind:l.holding,subject:l.instance,template:choice.created[l.instance]?.template??data.items[l.resource].item}));
+      assert.ok(packed.length>0);
+      assert.deepEqual(self.holdings,[...choice.body.holdings,...packed]);
       for(const a of self.accounts)assert.deepEqual(Object.keys(a).sort(),['balance','purpose','resource']);
     } finally { await live.close(); }
   } finally { removeTempRoot(root); }

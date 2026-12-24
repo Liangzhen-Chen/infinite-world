@@ -5,12 +5,14 @@ import { once } from 'node:events';
 import { testTempRoot } from './temp-root.mjs';
 import { join } from 'node:path';
 import { fileURLToPath,pathToFileURL } from 'node:url';
+import { inspect, repack, unpack } from '../../engine-rs/offline/save.mjs';
+export { inspect, repack, unpack };
 const REPO=fileURLToPath(new URL('../../',import.meta.url));
 export function copyRepo(){
   const root=testTempRoot('county-wire-');
   const repo=join(root,'repo');
   const exe=process.platform==='win32'?'county.exe':'county';
-  for(const path of ['world','tools/host','engine-rs/bridge.mjs','engine-rs/target/release/'+exe]){
+  for(const path of ['world','tools/host','engine-rs/bridge.mjs','engine-rs/offline/save.mjs','engine-rs/target/release/'+exe]){
     cpSync(join(REPO,path),join(repo,path),{recursive:true});
   }
   return {root,repo};
@@ -61,13 +63,8 @@ export const loadAt = (base, slot) => menu(base, { payload: 'act', save: 'load',
 export const exportAt = (base, slot) => post(base, 'save_export', { slot });
 export const importAt = (base, slot, buf) => post(base, 'save_import', { slot, bytes: Buffer.from(buf).toString('base64') });
 
-/** 解存档字节为 {format, manifest, shards}。 */
-export function unpack(buf) {
-  return JSON.parse(Buffer.from(buf).toString('utf8'));
-}
-
-/** 在存档各片（片文本按 JSON 解析）里找满足 pred 的对象；解析失败的片跳过。 */
-export function findInShards(pkg, pred) {
+/** 在存档局面里找满足 pred 的对象。 */
+export function findInState(state, pred) {
   const found = [];
   const walk = (node) => {
     if (node && typeof node === 'object') {
@@ -75,25 +72,33 @@ export function findInShards(pkg, pred) {
       for (const v of Object.values(node)) walk(v);
     }
   };
-  for (const text of Object.values(pkg.shards)) {
-    try { walk(JSON.parse(text)); } catch { /* 非 JSON 片忽略 */ }
-  }
+  walk(state);
   return found;
 }
 
 export async function stateAt(base){
   const saved=await saveAt(base,0);
   if(saved.json?.result!=='ok')throw Error(saved.text);
-  const pack=unpack((await exportAt(base,0)).buf);
-  return JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
+  return inspect((await exportAt(base,0)).buf).state;
 }
 
-export function tamperShardBytes(buf) {
+/** 一个人的持有清单按规则独立推出：身上登记的关系在前，账本里的随身件按账本键序在后，模板取创建记录，没有记录的取物品本身。 */
+export function holdingsOf(state, county, id) {
+  const own = state.actors[id].body.holdings;
+  const carry = county.parameters.stow.carryKind;
+  const goods = state.ledger.goods[id] ?? {};
+  const carried = Object.keys(goods).sort().map(key=>goods[key]).filter(l=>l.place===null&&l.holding===carry)
+    .map(l=>({kind:l.holding,subject:l.instance,template:state.created[l.instance]?.template??county.items[l.resource].item}));
+  if(own.some(e=>e.kind===carry))throw Error('随身件不应再登记在身上：'+id);
+  return [...own,...carried];
+}
+
+/** 翻转一个块正中的一个字节，清单原样不动。 */
+export function tamperBlockByte(buf) {
   const pkg = unpack(buf);
-  const key = Object.keys(pkg.shards)[0];
-  const text = pkg.shards[key];
-  const i = text.search(/[0-9a-zA-Z]/);
-  const c = text[i];
-  pkg.shards[key] = text.slice(0, i) + (c === '0' ? '1' : c === 'x' ? 'y' : 'x') + text.slice(i + 1);
-  return Buffer.from(JSON.stringify(pkg), 'utf8');
+  const name = Object.keys(pkg.blocks).find(k=>pkg.blocks[k].length>0);
+  const bytes = Buffer.from(pkg.blocks[name]);
+  bytes[bytes.length >> 1] ^= 1;
+  pkg.blocks[name] = bytes;
+  return repack(pkg);
 }

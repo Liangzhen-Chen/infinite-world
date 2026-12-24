@@ -130,10 +130,7 @@ fn rollback_ignores_corrupt_header_and_unrelated_live_clock(){
     s.storage("menu",&request("save")).unwrap();
     assert_eq!(s.game.step(&s.data,1)["result"],"ok");
     s.storage("menu",&request("save")).unwrap();
-    let path=s.root.join("0.json");
-    let mut damaged:Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    damaged["manifest"]["clockMinute"]=json!(start+s.data.day);
-    fs::write(&path,damaged.to_string()).unwrap();
+    s.redate(0,start+s.data.day);
     assert_eq!(s.game.step(&s.data,1)["result"],"ok");
     let warm=s.storage("menu",&request("load")).unwrap();
     assert_eq!(warm["save"]["clockMinute"],start);
@@ -145,8 +142,8 @@ fn rollback_ignores_corrupt_header_and_unrelated_live_clock(){
     assert_eq!(restored["save"]["day"],start/cold.data.day);
     assert_eq!(restored["save"]["minuteOfDay"],start%cold.data.day);
     assert!(restored["save"].get("rollbackMinutes").is_none());
-    fs::remove_file(path.with_extension("prev")).unwrap();
-    fs::remove_file(path).unwrap();
+    for name in ["manifest.prev.json","manifest.json"]{fs::remove_file(s.root.join("slot-0").join(name)).unwrap();}
+    fs::remove_dir_all(s.root.join("slot-0")).unwrap();
 }
 
 #[test]
