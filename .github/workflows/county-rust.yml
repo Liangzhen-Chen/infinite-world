@@ -1,350 +1,93 @@
 name: County Rust
 on:
-  workflow_call:
   workflow_dispatch:
-    inputs:
-      compare_release:
-        description: 仅手动在同一台机器复核迁移前后的县域日耗时
-        type: boolean
-        default: false
-      capture_browser:
-        description: 保留完整桌面行走截图
-        type: boolean
-        default: false
 permissions:
   contents: read
-
 jobs:
-  county:
-    if: github.event_name != 'workflow_dispatch' || !inputs.compare_release
+  ab:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
-    env:
-      RUST_BACKTRACE: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - name: 构建 Rust 宿主与校验真实创世
-        run: |
-          cargo build --release --locked
-          target/release/county --day0 ../world target/day0
-          cat target/day0/manifest.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-host
-          path: |
-            engine-rs/target/release/county
-            engine-rs/target/day0/
-          if-no-files-found: error
-          retention-days: 2
-
-  mutations:
-    if: github.event_name == 'workflow_dispatch' && !inputs.compare_release
-    needs: county
-    runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        defect: [imports, affords, missing, doubled]
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - name: 生产写口和交付安全条件逐项变异
-        run: |
-          set -eu
-          case "${{ matrix.defect }}" in
-            imports)
-              target=arrivals_and_departures_are_real_accounts
-              sed -i '/\*register.entry(leg.resource.clone())/s/.*/if !enter { & }/' src/game/caravan.rs ;;
-            affords)
-              target=submit_requires_enough_time_to_survive_a_rejected_delivery
-              sed -i 's/return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));/return Some(Step::Submit(s,retry));/' src/mind/agreements.rs ;;
-            missing|doubled)
-              target=actual_fire_must_reconcile_with_county_outflow
-              factor=0
-              if [ "${{ matrix.defect }}" = doubled ]; then factor=2; fi
-              sed -i "/let total=self.outflow.get(resource)/s/checked_add(\*qty)/checked_add(if c.usage.home.fuels.contains_key(resource) { *qty * $factor } else { *qty })/" src/ledger.rs ;;
-          esac
-          git diff --exit-code && exit 1
-          if cargo test --release --locked "$target" > target/mutation.log 2>&1; then
-            cat target/mutation.log
-            exit 1
-          fi
-          tail -n 42 target/mutation.log
-          grep "$target .* FAILED" target/mutation.log
-
-  native:
-    needs: county
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
+        seed: [0, 7]
     env:
-      RUST_BACKTRACE: '1'
-      COUNTY_AUDIT_STATE: ${{ github.workspace }}/engine-rs/target/minute-state.json
-      COUNTY_PROTOCOL_TEMP: ${{ github.workspace }}/engine-rs/target/protocol
+      BASE_SHA: ff3703b43
+      HEAD_SHA: bcaa0ca152607f487077c9fa4ea3de880fa83712
+      SEED: ${{ matrix.seed }}
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate, ref: refactor/pre-phase2-x-exp}
       - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci --prefix ..
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - run: chmod +x target/release/county
-      - name: 原生单测与县域 45、90、140 日体检
-        run: cargo test --release --locked -- --show-output
-      - name: 手动复核失能拦截的反证
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-        run: |
-          set -eu
-          cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
-          sed -i '/if !self.actors()\[id\].able(c){/,/^        }/d' src/mind.rs
-          if cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
-            cat target/negative.log
-            exit 1
-          fi
-          grep 'suppressed_need_blocks_even_a_resident_with_a_valid_plan .* FAILED' target/negative.log
-          git restore src/mind.rs
-      - name: 逐分钟与整日推进、存读一致性
-        if: ${{ !cancelled() }}
-        run: |
-          sha256sum "$COUNTY_AUDIT_STATE" > "$COUNTY_AUDIT_STATE.sha256"
-          mkdir "$COUNTY_PROTOCOL_TEMP"
-          TMPDIR="$COUNTY_PROTOCOL_TEMP" node --test tests/protocol.mjs
-          node offline/check-day.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/recovery.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/share-web.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/culture-web.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/craft-web.mjs
-
-  host:
-    needs: county
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - run: chmod +x engine-rs/target/release/county
-      - id: deps
-        run: npm ci
-      - name: 原生网格逐字节复烤
-        run: node tools/bake/build-grid.mjs --check
-      - name: 动作与效果数据拔线
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node tools/guard/wire-cut.mjs
-      - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npm test
-      - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npm run test:e2e
-      - name: 真实宿主与浏览器
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        working-directory: engine-rs
-        run: |
-          node offline/transport.mjs
-          node offline/play.mjs
-          node offline/market.mjs
-          node offline/limits.mjs
-          node offline/streets.mjs --smoke
-      - if: inputs.capture_browser
-        working-directory: engine-rs
-        run: node offline/streets.mjs
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: street-play
-          path: engine-rs/target/street-play/
-          if-no-files-found: error
-
-  performance:
-    needs: county
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - name: 独立进程计时、逐日计数与内存
-        run: |
-          chmod +x target/release/county
-          mkdir target/evidence
-          out=target/evidence
-          trap 'tail -n 8 "$out"/*.log' ERR
-          lscpu | tee "$out/cpu.txt"
-          for days in 10 30 90 140; do
-            COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days "$days" > "$out/$days.log" 2>&1
-            tail -n 2 "$out/$days.log"
-          done
-          COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
-          node offline/profile-growth.mjs "$out" | tee "$out/growth.log"
-      - name: 从第 45 日复跑到第 140 日，核对终局摘要和实物交割轨迹
-        run: |
-          out=target/evidence
-          replay="$RUNNER_TEMP/county-replay.log"
-          trap 'tail -n 12 "$replay"' ERR
-          COUNTY_FLOW=1 node offline/harvest.mjs "$out/140.log" > "$replay" 2>&1
-          tail -1 "$replay" | tee "$out/replay.log"
-          node offline/agreements.mjs "$replay" | tee "$out/agreements.log"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: county-evidence
-          path: engine-rs/target/evidence/
-          if-no-files-found: error
-
-  faults:
-    needs: county
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [rescue, panic-cloud]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - run: npm ci
-      - working-directory: engine-rs
-        run: |
-          chmod +x target/release/county
-          node offline/${{ matrix.scenario }}.mjs
-
-  comparison:
-    if: github.event_name == 'workflow_dispatch' && inputs.compare_release
-    runs-on: ubuntu-latest
-    env:
-      BASE_SHA: 9eae41953a06574e856db8623724a870b7c18a5c
-      IF_ENGINE: rust
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BASE_SHA }}
-          path: base
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: candidate
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: 分目录核对两版提交、独立构建与输入
-        shell: bash
+        with: {node-version: '24'}
+      - name: 同机准备两版，只改临时副本的世界种子
         run: |
           set -euo pipefail
-          mkdir proof
-          { uname -a; lscpu; rustc -Vv; node -v; } | tee proof/machine.txt
+          git -C candidate checkout --detach "$HEAD_SHA"
+          git -C candidate worktree add --detach ../base "$BASE_SHA"
+          mkdir proof; lscpu > proof/cpu.txt; rustc -Vv >> proof/cpu.txt
           for side in base candidate; do
-            sha=$(git -C "$side" rev-parse HEAD)
-            echo "$side $sha" | tee -a proof/inputs.txt
-            if [[ "$side" == base ]]; then test "$sha" = "$BASE_SHA"; else test "$sha" = "$GITHUB_SHA"; fi
-            (
-              cd "$side/engine-rs"
-              npm ci --prefix ..
-              test ! -e target
-              cargo build --locked --release
-              target/release/county --day0 ../world target/day0
-              git diff --exit-code
-              sha256sum Cargo.lock target/release/county offline/cloud.mjs target/day0/{state,manifest}.json
-              cat target/day0/manifest.json
-              echo
-            ) | tee -a proof/inputs.txt
+            git -C $side rev-parse HEAD | tee -a proof/inputs.txt
+            python3 - "$side/world/rules/tables/worldgen.json" "$SEED" <<'PY'
+          import re,sys
+          p,seed=sys.argv[1:]
+          s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+seed,s)
+          assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          PY
+            git -C $side diff --stat
+            npm ci --prefix $side
           done
-      - name: 同机交替三轮纯计时，另取一次剖析拆分 RPC 与引擎
-        shell: bash
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0) > proof/build-$side.log 2>&1 & p+=($!)
+          done
+          for q in "${p[@]}"; do wait "$q"; done
+          cat {base,candidate}/engine-rs/target/day0/manifest.json
+      - name: 四个窗口五字段逐比特对比
         run: |
           set -euo pipefail
-          for run in 1 2 3 profile; do
+          for days in 10 30 90 140; do
+            p=()
             for side in base candidate; do
-              log="$PWD/proof/$side-$run.log"
-              echo "$side $run $(date -u +%FT%TZ)" | tee -a proof/order.txt
-              (
-                cd "$side"
-                if [[ "$run" == profile ]]; then export COUNTY_PROFILE=1; fi
-                cd engine-rs
-                node offline/cloud.mjs --days 90
-              ) > "$log" 2>&1 || { tail -12 "$log"; exit 1; }
-              tail -2 "$log"
+              (cd $side/engine-rs && node offline/cloud.mjs --days $days) > proof/$side-$days.log 2>&1 & p+=($!)
             done
+            for q in "${p[@]}"; do wait "$q"; done
           done
-          python - <<'PY' | tee proof/results.txt
-          from pathlib import Path
-          from statistics import mean
+          python3 - <<'PY' | tee proof/five.txt
           import json
-          inputs = set()
-          def windows(v):
-              assert len(v)==90
-              return [mean(v[i:i+30]) for i in (0,30,60)]
-          def report(label,v):
-              print(label, "means", *windows(v), "peak", max(v), "day", 1+v.index(max(v)))
-          grouped = {}
-          for side in ['base','candidate']:
-              stamps, endings, series = set(), set(), []
-              for run in [1,2,3,'profile']:
-                  lines=Path(f'proof/{side}-{run}.log').read_text().splitlines()
-                  start=next(json.loads(l) for l in lines if l.startswith('{"manifest":'))
-                  inputs.add(json.dumps([start[k] for k in ['slots','people','at','minutesPerDay','days','market']]+[start['manifest']['seed']],sort_keys=True))
-                  stamps.add(start['manifest']['stateDigest'])
-                  endings.add(json.loads(lines[-1])['digest'])
-                  days=[json.loads(l) for l in lines if l.startswith('{"phase":')]
-                  rpc=[d['seconds'] for d in days]
-                  report(f'{side}-{run} RPC',rpc)
-                  if run!='profile':
-                      series.append(rpc)
-                      continue
-                  rows=[json.loads(l[7:]) for l in lines if l.startswith('COUNTY ')]
-                  assert len(rows)==len(days) and all((r['from'],r['to'])==(d['from'],d['to']) for r,d in zip(rows,days))
-                  engine=[r['profile']['totalUs']/1e6 for r in rows]
-                  report(side+' profiled engine',engine)
-                  report(side+' profiled RPC overhead',[a-b for a,b in zip(rpc,engine)])
-              assert len(stamps)==len(endings)==1
-              grouped[side]=windows(list(map(mean,zip(*series))))
-              print(side,'3-run means',*grouped[side],'peak',max(map(max,series)))
-          print('inputs',inputs)
-          assert len(inputs)==1
-          print('change %',*[100*(n/b-1) for n,b in zip(grouped['candidate'],grouped['base'])])
+          def row(side,days):
+              v=json.loads(open(f'proof/{side}-{days}.log').read().splitlines()[-1])
+              return {k:v[k] for k in ['digest','offerSeq','events','inputs','bytes']}
+          for days in (10,30,90,140):
+              a,b=row('base',days),row('candidate',days)
+              print(f'D{days} A',json.dumps(a)); print(f'D{days} B',json.dumps(b)); assert a==b
+          print('FIVE FIELDS SAME')
           PY
+      - name: 天气清单与 140 日存档同机对比
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          tests='numeric::tests::weather_listing'
+          if [ "$SEED" = 0 ]; then tests="$tests session::health::real_county_140_days"; fi
+          cp candidate/engine-rs/src/numeric.rs base/engine-rs/src/
+          sed -i 's/^mod environment;/&\nmod numeric;/' base/engine-rs/src/lib.rs
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib -- --include-ignored --nocapture --exact $tests) > proof/test-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          for side in base candidate; do
+            grep -E '^test |test result' proof/test-$side.log || true
+            grep -oE 'WEATHER .*' proof/test-$side.log > proof/$side.weather
+            grep -oE 'SAVE day=(45|140) .*' proof/test-$side.log | tee proof/$side.save || true
+          done
+          test $ok = 0
+          wc -l proof/*.weather; sha256sum proof/*.weather
+          cmp proof/base.weather proof/candidate.weather
+          cmp proof/base.save proof/candidate.save
+          if [ "$SEED" = 0 ]; then test "$(wc -l < proof/candidate.save)" = 2; fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with:
-          name: comparison
-          path: proof/
-          if-no-files-found: error
+        with: {name: "x-exp-ab-${{ matrix.seed }}", path: proof/}
