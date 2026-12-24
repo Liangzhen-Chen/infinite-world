@@ -13,7 +13,7 @@ jobs:
         seed: [0, 7]
     env:
       BASE_SHA: ff3703b43
-      HEAD_SHA: bcaa0ca152607f487077c9fa4ea3de880fa83712
+      HEAD_SHA: 73827fd6ee42108114c8e1f9d44612536511802e
       SEED: ${{ matrix.seed }}
     steps:
       - uses: actions/checkout@v4
