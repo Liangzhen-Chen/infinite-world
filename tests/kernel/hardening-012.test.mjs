@@ -124,7 +124,7 @@ test('slot rollback shows the actual earlier minute, also after process loss',as
   const wait=(await send(view)).menu.find(r=>r.op==='time');
   assert.equal((await send({payload:'act',act:wait.act,numbers:{minutes:wait.numbers.minutes.min}})).result,'ok');
   assert.ok((await send(store)).save.clockMinute>old);
-  const slot=join(save,'county','0.json');
+  const slot=join(save,'county','slot-0','manifest.json');
   writeFileSync(slot,'partial');
   const load=async selector=>{
     const done=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().save==='load');
@@ -146,7 +146,7 @@ test('slot rollback shows the actual earlier minute, also after process loss',as
     await page.locator('.recovery:visible').waitFor();
     await load('.recovery ');
   }
-  writeFileSync(join(save,'county','0.prev'),'partial');
+  writeFileSync(join(save,'county','slot-0','manifest.prev.json'),'partial');
   assert.equal((await send({...store,save:'load'})).code,'E-SAVE-SHARD-DIGEST');
 });
 

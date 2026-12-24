@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {connect} from '../bridge.mjs';
+import {inspect} from './save.mjs';
 import {c} from './browser.mjs';
 
 const lines=readFileSync(process.argv[2],'utf8').trim().split('\n');
 const {root}=JSON.parse(lines.find(l=>l.startsWith('{"manifest":')));
 const target=JSON.parse(lines.at(-1));
-const read=()=>JSON.parse(readFileSync(join(root,'county','1.json')));
-const pack=read();
-const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
+const read=()=>inspect(join(root,'county','slot-1'));
+const {state}=read();
 const live=Object.keys(c.residents).filter(id=>!state.actors[id].lost);
 process.env.COUNTY_METRICS='1';
 if (!process.env.COUNTY_FLOW) {
@@ -33,6 +33,6 @@ try{
     assert.equal(r.advancedMinutes,c.day);
   }
   await save('save');
-  assert.equal(read().manifest.shardDigests.state,target.digest);
+  assert.equal(read().manifest.saveDigest,target.digest);
   console.log('HARVEST-REPLAY',target.minute,target.digest);
 }finally{rpc.close();}

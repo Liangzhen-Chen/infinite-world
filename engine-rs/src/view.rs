@@ -302,7 +302,7 @@ impl Game {
                     fields.remove("heat");
                     row
                 }).collect::<Vec<_>>(),
-                "carried":carried,"stored":stored,"needs":needs,"holdings":v.body.holdings,"skills":skills});
+                "carried":carried,"stored":stored,"needs":needs,"holdings":self.holdings(c,id),"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
         let menu=self.menu(c,opening,id);
         out["menu"]=Value::Array(menu.rows);

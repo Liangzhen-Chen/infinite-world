@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { startHost, view, act, stateAt, loadAt } from '../support/wire-host.mjs';
+import { readFileSync } from 'node:fs';
+import { startHost, view, act, stateAt, loadAt, holdingsOf } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 // 预算（卡文目标）：三步合计墙钟毫秒。同一测试内独立开局 RUNS 次（各自全新临时存档根与全新 init），取三步合计的最小值对验收线断言，
@@ -46,12 +47,13 @@ test('FIX-0C：真实开局三步合计 < 2.5 s（3 次取最小）；持有边�
   const h = runs[runs.length - 1].h;
 
   // 读档先核对账本和持有边，再从权威状态重建派生索引。
+  const {county} = JSON.parse(readFileSync(new URL('../../engine-rs/target/day0/state.json', import.meta.url), 'utf8'));
   const holdings = async () => {
-    const {actors} = await stateAt(h.base);
-    const rows = Object.entries(actors).map(([id, actor]) => [id, /** @type {any} */ (actor).body.holdings]);
+    const state = await stateAt(h.base);
+    const rows = Object.keys(state.actors).map((id) => [id, holdingsOf(state, county, id)]);
     assert.ok(rows.some(([, edges]) => edges.length > 0));
     const {self} = (await view(h.base)).json;
-    assert.deepEqual(self.holdings, actors[self.subject].body.holdings);
+    assert.deepEqual(self.holdings, holdingsOf(state, county, self.subject));
     return rows;
   };
   const before = await holdings();

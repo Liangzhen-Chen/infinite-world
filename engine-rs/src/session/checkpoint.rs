@@ -112,15 +112,21 @@ impl Session {
         let site_count=c.geo.names.len();
         let goods=c.products.names.len();
         // 入户与授权不再绑定本人开局的那一户，只认世上确有的户和人。
+        // 只有没有开局模板的新来者能带来新户，其余人自称的户一律要在名册里。
         let houses:std::collections::BTreeSet<_>=c.residents.values().chain(c.visitors.values()).map(|r|&r.body)
             .chain(birth.map(|t|&t.body)).flat_map(|b|&b.household)
-            .chain(point.actors().ids().flat_map(|i|point.actors()[i].entry_houses())).collect();
+            .chain(point.actors().ids().filter(|&i|point.opening_body(c,point.actors().name(i)).is_none())
+                .flat_map(|i|point.actors()[i].origin_houses())).collect();
         let distinct=|keys:&[String]|keys.iter().enumerate().all(|(k,h)|!keys[..k].contains(h));
         for i in point.actors().ids(){
             let id=point.actors().name(i);
             let a=&point.actors()[i];
             let b=&a.body;
-            verify_actor_body(c,a,point.opening_body(c,id),now).map_err(|_|CORRUPT)?;
+            let opening=point.opening_body(c,id);
+            verify_actor_body(c,a,opening,now).map_err(|_|CORRUPT)?;
+            let origins=a.origin_houses();
+            if !distinct(origins)||origins.iter().any(|h|!houses.contains(h))
+                ||opening.is_some_and(|b|!origins.starts_with(&b.household)){return Err(CORRUPT);}
             let seated=point.seats.contains(id);
             let edges=b.holdings.iter().filter(|h|h["kind"]==c.parameters.seat);
             if edges.clone().any(|h|h["subject"]!=id)||edges.count()!=usize::from(seated)
@@ -149,6 +155,7 @@ impl Session {
                 ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq())
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
+                ||a.recall.kin.windows(2).any(|pair|pair[0].id>=pair[1].id)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
                 ||a.recall.kin.iter().any(|k|k.id.0>=point.names().len()||k.id==i||k.seen.minute>now||k.courses.len()!=b.needs.len()||
                     k.species!=point.actors()[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||

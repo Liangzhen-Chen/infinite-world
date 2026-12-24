@@ -178,8 +178,8 @@ fn craft_input_eaten_while_working_and_menu_fault_recovery(){
     let mut web=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
     web.seats.remove(peer);
     web.resume_resident(peer,s.data.residents[peer].since,&s.data.parameters.seat);
-    fs::write("target/craft-before.json",s.encode(&web,0).unwrap()).unwrap();
-    fs::write("target/craft-zero.json",s.encode(&web,1).unwrap()).unwrap();
+    s.stage(&web,0,"before");
+    s.stage(&web,1,"zero");
     fs::write("target/craft-case.json",json!({"maker":maker,"dt":dt,"duration":duration,
         "recipe":recipe,"act":act,"start":s.game.minute}).to_string()).unwrap();
     // 同样的原料变动对居民也生效，读档重建依赖，无需等到原定完工时刻。
@@ -347,7 +347,7 @@ fn web_case(s:&Session,g:&Game,peer:&str,tag:&str,dt:i64){
     web.seats.remove(peer);
     web.resume_resident(peer,s.data.residents[peer].since,&s.data.parameters.seat);
     assert_eq!(web.actors()[peer].activity().as_ref().unwrap().due,web.minute+dt);
-    fs::write(format!("target/craft-{tag}.json"),s.encode(&web,1).unwrap()).unwrap();
+    s.stage(&web,1,tag);
     fs::write(format!("target/craft-{tag}-time.json"),json!({"at":web.minute,"dt":dt}).to_string()).unwrap();
 }
 

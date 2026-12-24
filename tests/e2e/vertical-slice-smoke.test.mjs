@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startHost, view, act, saveAt, loadAt, exportAt, importAt, unpack, tamperShardBytes } from '../support/wire-host.mjs';
+import { startHost, view, act, saveAt, loadAt, exportAt, importAt, unpack, inspect, holdingsOf, tamperBlockByte } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
 test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu 路由，replay 验 状态摘要）', async (t) => {
@@ -77,7 +77,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const rule = (name,key) => load('world/rules/tables/' + name + '.json').rows.find(r=>r.key===key).value;
     const vocab = name => dim('_vocab').families[name].entries;
     const c = load('engine-rs/target/day0/state.json').county;
-    const st = JSON.parse(pkg.shards[pkg.manifest.shardDigests.state]);
+    const st = inspect(e1.buf).state;
     const v = (await view(B)).json;
     const avatar = v.self.subject;
     const me = st.created[avatar];
@@ -86,8 +86,8 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.equal(me.template,ctx.slots.origin[0]);
     assert.equal(me.props.species,ctx.slots.species[0]);
     assert.deepEqual(st.seats,[avatar]);
-    const edges = st.actors[avatar].body.holdings;
-    assert.deepEqual(edges,v.self.holdings);
+    const edges = v.self.holdings;
+    assert.deepEqual(edges,holdingsOf(st,c,avatar));
     assert.deepEqual(edges.filter(e=>e.kind===c.parameters.seat).map(e=>e.subject),[avatar]);
     assert.deepEqual(edges.filter(e=>e.kind===rule('social','stow').lodgeKind).map(e=>e.subject),[ctx.slots.lodge[0]]);
     assert.equal(v.here.place,ctx.slots.lodge[0]);
@@ -151,7 +151,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.ok(['precipMm','windMps','windDirDeg','cloud','humidity'].every(k=>
       typeof now.weather[k]==='number' || (now.weather[k]===null && now.gaps.length>0)));
     ctx.now1=now;
-    ctx.d1=pkg.manifest.shardDigests.state;
+    ctx.d1=pkg.manifest.saveDigest;
   });
 
   await step(6, '读档后 恢复会话 验 状态摘要 逐字节一致；续玩时钟连续；导入与篡改', async () => {
@@ -163,7 +163,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const s2 = await saveAt(B, 2);
     assert.equal(s2.json?.result, 'ok', `读档后存槽 2 未 ok：${s2.text}`);
     const e2 = await exportAt(B, 2);
-    assert.equal(unpack(e2.buf).manifest.shardDigests.state, ctx.d1, '读档后立即再存的 状态摘要 应与读档前存档逐字节相同');
+    assert.equal(unpack(e2.buf).manifest.saveDigest, ctx.d1, '读档后立即再存的 状态摘要 应与读档前存档逐字节相同');
     // S2-T1：此刻是纯派生，复演回到同一时刻后 view.now 与存档前逐字节相同。
     const vr = await view(B);
     assert.equal(JSON.stringify(vr.json?.now), JSON.stringify(ctx.now1), '读档复演后 view.now 应与存档前逐字节相同');
@@ -183,7 +183,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const l3 = await loadAt(B, 3);
     assert.equal(l3.json?.result, 'ok', '导入后的槽 3 应可读档');
 
-    const bad = await importAt(B, 4, tamperShardBytes(ctx.bytes0));
+    const bad = await importAt(B, 4, tamperBlockByte(ctx.bytes0));
     assert.match(bad.text, /E-SAVE-SHARD-DIGEST/, '改一字节的导入应报 E-SAVE-SHARD-DIGEST');
   });
 });

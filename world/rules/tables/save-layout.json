@@ -37,10 +37,10 @@
   },
   {
    "key": "files",
-   "value": {"slotDirPrefix": "slot-", "manifest": "manifest.json", "prevManifest": "manifest.prev.json", "shardDir": "shards", "shardExt": ".json", "tmpSuffix": ".tmp"},
+   "value": {"slotDirPrefix": "slot-", "manifest": "manifest.json", "prevManifest": "manifest.prev.json", "shardDir": "blocks", "shardExt": ".bin", "tmpSuffix": ".tmp"},
    "source": "卷二十七 R27-4.8 :558（先写齐分片、原子改名提交清单、回退上一份完好清单）、R27-4.10 :562（槽位编号区分存档文件）；S1-1 卡 B2",
    "grade": "designed",
-   "basis": "卷文未定文件名与目录布局（草案 F:/dnd-tmp/draft-s1-1b2.md §1 末行），取 archive 旧布局名，属技术选型"
+   "basis": "卷文未定文件名与目录布局（草案 F:/dnd-tmp/draft-s1-1b2.md §1 末行），取 archive 旧布局名，属技术选型；分块目录与扩展名按存档 v2 的二进制内容寻址块改为 blocks 与 .bin（李白裁定 A-94 第 8 项）"
   }
  ]
 }

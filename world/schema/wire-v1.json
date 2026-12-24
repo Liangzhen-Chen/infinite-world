@@ -2,7 +2,7 @@
  "version": 1,
  "source": "卷二 §1.9 :972–:983（wire_route 四路、上下行 schema 只有一份数据源 world/schema/wire-v1.json）、:993（ReplyResult 只有代号、数值与实体 id）、:1012–:1016（存档四路）；S1-3 接口草案 §1 第 2、4、5 行与主会话裁定 Q3、Q5",
  "grade": "designed",
- "basis": "卷文定了四路与各载荷的内容，未定判别字段名、存读档代号来源与导出字节打包格式；按主会话裁定 Q3（载荷顶层判别字段三值，字段名 payload、save_op 二值不进 act_ 目录）与 Q5（导出 canonical({format, manifest, shards}) 的 UTF-8）定，属技术口径，已记卷二勘误（09de055ac:docs/卡档案/feat-s1-3b/开发.md）",
+ "basis": "卷文定了四路与各载荷的内容，未定判别字段名、存读档代号来源与导出字节打包格式；按主会话裁定 Q3（载荷顶层判别字段三值，字段名 payload、save_op 二值不进 act_ 目录）与 Q5（导出 canonical({format, manifest, shards}) 的 UTF-8）定，属技术口径，已记卷二勘误（09de055ac:docs/卡档案/feat-s1-3b/开发.md）；导出字节自 if-save-v2 起改为 IND2 二进制单文件包，协议内套一层 base64，encounterSecond 与 stopReason 为子日时钟预留的可选字段（李白裁定 A-94）",
  "enums": {
   "menu_payload": ["act", "report", "ui"],
   "save_op": ["save", "load"],
@@ -15,7 +15,7 @@
   "fact_price": ["price"],
   "fact_agreement": ["agreement"]
  },
- "exportFormat": "if-save-v1",
+ "exportFormat": "if-save-v2",
  "schemas": {
   "wire-up-menu-v1": {
    "discriminator": "payload",
@@ -74,6 +74,8 @@
     "advancedMinutes": {"type": "integer"},
     "stoppedByWatch": {"type": "boolean"},
     "watchSeat": {"type": "string", "maxLength": 48},
+    "encounterSecond": {"type": "integer"},
+    "stopReason": {"type": "string", "maxLength": 48},
     "save": {"type": "struct", "fields": {"slot": {"type": "integer"}, "clockMinute": {"type": "integer"}, "previous": {"type": "boolean"}, "day": {"type": "integer"}, "minuteOfDay": {"type": "integer"}, "rollbackMinutes": {"type": "integer"}}, "required": ["slot", "clockMinute"]},
     "memory": {"type":"struct","required":["observerId","records"],"fields":{
      "observerId":{"type":"string","maxLength":48},

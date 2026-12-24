@@ -27,6 +27,7 @@ mod mind;
 mod index;
 mod memory;
 mod practice;
+mod save;
 #[cfg(test)]
 mod regression;
 #[cfg(test)]

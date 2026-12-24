@@ -213,12 +213,18 @@ impl Actor{
         for e in &mut self.trials{e.stuck=None;}
     }
     pub(crate) fn expire_memories(&mut self,p:&Parameters,now:i64){
-        self.recall.people.retain(|f|f.time.fresh(p,now));
+        self.forget_lapsed(p,now);
         self.recall.prices.retain(|f|f.time.fresh(p,now));
         self.observations.retain(|o|o.trace().fresh(p,now));
+        self.recall.markets.retain(|e|e.time.fresh(p,now));
+    }
+    // 存盘也用它剔除过期项，写出的档与何时清扫无关。
+    // 上面三类暂不在内，存盘照写过期行（A-94 第 2、3 条）：过期的行情、见闻和报价还会影响下一次记忆怎么写，
+    // 存盘时先剔掉，读档续玩就与连续运行分岔。行情一条是 A-90 登记的已知缺陷，随行为单修好后移进来。
+    pub(crate) fn forget_lapsed(&mut self,p:&Parameters,now:i64){
+        self.recall.people.retain(|f|f.time.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
         self.recall.stock.retain(|e|e.time.fresh(p,now));
-        self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
         self.recall.deals.retain(|e|e.fresh(p,now));
         self.recall.orders.retain(|(_,_,t)|t.fresh(p,now));
@@ -302,12 +308,17 @@ impl Game{
                 let next=self.report(c,listener,speaker);
                 let now=self.minute;
                 let reports=&mut self.recall_at_mut(listener).kin;
-                if let Some(entry)=reports.iter_mut().find(|r|r.id==speaker){
-                    if !entry.direct||!entry.seen.fresh(&c.parameters,now)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
-                        entry.carried!=next.carried||entry.bids!=next.bids||entry.asks!=next.asks||entry.stall!=next.stall{
-                        *entry=next;
+                // 按人物编号排列，与存档同序，读档前后读到的次序一致。
+                match reports.binary_search_by_key(&speaker,|r|r.id){
+                    Ok(k)=>{
+                        let entry=&mut reports[k];
+                        if !entry.direct||!entry.seen.fresh(&c.parameters,now)||entry.wants!=next.wants||entry.courses!=next.courses||entry.medium!=next.medium||
+                            entry.carried!=next.carried||entry.bids!=next.bids||entry.asks!=next.asks||entry.stall!=next.stall{
+                            *entry=next;
+                        }
                     }
-                }else{reports.push(next);}
+                    Err(k)=>reports.insert(k,next),
+                }
             }
         }
     }
@@ -411,18 +422,18 @@ impl Game{
         for report in &sender.recall.kin{
             if report.id==to||self.minute-report.seen.minute>c.parameters.stability||
                 listener.family.binary_search(&report.id).is_err(){continue;}
-            let slot=listener.recall.kin.iter().position(|k|k.id==report.id);
-            if slot.is_some_and(|k|listener.recall.kin[k].seen.minute>=report.seen.minute){continue;}
+            let slot=listener.recall.kin.binary_search_by_key(&report.id,|k|k.id);
+            if slot.is_ok_and(|k|listener.recall.kin[k].seen.minute>=report.seen.minute){continue;}
             let mut next=report.clone();
             next.seen.repeats=0;
             next.direct=false;
             next.courses=listener.body.needs.iter().map(|n|sender.body.needs.iter().position(|v|v.id==n.id)
                 .map_or(Reported::default(),|i|report.courses[i])).collect();
-            changes.push((slot,next));
+            changes.push(next);
         }
         let target=&mut self.recall_at_mut(to).kin;
-        for (slot,next) in changes{
-            if let Some(i)=slot{target[i]=next;}else{target.push(next);}
+        for next in changes{
+            match target.binary_search_by_key(&next.id,|k|k.id){Ok(i)=>target[i]=next,Err(i)=>target.insert(i,next)}
         }
     }
 

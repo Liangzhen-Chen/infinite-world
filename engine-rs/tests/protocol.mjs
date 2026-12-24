@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from '../bridge.mjs';
+import { inspect } from '../offline/save.mjs';
 
 const { county, opening } = JSON.parse(readFileSync(new URL('../target/day0/state.json', import.meta.url)));
 const [row] = opening;
@@ -34,8 +35,7 @@ test('串行开局、完整一日推进与存档复演',async t=>{
   const save=save=>act({payload:'act',save,saveSlot:0});
   ok(await save('save'));
   const data=await rpc.call('act',{route:'save_export',body:{slot:0}});
-  const pack=JSON.parse(data.bytes);
-  const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
+  const {state}=inspect(Buffer.from(data.bytes,'base64'));
   assert.equal(Object.keys(state.actors).length,people);
   assert.ok(Object.keys(state.ledger.outflow).length);
   console.log('consumption',state.ledger.outflow,'active',Object.values(state.actors).filter(a=>a.activity).length);

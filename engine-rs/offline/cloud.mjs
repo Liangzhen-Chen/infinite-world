@@ -1,9 +1,10 @@
 // 李白安排云机执行。每段只计一次真实 release 进程 RPC，存读和输出在推进计时之外。
 import assert from 'node:assert/strict';
-import {mkdtempSync,statSync,readFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {connect} from '../bridge.mjs';
+import {inspect,readSlot} from './save.mjs';
 import {c,opening} from './browser.mjs';
 
 const [mode,arg,...extra]=process.argv.slice(2);
@@ -33,11 +34,8 @@ try{
   const manifest=JSON.parse(readFileSync('target/day0/manifest.json'));
   const market=c.parameters.market;
   log({manifest,root,slots,people,market,mode,days,at:c.at,minutesPerDay:c.day});
-  const path=join(root,'county','0.json');
-  const read=()=>{
-    const pack=JSON.parse(readFileSync(path));
-    return JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
-  };
+  const path=join(root,'county','slot-0');
+  const read=()=>inspect(path).state;
   // 取样按运行参数给出的日界。存档在 RPC 计时之外，不回读、不推进时间。
   const sampleDays=new Set(process.env.COUNTY_CENSUS?.split(',').map(Number));
   const replayDay=Math.min(...sampleDays);
@@ -76,14 +74,14 @@ try{
   const start=performance.now();
   const saved=await act({save:'save',saveSlot:0});
   const written=performance.now();
-  const bytes=statSync(path).size;
+  const bytes=readSlot(path).length;
   const load=performance.now();
   const loaded=await act({save:'load',saveSlot:0});
   const end=performance.now();
   assert.deepEqual(saved.save,loaded.save);
   assert.deepEqual(before,await view());
-  const pack=JSON.parse(readFileSync(path));
-  const state=JSON.parse(pack.shards[pack.manifest.shardDigests.state]);
+  const pack=inspect(path);
+  const {state}=pack;
   const routes=JSON.parse(readFileSync(new URL('../../world/rules/tables/economy/ledger.json',import.meta.url))).rows
     .find(row=>row.key==='externalMarkets').value;
   const locals=[...Object.keys(c.residents),before.self.subject];
@@ -128,7 +126,7 @@ try{
   }
   log({days,peak,peakDay:elapsedDays.indexOf(peak)+1,windows,alive:live,lost,causes,seatLost:state.actors[before.self.subject].lost,flow:c.regrowth.flow,plots});
   log({minute,saveMs:written-start,loadMs:end-load,bytes,inputs:state.inputs.length,events:state.events.length,
-    offset:state.offset,offerSeq:state.offer_seq,digest:pack.manifest.shardDigests.state,viewMatches:true});
+    offset:state.offset,offerSeq:state.offer_seq,digest:pack.manifest.saveDigest,viewMatches:true});
 } finally {rpc.close();}
 
 // 只数原始居民。存活、仍有自主权、正在行动、已安排下次醒来与达到致死阈值各自独立计数。

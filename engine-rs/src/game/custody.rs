@@ -23,19 +23,8 @@ impl<'a,T> IntoIterator for &'a Sealed<T> where &'a T:IntoIterator{
 }
 
 impl Body{
-    pub(super) fn holds(&self,subject:&str)->bool{
-        self.holdings.iter().any(|e|e["subject"]==subject)
-    }
     pub(super) fn attach(&mut self,edge:Value){self.holdings.0.push(edge);}
-    pub(super) fn detach(&mut self,subject:&str)->Option<Value>{
-        let mut edge=None;
-        self.holdings.0.retain(|e|{
-            let keep=e["subject"]!=subject;
-            if !keep{edge=Some(e.clone());}
-            keep
-        });
-        edge
-    }
+    pub(super) fn detach(&mut self,subject:&str){self.retain_edges(|e|e["subject"]!=subject);}
     pub(super) fn retain_edges(&mut self,keep:impl FnMut(&Value)->bool){self.holdings.0.retain(keep);}
     // 死亡解除当前同户和授权。曾属哪些户另记在 origin_houses。
     pub(super) fn leave_households(&mut self){
@@ -49,12 +38,17 @@ impl Actor{
         if let Err(k)=self.familiar.0.binary_search(&site){self.familiar.0.insert(k,site);}
         self.known.0.insert(c.geo.name(site).to_owned());
     }
-    // 县外地名没有地点编号，只能按原名留在 known 里随存档保存。
+    // 县外地名没有地点编号，只能按原名留在 known 里。
     pub(super) fn learn_names<'a>(&mut self,c:&County,names:impl IntoIterator<Item=&'a String>){
         for name in names{
             if let Some(&site)=c.geo.by_name.get(name){self.learn_place(c,site);}
             else{self.known.0.insert(name.clone());}
         }
+    }
+    // 存档里 known 只留县外地名，县内的由 familiar 说明。
+    pub(super) fn keep_foreign_names(&mut self,c:&County){self.known.0.retain(|name|!c.geo.by_name.contains_key(name));}
+    pub(super) fn restore_names(&mut self,c:&County){
+        self.known.0.extend(self.familiar.iter().filter_map(|s|c.geo.names.get(s.0)).cloned());
     }
     pub(super) fn forget_places(&mut self){
         self.known.0.clear();

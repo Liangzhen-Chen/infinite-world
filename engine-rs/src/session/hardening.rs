@@ -293,7 +293,7 @@ fn second_metabolic_failure_forbids_save(){
     let saved=s.dispatch("act",json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0}})).unwrap();
     assert_eq!(reply["code"],FAULT,"{reply} {saved}");
     assert_eq!(saved["code"],FAULT);
-    assert!(!s.root.join("0.json").exists());
+    assert!(!s.root.join("slot-0").exists());
 }
 
 #[test]
@@ -383,11 +383,18 @@ fn save(slot:i64,op:&str)->Value{json!({"route":"menu","body":{"payload":"act","
 #[test]
 fn stale_pid_files_cannot_block_a_save(){
     let mut s=open("pid");
-    fs::create_dir_all(&s.root).unwrap();
-    for suffix in ["".to_owned(),".0".to_owned()]{
-        fs::write(s.root.join(format!("0.{}{suffix}.tmp",std::process::id())),b"partial").unwrap();
+    let dir=s.root.join("slot-0");
+    fs::create_dir_all(dir.join("blocks")).unwrap();
+    // 清单和每个块都留下同进程号的残件，序号从头占起，新存档必须绕开。
+    let mut targets=vec![dir.join("manifest.json")];
+    targets.extend(s.pack(&s.game,0).unwrap().manifest.blocks.values().map(|b|dir.join("blocks").join(format!("{}.bin",b.raw_sha256))));
+    for path in targets{
+        for suffix in std::iter::once(String::new()).chain((0..64).map(|n|format!(".{n}"))){
+            fs::write(format!("{}.{}{suffix}.tmp",path.display(),std::process::id()),b"partial").unwrap();
+        }
     }
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
+    assert_eq!(s.stored(0,"manifest.json").unwrap(),s.encode(&s.game,0).unwrap());
 }
 
 #[test]
@@ -400,7 +407,7 @@ fn corrupt_overwrite_recovers_verified_previous_slot(){
     s.dispatch("step",json!({"minutes":1})).unwrap();
     assert_ne!(s.encode(&s.game,0).unwrap(),old);
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
-    fs::write(s.root.join("0.json"),b"partial").unwrap();
+    fs::write(s.root.join("slot-0/manifest.json"),b"partial").unwrap();
     let fallback=s.dispatch("act",save(0,"load")).unwrap();
     assert_eq!(fallback["result"],"ok");
     assert_eq!(fallback["save"]["clockMinute"],minute);
@@ -408,15 +415,13 @@ fn corrupt_overwrite_recovers_verified_previous_slot(){
     let export=s.dispatch("act",json!({"route":"save_export","body":{"slot":0}})).unwrap();
     s.dispatch("step",json!({"minutes":1})).unwrap();
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
-    assert_eq!(fs::read_to_string(s.root.join("0.prev")).unwrap(),old);
-    // 分片和摘要仍然配对，外部只改清单时间。不能把这份伪档当作已核验文件轮转。
-    let mut pack:Value=serde_json::from_str(&s.encode(&s.game,0).unwrap()).unwrap();
-    pack["manifest"]["clockMinute"]=json!(minute);
-    fs::write(s.root.join("0.json"),pack.to_string()).unwrap();
+    assert_eq!(s.stored(0,"manifest.prev.json").unwrap(),old);
+    // 分块和摘要仍然配对，外部只改清单时间。不能把这份伪档当作已核验文件轮转。
+    s.redate(0,minute);
     assert_eq!(s.dispatch("act",save(0,"save")).unwrap()["result"],"ok");
-    assert_eq!(fs::read_to_string(s.root.join("0.prev")).unwrap(),old);
-    fs::write(s.root.join("0.json"),b"partial").unwrap();
-    fs::write(s.root.join("0.prev"),b"partial").unwrap();
+    assert_eq!(s.stored(0,"manifest.prev.json").unwrap(),old);
+    fs::write(s.root.join("slot-0/manifest.json"),b"partial").unwrap();
+    fs::write(s.root.join("slot-0/manifest.prev.json"),b"partial").unwrap();
     let live=s.encode(&s.game,0).unwrap();
     assert_eq!(s.dispatch("act",save(0,"load")).unwrap()["code"],CORRUPT);
     assert_eq!(s.encode(&s.game,0).unwrap(),live);
@@ -436,7 +441,7 @@ fn compare_fresh_and_overwrite_save(){
             row.push(start.elapsed().as_secs_f64()*1000.);
             assert_eq!(result["result"],"ok");
         }
-        assert!(s.root.join(format!("{slot}.prev")).is_file());
+        assert!(s.root.join(format!("slot-{slot}/manifest.prev.json")).is_file());
     }
     println!("saveMs fresh={:?} overwrite={:?}",times[0],times[1]);
 }

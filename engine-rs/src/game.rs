@@ -8,6 +8,7 @@ pub(crate) mod regrowth;
 mod invariants;
 pub(crate) use invariants::verify_actor_body;
 mod custody;
+mod persist;
 mod spawn;
 pub(crate) use spawn::ActorSpec;
 pub(crate) use custody::Sealed;
@@ -100,9 +101,10 @@ pub struct Actor {
     #[serde(default,skip_serializing_if="Option::is_none")]
     walk_fraction:Option<WalkFraction>,
     pub home: Option<String>,
-    // 只为保持存档内容。引擎读 familiar，两者由 learn_place 一起改。
+    // 引擎读 familiar，两者由 learn_place 一起改。存档只写 familiar 编不了号的县外地名，读档时补全。
     pub known: Sealed<BTreeSet<String>>,
-    // 开局见闻在 compile 里转成 trials，之后恒为空。
+    // 开局见闻在 compile 里转成 trials，之后恒为空，不进存档。
+    #[serde(skip,default="emptied")]
     memory: Value,
     pub recall:crate::memory::Recall,
     pub observations:Vec<Observation>,
@@ -111,9 +113,7 @@ pub struct Actor {
     // 索引只缩小同户候选范围。当前位置与当前持有关系仍逐次重验。
     #[serde(skip)]
     pub(crate) family:Vec<Person>,
-    // 曾属的各户。死亡解除当前同户关系，但不会抹去别人记得的亲属。
-    // 过渡期不进存档，读档时由开局户籍和当前户籍补回。
-    #[serde(skip)]
+    // 曾属的各户，初始户籍在前。死亡解除当前同户关系，但不会抹去别人记得的亲属。
     origin_houses:Vec<String>,
     location:Site,
     pub autonomous: Option<i64>,
@@ -132,10 +132,9 @@ pub struct Actor {
     pub(crate) appearance_seed:u64,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub(crate) calendar:Option<String>,
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    entry:Option<spawn::Entry>,
 }
 fn unset(n:&u64)->bool{*n==0}
+fn emptied()->Value{json!({})}
 
 #[derive(Serialize, Clone,serde::Deserialize)]
 pub struct Observation {
@@ -391,6 +390,7 @@ impl Game {
 
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
         self.ledger.restore_owners(c,self.actors.names());
+        for i in self.actors.ids(){self.actors[i].restore_names(c);}
         self.restore_agreements();
         self.index_actors(c);
         self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq,self.minute)
@@ -610,12 +610,11 @@ impl Game {
         if moved&&self.seats.contains(id){self.remember(c,id,Event::Move);}
     }
 
-    // 账本暂存两腿，通过之后才移交携带边。边和实例在转移中均不重建。
+    // 随身件的持有人只记在账本批次上，过账即移交。
     pub(crate) fn hand_over(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.deliver(c,legs,None)
     }
     fn deliver(&mut self,c:&County,legs:&[Leg],partition:Option<Partition>)->Result<(),Refusal>{
-        let mut moves=Vec::new();
         for leg in legs {
             let (crate::ledger::Source::Lot(from,key),Some((to,None)))=(&leg.from,&leg.to) else{return Err(DENIED)};
             if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
@@ -625,27 +624,22 @@ impl Game {
                 released.spendable=true;
                 self.give_lot(c,from,key,&released,n)?;
             }else{self.handover(c,from,key,n)?;}
-            if let Some(instance)=&self.ledger.goods()[from.as_str()][key].instance{
-                if self.actors[to.as_str()].body.holds(instance){return Err(DENIED);}
-                moves.push((from,to,instance.clone()));
-            }
         }
+        let pieces:Vec<_>=if self.metrics.flow{legs.iter().filter_map(|leg|{
+            let (Source::Lot(from,key),Some((to,_)))=(&leg.from,&leg.to) else{return None};
+            Some((from,to,self.ledger.goods()[from.as_str()][key].instance.clone()?))
+        }).collect()}else{vec![]};
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
         else{self.post(c,legs)?;}
-        for (from,to,instance) in moves{
-            let edge=self.actors.get_mut(from).unwrap().body.detach(&instance).expect("verified carry edge");
-            self.actors.get_mut(to).unwrap().body.attach(edge);
-            if self.metrics.flow{
-                let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
-                eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
-            }
+        for (from,to,instance) in pieces{
+            let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
+            eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
         }
         Ok(())
     }
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.ledger.post(c,legs)?;
-        self.crafted_holdings(c,legs);
         if self.metrics.flow{
             for l in legs{
                 if let Some((holder,None))=&l.to{
@@ -656,25 +650,12 @@ impl Game {
         }
         Ok(())
     }
-    fn crafted_holdings(&mut self,c:&County,legs:&[Leg]){
-        let owners:BTreeSet<_>=legs.iter().filter(|l|matches!(l.from,Source::Craft)).filter_map(|l|l.to.as_ref().map(|p|p.0.as_str())).collect();
-        for owner in owners{
-            let Some(actor)=self.actors.get_mut(owner) else{continue};
-            for lot in self.ledger.carried(owner).filter(|l|l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()){
-                if lot.instance.as_ref().is_some_and(|instance|!actor.body.holds(instance)){
-                    actor.body.attach(json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item}));
-                }
-            }
-        }
-    }
     pub(crate) fn use_pieces(&mut self,c:&County,id:&str,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
         if used.is_empty(){return self.post(c,&legs);}
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
             .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
-        let outputs:Vec<_>=legs.iter().filter(|l|matches!(l.from,Source::Craft)).cloned().collect();
         let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
-        self.crafted_holdings(c,&outputs);
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
@@ -696,24 +677,33 @@ impl Game {
     }
 
     pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::wear::Wear,
-        added:Vec<Value>,lost:impl Iterator<Item=String>)->Result<(),Refusal>{
+        lost:impl Iterator<Item=String>)->Result<(),Refusal>{
         self.ledger.post_take(c,id,legs,self.minute/c.day,wear)?;
         let body=&mut self.actors.get_mut(id).unwrap().body;
-        for edge in added{body.attach(edge);}
         for instance in lost{body.detach(&instance);}
         Ok(())
     }
     pub(crate) fn set_holding(&mut self,c:&County,id:&str,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
-        let lot=self.ledger.set_holding(c,owner,key,held)?;
-        let Some(instance)=&lot.instance else{return Ok(())};
+        self.ledger.set_holding(c,owner,key,held)?;
+        let lot=&self.ledger.goods()[owner][key];
+        let Some(instance)=lot.instance.clone() else{return Ok(())};
+        // 身上只登记穿戴等专门的关系。随身携带由账本批次说明，不另记一份。
+        let edge=lot.holding.as_ref().filter(|kind|c.parameters.stow["carryKind"]!=**kind).map(|_|self.piece_edge(c,lot,&instance));
         let body=&mut self.actors.get_mut(id).unwrap().body;
-        body.detach(instance);
-        if let Some(kind)=&lot.holding{
-            let template=self.created.get(instance).and_then(|r|r.get("template")).cloned()
-                .unwrap_or_else(||json!(c.items[&lot.resource].item));
-            body.attach(json!({"subject":instance,"kind":kind,"template":template}));
-        }
+        body.detach(&instance);
+        if let Some(edge)=edge{body.attach(edge);}
         Ok(())
+    }
+    fn piece_edge(&self,c:&County,lot:&crate::ledger::Lot,instance:&str)->Value{
+        let template=self.created.get(instance).and_then(|r|r.get("template")).cloned()
+            .unwrap_or_else(||json!(c.items[&lot.resource].item));
+        json!({"subject":instance,"kind":lot.holding,"template":template})
+    }
+    // 界面看的持有清单。身上登记的关系在前，账本里的随身件按账本键序在后。
+    pub(crate) fn holdings(&self,c:&County,id:&str)->Vec<Value>{
+        let carried=self.ledger.carried(id).filter(|l|l.holding.is_some()&&l.holding.as_deref()==c.parameters.stow["carryKind"].as_str())
+            .filter_map(|l|Some(self.piece_edge(c,l,l.instance.as_deref()?)));
+        self.actors[id].body.holdings.iter().cloned().chain(carried).collect()
     }
 
     pub(crate) fn hearth(&self,owner:&str)->Option<(i64,i64)>{self.hearths.get(owner).copied()}
@@ -835,11 +825,11 @@ impl Game {
         Ok(json!({}))
     }
 
-    // 过渡期存档不含曾属的户。按初始户籍在前、当前户籍在后的次序补齐，已有记录不动。
+    // 有开局模板的人按初始户籍在前、当前户籍在后补齐，已有记录不动。
+    // 新来的人没有模板可对，只认他自己带的记录，缺漏由整盘核验报出。
     fn restore_houses(&mut self,c:&County){
         for i in self.actors.ids(){
-            let opening=self.opening_body(c,self.actors.name(i));
-            self.actors[i].trace_houses(opening);
+            if let Some(opening)=self.opening_body(c,self.actors.name(i)){self.actors[i].trace_houses(Some(opening));}
         }
     }
 

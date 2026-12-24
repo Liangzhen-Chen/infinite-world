@@ -1,5 +1,5 @@
 import { chromium } from 'playwright-core';
-import {readlinkSync,unlinkSync,existsSync} from 'node:fs';
+import {readlinkSync,rmSync,existsSync} from 'node:fs';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {cpSync,mkdirSync,readFileSync,writeFileSync,mkdtempSync,symlinkSync} from 'node:fs';
@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import assert from 'node:assert/strict';
 import {c,opening} from './browser.mjs';
+import {readSlot} from './save.mjs';
 
 const root=mkdtempSync(join(tmpdir(),'county-rescue-'));
 const crate=join(root,'engine-rs');
@@ -43,10 +44,10 @@ async function exercise(fault){
     const create={payload:'act',act:opening.act,slots:{place:0,lodge,species:0,origin:0}};
     assert.equal((await send(create)).result,'ok');
     const initial=await send(show);
-    const slot=join(save,'county','1.json');
+    const slot=join(save,'county','slot-1');
     assert.equal((await send({payload:'act',save:'save',saveSlot:1})).result,'ok');
-    const backup=readFileSync(slot);
-    unlinkSync(slot);
+    const backup=readSlot(slot);
+    rmSync(slot,{recursive:true});
     const code=fault?'E-ENGINE-FAULT':'E-ENGINE-LOST';
     const fail=async()=>{
       if(!fault){
@@ -67,7 +68,7 @@ async function exercise(fault){
       const reply=page.waitForResponse(r=>r.url().endsWith('/save_import'));
       const dialog=page.waitForEvent('filechooser');
       await button('导入备份存档').click();
-      await (await dialog).setFiles({name:'backup.json',mimeType:'application/json',buffer});
+      await (await dialog).setFiles({name:'backup.ind',mimeType:'application/octet-stream',buffer});
       return (await reply).json();
     };
     await fail();
@@ -77,10 +78,10 @@ async function exercise(fault){
     assert.equal((await upload(backup)).result,'ok');
     await page.locator('.recovery').waitFor({state:'hidden'});
     assert.deepEqual(await send(show),initial);
-    assert.deepEqual(readFileSync(slot),backup);
+    assert.deepEqual(readSlot(slot),backup);
     const wait=initial.menu.find(r=>r.op==='time');
     assert.equal((await send({payload:'act',act:wait.act,numbers:{minutes:wait.numbers.minutes.min}})).result,'ok');
-    unlinkSync(slot);
+    rmSync(slot,{recursive:true});
     await fail();
     await button('重新开局').click();
     await page.locator('.recovery').waitFor({state:'hidden'});
