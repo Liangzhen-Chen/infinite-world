@@ -4,9 +4,10 @@ on:
     branches: ['ci-run/p1-b-1']
 permissions:
   contents: read
+  actions: read
 env:
-  A_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
-  B_SHA: bb113319737b456a53a4b556ca14883e44bc0ba1
+  A_SHA: 98608cfef0d95bcbb29af4aa38d3f6bed0fa688f
+  B_SHA: 84fafa4beab6e0b03d1d3315ecb9f8225e14e98c
 defaults:
   run:
     shell: bash
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [windows-0, windows-7, heat-0, heat-7, save, abba-1, abba-2, abba-3, abba-4]
+        part: [windows-0, windows-7, heat-0, heat-7, save]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
@@ -120,3 +121,70 @@ jobs:
           if (cd engine-rs; cargo test --release --locked --lib "$target") > /tmp/red.log 2>&1; then cat /tmp/red.log; exit 1; fi
           grep -A3 'panicked at' /tmp/red.log || true
           grep -E "$target.*FAILED" /tmp/red.log
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: 292359294bcad27f66708c23a0dfab9554c7a2ef, path: base}
+      - uses: actions/checkout@v4
+        with: {ref: bb113319737b456a53a4b556ca14883e44bc0ba1, path: cand}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 取回 CI 原件，同机轮换计时。null 是基线原件的另一份拷贝
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          mkdir proof; lscpu > proof/cpu.txt
+          gh run download 51643017849 -R $GITHUB_REPOSITORY -n native-host -D base/engine-rs/target
+          gh run download 51643859243 -R $GITHUB_REPOSITORY -n native-host -D cand/engine-rs/target
+          chmod +x {base,cand}/engine-rs/target/release/county
+          cp -r base null
+          sha256sum {base,null,cand}/engine-rs/target/release/county | tee proof/sha.txt
+          go(){ (cd $1/engine-rs; taskset -c 1 node offline/cloud.mjs --days 60) > proof/$1-$2.log 2>&1; }
+          go base warm; go cand warm; go null warm
+          k=0; for s in base cand null  null cand base  cand null base  base null cand  null base cand  cand base null; do k=$((k+1)); go $s $(printf %02d $k); done
+          python3 - <<'PY' | tee proof/result.txt
+          import json,glob
+          v={s:[sum(json.loads(l)['seconds'] for l in open(p) if l.startswith('{"phase":"day"')) for p in sorted(glob.glob(f'proof/{s}-[0-9]*.log'))] for s in ('base','null','cand')}
+          m={s:sum(x)/len(x) for s,x in v.items()}
+          cpu=[l.split(':',1)[1].strip() for l in open('proof/cpu.txt') if 'Model name' in l][0]
+          print('SPEED',cpu,{s:['%.2f'%t for t in x] for s,x in v.items()},'null/base %.4f cand/base %.4f'%(m['null']/m['base'],m['cand']/m['base']),'best null %.4f cand %.4f'%(min(v['null'])/min(v['base']),min(v['cand'])/min(v['base'])))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: 'p1b-speed-${{ matrix.n }}', path: proof/}
+  instructions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 十日指令数与函数归因
+        env: {CARGO_PROFILE_RELEASE_DEBUG: line-tables-only}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq; sudo apt-get install -qq -y valgrind > /dev/null
+          mkdir proof; W=$PWD; p=()
+          for s in a b; do
+            (cd $s/engine-rs; cargo build --release --locked; target/release/county --day0 ../world target/day0
+             mv target/release/county target/release/real
+             printf '#!/bin/bash\nexec valgrind --tool=callgrind --callgrind-out-file=%s/proof/%s.cg %s/%s/engine-rs/target/release/real "$@"\n' "$W" $s "$W" $s > target/release/county
+             chmod +x target/release/county
+             node offline/cloud.mjs --days 10) > proof/$s.log 2>&1 & p+=($!)
+          done
+          for q in "${p[@]}"; do wait $q || { tail -20 proof/*.log; exit 1; }; done
+          for s in a b; do callgrind_annotate --threshold=95 proof/$s.cg > proof/$s.txt; done
+          for s in a b; do grep -E 'PROGRAM TOTALS' proof/$s.txt | sed "s/^/$s /"; done | tee proof/result.txt
+          for s in a b; do echo "== $s"; head -60 proof/$s.txt | tail -40; done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: p1b-instructions, path: proof/}
