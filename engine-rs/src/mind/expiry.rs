@@ -200,7 +200,7 @@ fn goods_the_family_needs_all_go_home_and_only_the_excess_is_spare(){
         let full=(reserve(whole[n])-base)/each;
         let excess=full/2+2;
         if full<=0||full*each+base-reserve(own.needs[n].awake)<each{continue;}
-        let mut stock:Vec<_>=p.g.ledger().goods().iter().flat_map(|(owner,row)|row.iter().map(move |(k,l)|(owner,k,l)))
+        let mut stock:Vec<_>=p.g.ledger().goods().into_iter().flat_map(|(owner,row)|row.iter().map(move |(k,l)|(owner,k,l)))
             .filter(|(_,_,l)|l.resource==*name&&l.loose&&l.spendable&&l.place.is_some()).collect();
         let Some(purpose)=stock.first().map(|s|s.2.purpose.clone()) else{continue};
         stock.retain(|s|s.2.purpose==purpose);
