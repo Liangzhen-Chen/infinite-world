@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   A_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
-  B_SHA: 808807cd3a97d040c08543c674084551367a9d3d
+  B_SHA: bb113319737b456a53a4b556ca14883e44bc0ba1
 defaults:
   run:
     shell: bash
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [windows-0, windows-7, heat-0, heat-7, save]
+        part: [windows-0, windows-7, heat-0, heat-7, save, abba-1, abba-2, abba-3, abba-4]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
@@ -79,6 +79,20 @@ jobs:
             sed "s/^/$s /" proof/norm-$s.txt
           done | tee proof/result.txt
           cmp proof/norm-a.txt proof/norm-b.txt && echo 'SAVE PASS' | tee -a proof/result.txt
+      - name: 绑核 ABBA、BAAB 计时，第 1–60 日
+        if: startsWith(matrix.part, 'abba')
+        run: |
+          set -euo pipefail
+          go(){ (cd $1/engine-rs; taskset -c 1 node offline/cloud.mjs --days 60) > proof/$1-$2.log 2>&1; }
+          go a warm; go b warm
+          k=0; for s in a b b a b a a b; do k=$((k+1)); go $s $k; done
+          python3 - <<'PY' | tee proof/result.txt
+          import json,glob
+          v={s:[sum(json.loads(l)['seconds'] for l in open(p) if l.startswith('{"phase":"day"')) for p in sorted(glob.glob(f'proof/{s}-[0-9].log'))] for s in 'ab'}
+          m={s:sum(x)/len(x) for s,x in v.items()}
+          cpu=[l.split(':',1)[1].strip() for l in open('proof/machine.txt') if 'Model name' in l][0]
+          print('ABBA',cpu,'A',['%.3f'%x for x in v['a']],'B',['%.3f'%x for x in v['b']],'B/A %.4f'%(m['b']/m['a']))
+          PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: {name: 'p1b-${{ matrix.part }}', path: proof/}
@@ -88,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        defect: [whitelist, mass, carrier, carrier-call, float, glob]
+        defect: [whitelist, mass, carrier, carrier-call, float, glob, optional]
     steps:
       - uses: actions/checkout@v4
       - name: 逐项拔除，目标测试必须先绿后红
