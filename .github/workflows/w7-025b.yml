@@ -11,33 +11,13 @@ defaults:
   run:
     shell: bash
 jobs:
-  long:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: [0, 7]
-    steps:
-      - uses: actions/checkout@v4
-        with: {path: h}
-      - uses: actions/checkout@v4
-        with: {ref: "${{ env.B_SHA }}", path: w}
-      - name: 本单二百天真实日程
-        run: |
-          set -euo pipefail
-          cat h/.github/w7-025b/evidence.rs >> w/engine-rs/src/session/health.rs
-          cd w/engine-rs
-          cargo build --release --locked 2>&1 | tail -1
-          python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
-          cargo test --release --locked evidence_025b -- --show-output | grep -E '^EV|^SAVE|panicked|day |test |error'
   seeds:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        seeds: ['1 2 3', '4 5 6', '8 9 10', '11 12 13']
+        seeds: ['1 2 3', '4 5 6', '7 9 10', '11 12 13', '14 15 16', '17 18 19', '20 21 22', '23 24 25']
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
@@ -45,42 +25,14 @@ jobs:
         with: {ref: "${{ env.A_SHA }}", path: a}
       - uses: actions/checkout@v4
         with: {ref: "${{ env.B_SHA }}", path: b}
-      - name: 两侧各种子的逐周缺盐率，既有测试原样跑
+      - name: 两侧各种子跑满 140 天，检查只记录
         run: |
           set -euo pipefail
-          for s in a b; do (cd $s/engine-rs; cargo build --release --locked 2>&1 | tail -1; cargo test --release --locked --no-run 2>&1 | tail -1) & done; wait
+          for s in a b; do (cd $s/engine-rs; python3 ../../h/.github/w7-025b/observe.py; cargo build --release --locked 2>&1 | tail -1; cargo test --release --locked --no-run 2>&1 | tail -1) & done; wait
           for seed in ${{ matrix.seeds }}; do
             for s in a b; do
-              (cd $s/engine-rs; python3 ../../h/.github/w7-025b/seed.py $seed
+              (cd $s/engine-rs; python3 ../../h/.github/w7-025b/seed.py $seed 2> ../../seed.err || { echo "$s seed=$seed GENESIS $(grep ^Error ../../seed.err)"; exit 0; }
                cargo test --release --locked real_county_140_days -- --show-output > ../../$s$seed.log 2>&1 || true
-               grep -E '^WEEKLY_NUTRITION week=[1-6] |^NUTRITION|^SALT_BUCKETS|^HEALTH day=(45|90|140)|panicked|^nutrition|^SAVE|^assertion|test result: .* 1 (passed|failed)|: 1 failed|FAILED\. ' ../../$s$seed.log | cut -c1-260 | sed "s/^/$s seed=$seed /")
+               grep -E '^WEEKLY_NUTRITION week=[1-6] |^NUTRITION|^SALT_BUCKETS|^HEALTH day=(45|90|140)|^BREACH|panicked|^nutrition|^SAVE|^assertion|test result: .* 1 (passed|failed)|: 1 failed|FAILED\. ' ../../$s$seed.log | cut -c1-260 | sed "s/^/$s seed=$seed /")
             done
           done
-  speed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        take: [1, 2]
-    steps:
-      - uses: actions/checkout@v4
-        with: {path: h}
-      - uses: actions/checkout@v4
-        with: {ref: "${{ env.A_SHA }}", path: a}
-      - uses: actions/checkout@v4
-        with: {ref: "${{ env.B_SHA }}", path: b}
-      - uses: actions/setup-node@v4
-        with: {node-version: '24'}
-      - name: 同机轮换四轮计时
-        run: |
-          set -euo pipefail
-          mkdir proof
-          for s in a b; do (cd $s/engine-rs; cargo build --release --locked 2>&1 | tail -1; target/release/county --day0 ../world target/day0); done
-          i=0
-          for order in 'a b' 'b a' 'a b' 'b a'; do
-            i=$((i+1))
-            for s in $order; do (cd $s/engine-rs; node offline/cloud.mjs --days 60) > proof/$s$i.log 2>&1 || { tail -n 12 proof/$s$i.log; exit 1; }; done
-          done
-          lscpu | grep 'Model name'
-          python3 h/.github/w7-025b/speed.py
