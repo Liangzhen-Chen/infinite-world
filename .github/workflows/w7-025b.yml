@@ -6,33 +6,33 @@ permissions:
   contents: read
 env:
   A_SHA: f20c9777732690c452c33d64cf739c5d19f4f3ec
-  B_SHA: 3b9ee6e1751ae909feed6ecaa338040623e0dcc6
+  B_SHA: c4312bbb41707bdb7737e5de3c153d586138c4d0
 defaults:
   run:
     shell: bash
 jobs:
-  seeds:
+  pairs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        seeds: ['1 2 3', '4 5 6', '7 9 10', '11 12 13', '14 15 16', '17 18 19', '20 21 22', '23 24 25']
+        seed: [0, 7, 16, 18, 20]
+        side: [a, b]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
       - uses: actions/checkout@v4
-        with: {ref: "${{ env.A_SHA }}", path: a}
-      - uses: actions/checkout@v4
-        with: {ref: "${{ env.B_SHA }}", path: b}
-      - name: 两侧各种子跑满 140 天，检查只记录
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: w}
+      - name: 六处住处各跑满 140 天，检查只记录
         run: |
           set -euo pipefail
-          for s in a b; do (cd $s/engine-rs; python3 ../../h/.github/w7-025b/observe.py; cargo build --release --locked 2>&1 | tail -1; cargo test --release --locked --no-run 2>&1 | tail -1) & done; wait
-          for seed in ${{ matrix.seeds }}; do
-            for s in a b; do
-              (cd $s/engine-rs; python3 ../../h/.github/w7-025b/seed.py $seed 2> ../../seed.err || { echo "$s seed=$seed GENESIS $(grep ^Error ../../seed.err)"; exit 0; }
-               cargo test --release --locked real_county_140_days -- --show-output > ../../$s$seed.log 2>&1 || true
-               grep -E '^WEEKLY_NUTRITION week=[1-6] |^NUTRITION|^SALT_BUCKETS|^HEALTH day=(45|90|140)|^BREACH|panicked|^nutrition|^SAVE|^assertion|test result: .* 1 (passed|failed)|: 1 failed|FAILED\. ' ../../$s$seed.log | cut -c1-260 | sed "s/^/$s seed=$seed /")
-            done
+          cd w/engine-rs
+          python3 ../../h/.github/w7-025b/observe.py
+          cargo build --release --locked 2>&1 | tail -1
+          bin=$(cargo test --release --locked --lib --no-run 2>&1 | grep -oE 'target/release[^)]*' | tail -1)
+          python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
+          seq 0 5 | xargs -P 3 -I{} sh -c "EV_LODGE={} $bin real_county_140_days --show-output > ../../{}.log 2>&1 || true"
+          for k in 0 1 2 3 4 5; do
+            grep -E '^WEEKLY_NUTRITION week=[1-6] |^HEALTH day=(45|90|140)|^BREACH|panicked|^SAVE' ../../$k.log | cut -c1-260 | sed "s/^/${{ matrix.side }} seed=$(( ${{ matrix.seed }} * 100 + k )) /"
           done
