@@ -6,14 +6,18 @@ permissions:
   contents: read
 env:
   A_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
-  B_SHA: 7d9b50229c1e6d2c62100b069e22463efb258be3
+  B_SHA: 2e70dd9173e384147ccaa0262261eb8d3c9317b6
 defaults:
   run:
     shell: bash
 jobs:
-  attribute:
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [windows-0, windows-7, save]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
@@ -23,20 +27,41 @@ jobs:
         with: {ref: '${{ env.B_SHA }}', path: b}
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
-      - name: 逐项撤回归因
+      - name: 同机构建两侧
         run: |
           mkdir proof
-          bash h/.github/p1a/build.sh 0
-          for v in markets trials orders; do
-            cp -a b no-$v
-            python3 h/.github/p1a/mutate.py $v no-$v/engine-rs
-            (cd no-$v/engine-rs; cargo build --release --locked 2>&1 | tail -1)
+          seed=0; [[ "${{ matrix.part }}" = *-7 ]] && seed=7
+          bash h/.github/p1a/build.sh $seed
+      - name: 四窗五字段与逐日计数
+        if: startsWith(matrix.part, 'windows')
+        run: |
+          set -euo pipefail
+          part=${{ matrix.part }}
+          for d in 10 30 90 140; do
+            pids=()
+            for s in a b; do
+              (cd $s/engine-rs; COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days $d) > proof/$s-$d.log 2>&1 & pids+=($!)
+            done
+            for p in "${pids[@]}"; do wait $p || { tail -n 12 proof/*-$d.log; exit 1; }; done
           done
-          sha256sum */engine-rs/target/release/county | tee proof/bin.txt
-          run(){ (cd $1/engine-rs; COUNTY_CENSUS=140 node offline/cloud.mjs --days 140) > proof/$1-140.log 2>&1; }
-          export -f run
-          printf '%s\n' a b no-markets no-trials no-orders | xargs -P 3 -I{} bash -c 'run {}' || { tail -n 5 proof/*-140.log; exit 1; }
-          python3 h/.github/p1a/drift.py b no-markets no-trials no-orders | tee proof/result.txt
+          python3 h/.github/p1a/report.py windows ${part#windows-} | tee proof/result.txt
+      - name: 一百四十日整包存档
+        if: matrix.part == 'save'
+        run: |
+          set -euo pipefail
+          for s in a b; do (cd $s/engine-rs; cargo test --release --locked --lib --no-run 2>&1 | tail -1); done
+          pids=()
+          for s in a b; do
+            (cd $s/engine-rs; cargo test --release --locked --lib real_county_140_days -- --nocapture) > proof/save-$s.log 2>&1 & pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait $p || { tail -n 20 proof/save-*.log; exit 1; }; done
+          for s in a b; do
+            grep 'test result: ok. 1 passed' proof/save-$s.log
+            grep -oE 'SAVE day=(45|140) .*' proof/save-$s.log > proof/s-$s.txt
+            test "$(wc -l < proof/s-$s.txt)" = 2
+            sed "s/^/$s /" proof/s-$s.txt
+          done | tee proof/result.txt
+          cmp proof/s-a.txt proof/s-b.txt && echo 'SAVE PASS' | tee -a proof/result.txt
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: 'p1a-attribute', path: proof/}
+        with: {name: 'p1a-${{ matrix.part }}', path: proof/}
