@@ -16,7 +16,7 @@ for s in stacks:
     for k,(ip,sym,dso) in enumerate(s):
         if dso.endswith('/county'):want.add(ip if k==0 else ip-1)
 want=sorted(want)
-p=subprocess.run(['llvm-symbolizer','--obj='+binary,'-f','-i','-C','--output-style=GNU','--no-untag-addresses'],
+p=subprocess.run(['llvm-symbolizer','--obj='+binary,'-f','-i','-C','--no-untag-addresses'],
     input='\n'.join(hex(a) for a in want)+'\n',capture_output=True,text=True)
 blocks=p.stdout.split('\n\n') if '\n\n' in p.stdout else None
 names={}
@@ -24,7 +24,7 @@ if blocks and len([b for b in blocks if b.strip()])==len(want):
     for a,b in zip(want,[b for b in blocks if b.strip()]):
         ls=b.strip().split('\n');fr=[]
         for i in range(0,len(ls)-1,2):
-            loc=ls[i+1];loc=re.sub(r' \(discriminator.*','',loc);loc='/'.join(loc.split('/')[-2:])
+            loc=ls[i+1];loc=re.sub(r':\d+$','',loc);loc='/'.join(loc.split('/')[-2:])
             fr.append(re.sub(r'::h[0-9a-f]{16}$','',ls[i])+'@'+loc)
         names[a]=fr
 else:
