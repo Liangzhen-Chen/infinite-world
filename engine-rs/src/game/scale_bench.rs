@@ -1,4 +1,4 @@
-//! 推式待核集与来源索引的反证，以及只在云上跑的增长阶基准。
+//! 推式待核集、来源索引与按户失效的反证，以及只在云上跑的增长阶基准。
 use super::*;
 use crate::day0::Day0;
 use std::{path::Path,time::Instant};
@@ -190,6 +190,57 @@ fn stock_source_is_first_match(){
     assert!(c.geo.stock_source(&first.unit,"").is_none()&&c.geo.stock_source("",&first.stock).is_none());
 }
 
+#[test]
+fn a_death_elsewhere_keeps_other_offers_checked(){
+    let c=county();
+    let mut g=started(&c);
+    // 同一处的两位挂单人和一位旁观者，三人不同户。
+    let purse=|id:&str|c.inventory.iter().find(|l|l.owner==id&&l.qty>0&&l.loose&&l.spendable&&l.place.is_none()
+        &&c.items.get(&l.resource).is_some_and(|it|it.medium&&it.trade)).map(|l|l.resource.clone());
+    let mut found=None;
+    for place in c.places.keys(){
+        let mut houses=BTreeSet::new();
+        let here:Vec<_>=c.residents.iter().filter(|(id,r)|r.place==*place&&!g.seats.contains(*id)&&g.actors[id.as_str()].able(&c)
+            &&r.body.household.first().is_some_and(|h|houses.insert(h.clone()))).map(|(id,_)|id.clone()).collect();
+        let makers:Vec<_>=here.iter().filter_map(|id|purse(id).map(|coin|(id.clone(),coin))).take(2).collect();
+        let Some(peer)=here.iter().find(|id|makers.iter().all(|(m,_)|m!=*id)) else{continue};
+        if let [a,b]=&makers[..]{found=Some((a.clone(),b.clone(),peer.clone(),place.clone()));break;}
+    }
+    let (dying,other,peer,place)=found.expect("two funded makers and a watcher in one place");
+    let want=crate::samples::order()["resource"].as_str().unwrap().to_owned();
+    for (id,coin) in [&dying,&other]{
+        let mut s=Selection::default();
+        s.lot=Some((id.clone(),g.payment(id,coin,1).unwrap()));
+        s.targets.insert("want".into(),want.clone());
+        s.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),c.day)]);
+        g.trade(&c,id,"offer.post",&s).unwrap();
+    }
+    let minute=g.minute+c.parameters.stow_minutes;
+    g.advance(&c,minute,Some(&dying.0)).unwrap();
+    let mine=|g:&Game,id:&str|g.posted(g.actors.id(id)).next().map(|o|o.id.clone());
+    let key=mine(&g,&other.0).unwrap();
+    assert!(mine(&g,&dying.0).is_some());
+    let seen=|g:&Game|{
+        g.standing(&c,&peer,&place).filter(|o|o.id==key).count();
+        g.offers()[&key].checked_counts.get()
+    };
+    seen(&g);
+    let before=seen(&g);
+    assert_eq!(seen(&g),(before.0+1,before.1));
+    // 遗产移交只动死者的账，重塑只动地点名下的物料。旁人的挂单不必重核。
+    g.terminate(&c,&dying.0).unwrap();
+    assert!(mine(&g,&dying.0).is_none());
+    assert_eq!(seen(&g),(before.0+2,before.1));
+    assert!(!c.agent_names.contains_key(c.reshape["root"].as_str().unwrap()));
+    let site=g.actors[dying.0.as_str()].site.clone();
+    g.ledger.rebuild_body(&c,&site,&[],"body",[1,1],false).unwrap();
+    assert_eq!(seen(&g),(before.0+3,before.1));
+    // 挂单人自己的账一动，下一次必须重核。
+    let lot=g.payment(&other.0,&other.1,1).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(other.0.clone(),lot),resource:other.1.clone(),qty:1,to:Some((other.0.clone(),None))}]).unwrap();
+    assert_eq!(seen(&g),(before.0+3,before.1+1));
+}
+
 // 以下基准只在云上跑，只调用基线上已有的入口，同一份文件可放到基线分支对照。
 fn renamed(v:&Value,names:&BTreeSet<String>,tail:&str)->Value{
     let name=|s:&str|if names.contains(s.strip_prefix("goods.").unwrap_or(s)){format!("{s}{tail}")}else{s.to_owned()};
@@ -305,5 +356,30 @@ fn bench_road_search(){
         let start=Instant::now();
         for _ in 0..3{assert!(c.road(&from,&to,c.at).unwrap().len()>=2*side-1);}
         println!("BENCH-E4 nodes={} edges={} road_us={}",side*side,c.parameters.roads.len(),(start.elapsed()/3).as_micros());
+    }
+}
+
+#[test]
+#[ignore="增长阶基准，只在云上跑"]
+fn bench_event_window(){
+    let mut c=county();
+    let mut g=started(&c);
+    let day=c.day;
+    let row=|n:i64|{
+        let seat=if n%2==0{"left"}else{"right"};
+        json!({"seq":n,"kind":"event","ok":true,"actor":seat,"minute":n,"code":"notice_heating","audience":{seat:true}})
+    };
+    for scale in [1,4,16]{
+        c.day=day*scale;
+        let full=2*c.day;
+        g.events.clear();
+        for n in 0..full{g.events.push(row(n));}
+        g.log_event(&c,row(full));
+        let start=Instant::now();
+        for n in 1..=400{g.log_event(&c,row(full+n));}
+        let elapsed=start.elapsed();
+        assert_eq!(g.events.len() as i64,full);
+        assert_eq!(g.events[0]["seq"],401);
+        println!("BENCH-E5 seats=2 cap={} rows={full} log_ns={}",c.day,elapsed.as_nanos()/400);
     }
 }

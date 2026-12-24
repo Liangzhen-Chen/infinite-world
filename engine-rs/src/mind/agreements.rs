@@ -53,7 +53,7 @@ impl Belief<'_>{
                     row.facility&&row.product==name
                 }){continue;}
                 let Some((_,time,gain))=self.portion(i,&self.items[name],i128::MAX) else{continue};
-                let Ok((back,_))=c.walk(t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
+                let Ok((back,_))=c.walk_in(&self.game.travel,t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
                 let cost=t.minutes+time+back.max(1);
                 if cost>=due-v.minute{continue;}
                 // 已返场且到第一档前仍来得及往返，先在交接点候场。急需、途中及到井后优先补给。
@@ -99,14 +99,14 @@ impl Belief<'_>{
     fn return_time(&self,c:&County,from:&str,cell:&Cell,place:&str,after:i64,extra:i128)->Option<i64>{
         if from==place{return Some(0);}
         let speed=self.view.motion.speed(&c.parameters.speed,c.scale,self.carried_mass()+extra);
-        let (time,_)=c.walk(from,cell,place,self.view.minute.checked_add(after)?,speed).ok()?;
+        let (time,_)=c.walk_in(&self.game.travel,from,cell,place,self.view.minute.checked_add(after)?,speed).ok()?;
         Some(time.max(1))
     }
 
     fn outward(&self,c:&County,pos:&Cell,point:&str)->Option<(i64,Cell)>{
         let v=&self.view;
         let speed=v.motion.speed(&c.parameters.speed,c.scale,self.carried_mass());
-        c.walk(v.site,pos,point,v.minute,speed).ok()
+        c.walk_in(&self.game.travel,v.site,pos,point,v.minute,speed).ok()
     }
 
     fn assignment_from(&self,c:&County,point:&str,name:&str,n:i64,outward:&(i64,Cell))->Option<i64>{
@@ -192,7 +192,7 @@ impl Game{
         let terms=b.agreements.iter().copied();
         let trip=|dest:&str|{
             let speed=v.motion.speed(&c.parameters.speed,c.scale,b.carried_mass());
-            let (duration,landing)=c.walk(v.site,self.actors()[id].pos(),dest,v.minute,speed).ok()?;
+            let (duration,landing)=c.walk_in(&self.travel,v.site,self.actors()[id].pos(),dest,v.minute,speed).ok()?;
             let dt=duration.max(1);
             b.affords(dt).then(||(Action::Walk{place:dest.to_owned(),landing},dt))
         };
@@ -241,7 +241,7 @@ impl Game{
                     let (a,t)=trip(home)?;
                     let Action::Walk{landing,..}=&a else{return None};
                     let ready=v.minute+t+c.parameters.stow_minutes;
-                    let back=c.walk(home,landing,&r.place,ready,v.speed).ok()?.0;
+                    let back=c.walk_in(&self.travel,home,landing,&r.place,ready,v.speed).ok()?.0;
                     return (ready+back.max(1)<due).then_some(Step::Go(a,t));
                 }
                 if v.site!=r.place{

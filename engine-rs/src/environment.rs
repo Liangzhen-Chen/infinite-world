@@ -6,6 +6,10 @@ use std::cell::RefCell;
 #[derive(Default)]
 pub(crate) struct Weather{
     curves:Table<Table<Vec<[i64;2]>>>,
+}
+// 由世界持有的天气备忘录，县数据只读。
+#[derive(Default)]
+pub(crate) struct WeatherMemo{
     // 同一气候格的不同起始相位各留最近一天。换档倒回日期也按种子重新推算。
     last:RefCell<Table<std::collections::BTreeMap<(i128,i128),(i64,Value)>>>,
 }
@@ -102,10 +106,10 @@ impl County {
         Some(ratio(self.day, half_pi + angle, 2 * half_pi))
     }
 
-    fn weather(&self, site: &str, cell: &str, day: i64) -> Option<Value> {
+    fn weather(&self, memo:Option<&WeatherMemo>, site: &str, cell: &str, day: i64) -> Option<Value> {
         let phase=self.phase(site,0)?;
-        if let Some((_,value))=self.weather.last.borrow().get(cell).and_then(|v|v.get(&phase)).filter(|(date,_)|*date==day){
-            return Some(value.clone());
+        if let Some(value)=memo.and_then(|m|m.last.borrow().get(cell)?.get(&phase).filter(|(date,_)|*date==day).map(|(_,v)|v.clone())){
+            return Some(value);
         }
         let curves=self.weather.curves.get(cell)?;
         let e = &self.environment;
@@ -148,7 +152,7 @@ impl County {
         let value=json!({"state":previous,"cloud":r["cloud"],"humidity":r["humidity"],
           "precipMm":if r["precipPhaseFrom"]=="none" {Some(0.0)} else {qty(&r["precipMm"],"weather_precip")},
           "windMps":qty(&r["windMps"],"weather_windSpeed"),"windDirDeg":wind as f64/self.scale as f64});
-        self.weather.last.borrow_mut().entry(cell.to_owned()).or_default().insert(phase,(day,value.clone()));
+        if let Some(m)=memo{m.last.borrow_mut().entry(cell.to_owned()).or_default().insert(phase,(day,value.clone()));}
         Some(value)
     }
 
@@ -179,6 +183,9 @@ impl County {
     }
 
     pub fn now(&self, place: &str, pos:&crate::data::Cell, calendar:Option<&str>, minute: i64, load: (i64,i64)) -> Value {
+        self.now_in(None,place,pos,calendar,minute,load)
+    }
+    pub(crate) fn now_in(&self, memo:Option<&WeatherMemo>, place: &str, pos:&crate::data::Cell, calendar:Option<&str>, minute: i64, load: (i64,i64)) -> Value {
         let p = &self.places[place];
         let day = minute.div_euclid(self.day);
         let mut now = json!({"minute":minute,"day":day,"minuteOfDay":minute.rem_euclid(self.day),"gaps":[] ,
@@ -197,7 +204,7 @@ impl County {
             let climate = &self.environment["climate"][cell];
             now["season"] = self.season(site,day).map(|(id,row)| json!({"id":id,"growth":row["growth"],
                 "wetness":row["wetness"],"warmth":row["warmth"]})).unwrap_or_default();
-            now["weather"] = self.weather(site,cell,day).unwrap_or_default();
+            now["weather"] = self.weather(memo,site,cell,day).unwrap_or_default();
             now["daylightMinutes"] = json!(self.daylight(day,climate));
             if let Some(phase) = self.phase(site,day) {
                 now["solarTerm"] = self.environment["terms"].as_object().unwrap().iter()
@@ -207,4 +214,43 @@ impl County {
         now
     }
 
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::day0::Day0;
+    use std::{collections::BTreeMap,path::Path};
+
+    // 同一气候格的两个镇季节相位不同，轮流问天气也各答各的。
+    #[test]
+    fn remembered_weather_equals_fresh_weather(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        let mut towns=BTreeMap::<String,BTreeMap<String,String>>::new();
+        for (name,p) in &c.places{
+            if let (Some(town),Some(cell))=(&p.town,&p.cell){
+                if c.phases.contains_key(town){towns.entry(cell.clone()).or_default().entry(town.clone()).or_insert(name.clone());}
+            }
+        }
+        let pair:Vec<_>=towns.into_values().max_by_key(BTreeMap::len).unwrap().into_iter().take(2).collect();
+        for (k,(town,_)) in pair.iter().enumerate(){c.phases.get_mut(town).unwrap()["value"]=json!({"num":k,"den":2});}
+        let places:[&str;2]=[&pair[0].1,&pair[1].1];
+        let pos=&c.residents.values().next().unwrap().pos;
+        let memo=WeatherMemo::default();
+        let year=&c.parameters.year;
+        let mut differs=false;
+        for d in 0..number(&year["num"])/number(&year["den"]){
+            let fresh=places.map(|p|c.now(p,pos,None,d*c.day,(0,c.scale)));
+            assert!(fresh.iter().all(|v|v["weather"].is_object()));
+            for _ in 0..2{
+                for (p,expected) in places.iter().zip(&fresh){
+                    assert_eq!(c.now_in(Some(&memo),p,pos,None,d*c.day,(0,c.scale)),*expected,"{p} day {d}");
+                }
+            }
+            differs|=fresh[0]["weather"]!=fresh[1]["weather"];
+            if differs&&d>=30{return;}
+        }
+        panic!("no phase-sensitive day sampled");
+    }
 }

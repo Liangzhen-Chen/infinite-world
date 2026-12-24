@@ -1,5 +1,5 @@
 use crate::{data::{County,Cell},day0::digest,index::Site,ledger::{Refusal,DENIED,UNKNOWN}};
-use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap,BTreeSet}};
+use std::{cell::RefCell,cmp::Reverse,collections::{BinaryHeap,BTreeMap,BTreeSet}};
 use sha2::{Digest,Sha256};
 
 #[derive(Default)]
@@ -12,11 +12,19 @@ pub struct Ground {
     components:std::collections::HashMap<[i64;3],Vec<u32>>,
     entrances:BTreeMap<Site,BTreeSet<u32>>,
     adjacent:BTreeSet<(Site,Site)>,
-    distances:std::cell::RefCell<Distances>,
-    // 按起点格、目的地点缓存直线段。不同居民到达同一建筑的落脚格不一定相同。
-    segments:std::cell::RefCell<Vec<Vec<(Site,Vec<Segment>)>>>,
     // 地名 → 关联路边在 parameters.roads 中的下标，升序。只查不遍历。
     road_edges:std::collections::HashMap<String,Vec<u32>>,
+}
+
+// 由世界持有的行程备忘录，县数据只读。只存可重算的结果，丢掉也不改变任何行程。
+#[derive(Default)]
+pub(crate) struct TravelMemo{
+    distances:RefCell<Distances>,
+    // 按起点格、目的地点缓存直线段。不同居民到达同一建筑的落脚格不一定相同。
+    segments:RefCell<Vec<Vec<(Site,Vec<Segment>)>>>,
+}
+impl TravelMemo{
+    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().flatten().map(|(_,v)|v.len()).sum()}
 }
 
 struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
@@ -27,10 +35,8 @@ struct Distances{
     pairs:BTreeMap<(Site,Site),[Option<(i64,Result<i64,Refusal>)>;2]>,
 }
 impl Ground {
-    pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().flatten().map(|(_,v)|v.len()).sum()}
     pub fn compile(c:&mut County)->Self {
         let mut g=Self::default();
-        g.segments.get_mut().resize_with(c.geo.names.len(),Vec::new);
         for (name,p) in &mut c.places{
             for cell in &p.cells {
                 g.footprints.insert([cell.w,cell.x,cell.y],c.geo.by_name[name]);
@@ -220,33 +226,40 @@ impl County{
         self.places.get(name).and_then(|p|p.town.as_deref()).ok_or(DENIED)
     }
 
-    fn segment(&self,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
+    fn segment(&self,memo:Option<&TravelMemo>,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
         let start=[pos.w,pos.x,pos.y];
-        let mut segments=self.outdoors.segments.borrow_mut();
-        let row=&mut segments[from.0];
         let build=||->Result<Segment,Refusal>{
             let line=self.line(pos,self.geo.name(to))?;
             let metres_before_end=(line.squared>0).then(||(line.squared-1).isqrt() as i64);
             Ok(Segment{start,landing:line.to.clone(),metres_before_end})
         };
-        let k=match row.binary_search_by_key(&to,|r|r.0){
-            Ok(k)=>k,
-            Err(k)=>{row.insert(k,(to,Vec::new()));k}
+        let (fresh,mut segments);
+        let s=if let Some(memo)=memo{
+            segments=memo.segments.borrow_mut();
+            if segments.len()<=from.0{segments.resize_with(from.0+1,Vec::new);}
+            let row=&mut segments[from.0];
+            let k=match row.binary_search_by_key(&to,|r|r.0){
+                Ok(k)=>k,
+                Err(k)=>{row.insert(k,(to,Vec::new()));k}
+            };
+            let starts=&mut row[k].1;
+            let i=match starts.binary_search_by_key(&start,|s|s.start){
+                Ok(i)=>i,
+                Err(i)=>{
+                    let s=build()?;
+                    // 路上中止可产生任意新格。每对地点至多保留起点可落脚格数加一个路口。
+                    let cap=self.places[self.geo.name(from)].targets.len()+1;
+                    if starts.len()==cap{starts.pop();}
+                    let i=i.min(starts.len());
+                    starts.insert(i,s);
+                    i
+                }
+            };
+            &starts[i]
+        }else{
+            fresh=build()?;
+            &fresh
         };
-        let starts=&mut row[k].1;
-        let i=match starts.binary_search_by_key(&start,|s|s.start){
-            Ok(i)=>i,
-            Err(i)=>{
-                let s=build()?;
-                // 路上中止可产生任意新格。每对地点至多保留起点可落脚格数加一个路口。
-                let cap=self.places[self.geo.name(from)].targets.len()+1;
-                if starts.len()==cap{starts.pop();}
-                let i=i.min(starts.len());
-                starts.insert(i,s);
-                i
-            }
-        };
-        let s=&starts[i];
         let time=s.metres_before_end.map_or(0,|m|m/speed+1);
         #[cfg(test)] {
             let line=self.line(pos,self.geo.name(to))?;
@@ -256,13 +269,15 @@ impl County{
         Ok((time,s.landing.clone()))
     }
 
-    fn distance(&self,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
+    fn distance(&self,memo:Option<&TravelMemo>,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
+        let reckon=||self.road(self.geo.name(start),self.geo.name(end),at).and_then(|path|
+            i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN));
+        let Some(memo)=memo else{return reckon();};
         let day=at/self.day;
-        let mut cache=self.outdoors.distances.borrow_mut();
+        let mut cache=memo.distances.borrow_mut();
         let pair=cache.pairs.entry((start,end)).or_default();
         if let Some((_,result))=pair.iter().flatten().find(|(date,_)|*date==day){return *result;}
-        let result=self.road(self.geo.name(start),self.geo.name(end),at).and_then(|path|
-            i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN));
+        let result=reckon();
         pair.rotate_right(1);
         pair[0]=Some((day,result));
         result
@@ -270,23 +285,33 @@ impl County{
 
     // 决策投影已持有地点索引。同镇步行仍用人物当前格和实际负重，跨镇共用当日路网。
     pub fn journey(&self,from:Site,pos:&Cell,to:Site,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+        self.journey_in(None,from,pos,to,at,speed)
+    }
+    // 备忘录只省重算，有无备忘录走同一套算式。
+    pub(crate) fn journey_in(&self,memo:Option<&TravelMemo>,from:Site,pos:&Cell,to:Site,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
         if from==to||speed<=0{return Err(DENIED);}
         let origin=self.geo.town[from.0].ok_or(DENIED)?;
         let end=self.geo.town[to.0].ok_or(DENIED)?;
         if origin==end{
             if self.geo.chain[from.0].contains(&to){return Ok((0,pos.clone()));}
-            return self.segment(from,pos,to,speed);
+            return self.segment(memo,from,pos,to,speed);
         }
-        let road=self.distance(origin,end,at)?;
+        let road=self.distance(memo,origin,end,at)?;
         let gate=self.places[self.geo.name(end)].anchor.as_ref().ok_or(UNKNOWN)?;
         let (into,landing)=if end==to{(0,gate.clone())}else{
-            self.segment(end,gate,to,speed)?
+            self.segment(memo,end,gate,to,speed)?
         };
-        Ok((self.segment(from,pos,origin,speed)?.0+(road+speed-1)/speed+into,landing))
+        Ok((self.segment(memo,from,pos,origin,speed)?.0+(road+speed-1)/speed+into,landing))
     }
 
     pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
-        self.journey(*self.geo.by_name.get(from).ok_or(DENIED)?,pos,*self.geo.by_name.get(to).ok_or(DENIED)?,at,speed)
+        self.walk_with(None,from,pos,to,at,speed)
+    }
+    pub(crate) fn walk_in(&self,memo:&TravelMemo,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+        self.walk_with(Some(memo),from,pos,to,at,speed)
+    }
+    fn walk_with(&self,memo:Option<&TravelMemo>,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
+        self.journey_in(memo,*self.geo.by_name.get(from).ok_or(DENIED)?,pos,*self.geo.by_name.get(to).ok_or(DENIED)?,at,speed)
     }
 
     // Offset along the public part of a route. Both the map marker and a
@@ -419,6 +444,67 @@ mod tests{
         assert_eq!(spot(start+duration).unwrap().0,b);
         println!("ROAD {a} {b} departure={start} interruption={now} duration={duration} closed for new travel");
     }
+
+    type Trip=(Site,Cell,Site,i64,i64);
+    fn half_year(c:&County)->i64{c.parameters.year["num"].as_i64().unwrap()/c.parameters.year["den"].as_i64().unwrap()/2}
+    // 真实居民从当前位置去全县各处。次日与半年后各问一遍，再倒回第一天。
+    fn trips(c:&County)->Vec<Trip>{
+        let towns=c.geo.town.iter().flatten().copied().collect::<BTreeSet<_>>();
+        let sites:Vec<_>=(0..c.geo.names.len()).step_by(c.geo.names.len()/40+1).map(Site).chain(towns).collect();
+        let people:Vec<_>=c.residents.values().step_by(c.residents.len()/8).collect();
+        let mut out=vec![];
+        for day in [0,1,half_year(c),0]{
+            for r in &people{
+                for &to in &sites{
+                    for speed in [r.body.speed,r.body.speed/2]{
+                        out.push((c.geo.by_name[&r.place],r.pos.clone(),to,c.at+day*c.day,speed));
+                    }
+                }
+            }
+        }
+        out
+    }
+    fn plain(r:Result<(i64,Cell),Refusal>)->Result<(i64,[i64;3]),Refusal>{r.map(|(t,p)|(t,[p.w,p.x,p.y]))}
+
+    #[test]
+    fn remembered_journeys_equal_fresh_ones(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        // 两头都有节气的路改为半年后那一季封闭，同一段路隔季的答案才不同。
+        let order=|c:&County,site:&str,at:i64|c.season(site,at/c.day).and_then(|(_,row)|row["order"].as_i64());
+        let later=c.at+half_year(&c)*c.day;
+        let closed:Vec<_>=c.parameters.roads.iter().map(|r|order(&c,&r.from,later).filter(|_|order(&c,&r.to,later).is_some())).collect();
+        for (road,season) in c.parameters.roads.iter_mut().zip(closed){road.closed=season.into_iter().collect();}
+        let memo=TravelMemo::default();
+        let (mut local,mut far,mut shut)=(0,0,0);
+        for (from,pos,to,at,speed) in trips(&c){
+            let fresh=plain(c.journey_in(None,from,&pos,to,at,speed));
+            for _ in 0..2{assert_eq!(plain(c.journey_in(Some(&memo),from,&pos,to,at,speed)),fresh,"{from:?} {to:?} {at} {speed}");}
+            if fresh.is_ok(){if c.geo.town[from.0]==c.geo.town[to.0]{local+=1;}else{far+=1;}}
+            else if at==later&&c.journey_in(None,from,&pos,to,c.at,speed).is_ok(){shut+=1;}
+        }
+        // 差几米会被整分钟盖住，记得的里程要逐条对上重算。
+        let kept:Vec<_>=memo.distances.borrow().pairs.iter().flat_map(|(&pair,days)|days.iter().flatten().map(move |&(day,_)|(pair,day))).collect();
+        for ((start,end),day) in kept{
+            let at=day*c.day;
+            assert_eq!(c.distance(Some(&memo),start,end,at),c.distance(None,start,end,at),"{start:?} {end:?} {at}");
+        }
+        assert!(local>0&&far>0&&shut>0&&memo.segment_count()>0&&!memo.distances.borrow().pairs.is_empty());
+    }
+
+    #[test]
+    fn threads_share_one_county(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let trips=trips(&c);
+        let survey=||(trips.iter().map(|(from,pos,to,at,speed)|plain(c.walk(c.geo.name(*from),pos,c.geo.name(*to),*at,*speed))).collect::<Vec<_>>(),
+            c.residents.values().step_by(40).map(|r|c.now(&r.place,&r.pos,r.calendar.as_deref(),c.at,(0,c.scale))).collect::<Vec<_>>());
+        let alone=survey();
+        std::thread::scope(|s|{
+            let both=[s.spawn(survey),s.spawn(survey)];
+            for run in both{assert!(run.join().unwrap()==alone);}
+        });
+    }
 }
 
 pub(crate) fn landing<'a,T:'a>(seed:i64,id:&str,minute:i64,candidates:impl Iterator<Item=(&'a T,&'a str)>)->Option<&'a T>{
@@ -426,3 +512,6 @@ pub(crate) fn landing<'a,T:'a>(seed:i64,id:&str,minute:i64,candidates:impl Itera
     let key=Sha256::new().chain_update(seed).chain_update("|");
     candidates.min_by_key(|(_,part)|key.clone().chain_update(part).finalize()).map(|(p,_)|p)
 }
+
+// 各线程共读同一份县数据。县内再混入单线程缓存时，这里编不过。
+const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<County>();};

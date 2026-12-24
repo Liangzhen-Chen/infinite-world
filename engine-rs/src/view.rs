@@ -213,7 +213,7 @@ impl Game {
             let travelling=a.on_road().is_some();
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
-                out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"]=c.now_in(Some(&self.weather),v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 let people:Vec<_>=self.people_here(&v)
                     .map(|other|self.visible_person(other,&v)).collect();
                 let mut ground=std::collections::BTreeMap::new();
@@ -227,7 +227,7 @@ impl Game {
             }
             if travelling && !a.lost {
                 out["spatial"]=self.spatial(c,&v);
-                out["now"]=c.now(v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                out["now"]=c.now_in(Some(&self.weather),v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
                 out["now"].as_object_mut().unwrap().remove("weather");
             }
             // Send the larger public basemap only for the county map, including resumed trips.

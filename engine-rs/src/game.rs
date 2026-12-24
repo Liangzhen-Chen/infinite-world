@@ -6,6 +6,7 @@ mod observation;
 pub(crate) use observation::chronicle::{Journal,Event,Use,Change,Seen,PriceKey,Stamp};
 pub(crate) mod regrowth;
 mod invariants;
+mod event_log;
 #[cfg(test)]
 mod scale_bench;
 
@@ -258,7 +259,7 @@ pub struct Game {
     obligations:obligation::Book,
     offers: Offers,
     offer_seq: u64,
-    pub events: Vec<Value>,
+    pub events: event_log::EventLog,
     pub halt: Option<Value>,
     #[serde(skip)]
     pub panicked:bool,
@@ -277,13 +278,18 @@ pub struct Game {
     due: BTreeMap<i64,Vec<Person>>,
     #[serde(skip)]
     dependent:BTreeSet<Person>,
+    // 行程与天气备忘录，只存可重算的结果。
+    #[serde(skip)]
+    pub(crate) travel:crate::travel::TravelMemo,
+    #[serde(skip)]
+    pub(crate) weather:crate::environment::WeatherMemo,
 }
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,watch_seat:None,panicked:false,
+            abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -316,29 +322,7 @@ impl Game {
     }
     pub fn log_event(&mut self,c:&County,event:Value){
         self.metrics.event_count+=1;
-        // 事实只存一份；每位见证者独立保留最近的窗口，诊断另占一个窗口。
-        let audience=event["audience"].as_object().map(|a|a.keys().cloned().collect::<Vec<_>>());
-        self.events.push(event);
-        let mut counts=BTreeMap::<String,usize>::new();
-        let mut diagnostic=0usize;
-        for row in self.events.iter_mut().rev(){
-            if let Some(seen)=row.get_mut("audience").and_then(Value::as_object_mut){
-                if let Some(ids)=&audience{
-                    for id in ids{
-                        if seen.contains_key(id){
-                            let n=counts.entry(id.clone()).or_default();
-                            *n+=1;
-                            if *n>c.day as usize{seen.remove(id);}
-                        }
-                    }
-                }
-            }else if audience.is_none(){diagnostic+=1;}
-        }
-        let mut excess=diagnostic.saturating_sub(c.day as usize);
-        self.events.retain(|row|{
-            if let Some(seen)=row["audience"].as_object(){return !seen.is_empty();}
-            if excess>0{excess-=1;false}else{true}
-        });
+        self.events.log(event,c.day as usize);
     }
 
     pub(crate) fn event_capacity_valid(&self,c:&County)->bool{
