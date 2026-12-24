@@ -82,7 +82,7 @@ impl Game{
         let m=&r["matter"];
         let grams=(actor.body.mass*m["gramsPerKg"].as_i64().ok_or(UNKNOWN)?+c.scale/2)/c.scale;
         let water=(grams*r["water"].as_i64().ok_or(UNKNOWN)?+UNIT/2)/UNIT;
-        let mut owners=actor.body.household.clone();
+        let mut owners=actor.body.household.to_vec();
         owners.push(corpse.clone());
         owners.sort();
         owners.dedup();

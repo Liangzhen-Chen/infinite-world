@@ -63,15 +63,26 @@ impl Trace{
         age<=span
     }
     pub fn revisit(&mut self,p:&Parameters,now:i64){
-        if now==self.minute{return;}
+        if now-self.minute<=p.reinforce_gap(){return;}
         self.repeats=if self.fresh(p,now){self.repeats+1}else{0};
         self.minute=now;
     }
 }
 
+impl Parameters{
+    // 两次重温至少隔多久才算又记牢一回。眼下只排除同一分钟，S2 有了数据键再从这里读。
+    fn reinforce_gap(&self)->i64{0}
+}
+
 #[derive(Serialize,serde::Deserialize)]
 pub struct Deal{
     pub site:Site,pub minute:i64,pub sold:bool,pub item:String,pub pieces:i64,pub currency:String,pub amount:i64
+}
+impl Deal{
+    pub fn fresh(&self,p:&Parameters,now:i64)->bool{
+        let age=now-self.minute;
+        age<p.history&&age<=p.stability
+    }
 }
 #[derive(Clone,Copy,Default,Serialize,serde::Deserialize,PartialEq)]
 pub struct Reported{
@@ -209,19 +220,8 @@ impl Actor{
         self.recall.stock.retain(|e|e.time.fresh(p,now));
         self.recall.markets.retain(|e|e.time.fresh(p,now));
         self.recall.kin.retain(|e|e.seen.fresh(p,now));
-        self.recall.deals.retain(|e|now-e.minute<p.history&&now-e.minute<=p.stability);
+        self.recall.deals.retain(|e|e.fresh(p,now));
         self.recall.orders.retain(|(_,_,t)|t.fresh(p,now));
-        if let Some(book)=self.memory.as_object_mut(){
-            book.retain(|_,facts|{
-                let Some(rows)=facts.as_object_mut() else{return false;};
-                rows.retain(|_,f|{
-                    let Some(got)=f["got"].as_i64() else{return false;};
-                    let minute=if f["via"]=="told"{f["at"].as_i64().unwrap_or(got)}else{got};
-                    Trace{minute,repeats:f["n"].as_u64().unwrap_or(0) as u32}.fresh(p,now)
-                });
-                !rows.is_empty()
-            });
-        }
     }
 }
 
@@ -316,7 +316,7 @@ impl Game{
 impl Recall{
     pub fn market_evidence(&self,p:&Parameters,at:i64)->(bool,bool){
         let Some(market)=self.market else{return (false,false)};
-        if self.deals.iter().any(|d|d.site==market&&at-d.minute<p.history&&at-d.minute<=p.stability){return (true,true);}
+        if self.deals.iter().any(|d|d.site==market&&d.fresh(p,at)){return (true,true);}
         self.markets.iter().find(|m|m.key==market&&m.time.fresh(p,at))
             .map_or((false,false),|m|(!m.value.bids.is_empty(),!m.value.asks.is_empty()))
     }

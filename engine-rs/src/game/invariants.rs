@@ -30,7 +30,7 @@ impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
         self.verify_routes(c)?;
         if !self.hearths.is_empty(){
-            let homes:BTreeSet<_>=self.actors.ids().map(|i|self.initial_household(c,i).first().unwrap_or(&self.names[i.0])).collect();
+            let homes:BTreeSet<_>=self.actors.ids().map(|i|self.actors[i].origin_houses.first().unwrap_or(&self.names[i.0])).collect();
             if self.hearths.iter().any(|(h,&(from,to))|!homes.contains(h)||from<c.at||from>self.minute||to<=from||to>self.minute+c.usage.home.max_burn(c)){
                 return Err("invalid hearth interval".into());
             }
@@ -75,7 +75,7 @@ impl Game{
         let mut agenda=BTreeMap::new();
         let mut families=Table::<BTreeSet<Person>>::new();
         for i in self.actors.ids(){
-            for house in self.initial_household(c,i){families.entry(house.clone()).or_default().insert(i);}
+            for house in &self.actors[i].origin_houses{families.entry(house.clone()).or_default().insert(i);}
         }
         if self.names.len()!=self.actors.ids().count(){return Err("population size".into());}
         for i in self.actors.ids(){
@@ -88,10 +88,14 @@ impl Game{
             if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }
+            if !a.verify_places(c){return Err(format!("known places {id}"));}
+            if a.memory!=json!({}){return Err(format!("opening memory {id}"));}
+            // 换人物实例时漏带曾属的户，或绕开写口改户籍，都在这里报出。
+            if a.body.household.iter().any(|h|!a.origin_houses.contains(h)){return Err(format!("unrecorded household {id}"));}
             if a.walk_fraction.is_some_and(|f|a.lost||f.distance<=0||f.distance>=f.rate){
                 return Err(format!("invalid walk fraction {id}"));
             }
-            let family:BTreeSet<_>=self.initial_household(c,i).iter().flat_map(|h|families[h].iter().copied()).collect();
+            let family:BTreeSet<_>=a.origin_houses.iter().flat_map(|h|families[h].iter().copied()).collect();
             if family.into_iter().ne(a.family.iter().copied()){return Err(format!("household index {id}"));}
             if !a.lost&&!a.outside(){occupants.entry(a.site.clone()).or_default().insert(id.to_owned());}
             if (a.lost||a.body.fatal())&&(a.activity.is_some()||a.wake.is_some()){
@@ -105,7 +109,7 @@ impl Game{
                         else{return Err(format!("unexpected delivery audience {id}"));};
                     if owner!=id||!a.body.household.contains(h)||!x.audience.windows(2).all(|w|w[0].0<w[1].0)
                         ||x.audience.iter().any(|&(peer,wake)|peer==i||!a.family.contains(&peer)
-                            ||!self.initial_household(c,peer).contains(h)||wake.is_some_and(|t|t<x.started)){
+                            ||!self.actors[peer].origin_houses.contains(h)||wake.is_some_and(|t|t<x.started)){
                         return Err(format!("invalid delivery audience {id}"));
                     }
                 }

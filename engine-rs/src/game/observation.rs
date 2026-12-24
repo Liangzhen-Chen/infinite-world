@@ -1,5 +1,7 @@
 use super::*;
 pub(crate) mod chronicle;
+#[cfg(test)]
+mod expiry;
 use crate::memory::{Trace,witness};
 use crate::index::Good;
 
