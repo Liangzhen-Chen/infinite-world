@@ -23,15 +23,19 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn matches(&self,b:&Body,scale:i64)->bool{
+    // 各轴按下标读需求，下标错位就会读错身体状态。
+    pub(crate) fn aligned(&self,b:&Body)->bool{
         self.axes.iter().all(|a|b.needs.get(a.index).is_some_and(|n|n.status==a.status))
+            && self.blocking.iter().all(|&i|i<b.needs.len())
+    }
+    pub fn matches(&self,b:&Body,scale:i64)->bool{
+        self.aligned(b)
             && self.axes.iter().try_fold(1usize,|n,a|n.checked_mul(a.floors.len()+1))==Some(self.values.len())
             && self.values.iter().all(|v|v.len()>=2 && self.skills.values().flatten().all(|&(i,w)|i<v.len()&&w>0))
             && (0..=scale).contains(&self.floor)
             && (0..=scale).contains(&self.awake_min)
             && self.values.iter().all(|row|self.consciousness<row.len())
             && self.all_awake==self.values.iter().all(|v|v[self.consciousness]>=self.awake_min)
-            && self.blocking.iter().all(|&i|i<b.needs.len())
             && self.skills.keys().eq(b.opening_factors.keys())
             && b.opening_factors.iter().all(|(k,&v)|v==self.factor(b,None,k,scale))
     }

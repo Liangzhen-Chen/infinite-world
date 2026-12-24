@@ -251,15 +251,9 @@ pub struct County {
     pub products:crate::index::Products,
     #[serde(skip)]
     pub outdoors:crate::travel::Ground,
-    #[serde(skip)]
-    pub agent_names:std::collections::HashMap<String,usize>,
 }
 
 impl County {
-    pub(crate) fn known_actor(&self,id:&str,birth:Option<&Template>)->bool{
-        self.residents.contains_key(id)||self.visitors.contains_key(id)||birth.is_some_and(|t|t.subject==id)
-    }
-
     pub fn birth(&self,choice:&Table<String>)->Option<&Template>{
         self.births.get(choice.get("place")?)?.get(choice.get("lodge")?)?
             .get(choice.get("species")?)?.get(choice.get("origin")?)
@@ -335,11 +329,6 @@ impl County {
         }
         c.outdoors=crate::travel::Ground::compile(&mut c);
         c.validate_routes()?;
-        let mut names:Vec<_>=c.residents.keys().chain(c.visitors.keys()).cloned().chain(c.births.values().flat_map(|homes|homes.values())
-            .flat_map(|species|species.values()).flat_map(|origins|origins.values()).map(|t|t.subject.clone())).collect();
-        names.sort();
-        names.dedup();
-        c.agent_names=names.into_iter().enumerate().map(|(i,name)|(name,i)).collect();
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
         let mut limits=std::collections::BTreeSet::new();
         for op in ["take","craft"]{
@@ -383,19 +372,8 @@ impl County {
             if !c.learning.covers(body)||c.recipes.values().any(|r|!body.opening_factors.contains_key(&r.skill)){
                 return Err("incomplete skill definitions or body factors".into());
             }
-            if body.capacity <= 0 || body.stomach <= 0 || body.needs.is_empty()
-                || !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body,c.scale)) {
-                return Err("invalid body".into());
-            }
-            for n in &body.needs {
-                let mut next = Some(n);
-                for _ in 0..body.needs.len() {
-                    let Some(row) = next else { break };
-                    if row.reserve <= 0 || !(0..=UNIT).contains(&row.severity) { return Err("invalid reserve".into()); }
-                    next = row.overflow.as_ref().and_then(|key| body.needs.iter().find(|m| &m.id == key));
-                }
-                if next.is_some() { return Err("need overflow cycle".into()); }
-            }
+            body.verify_form()?;
+            if !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body,c.scale)){return Err("invalid body".into());}
         }
         Ok(c)
     }

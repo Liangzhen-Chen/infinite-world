@@ -108,7 +108,7 @@ impl Game{
     pub(crate) fn caravan_exchange_motion(&self,c:&County,id:&str,mass:i128,motion:crate::motion::Motion)->Result<(),Refusal>{
         let a=&self.actors[id];
         let Some(close)=a.departure(c) else{return Ok(());};
-        let r=&c.routes[c.visitors[id].route.ok_or(UNKNOWN)?];
+        let r=c.visitors.get(id).and_then(|t|c.routes.get(t.route?)).ok_or(UNKNOWN)?;
         Self::caravan_return(c,&self.travel,r,a.site(),a.pos(),motion,close,a.visit.as_ref().unwrap().entered+c.day,mass)
     }
 
@@ -146,12 +146,12 @@ impl Game{
     }
 
     // 每一腿都有来源和收方。节点不是资源生成器，县内流出统计只包括真实消耗。
-    fn border(&mut self,c:&County,id:&str,r:&Route,enter:bool,entry:Option<Actor>)->Result<bool,Refusal>{
+    fn border(&mut self,c:&County,id:&str,r:&Route,enter:bool,entry:Option<ActorSpec>)->Result<bool,Refusal>{
         let (from,to)=if enter{(r.node.as_str(),id)}else{(id,r.node.as_str())};
         let mut wanted=if enter{r.loadout().ok_or(UNKNOWN)?}else{Table::new()};
         let mut legs=vec![];
         let mut pieces=vec![];
-        let a=entry.as_ref().unwrap_or_else(||&self.actors[id]);
+        let a=entry.as_ref().map_or_else(||&self.actors[id],|spec|&spec.actor);
         let mut room=i128::from(a.motion(c,&a.body).capacity);
         if enter{
             if r.equipment.iter().any(|(good,n)|self.ledger.held(from)
@@ -207,12 +207,9 @@ impl Game{
         }
         let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
         self.ledger.check_post(c,&legs)?;
-        if let Some(a)=entry{
-            if let Some(old)=self.actors.get_mut(id){*old=a;}
-            else{
-                self.actors.append(id.to_owned(),a);
-                self.names=self.actors.ids().map(|i|self.actors.name(i).to_owned()).collect();
-            }
+        if let Some(spec)=entry{
+            if let Some(old)=self.actors.get_mut(id){*old=spec.actor;}
+            else{self.instantiate(c,spec)?;}
         }
         self.post(c,&legs)?;
         // 衣物与货物均取自外仓。按真实件号穿上随队装备，货样保留在手，离境统一卸回。
@@ -255,24 +252,18 @@ impl Game{
             }
             // 只暂存这一人的状态。账本装载核验通过后才安装人物、visit 和占位。
             let existing=self.actors.find(id).is_some();
-            let mut a=if existing{
-                let mut a=serde_json::from_value::<Actor>(serde_json::to_value(&self.actors[id]).map_err(|_|UNKNOWN)?).map_err(|_|UNKNOWN)?;
-                a.family=self.actors[id].family.clone();
-                a
-            }else{
-                let mut a=Self::from_entry(c,t);
-                a.compile(c)?;
+            let mut a=if existing{self.actors[id].clone()}else{
+                let mut a=Actor::from_entry(c,t)?;
                 a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new()});
                 a
             };
-            c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
-            a.settled=self.minute;
+            a.catch_up(c,self.minute);
             let v=a.visit.as_mut().unwrap();
             v.entered=self.minute;
             v.trips+=1;
             v.hired=false;
             v.departed=None;
-            if !self.border(c,id,r,true,Some(a))?{
+            if !self.border(c,id,r,true,Some(ActorSpec{id:id.clone(),actor:a}))?{
                 if !existing{deferred+=1;}
                 continue;
             }
@@ -318,7 +309,7 @@ impl Game{
     }
 
     pub(crate) fn caravan_step(&mut self,c:&County,id:&str,alarm:Option<i64>)->Result<(),Refusal>{
-        let t=&c.visitors[id];
+        let t=c.visitors.get(id).ok_or(UNKNOWN)?;
         let r=&c.routes[t.route.ok_or(UNKNOWN)?];
         let a=&self.actors[id];
         let now=self.minute;
@@ -413,9 +404,7 @@ impl Game{
 
     pub(super) fn verify_routes(&self,c:&County)->Result<(),String>{
         if self.actors.is_empty(){return Ok(());}
-        for i in self.actors.ids(){
-            if self.actors[i].visit.is_some()!=c.visitors.contains_key(self.actors.name(i)){return Err("visitor identity".into());}
-        }
+        if c.visitors.keys().any(|id|self.actors.find(id).is_some_and(|a|!a.visiting())){return Err("visitor identity".into());}
         for r in &c.routes{
             let mut remaining:Table<i128>=r.warehouse.iter().map(|(k,n)|(k.clone(),i128::from(*n))).collect();
             let first=r.arrival(c,c.at);

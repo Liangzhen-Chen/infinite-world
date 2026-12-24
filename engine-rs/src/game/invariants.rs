@@ -14,8 +14,26 @@ impl Actor{
                 let mut expected=base.clone();
                 expected.severity=need.severity;
                 *need!=expected||!(0..=UNIT).contains(&need.severity)
-            })
-            ||b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0
+            }){return Err("invalid body projection".into());}
+        self.verify_course(c,now)
+    }
+
+    // 运行期新来的人没有开局模板可比，只核身体自身说得通。生长档案按开局名册逐人登记，不得借用。
+    fn verify_form(&self,c:&County,now:i64)->Result<(),String>{
+        let b=&self.body;
+        b.verify_form()?;
+        if b.profile.is_some()||b.speed<=0||!b.opening_factors.is_empty()||self.settled<c.at||self.settled>now
+            ||b.needs.iter().any(|n|n.awake<0)
+            ||!c.parameters.motion.get(&b.species).is_some_and(|m|m.aligned(b))
+            ||!c.products.supply.get(&b.species).is_some_and(|rows|rows.iter().map(|(need,_)|need).eq(b.needs.iter().map(|n|&n.id))){
+            return Err("invalid body form".into());
+        }
+        self.verify_course(c,now)
+    }
+
+    fn verify_course(&self,c:&County,now:i64)->Result<(),String>{
+        let b=&self.body;
+        if b.meals.iter().any(|m|!c.parameters.emptying.knows(&m.matter)||m.liters<=0
                 ||m.liters>b.stomach||m.at<c.at||m.at>now){return Err("invalid body projection".into());}
         if let Some((start,values))=&self.anchor{
             if *start<c.at||*start>=self.settled||self.lost||values.len()!=b.needs.len()
@@ -26,11 +44,18 @@ impl Actor{
     }
 }
 
+pub(crate) fn verify_actor_body(c:&County,a:&Actor,initial:Option<&Body>,now:i64)->Result<(),String>{
+    match initial{
+        Some(initial)=>a.verify_body(c,initial,now),
+        None=>a.verify_form(c,now),
+    }
+}
+
 impl Game{
     pub fn verify_invariants(&self,c:&County)->Result<(),String>{
         self.verify_routes(c)?;
         if !self.hearths.is_empty(){
-            let homes:BTreeSet<_>=self.actors.ids().map(|i|self.actors[i].origin_houses.first().unwrap_or(&self.names[i.0])).collect();
+            let homes:BTreeSet<_>=self.actors.ids().map(|i|self.actors[i].origin_houses.first().unwrap_or(&self.names()[i.0])).collect();
             if self.hearths.iter().any(|(h,&(from,to))|!homes.contains(h)||from<c.at||from>self.minute||to<=from||to>self.minute+c.usage.home.max_burn(c)){
                 return Err("invalid hearth interval".into());
             }
@@ -40,7 +65,7 @@ impl Game{
         self.verify_agreements(c)?;
         self.verify_memory(c)?;
         if self.actors.is_empty(){
-            if !self.names.is_empty()||self.birth.is_some()||!self.seats.is_empty()
+            if self.birth.is_some()||!self.seats.is_empty()
                 ||!self.ledger.is_pristine(){
                 return Err("nonempty genesis".into());
             }
@@ -77,15 +102,17 @@ impl Game{
         for i in self.actors.ids(){
             for house in &self.actors[i].origin_houses{families.entry(house.clone()).or_default().insert(i);}
         }
-        if self.names.len()!=self.actors.ids().count(){return Err("population size".into());}
+        if self.names().len()!=self.actors.len(){return Err("population size".into());}
         for i in self.actors.ids(){
             let id=self.actors.name(i);
             let a=&self.actors[i];
-            let initial=c.residents.get(id).or_else(||c.visitors.get(id)).map(|r|&r.body)
-                .or_else(||self.birth.as_ref().and_then(|choice|c.birth(choice))
-                    .filter(|t|t.subject==id).map(|t|&t.body)).ok_or("unknown body origin")?;
-            a.verify_body(c,initial,self.minute).map_err(|e|format!("{e} {id}"))?;
-            if self.names[i.0]!=id||c.geo.by_name.get(&a.site)!=Some(&a.location){
+            let initial=self.opening_body(c,id);
+            verify_actor_body(c,a,initial,self.minute).map_err(|e|format!("{e} {id}"))?;
+            // 编号只归没有开局模板的人自记，且必须排在全部开局人员之后。
+            let settled=c.residents.len()+usize::from(self.birth.is_some());
+            if a.entry_slot()!=initial.is_none().then_some(i.0)||a.entry.is_some()&&i.0<settled{return Err(format!("entry slot {id}"));}
+            if self.ledger.owner(id).is_none(){return Err(format!("unopened account {id}"));}
+            if self.actors.id(id)!=i||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));
             }
             if !a.verify_places(c){return Err(format!("known places {id}"));}

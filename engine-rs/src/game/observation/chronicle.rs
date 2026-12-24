@@ -6,7 +6,7 @@ use crate::data::Parameters;
 use crate::memory::{Fact,Recall};
 
 // 仅分配同席、同分钟也不冲突的流水号。遗忘不回收号码。
-#[derive(Default,Serialize,Deserialize)]
+#[derive(Clone,Default,Serialize,Deserialize)]
 pub(crate) struct Journal { next:u64 }
 
 #[derive(Clone,Copy,Serialize,Deserialize)]
@@ -26,7 +26,7 @@ impl Observation {
 }
 
 // 现场观察与物资共用 Fact、witness 和 Trace。序号标识这一回观察，不参与内容比较。
-#[derive(Serialize,Deserialize)]
+#[derive(Clone,Serialize,Deserialize)]
 pub(crate) struct Seen<V>{data:V,sequence:u64}
 impl<V:PartialEq> PartialEq for Seen<V>{
     fn eq(&self,other:&Self)->bool{self.data==other.data}
@@ -227,8 +227,7 @@ impl Game {
     pub(in crate::game) fn verify_memory(&self,c:&County)->Result<(),String>{
         if !self.event_capacity_valid(c){return Err("event capacity".into());}
         let mut uses:BTreeMap<Person,Vec<Stamp>>=BTreeMap::new();
-        let birth=self.birth.as_ref().and_then(|choice|c.birth(choice));
-        let person=|id:&str|c.known_actor(id,birth)&&self.actors.find(id).is_some();
+        let person=|id:&str|self.actors.find(id).is_some();
         let goods=|k:&str|c.items.contains_key(k);
         for row in &self.events {
             if row["ok"]!=true{
@@ -286,13 +285,13 @@ impl Game {
                 r.people.windows(2).any(|p|p[0].key>=p[1].key)||r.prices.windows(2).any(|p|p[0].key>=p[1].key)||
                 actor.observations.iter().any(|o|o.sequence.is_some_and(|n|!valid(n,o.minute))||
                     o.opening.is_some_and(|n|if Some(n)==o.sequence{o.minute!=c.at}else{!valid(n,c.at)}))||
-                r.people.iter().any(|f|f.key==who||f.key.0>=self.names.len()||!site(f.value.data)||!valid(f.value.sequence,f.time.minute)){
+                r.people.iter().any(|f|f.key==who||f.key.0>=self.actors.len()||!site(f.value.data)||!valid(f.value.sequence,f.time.minute)){
                 return Err(format!("invalid witnesses {id}"));
             }
             for f in &r.prices{
                 let (s,maker,item,coin,_)=f.key;
                 let (n,pay)=f.value.data;
-                if n<=0||pay<=0||!site(s)||maker==who||maker.0>=self.names.len()||
+                if n<=0||pay<=0||!site(s)||maker==who||maker.0>=self.actors.len()||
                     c.products.medium.get(item.0)!=Some(&false)||c.products.medium.get(coin.0)!=Some(&true)||
                     !valid(f.value.sequence,f.time.minute){return Err(format!("invalid quote {id}"));}
             }

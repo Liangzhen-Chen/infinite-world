@@ -124,6 +124,21 @@ impl crate::data::Item {
 }
 
 impl Body {
+    // 开局模板与运行期新来的人共用的身体自洽核验。
+    pub(crate) fn verify_form(&self)->Result<(),&'static str>{
+        if self.mass<=0||self.capacity<=0||self.stomach<=0||self.needs.is_empty(){return Err("invalid body");}
+        for n in &self.needs{
+            let mut next=Some(n);
+            for _ in 0..self.needs.len(){
+                let Some(row)=next else{break};
+                if row.reserve<=0||!(0..=UNIT).contains(&row.severity){return Err("invalid reserve");}
+                next=row.overflow.as_ref().and_then(|key|self.needs.iter().find(|m|&m.id==key));
+            }
+            if next.is_some(){return Err("need overflow cycle");}
+        }
+        Ok(())
+    }
+
     // 与 usableAt 相同，收不下一件等亏空增长，否则等胃排空曲线的下个节点。
     pub fn usable_in(&self,index:usize,piece:i64,day:i64,now:i64,emptying:&Emptying)->Option<i64>{
         let gap=piece-self.takes(index);

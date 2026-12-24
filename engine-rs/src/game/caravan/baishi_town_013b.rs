@@ -452,7 +452,7 @@ fn baishi_013b_standing_caravan_gain_cache_tracks_version_and_same_minute_motion
     assert!(visible(&g));assert!(visible(&g));
     let hits=g.offers()[&key].checked_counts.get();
     assert_eq!(hits,(before.0+2,before.1),"standing reuses the same gain offer twice");
-    let slot=c.agent_names[&seller];
+    let slot=g.ledger.owner(&seller).unwrap();
     let version=g.ledger.version(slot);let minute=g.minute;
     let old=g.actors[&seller].body.needs[need].severity;
     assert!(g.actors[&seller].anchor.is_none());
@@ -539,7 +539,7 @@ fn baishi_013b_tired_caravan_unloads_but_heavier_quotes_recheck_motion(){
     assert_eq!(reason(&g,&sale_id),None);
     assert_eq!(reason(&g,&buy_id),None);
     assert!(g.standing(&c,&buyer,&site).any(|o|o.id==buy_id));
-    let slot=c.agent_names[&seller];
+    let slot=g.ledger.owner(&seller).unwrap();
     let version=g.ledger().version(slot);
     let totals=g.ledger().opening_totals(&c).unwrap();
     let original=g.actors[&seller].body.clone();

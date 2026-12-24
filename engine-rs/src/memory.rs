@@ -74,7 +74,7 @@ impl Parameters{
     fn reinforce_gap(&self)->i64{0}
 }
 
-#[derive(Serialize,serde::Deserialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Deal{
     pub site:Site,pub minute:i64,pub sold:bool,pub item:String,pub pieces:i64,pub currency:String,pub amount:i64
 }
@@ -127,7 +127,7 @@ pub struct Kin{
     pub wants:Vec<(Good,i64)>,
     pub id:Person,pub seen:Trace,pub courses:Vec<Reported>,pub medium:bool,pub species:String,
 }
-#[derive(Serialize,serde::Deserialize)]
+#[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Bargain{
     pub site:Site,pub offered:String,pub wanted:String,pub qty:i64,pub cost:i64,pub minute:i64,
 }
@@ -160,7 +160,7 @@ pub(crate) fn witness<'a,K:Copy+Ord,V:PartialEq>(book:&'a mut Vec<Fact<K,V>>,key
 #[derive(Clone,Default,Serialize,serde::Deserialize,PartialEq)]
 pub struct Tally{pub bids:Vec<(Good,i128)>,pub asks:Vec<(Good,i128)>}
 
-#[derive(Serialize,Default,serde::Deserialize)]
+#[derive(Clone,Serialize,Default,serde::Deserialize)]
 pub struct Recall{
     #[serde(default,skip_serializing_if="crate::game::Journal::empty")]
     pub(crate) serial:crate::game::Journal,

@@ -89,6 +89,15 @@ impl<T:Serialize> Serialize for Accounts<T>{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_map(self)}
 }
 
+// 户名只在账本内换成编号，用来取修订数。只按名查，不遍历，也不进入存档。
+#[derive(Copy,Clone,PartialEq,Eq,Debug)]
+pub struct Owner(u32);
+#[derive(Default)]
+struct OwnerIndex{
+    names:Vec<String>,
+    by_name:std::collections::HashMap<String,u32>,
+}
+
 #[derive(Serialize, Default,serde::Deserialize)]
 pub struct Ledger {
     // 账户以持有人和批次索引。来源共用底层存量单元，多个取用点不复制余额。
@@ -102,7 +111,9 @@ pub struct Ledger {
     issued:Table<u64>,
     #[serde(skip)]
     ground: Table<BTreeSet<(String,String)>>,
-    // 挂单的交货腿只依赖挂单人的账户。按县内稳定编号修订，不进入存档。
+    #[serde(skip)]
+    owners:OwnerIndex,
+    // 挂单的交货腿只依赖挂单人的账户。与 owners 等长，开户时一起变长。
     #[serde(skip)]
     versions:Vec<u64>,
     #[serde(skip)]
@@ -145,7 +156,7 @@ impl Ledger {
             if source.qty==0{row.remove(&key);}
             row.insert(dest,lot);
         }
-        self.changed(c,id,true);
+        self.changed(id,true);
         Ok(())
     }
 
@@ -179,7 +190,7 @@ impl Ledger {
         if !legs.is_empty(){self.post(c,&legs)?;}
         for (owner,key,left) in changes{
             Self::set_durability(self.goods.get_mut(owner).unwrap(),key,left,day);
-            self.changed(c,owner,false);
+            self.changed(owner,false);
         }
         Ok(losses)
     }
@@ -198,13 +209,13 @@ impl Ledger {
         let row=self.goods.get_mut(owner).unwrap();
         Self::set_durability(row,key,next,day);
         row.get_mut(key).unwrap().repairs=Some(count);
-        self.changed(c,owner,false);
+        self.changed(owner,false);
         Ok(name)
     }
 
     pub(crate) fn is_pristine(&self)->bool{
         self.goods.is_empty()&&self.reserves.is_empty()&&self.regrowth.is_empty()&&self.outflow.is_empty()&&self.production.is_empty()
-            &&self.next==0&&self.issued.is_empty()&&self.ground.is_empty()&&self.versions.is_empty()
+            &&self.next==0&&self.issued.is_empty()&&self.ground.is_empty()&&self.owners.names.is_empty()&&self.versions.is_empty()
             &&self.revision==0&&self.packed.borrow().is_empty()
             &&self.watchers.is_empty()&&self.watching.is_empty()&&self.pending.is_empty()
     }
@@ -260,9 +271,31 @@ impl Ledger {
     #[cfg(test)]
     pub(crate) fn production(&self)->&Table<i128>{&self.production}
 
-    pub(crate) fn restore_indexes(&mut self,c:&County){
-        self.reset_versions(c);
+    pub(crate) fn restore_indexes(&mut self,c:&County){self.restore_owners(c,&[]);}
+    // 已开的户保留编号，只清修订数。新读入的账本没有旧编号，全部按名升序开户。
+    pub(crate) fn restore_owners(&mut self,c:&County,people:&[String]){
+        for l in self.goods.iter_mut().flat_map(|(_,row)|row.values_mut()){
+            l.good=c.products.id.get(&l.resource).copied();
+        }
+        let names:BTreeSet<_>=self.goods.0.keys().chain(people).cloned().collect();
+        for name in &names{self.ensure_owner(name);}
+        self.versions.fill(0);
         self.reindex();
+    }
+    pub(crate) fn owner(&self,name:&str)->Option<Owner>{self.owners.by_name.get(name).copied().map(Owner)}
+    pub(crate) fn ensure_owner(&mut self,name:&str)->Owner{
+        if let Some(owner)=self.owner(name){return owner;}
+        let slot=u32::try_from(self.owners.names.len()).expect("too many accounts");
+        self.owners.names.push(name.to_owned());
+        self.owners.by_name.insert(name.to_owned(),slot);
+        self.versions.push(0);
+        Owner(slot)
+    }
+    fn verify_owners(&self)->bool{
+        let o=&self.owners;
+        self.versions.len()==o.names.len()&&o.by_name.len()==o.names.len()
+            &&o.names.iter().enumerate().all(|(i,name)|o.by_name.get(name).is_some_and(|&n|n as usize==i))
+            &&self.goods.0.keys().all(|name|o.by_name.contains_key(name))
     }
 
     // 开局侧直接按创世批次和唯一源单元加总，不用过账或重建索引推测初值。
@@ -290,7 +323,7 @@ impl Ledger {
             let name=expected.keys().chain(actual.keys()).find(|k|expected.get(*k)!=actual.get(*k)).unwrap();
             return Err(format!("balance {name}: {:?} != {:?}",actual.get(name),expected.get(name)));
         }
-        if self.versions.len()!=c.agent_names.len(){return Err("ledger versions".into());}
+        if !self.verify_owners(){return Err("ledger versions".into());}
         let mut repairs=Table::<i128>::new();
         let mut placed=0;
         for (owner,row) in &self.goods{
@@ -348,28 +381,18 @@ impl Ledger {
     pub(crate) fn ground_counts(&self)->(usize,usize,usize){
         (self.ground.len(),self.ground.values().filter(|s|s.is_empty()).count(),self.ground.values().map(BTreeSet::len).sum())
     }
-    fn reset_versions(&mut self,c:&County){
-        self.versions=vec![0;c.agent_names.len()];
-        for l in self.goods.iter_mut().flat_map(|(_,row)|row.values_mut()){
-            l.good=c.products.id.get(&l.resource).copied();
-        }
-    }
-    pub(crate) fn version(&self,slot:usize)->u64{
-        self.versions.get(slot).copied().unwrap_or(0)
-    }
-    fn changed(&mut self,c:&County,owner:&str,packing:bool){
+    pub(crate) fn version(&self,owner:Owner)->u64{self.versions[owner.0 as usize]}
+    fn changed(&mut self,owner:&str,packing:bool){
         self.mark(owner);
         self.revision+=1;
         if packing{self.packed.get_mut().remove(owner);}
-        if let Some(&slot)=c.agent_names.get(owner){
-            if self.versions.is_empty(){self.versions.resize(c.agent_names.len(),0);}
-            self.versions[slot]+=1;
-        }
+        let slot=self.ensure_owner(owner).0 as usize;
+        self.versions[slot]+=1;
     }
-    pub(crate) fn set_holding(&mut self,c:&County,owner:&str,key:&str,held:Option<String>)->Result<&Lot,Refusal>{
+    pub(crate) fn set_holding(&mut self,_:&County,owner:&str,key:&str,held:Option<String>)->Result<&Lot,Refusal>{
         let lot=self.goods.get_mut(owner).and_then(|row|row.get_mut(key)).ok_or(UNKNOWN)?;
         lot.holding=held;
-        self.changed(c,owner,false);
+        self.changed(owner,false);
         Ok(&self.goods[owner][key])
     }
 
@@ -387,7 +410,7 @@ impl Ledger {
             lot.place.get_or_insert_with(||site.to_owned());
         }
         if !goods.is_empty(){self.goods.insert(corpse.to_owned(),goods);}
-        self.changed(c,id,true);
+        self.changed(id,true);
         self.index_owner(id,true);
         self.index_owner(corpse,true);
         Ok(())
@@ -435,6 +458,7 @@ impl Ledger {
     }
 
     fn index_owner(&mut self,owner:&str,add:bool){
+        if add{self.ensure_owner(owner);}
         self.mark(owner);
         self.revision+=1;
         self.packed.get_mut().remove(owner);
@@ -731,7 +755,7 @@ impl Ledger {
                         row.remove(key);
                     }
                     if row.is_empty(){self.goods.remove(owner);}
-                    self.changed(c,owner,packing);
+                    self.changed(owner,packing);
                 }
                 Source::Field(unit,stock)=>{
                     let have=self.reserves.get_mut(unit).and_then(|r|r.get_mut(stock)).ok_or(UNKNOWN)?;
@@ -870,7 +894,7 @@ impl Ledger {
             (owner,edits)
         }).collect();
         for (owner,edits) in changes {
-            self.changed(c,owner,packing);
+            self.changed(owner,packing);
             let row=match self.goods.get_mut(owner){
                 Some(row)=>row,
                 None=>self.goods.entry(owner.to_owned()).or_default(),
