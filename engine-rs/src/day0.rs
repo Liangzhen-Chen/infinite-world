@@ -47,19 +47,21 @@ pub struct Day0 {
     pub wire: Value,
 }
 
-// 创世实际读取的世界表。新表接上读取方时在此登记，加载与摘要同时生效。
-const TABLES:[(&str,&[&str]);2]=[
+// 创世实际读取的世界表，依次为目录、必备表、可缺表。新表接上读取方时在此登记，加载与摘要同时生效。
+// 可缺表的读取方已经接好，正式世界尚未建表，放入即生效。
+const TABLES:[(&str,&[&str],&[&str]);2]=[
     ("ontology/dimensions",&["_distributions","_effects","_units","_vocab","body_plan","facility_type","item","material",
-        "org","person","place","recipe","skill","species","status"]),
-    ("actions",&["core"]),
+        "org","person","place","recipe","skill","species","status"],&["culture","skill_group"]),
+    ("actions",&["core"],&[]),
 ];
 
 fn json_files(dir:&Path)->Result<Vec<PathBuf>,Error>{
-    let (_,names)=TABLES.iter().find(|(at,_)|dir.ends_with(at)).ok_or("unregistered world directory")?;
-    names.iter().map(|name|{
-        let path=dir.join(format!("{name}.json"));
-        if path.is_file(){Ok(path)}else{Err(format!("missing world table {}",path.display()).into())}
-    }).collect()
+    let (_,required,optional)=TABLES.iter().find(|(at,_,_)|dir.ends_with(at)).ok_or("unregistered world directory")?;
+    let at=|name:&&str|dir.join(format!("{name}.json"));
+    let mut files:Vec<_>=required.iter().map(at).collect();
+    if let Some(path)=files.iter().find(|p|!p.is_file()){return Err(format!("missing world table {}",path.display()).into());}
+    files.extend(optional.iter().map(at).filter(|p|p.is_file()));
+    Ok(files)
 }
 
 // 与加载入口共用文件清单。未登记的草稿、离线源件和展示词表既不进世界，也不参与模拟身份。
@@ -218,6 +220,14 @@ mod tests {
             fs::write(&path,bytes)?;
         }
         assert_eq!(world_digest(&root)?,d.manifest.world_digest);
+        // 读取方已接好的可缺表一旦放入，就进世界并换身份。
+        for name in ["culture","skill_group"]{
+            let path=root.join(format!("ontology/dimensions/{name}.json"));
+            fs::write(&path,r#"{"rows":{}}"#)?;
+            assert!(world::World::read(&root,&d.rules)?.dims.contains_key(name));
+            assert_ne!(world_digest(&root)?,d.manifest.world_digest,"{name}");
+            fs::remove_file(path)?;
+        }
         fs::remove_dir_all(root)?;
         Ok(())
     }
