@@ -1,4 +1,5 @@
 use crate::index::{Tap,Site};
+use crate::capability::LocalActorView;
 use crate::{body::{Body, Table, UNIT},data::{County, Source},game::{Game, Observation},ledger::{Lot, Refusal, DENIED},trade::Quote,wire::rejected};
 use serde_json::{json,Value};
 
@@ -181,6 +182,11 @@ impl Game {
             *other!=id&&self.actors()[*other].visible_at(site))
     }
 
+    // 名单与次序仍由 visible_people 决定，只把每个人换成旁人看得见的投影。
+    pub(crate) fn visible_projections<'a>(&'a self,id:&'a str,site:&'a str)->impl Iterator<Item=LocalActorView<'a>>+'a{
+        self.visible_people(id,site).map(|other|LocalActorView::seen(other,&self.actors()[other]))
+    }
+
     pub fn perceive<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
         let mut view=self.local(c,id);
         self.bearings(c,&mut view);
@@ -214,8 +220,8 @@ impl Game {
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
                 out["now"]=c.now_in(Some(&self.weather),v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
-                let people:Vec<_>=self.people_here(&v)
-                    .map(|other|self.visible_person(other,&v)).collect();
+                let people:Vec<_>=self.visible_projections(v.id,v.site)
+                    .map(|other|self.visible_person(&other,&v)).collect();
                 let mut ground=std::collections::BTreeMap::new();
                 for (_,lot) in self.ledger().ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
                     *ground.entry((&lot.resource,lot.owner==id)).or_insert(0i128)+=lot.qty;
