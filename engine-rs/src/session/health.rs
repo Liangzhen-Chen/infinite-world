@@ -39,6 +39,106 @@ fn nutrition_week_rejects_funded_children_over_the_limit(){
     assert!(check_nutrition_week([[7,0],[7,0],[0,0]]).is_err());
 }
 
+type PersonDays=BTreeSet<(usize,String)>;
+
+// 同日同户的成儿对照。率的分母只取当日有成人实际摄盐的户，成人与儿童同口径。
+fn same_day_salt(houses:&BTreeMap<String,String>,children:&BTreeSet<String>,days:std::ops::RangeInclusive<usize>,
+    ate:&PersonDays,lack:&PersonDays,stocked:&PersonDays)->Value{
+    let eaters=|child:bool|ate.iter().filter(|(_,id)|children.contains(id)==child)
+        .map(|(d,id)|(*d,houses[id].as_str())).collect::<BTreeSet<_>>();
+    let (by_adult,by_child)=(eaters(false),eaters(true));
+    let mut fed=[[0usize;3];2];
+    let mut groups=[0usize;5];
+    let mut homes:[BTreeSet<&str>;5]=Default::default();
+    for d in days{
+        for (id,house) in houses{
+            let key=(d,id.clone());
+            let at=(d,house.as_str());
+            let (child,short,own)=(children.contains(id),lack.contains(&key),ate.contains(&key));
+            let adult=by_adult.contains(&at);
+            if adult{
+                let row=&mut fed[usize::from(child)];
+                row[0]+=1;row[1]+=usize::from(own);row[2]+=usize::from(short);
+            }
+            if !child||!short{continue;}
+            for (i,hit) in [adult,!adult&&!by_child.contains(&at),!adult&&by_child.contains(&at),adult&&!own,
+                adult&&!own&&stocked.contains(&(d,house.clone()))].into_iter().enumerate(){
+                if hit{groups[i]+=1;homes[i].insert(house);}
+            }
+        }
+    }
+    let row=|i:usize|json!({"person_days":groups[i],"households":homes[i].len()});
+    let rate=|[n,ate,short]:[usize;3]|json!({"person_days":n,"ate":ate,"deficit":short});
+    json!({"same_day_same_house_adult_ate_child_deficit_days":row(0),
+        "same_day_same_house_no_adult_salt_child_deficit_days":row(1),
+        "only_children_ate":row(2),"adult_ate_this_child_did_not":row(3),"adult_ate_this_child_did_not_salt_left_at_day_end":row(4),
+        "adult_salt_house_days":{"adults":rate(fed[0]),"children":rate(fed[1])}})
+}
+
+#[test]
+fn same_day_salt_separates_houses_days_and_children(){
+    let houses=[("a1","a"),("a2","a"),("b1","b"),("b2","b"),("c1","c"),("c2","c"),("c3","c")]
+        .map(|(id,h)|(id.to_owned(),h.to_owned())).into();
+    let children=["a2","b2","c2","c3"].map(str::to_owned).into();
+    let set=|rows:&[(usize,&str)]|rows.iter().map(|(d,id)|(*d,id.to_string())).collect::<PersonDays>();
+    // 第 1 日 a 户成人吃盐、孩子没吃且户里有余盐；b 户无人吃；c 户只有一个孩子吃。第 2 日 a 户成人没吃。
+    let got=same_day_salt(&houses,&children,1..=2,&set(&[(1,"a1"),(1,"c2"),(2,"b1"),(2,"b2")]),
+        &set(&[(1,"a2"),(1,"b2"),(1,"c3"),(2,"a2"),(2,"b2"),(2,"a1")]),&set(&[(1,"a"),(2,"b")]));
+    let row=|n:usize,h:usize|json!({"person_days":n,"households":h});
+    assert_eq!(got["same_day_same_house_adult_ate_child_deficit_days"],row(2,2));
+    assert_eq!(got["same_day_same_house_no_adult_salt_child_deficit_days"],row(2,2));
+    assert_eq!(got["only_children_ate"],row(1,1));
+    assert_eq!(got["adult_ate_this_child_did_not"],row(1,1));
+    assert_eq!(got["adult_ate_this_child_did_not_salt_left_at_day_end"],row(1,1));
+    assert_eq!(got["adult_salt_house_days"],json!({"adults":{"person_days":2,"ate":2,"deficit":0},
+        "children":{"person_days":2,"ate":1,"deficit":2}}));
+}
+
+// 与天气抽取同一自变量算式，越界与否只问定点指数本身。
+fn climate_outside_domain(c:&County,rows:&Value)->(usize,Vec<String>){
+    let fixed=|v:&Value|crate::environment::fixed(v,c.scale);
+    let (mut seen,mut bad)=(0,vec![]);
+    for (state,row) in rows.as_object().unwrap(){
+        for (field,dist) in row.as_object().unwrap().iter().filter(|(_,v)|v.get("dist").is_some()){
+            assert_eq!(dist["dist"],"lognormal","{state}.{field}");
+            seen+=1;
+            for z in [-4,4]{
+                let x=fixed(&dist["mu"])+crate::body::ratio(fixed(&dist["sigma"]),z*c.scale,c.scale);
+                if let Err(why)=c.exp.exp(x,c.scale,c.scale){bad.push(format!("{state}.{field} z={z} x={x}/{} {why}",c.scale));}
+            }
+        }
+    }
+    (seen,bad)
+}
+
+#[test]
+fn climate_exponents_within_four_sigma_stay_inside_the_table(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let rows=&c.environment["weather"];
+    let vocab:Value=serde_json::from_slice(&fs::read("../world/ontology/dimensions/_vocab.json").unwrap()).unwrap();
+    let entries=vocab["families"]["weather"]["entries"].as_object().unwrap();
+    assert!(!entries.is_empty()&&entries.keys().all(|k|k.starts_with("wx_")&&rows.get(k).is_some()));
+    let declared=entries.values().flat_map(|r|r.as_object().unwrap().values()).filter(|v|v.get("dist").is_some()).count();
+    let (seen,bad)=climate_outside_domain(&c,rows);
+    assert_eq!(seen,declared);
+    assert!(bad.is_empty(),"{bad:?}");
+    // 正态分位表抽得到的最大偏离也在 4σ 以内，两端都过即全段都过。
+    let q=&c.environment["dist"]["normalQuantile"];
+    let limit=4*q["scale"].as_i64().unwrap();
+    assert!(q["values"].as_array().unwrap().iter().all(|z|z.as_i64().unwrap().abs()<=limit));
+
+    // 反证：刚出界必拒；把任一分布改到界外，点名的正是那一项。
+    let edge=40*c.scale;
+    for x in [edge,-edge]{assert!(c.exp.exp(x,c.scale,c.scale).is_ok());}
+    for x in [edge+1,-edge-1]{assert_eq!(c.exp.exp(x,c.scale,c.scale),Err("E-DET-DOMAIN"));}
+    let mut broken=rows.clone();
+    let (state,_)=entries.iter().next().unwrap();
+    broken[state]["windMps"]["mu"]=json!(41);
+    let (_,bad)=climate_outside_domain(&c,&broken);
+    assert!(!bad.is_empty()&&bad.iter().all(|b|b.starts_with(&format!("{state}.windMps "))&&b.ends_with("E-DET-DOMAIN")),"{bad:?}");
+}
+
 fn snapshot(s:&mut Session,day:usize)->usize{
     let slot=0;
     let expected=s.encode(&s.game,slot).unwrap();
@@ -64,6 +164,7 @@ fn snapshot(s:&mut Session,day:usize)->usize{
 fn real_county_140_days(){
     let d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let window=rule(&d.rules,"saveLayout","logWindowEntries").unwrap().as_u64().unwrap() as usize;
+    let nodes=d.initial.county["routes"].as_array().unwrap().iter().map(|r|r["node"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     let root=std::env::temp_dir().join(format!("county-long-{}",std::process::id()));
     let mut s=Session::open(d,root).unwrap();
     let opening=&s.d.initial.opening[0];
@@ -107,12 +208,22 @@ fn real_county_140_days(){
     assert!(!children.is_empty()&&children.len()<count);
     let before=s.game.ledger().opening_totals(c).unwrap();
     let mut days=[[0usize;2];3];
-    let mut weekly=[[[0usize;2];3];6];
+    let mut weekly=[[[0usize;2];3];20];
+    // 只读各路线外仓的实际存量。
+    let warehouses=|g:&Game,day:usize|for node in &nodes{
+        let stock=[salt,"res_coin_civic","res_clothes","res_iron"].map(|good|{
+            let n=g.ledger().held(node).filter(|(_,l)|l.resource==good).map(|(_,l)|l.qty).sum::<i128>();
+            format!("{good}={n}")
+        });
+        println!("WAREHOUSE day={day} node={node} {}",stock.join(" "));
+    };
+    warehouses(&s.game,0);
+    let (mut w6_lack,mut w6_stocked)=(PersonDays::new(),PersonDays::new());
     let mut w6_children=BTreeSet::new();
     let mut w6_houses=BTreeSet::new();
     let mut w6_empty_children=BTreeSet::new();
     let mut w6_empty_houses=BTreeSet::new();
-    let mut w6_adult_salt=BTreeSet::new();
+    let mut w6_salt=PersonDays::new();
     let mut sold=[0i64;3];
     let mut merch=[0i64;3];
     let mut caravan=[0i64;3];
@@ -161,6 +272,9 @@ fn real_county_140_days(){
         if day<=45{
             assert_eq!(alive,count,"day {day}");
             worst=worst.max(losses);
+        }
+        // 45 日后有人离世，逐周观测只数在世者。
+        {
             let funded:BTreeSet<_>=houses.iter().filter_map(|(id,h)|[h,id].iter().any(|k|
                 g.ledger().held(k).any(|(_,l)|l.qty>0&&c.items.get(&l.resource).is_some_and(|v|v.medium))).then_some(h)).collect();
             // 只读日末全户及各成员实际持有的盐；现钱沿用同一 funded 观测。
@@ -168,17 +282,16 @@ fn real_county_140_days(){
                 houses.iter().filter_map(|(id,h)|[h,id].iter().any(|k|
                     g.ledger().held(k).any(|(_,l)|l.qty>0&&l.resource==salt)).then_some(h)).collect()
             }else{BTreeSet::new()};
-            for (id,house) in &houses{
+            w6_stocked.extend(salted.iter().map(|h|(day,h.to_string())));
+            for (id,house) in houses.iter().filter(|(id,_)|!g.actors()[id.as_str()].lost){
                 let body=g.actors()[id].body_at(c,g.minute);
                 let lack=body.needs.iter().find(|n|n.status=="status_salt_deficit").unwrap().severity>=UNIT/2;
                 let child=children.contains(id);
-                days[usize::from(child)][usize::from(lack)]+=1;
-                if child&&funded.contains(house){days[2][usize::from(lack)]+=1;}
-                if day<=42{
-                    let week=&mut weekly[(day-1)/7];
-                    week[usize::from(child)][usize::from(lack)]+=1;
-                    if child&&funded.contains(house){week[2][usize::from(lack)]+=1;}
+                for counts in [Some(&mut weekly[(day-1)/7]),(day<=45).then_some(&mut days)].into_iter().flatten(){
+                    counts[usize::from(child)][usize::from(lack)]+=1;
+                    if child&&funded.contains(house){counts[2][usize::from(lack)]+=1;}
                 }
+                if (36..=42).contains(&day)&&lack{w6_lack.insert((day,id.clone()));}
                 if (36..=42).contains(&day)&&child&&lack{
                     w6_children.insert((day,id.clone()));w6_houses.insert(house.clone());
                     if !salted.contains(house)&&!funded.contains(house){
@@ -216,6 +329,8 @@ fn real_county_140_days(){
         market+=g.metrics.market_deals;
         assert!(market<=deals);
         let (entries,exits)=g.caravan_audit(c);
+        // 真实开局物资充足，本局没有顺延，到期的访客须全部入境。
+        assert_eq!(c.visitors.keys().filter(|id|g.actors().find(id.as_str()).is_some()).count(),c.expected_visitors(g.minute));
         tools+=g.metrics.used_tools;
         worn+=g.metrics.dressed;
         repairs+=g.metrics.repairs;
@@ -257,10 +372,8 @@ fn real_county_140_days(){
         for (at,id,res,n) in &g.metrics.eaten{
             let d=((at-c.at)/c.day+1) as usize;
             if res==salt&&(start_day..end_day).contains(&d)&&!houses.get(id).is_some_and(|k|merchants.contains(k)){eaten[(d-start_day)/period_days]+=n;}
-            // 成人实际摄盐按记录日期和人去重，周末再筛出本周曾有缺盐儿童的全部家户。
-            if res==salt&&*n>0&&(36..=42).contains(&d)&&houses.contains_key(id)&&!children.contains(id){
-                w6_adult_salt.insert((d,id.clone()));
-            }
+            // 实际摄盐按记录日期和人去重，周末再按成人、儿童与家户拆分。
+            if res==salt&&*n>0&&(36..=42).contains(&d)&&houses.contains_key(id){w6_salt.insert((d,id.clone()));}
         }
         let size=g.footprint(c);
         assert_eq!(size["groundLots"],size["groundIndex"]);
@@ -284,23 +397,25 @@ fn real_county_140_days(){
             let mean=times.iter().sum::<f64>()/day as f64;
             println!("HEALTH day={day} alive={alive}/{count} trades={deals} market={market} salt={salt_sales} pots={pot_sales} broken={broken} mean_s={mean:.6} person_day_us={:.2} size={size}",mean*1e6/count as f64);
         }
+        if day%7==0{
+            let counts=weekly[day/7-1];
+            let [grown,kid,funded]=counts.map(|[ok,n]|n as f64/(ok+n) as f64);
+            println!("WEEKLY_NUTRITION week={} days={}-{day} counts={counts:?} rates={grown:.6}/{kid:.6}/{funded:.6}",day/7,day-6);
+        }
         if day==15{assert!(first_salt.is_some()&&first_break.is_some());}
         if day==45{
             let [grown,kid,funded]=days.map(|[ok,n]|n as f64/(ok+n) as f64);
             let mean=broken as f64/45.;
             println!("SALT_BUCKETS merch={merch:?} caravan={caravan:?} res_resale={res_resale:?} start_day={start_day} period_days={period_days}");
-            for (week,counts) in weekly.iter().enumerate(){
-                let [grown,kid,funded]=counts.map(|[ok,n]|n as f64/(ok+n) as f64);
-                println!("WEEKLY_NUTRITION week={} days={}-{} counts={counts:?} rates={grown:.6}/{kid:.6}/{funded:.6}",week+1,week*7+1,(week+1)*7);
-            }
             println!("NUTRITION {days:?} rates={grown:.6}/{kid:.6}/{funded:.6} sold={sold:?} eaten={eaten:?} pots={mean:.4} peak={worst} homes={homes} first={first_salt:?}/{first_break:?}");
-            let adult_days=w6_adult_salt.iter().filter(|(_,id)|w6_houses.contains(&houses[id])).collect::<Vec<_>>();
+            let adult_days=w6_salt.iter().filter(|(_,id)|!children.contains(id)&&w6_houses.contains(&houses[id])).collect::<Vec<_>>();
             let adult_houses=adult_days.iter().map(|(_,id)|&houses[id]).collect::<BTreeSet<_>>();
             println!("W6_CHILD_DEFICIT {}",json!({"days":[36,42],"child_person_days":w6_children.len(),"child_households":w6_houses.len(),
                 "no_salt_no_cash_child_person_days":w6_empty_children.len(),"no_salt_no_cash_households":w6_empty_houses.len(),
                 "adult_salt_person_days":adult_days.len(),"adult_salt_households":adult_houses.len(),
                 "adult_scope":"all_week6_deficit_child_households","stock_snapshot":"end_of_day_all_household_owners","adult_day":"eaten_timestamp"}));
-            for (week,counts) in weekly.into_iter().enumerate(){
+            println!("W6_SAME_DAY {}",same_day_salt(&houses,&children,36..=42,&w6_salt,&w6_lack,&w6_stocked));
+            for (week,counts) in weekly.into_iter().take(6).enumerate(){
                 check_nutrition_week(counts).unwrap_or_else(|why|panic!("nutrition week {} days {}-{}: {why}",week+1,week*7+1,(week+1)*7));
             }
             assert!((0.6..=1.3).contains(&mean)&&worst*20<=homes);
@@ -324,6 +439,7 @@ fn real_county_140_days(){
         }
         if day==90{assert!(replacement&&salt_export&&market>0);}
         if matches!(day,10|45|90|140){
+            warehouses(g,day);
             println!("ECONOMY day={day} trips={entries}/{exits} imports={inward} exports={outward} fires={household} fuelSales={fuel} wearDays={worn} clothingLost={cloth_lost} clothingSales={garments} toolUses={tools} peakStow={peak}");
         }
         if day==140{
