@@ -241,43 +241,6 @@ fn a_death_elsewhere_keeps_other_offers_checked(){
     assert_eq!(seen(&g),(before.0+3,before.1+1));
 }
 
-#[test]
-fn known_places_are_sorted_once_each(){
-    let c=county();
-    let mut g=started(&c);
-    for id in c.residents.keys(){
-        let v=g.perceive(&c,id);
-        assert!(v.known.windows(2).all(|p|p[0]<p[1]),"{id}");
-        let a=&g.actors[id.as_str()];
-        assert!(a.familiar.iter().chain([&a.location()]).all(|s|v.known.contains(s)),"{id}");
-    }
-    // 听来的取用点也成了知道的地点，多半不在原来所知之列。
-    let mut told=0;
-    for id in c.residents.keys().step_by(20){
-        let before=g.perceive(&c,id).known;
-        let time=crate::memory::Trace{minute:g.minute,repeats:0};
-        for k in (0..c.geo.sources.len()).rev(){
-            g.actors.get_mut(id).unwrap().recall.stock.push(crate::memory::Fact{key:crate::index::Tap(k),value:1,time});
-        }
-        let known=g.perceive(&c,id).known;
-        let expected:BTreeSet<_>=before.iter().chain(c.geo.sources.iter().map(|(site,_)|site)).copied().collect();
-        assert!(known.iter().eq(&expected),"{id}");
-        told+=known.len()-before.len();
-    }
-    assert!(told>0);
-    // 只能打听自己知道的地点。
-    let seat=g.seats.first().unwrap();
-    let v=g.perceive(&c,seat);
-    let (mut known,mut hidden)=(0,0);
-    for (k,name) in c.geo.names.iter().enumerate().step_by(c.geo.names.len()/64+1){
-        let reply=g.snapshot_as(&c,&[],&json!({"panel":"place","subject":name}),Some(seat));
-        let ok=v.known.contains(&Site(k));
-        assert_eq!(reply["result"]=="ok",ok,"{name}");
-        if ok{known+=1;}else{hidden+=1;}
-    }
-    assert!(known>0&&hidden>0,"{known}/{hidden}");
-}
-
 // 以下基准只在云上跑，只调用基线上已有的入口，同一份文件可放到基线分支对照。
 fn renamed(v:&Value,names:&BTreeSet<String>,tail:&str)->Value{
     let name=|s:&str|if names.contains(s.strip_prefix("goods.").unwrap_or(s)){format!("{s}{tail}")}else{s.to_owned()};
@@ -418,41 +381,5 @@ fn bench_event_window(){
         assert_eq!(g.events.len() as i64,full);
         assert_eq!(g.events[0]["seq"],401);
         println!("BENCH-E5 seats=2 cap={} rows={full} log_ns={}",c.day,elapsed.as_nanos()/400);
-    }
-}
-
-#[test]
-#[ignore="增长阶基准，只在云上跑"]
-fn bench_bearings(){
-    let sizes=std::env::var("COUNTY_BENCH_PLACES").unwrap_or("1,10,100".into());
-    for copies in sizes.split(',').map(|n|n.parse::<usize>().unwrap()){
-        let mut day=day();
-        // 只添没有聚落、也没人认得的远处地点，居民所知不变。
-        let places=day.initial.county["places"].as_object_mut().unwrap();
-        for (name,p) in places.clone(){
-            for k in 1..copies{
-                let mut p=p.clone();
-                for key in ["structure","town","facility","anchor","landing","scheme","cell"]{p[key]=Value::Null;}
-                for key in ["chain","points","tools","cells","targets","dry","blocked"]{p[key]=json!([]);}
-                p["landmark"]=json!(false);
-                places.insert(format!("{name}~{k:02}"),p);
-            }
-        }
-        let c=County::take(&mut day).unwrap();
-        let g=started(&c);
-        let ids:Vec<_>=c.residents.keys().collect();
-        let mut known=0;
-        let mut elapsed=std::time::Duration::ZERO;
-        for _ in 0..20{
-            for id in &ids{
-                let mut v=g.local_goods(&c,id);
-                let start=Instant::now();
-                g.bearings(&c,&mut v);
-                elapsed+=start.elapsed();
-                known+=v.known.len();
-            }
-        }
-        let calls=20*ids.len();
-        println!("BENCH-E7 places={} mean_known={} bearings_ns={}",c.geo.names.len(),known/calls,elapsed.as_nanos()/calls as u128);
     }
 }

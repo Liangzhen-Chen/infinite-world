@@ -14,8 +14,6 @@
   {"table": "species", "dimension": "bodyDensity", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷四 §4.1.3 S-3：wsum(身体图 tissueFractions 经 tissues 映射到材料, material, density)，跨表（身体图行、材料行）加权和，现行 RX 无此原语"},
   {"table": "species", "dimension": "effectiveBanes", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷十六 R16-5.3 单点定义；map 派生结果需聚合或集合原语"},
   {"table": "species", "dimension": "meanMassKg", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷四 §4.1.3 S-3：bodyMassKg 分布的均值，现行 RX 无读分布参数的原语"},
-  {"table": "species", "dimension": "speciesPower", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷十六 R16-2.1：物种均值个体的战力读数（卷十三 forcePower），读入口未建"},
-  {"table": "species", "dimension": "speciesTier", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷十六 R16-2.1：speciesPower 落入 mtier 族条目区间，读入口未建"},
   {"table": "species", "dimension": "sizeClass", "missing": ["data", "primitive"], "card": "pre_first_reader_card", "note": "卷四 §4.1.3 S-3：用卷三乙 §4.2 尺寸档规则表对 bodyVolumeL 查档；size 族已在 6-2 建成，但 rules.items.sizeClasses 卷文无首批值（登 rules.items.unbuilt），读 bodyVolumeL 亦未建"},
   {"table": "item", "dimension": "breathability", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷三乙 §4.13 穿戴四项派生之一；聚合原语与穿戴规则未建"},
   {"table": "item", "dimension": "cargoVolumeL", "missing": ["primitive"], "card": "pre_first_reader_card", "note": "卷十七 §2.3 登记（货舱容积）；载具规则未建"},
@@ -117,7 +115,6 @@
   {"table": "species", "dimension": "carryMult", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "coreTempC", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "crossbreeds", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
-  {"table": "species", "dimension": "damageResist", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "diet", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "gaits", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "growthRate", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
@@ -126,7 +123,6 @@
   {"table": "species", "dimension": "metabolismMult", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "packSize", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "renewables", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
-  {"table": "species", "dimension": "restartKg", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "sapient", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "sexes", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
   {"table": "species", "dimension": "speedBase", "missing": ["data"], "card": "pre_first_reader_card", "note": "S1-2b 第二物种家鸡（species_chicken）只填身体与尸体用到的维度，此列未填（主会话 11-26 裁定 5B）；人类行已有值照常保留与核对；家鸡的值待其首个读者卡按文献补"},
@@ -220,7 +216,7 @@
   {"family": "language", "prefix": "lang_", "volume": "卷二《维度表规范与统一入口》§1.9 语言族（世界里的人说的语言）；物品 language 引用", "card": "pre_first_reader_card"},
   {"family": "vform", "prefix": "vform_", "volume": "卷十七《交通与路途》§2.2 载具形制族；物品 vform 引用", "card": "pre_first_reader_card"},
   {"family": "biome", "prefix": "biome_", "volume": "卷五《地点地形与资源场》§4.3 群落族（卷二 §1.9）；物种 habitats、seasonHabitatRows 引用", "card": "pre_first_reader_card"},
-  {"family": "mtier", "prefix": "mtier_", "volume": "卷十六《神怪与怪物》§2.4 档族；物种 speciesTier 引用", "card": "pre_first_reader_card"},
+  {"family": "mtier", "prefix": "mtier_", "volume": "卷十六《神怪与怪物》§2.4 档族", "card": "pre_first_reader_card"},
   {"family": "mvariant", "prefix": "mvar_", "volume": "卷十六《神怪与怪物》§2.4 变体模板族；物种 shiftVariant 引用", "card": "pre_first_reader_card"},
   {"family": "parameter", "prefix": "param_", "volume": "卷二《维度表规范与统一入口》§1.9 参数族；身体图 params 引用", "card": "pre_first_reader_card"},
   {"family": "forcevalue", "prefix": "forcevalue_", "volume": "卷十三《战斗》§2.4 :172 兵团四值族（strike、tough、pursue、screen）；org.forceValues 引用。卷十三没给前缀，prefix 取族名加下划线作占位，族登记时以该卷为准", "card": "polity_org_card"},
@@ -248,7 +244,7 @@
   {"family": "descent", "prefix": "descent_", "volume": "卷十八 §2.1 世系族；个体 descent 引用；前缀待卷核", "card": "pre_first_reader_card"},
   {"family": "esteem_tier", "prefix": "etier_", "volume": "卷十八 §2.1 声望档族；个体 esteemTier 引用；前缀待卷核", "card": "pre_first_reader_card"},
   {"family": "value", "prefix": "value_", "volume": "卷七《信仰与文化》§4.25 价值观轴族（卷二 §1.9 value→value_）；个体 values 引用", "card": "pre_first_reader_card"},
-  {"family": "wardtag", "prefix": "ward_", "volume": "卷十六《神怪与怪物》§2.4 忌标签族；物种 banes、wardImmune、effectiveBanes 引用", "card": "pre_first_reader_card"}
+  {"family": "wardtag", "prefix": "ward_", "volume": "卷十六《神怪与怪物》§2.4 忌标签族；物种 wardImmune、effectiveBanes 引用", "card": "pre_first_reader_card"}
  ],
  "fields": [
   {"family": "attr", "field": "agingCurve", "missing": ["data"], "card": "6-23", "note": "卷四 §2.4 :284 条目字段；卷末只给代号（:1561），§4.3.5 只两条示例；旧世界无"},

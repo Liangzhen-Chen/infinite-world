@@ -77,7 +77,7 @@
             "target": "submitProposal",
             "assertion": "仅当动作事务提交成功且 advancedMinutes > 0 时，外层入口调用 scheduler.advance(state.clock.minute + advancedMinutes)；动作事务回滚时不推进时钟（结果 ok:false，无 advancedMinutes）",
             "params": {
-              "clockWriter": "kernel/scheduler.mjs",
+              "clockWriter": "engine-rs/src/scheduler.rs",
               "onRollback": "discard"
             }
           },
