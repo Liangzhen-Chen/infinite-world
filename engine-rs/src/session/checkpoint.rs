@@ -101,7 +101,7 @@ impl Session {
         let birth=point.birth.as_ref().and_then(|choice|c.birth(choice));
         if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
         let mut pieces=std::collections::BTreeSet::new();
-        for lot in point.ledger().goods().values().flat_map(|row|row.values()){
+        for lot in point.ledger().lots(){
             if let Some(instance)=&lot.instance{
                 if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err(CORRUPT);}
                 if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err(CORRUPT);}

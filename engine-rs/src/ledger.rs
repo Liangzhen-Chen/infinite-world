@@ -90,7 +90,8 @@ impl<T:Serialize> Serialize for Accounts<T>{
 }
 
 // 户名只在账本内换成编号，用来取修订数。只按名查，不遍历，也不进入存档。
-#[derive(Copy,Clone,PartialEq,Eq,Debug)]
+// 编号按开户先后发，读档时按户名重发。用它排序会使连续运行与读档续跑次序不同，所以不给 Ord。
+#[derive(Copy,Clone,PartialEq,Eq,Hash,Debug)]
 pub struct Owner(u32);
 #[derive(Default)]
 struct OwnerIndex{
@@ -259,6 +260,14 @@ impl Ledger {
         if let Some(readers)=self.watchers.get(owner){self.pending.extend(readers.iter().copied());}
     }
 
+    // 一户的货逐批读走 held。整张表不外借，日后按地点分开存放时调用处不用改。
+    pub(crate) fn lot(&self,owner:&str,key:&str)->Option<&Lot>{self.goods.get(owner)?.get(key)}
+    pub(crate) fn has_account(&self,owner:&str)->bool{self.goods.get(owner).is_some()}
+    // 账上各户，按户名升序。
+    pub(crate) fn accounts(&self)->impl Iterator<Item=&String>{(&self.goods).into_iter().map(|(owner,_)|owner)}
+    // 全县货批，先按户名、再按批次键升序。
+    pub(crate) fn lots(&self)->impl Iterator<Item=&Lot>{self.accounts().flat_map(|owner|self.held(owner)).map(|(_,l)|l)}
+    #[cfg(test)]
     pub(crate) fn goods(&self)->&Accounts<Lot>{&self.goods}
     pub(crate) fn reserves(&self)->&Accounts<i128>{&self.reserves}
     pub(crate) fn credited(&self,c:&County,unit:&str)->i128{

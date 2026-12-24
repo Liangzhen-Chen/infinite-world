@@ -479,7 +479,7 @@ impl Game{
         if let Some((owner,key))=&s.lot{
             if owner!=id{return Err(REFUSED);}
             self.handover(c,id,key,reward)?;
-            let lot=&self.ledger.goods()[id][key];
+            let lot=self.ledger.lot(id,key).unwrap();
             pay.resource=lot.resource.clone();
             pay.purpose=Some(lot.purpose.clone());
             let lot_key=if lot.loose{format!("obligation_{seq}")}else{lot.key.clone()};
@@ -518,7 +518,7 @@ impl Game{
     }
     pub(crate) fn delivery_lot(&self,c:&County,id:&str,key:&str,r:&Agreement)->Result<(),Refusal>{
         self.handover(c,id,key,r.transfer_qty())?;
-        if self.ledger.goods()[id][key].resource!=r.deliver.resource{return Err(REFUSED);}
+        if self.ledger.lot(id,key).unwrap().resource!=r.deliver.resource{return Err(REFUSED);}
         Ok(())
     }
 
@@ -693,8 +693,8 @@ impl Game{
                 if r.reward.purpose.is_none()||locks.insert((&r.issuer,key),(&r.reward.resource,i128::from(r.reward.qty))).is_some(){return Err("duplicate escrow".into());}
             }else if r.reward.qty>=r.deliver.qty||r.reward.resource!=r.deliver.resource{return Err("invalid share".into());}
         }
-        for (holder,rows) in self.ledger.goods(){
-            for (key,lot) in rows{
+        for holder in self.ledger.accounts(){
+            for (key,lot) in self.ledger.held(holder){
                 if lot.purpose==c.parameters.escrow&&(lot.spendable||locks.remove(&(holder,key))!=Some((&lot.resource,lot.qty))){return Err("orphan escrow".into());}
             }
         }

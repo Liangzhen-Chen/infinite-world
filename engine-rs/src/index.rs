@@ -3,7 +3,7 @@ use serde::{ser::SerializeMap,Serialize,Serializer};
 use std::ops::{Index,IndexMut};
 use std::{collections::HashMap,sync::Arc};
 
-#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
 // 人物的稳定身份，就是人物 id。编号只在一份世界里有效，跨分片或跨档引用用它。
 #[derive(Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
@@ -12,7 +12,7 @@ impl ActorKey{
     pub(crate) fn of(id:&str)->Self{Self(id.to_owned())}
     pub(crate) fn names(&self,id:&str)->bool{self.0==id}
 }
-#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Debug,serde::Deserialize)]
 pub struct Site(pub usize);
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Tap(pub usize);
@@ -24,7 +24,6 @@ pub struct Population{
     names:Arc<Vec<String>>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
     lookup:HashMap<String,Person>,
-    recent:std::cell::Cell<Option<Person>>,
     // 读入的编号不是从零起逐一相连。
     misplaced:bool,
 }
@@ -39,15 +38,7 @@ impl Population{
         Arc::make_mut(&mut self.names).push(name);
         self.rows.push(row);
     }
-    // 同一人结算和开工会连续穿过菜单、账本与观察入口。索引只做名称到行号的映射，不缓存任何可变状态。
-    fn locate(&self,name:&str)->Option<Person>{
-        if let Some(i)=self.recent.get(){
-            if self.names[i.0]==name{return Some(i);}
-        }
-        let i=*self.lookup.get(name)?;
-        self.recent.set(Some(i));
-        Some(i)
-    }
+    fn locate(&self,name:&str)->Option<Person>{self.lookup.get(name).copied()}
     pub fn find(&self,id:&str)->Option<&Actor>{self.rows.get(self.locate(id)?.0)}
     pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{
         let p=self.locate(id)?;
@@ -64,10 +55,12 @@ impl Population{
         let (names,rows):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
         let lookup:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
         let misplaced=!slots||lookup.len()!=names.len();
-        Self{names:Arc::new(names),rows,lookup,recent:Default::default(),misplaced}
+        Self{names:Arc::new(names),rows,lookup,misplaced}
     }
     pub(crate) fn misplaced(&self)->bool{self.misplaced}
 }
+// 分片线程共读人员表。混入单线程缓存时，这里编不过。
+const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Population>();};
 impl Index<Person> for Population{
     type Output=Actor;
     fn index(&self,i:Person)->&Actor{&self.rows[i.0]}

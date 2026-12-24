@@ -178,7 +178,7 @@ impl Game {
         self.visible_people(v.id,v.site)
     }
     pub(crate) fn visible_people<'a>(&'a self,id:&'a str,site:&'a str)->impl Iterator<Item=&'a String>+'a{
-        self.occupants().get(site).into_iter().flatten().filter(move |other|
+        self.people_at(site).filter(move |other|
             *other!=id&&self.actors()[*other].visible_at(site))
     }
 

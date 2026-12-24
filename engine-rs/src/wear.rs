@@ -151,7 +151,7 @@ impl Game{
                     lot.wear=Some((left,self.minute/c.day));
                     lot.key=format!("{}{}",c.usage.prefix,lot.instance.as_ref().unwrap());
                     let dest=format!("{}/{}/{}",lot.purpose,lot.resource,lot.key);
-                    if self.ledger().goods()[id].contains_key(&dest){return Err(UNKNOWN);}
+                    if self.ledger().lot(id,&dest).is_some(){return Err(UNKNOWN);}
                     split.push((key.clone(),dest,lot));
                 }else{
                     updates.push((key.clone(),left));

@@ -97,6 +97,44 @@ mod tests{
         assert_eq!(shown["scene"]["people"].to_string(),serde_json::Value::from(expected).to_string());
     }
 
+    // 行商入境后编号接在居民之后，名字却排在居民之前。在场名单与看板按人名升序，不按编号。
+    #[test]
+    fn a_visiting_trader_is_listed_by_name_and_not_by_number(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let mut g=Game::new(&c);
+        g.resident_start(&c,[c.residents.keys().next().unwrap().clone()].into()).unwrap();
+        let arrival=c.routes.iter().map(|r|r.arrival(&c,c.at)).min().unwrap();
+        g.advance(&c,arrival+c.parameters.market.open_minute,None).unwrap();
+        let (viewer,expected)=loop{
+            let mut sites=BTreeMap::<&String,Vec<&str>>::new();
+            for i in g.actors().ids(){
+                let a=&g.actors()[i];
+                if !a.lost&&!a.outside()&&a.on_road().is_none(){sites.entry(a.site()).or_default().push(g.actors().name(i));}
+            }
+            let mut found=None;
+            for (site,crowd) in &sites{
+                let Some(&viewer)=crowd.iter().find(|id|c.residents.contains_key(**id)) else{continue};
+                let numbered:Vec<_>=crowd.iter().copied().filter(|id|*id!=viewer).collect();
+                let mut expected=numbered.clone();
+                expected.sort_unstable();
+                assert_eq!(g.visible_projections(viewer,site).map(|p|p.id()).collect::<Vec<_>>(),expected);
+                if numbered!=expected&&expected.iter().any(|id|c.visitors.contains_key(*id)){
+                    found=Some((viewer.to_owned(),expected.into_iter().map(str::to_owned).collect::<Vec<_>>()));
+                }
+            }
+            if let Some(found)=found{break found;}
+            assert!(g.minute<arrival+c.parameters.market.close_minute,"no trader ever shared a place with two residents");
+            g.advance(&c,g.minute+1,None).unwrap();
+        };
+        g.seats.insert(viewer.clone());
+        let shown=g.snapshot_as(&c,&[],&json!({}),Some(&viewer));
+        let ids:Vec<_>=shown["scene"]["people"].as_array().unwrap().iter().map(|p|p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids,expected);
+        g.verify_invariants(&c).unwrap();
+        println!("VISITOR-ORDER {} {viewer} {expected:?}",g.minute);
+    }
+
     // 两地各挂公开单和同价单，本地簿子只给出本地的，次序为单价、再先后。
     #[test]
     fn a_local_book_never_shows_offers_from_elsewhere(){

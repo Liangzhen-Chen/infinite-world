@@ -77,7 +77,7 @@ impl Game{
         verify_actor_body(c,&a,opening,now).map_err(|_|crate::ledger::INVALID)?;
         if opening.is_none(){
             // 新来的人不能顶用别人的户名，否则会接管那一户的财物。
-            if self.ledger.goods().get(&id).is_some()||self.actors.ids().any(|p|self.actors[p].origin_houses.contains(&id)){
+            if self.ledger.has_account(&id)||self.actors.ids().any(|p|self.actors[p].origin_houses.contains(&id)){
                 return Err(DENIED);
             }
         }
@@ -104,7 +104,7 @@ impl Game{
     }
     pub(super) fn index_actor(&mut self,i:Person){
         let a=&self.actors[i];
-        if !a.lost&&!a.outside(){self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
+        if !a.lost&&!a.outside(){self.enter(i);}
         self.track(i);
     }
 }
