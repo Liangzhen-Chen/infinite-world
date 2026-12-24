@@ -483,9 +483,11 @@ mod tests{
             if fresh.is_ok(){if c.geo.town[from.0]==c.geo.town[to.0]{local+=1;}else{far+=1;}}
             else if at==later&&c.journey_in(None,from,&pos,to,c.at,speed).is_ok(){shut+=1;}
         }
-        // 差几米会被整分钟盖住，记下的里程要逐条对上重算。
-        for (&(start,end),days) in &memo.distances.borrow().pairs{
-            for &(day,kept) in days.iter().flatten(){assert_eq!(kept,c.distance(None,start,end,day*c.day),"{start:?} {end:?} day {day}");}
+        // 差几米会被整分钟盖住，记得的里程要逐条对上重算。
+        let kept:Vec<_>=memo.distances.borrow().pairs.iter().flat_map(|(&pair,days)|days.iter().flatten().map(move |&(day,_)|(pair,day))).collect();
+        for ((start,end),day) in kept{
+            let at=day*c.day;
+            assert_eq!(c.distance(Some(&memo),start,end,at),c.distance(None,start,end,at),"{start:?} {end:?} {at}");
         }
         assert!(local>0&&far>0&&shut>0&&memo.segment_count()>0&&!memo.distances.borrow().pairs.is_empty());
     }

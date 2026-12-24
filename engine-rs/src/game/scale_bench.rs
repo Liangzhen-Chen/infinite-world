@@ -244,13 +244,27 @@ fn a_death_elsewhere_keeps_other_offers_checked(){
 #[test]
 fn known_places_are_sorted_once_each(){
     let c=county();
-    let g=started(&c);
+    let mut g=started(&c);
     for id in c.residents.keys(){
         let v=g.perceive(&c,id);
         assert!(v.known.windows(2).all(|p|p[0]<p[1]),"{id}");
         let a=&g.actors[id.as_str()];
         assert!(a.familiar.iter().chain([&a.location()]).all(|s|v.known.contains(s)),"{id}");
     }
+    // 听来的取用点也成了知道的地点，多半不在原来所知之列。
+    let mut told=0;
+    for id in c.residents.keys().step_by(20){
+        let before=g.perceive(&c,id).known;
+        let time=crate::memory::Trace{minute:g.minute,repeats:0};
+        for k in (0..c.geo.sources.len()).rev(){
+            g.actors.get_mut(id).unwrap().recall.stock.push(crate::memory::Fact{key:crate::index::Tap(k),value:1,time});
+        }
+        let known=g.perceive(&c,id).known;
+        let expected:BTreeSet<_>=before.iter().chain(c.geo.sources.iter().map(|(site,_)|site)).copied().collect();
+        assert!(known.iter().eq(&expected),"{id}");
+        told+=known.len()-before.len();
+    }
+    assert!(told>0);
     // 只能打听自己知道的地点。
     let seat=g.seats.first().unwrap();
     let v=g.perceive(&c,seat);
