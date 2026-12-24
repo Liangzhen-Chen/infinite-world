@@ -376,10 +376,9 @@ impl Game{
         let stock:Vec<_>=a.stock.iter().filter(|f|updates(f.key,f.time)).map(|f|(f.key,f.value,f.time.minute)).collect();
         let markets:Vec<_>=a.markets.iter().filter(|f|{
             if now-f.time.minute>c.parameters.stability{return false;}
-            // 听者已经过期的旧行情等于没有，不能借它收下空挂牌再传开。
-            match b.markets.binary_search_by_key(&f.key,|r|r.key).ok().map(|k|&b.markets[k]).filter(|r|r.time.fresh(&c.parameters,now)){
-                Some(r)=>r.time.minute<f.time.minute&&(f.value!=Tally::default()||r.value!=Tally::default()),
-                None=>f.value!=Tally::default(),
+            match b.markets.binary_search_by_key(&f.key,|r|r.key){
+                Ok(k)=>b.markets[k].time.minute<f.time.minute&&(f.value!=Tally::default()||b.markets[k].value!=Tally::default()),
+                Err(_)=>f.value!=Tally::default(),
             }
         }).cloned().collect();
         let b=self.recall_at_mut(to);
