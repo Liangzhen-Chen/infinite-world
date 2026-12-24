@@ -31,7 +31,7 @@ fn household_heat_is_witnessed_at_payment_not_inferred_from_balance(){
     let end=start+c.day/4;
     let opening=s.game.ledger().opening_totals(c).unwrap();
     let town=c.places[home].town.as_ref().unwrap();
-    assert!(c.season(town,start/c.day).unwrap().1["warmth"].as_f64().unwrap()<c.usage.home.comfort);
+    assert!(crate::environment::fixed(&c.season(town,start/c.day).unwrap().1["warmth"],crate::body::UNIT)<c.usage.home.comfort);
     s.game.begin(c,actor,Action::Sleep,end).unwrap();
     s.game.advance(c,end,None).unwrap();
     assert_eq!(opening,s.game.ledger().opening_totals(c).unwrap());

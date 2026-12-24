@@ -352,7 +352,6 @@ fn web_case(s:&Session,g:&Game,peer:&str,tag:&str,dt:i64){
 }
 
 fn tool_loss(s:&mut Session,sample:&Value,place:&str,resource:&str,each:i64,duration:i64){
-    use crate::ledger::{Leg,Source};
     let maker=sample["seller"].as_str().unwrap();
     let peer=sample["buyer"].as_str().unwrap();
     let recipe=sample["recipe"].as_str().unwrap();
@@ -381,7 +380,11 @@ fn tool_loss(s:&mut Session,sample:&Value,place:&str,resource:&str,each:i64,dura
     assert_eq!(s.game.craft_plan(c,maker,recipe,3,at,None).err(),Some("why_missing_tool"));
     assert_eq!(s.game.begin(c,maker,craft.clone(),at+duration),Err("why_missing_tool"));
     assert!(s.game.actors()[maker].activity().is_none()&&!s.game.dependent().contains(&s.game.actors().id(maker)));
-    s.game.post(c,&[Leg{from:Source::Craft,resource:res.clone(),qty:1,to:Some((maker.into(),Some(place.into())))}]).unwrap();
+    let mut state=serde_json::to_value(&s.game).unwrap();
+    let mut book:crate::ledger::Ledger=serde_json::from_str(&state["ledger"].to_string()).unwrap();
+    book.lay_fixture(c,maker,place,&res);
+    state["ledger"]=serde_json::to_value(&book).unwrap();
+    s.game=s.checked_state(serde_json::from_str(&state.to_string()).unwrap()).unwrap();
     assert_eq!(count(c,&s.game),total);
     let key=s.game.ledger().ground_at(place).find(|(_,l)|l.owner==maker&&l.resource==res&&l.qty==1).unwrap().0.clone();
     let pick=Action::Stow{direction:Direction::Pick,owner:maker.into(),key:key.clone(),qty:1,to:None};
