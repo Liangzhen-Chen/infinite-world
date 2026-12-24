@@ -87,6 +87,8 @@ pub struct Geography{
     pub tools:Vec<Vec<String>>,
     pub chain:Vec<Vec<Site>>,
     pub sources:Vec<(Site,Source)>,
+    // 存量单元 → 各存量在取用点表中首次出现的一行。多个取用点共用一份存量，只查不遍历。
+    stocks:HashMap<String,Vec<(String,Tap)>>,
 }
 
 impl Geography{
@@ -95,15 +97,21 @@ impl Geography{
         let (site,s)=&self.sources[id.0];
         (self.name(*site),s)
     }
+    pub fn stock_source(&self,unit:&str,stock:&str)->Option<&Source>{
+        self.stocks.get(unit)?.iter().find(|(k,_)|k==stock).map(|&(_,tap)|self.source(tap).1)
+    }
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.places.keys().cloned().collect();
         let by_name:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
         let mut direct=vec![vec![];names.len()];
         let mut sources=Vec::new();
+        let mut stocks=HashMap::<String,Vec<(String,Tap)>>::new();
         for (place,rows) in &c.sources{
             let site=by_name[place];
             for row in rows{
                 direct[site.0].push(Tap(sources.len()));
+                let known=stocks.entry(row.unit.clone()).or_default();
+                if known.iter().all(|(k,_)|*k!=row.stock){known.push((row.stock.clone(),Tap(sources.len())));}
                 sources.push((site,row.clone()));
             }
         }
@@ -121,7 +129,7 @@ impl Geography{
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
         let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain,stocks}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{

@@ -145,7 +145,7 @@ impl Plot {
         }
         if known&&check!=*state||credit>maximum{return None;}
         if from==start&&maximum>0{
-            let src=c.sources.values().flatten().find(|s|s.unit==unit&&s.stock==self.stock)?;
+            let src=c.geo.stock_source(unit,&self.stock)?;
             let opening=src.qty.parse::<i128>().ok()?;
             let ratio=i128::from(self.ratio);
             if credit<cap-((opening+ratio-1)/ratio)*ratio{return None;}
@@ -186,18 +186,27 @@ impl Game {
     pub(crate) fn grow_fields(&mut self,c:&County)->Result<(),Refusal>{
         let day=self.minute/c.day;
         if day!=self.fields.day+1||self.minute%c.day!=0{return Err(UNKNOWN);}
-        let mut next=self.fields.plots.clone();
+        // 地块原地推进。任何一块推进失败或入账被拒，都倒序还原，整日不留半截进度。
+        let mut undo=Vec::new();
+        let result=self.advance_plots(c,day,&mut undo);
+        if result.is_err(){
+            for (unit,state) in undo.into_iter().rev(){*self.fields.plots.get_mut(unit).expect("advanced plot")=state;}
+        }else{self.fields.day=day;}
+        result
+    }
+
+    fn advance_plots<'c>(&mut self,c:&'c County,day:i64,undo:&mut Vec<(&'c str,Progress)>)->Result<(),Refusal>{
         let mut credits=Vec::new();
         for (unit,p) in &c.regrowth.plots{
             if p.daily.is_empty(){continue;}
             let (season,_)=c.season(unit,day-1).ok_or(UNKNOWN)?;
             let balance=self.ledger.reserves()[unit][&p.stock];
-            let qty=p.advance(next.get_mut(unit).ok_or(UNKNOWN)?,p.daily[season],balance).ok_or(UNKNOWN)?;
+            let state=self.fields.plots.get_mut(unit).ok_or(UNKNOWN)?;
+            undo.push((unit,state.clone()));
+            let qty=p.advance(state,p.daily[season],balance).ok_or(UNKNOWN)?;
             if qty>0{credits.push((unit.as_str(),qty));}
         }
-        self.ledger.credit_growth(c,&credits)?;
-        self.fields=Fields{day,plots:next};
-        Ok(())
+        self.ledger.credit_growth(c,&credits)
     }
 
     pub(super) fn verify_fields(&self,c:&County)->Result<(),String>{
@@ -240,6 +249,41 @@ mod tests{
             }
             panic!("no mature crop");
         }
+    }
+
+    #[test]
+    fn failed_day_restores_every_plot(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        let (forest,wild)=c.regrowth.plots.iter().find(|(_,p)|p.crop.is_none()&&p.cap>2).unwrap();
+        let (forest,stock,taken)=(forest.clone(),wild.stock.clone(),i128::from(wild.cap/2*wild.ratio));
+        let mut g=Game::new(&c);
+        g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let product=c.geo.stock_source(&forest,&stock).unwrap().product.clone();
+        g.post(&c,&[Leg{from:From::Field(forest,stock),resource:product,qty:taken,to:None}]).unwrap();
+        // 来源索引清空后，任何一笔生长入账都会被拒，此时各地块都已推进过。
+        let geo=std::mem::take(&mut c.geo);
+        let failed=(0..year(&c)).any(|_|{
+            g.minute+=c.day;
+            let fields=serde_json::to_vec(&g.fields).unwrap();
+            let ledger=serde_json::to_vec(&g.ledger).unwrap();
+            let result=g.grow_fields(&c);
+            let same=serde_json::to_vec(&g.fields).unwrap()==fields;
+            if result.is_ok(){assert!(!same);return false;}
+            assert_eq!(result,Err(UNKNOWN));
+            assert!(same&&serde_json::to_vec(&g.ledger).unwrap()==ledger);
+            true
+        });
+        assert!(failed,"no growth credit within a year");
+        c.geo=geo;
+        // 同一日界重试仍能完整推进。再次推进时末块缺进度，前面各块同样要还原。
+        g.grow_fields(&c).unwrap();
+        g.minute+=c.day;
+        let last=c.regrowth.plots.iter().rfind(|(_,p)|!p.daily.is_empty()).unwrap().0;
+        g.fields.plots.remove(last).unwrap();
+        let fields=serde_json::to_vec(&g.fields).unwrap();
+        assert_eq!(g.grow_fields(&c),Err(UNKNOWN));
+        assert!(serde_json::to_vec(&g.fields).unwrap()==fields);
     }
 
     #[test]
