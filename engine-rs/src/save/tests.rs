@@ -42,6 +42,11 @@ fn digests_describe_content_not_compression(){
     };
     assert!(broken(&|p|p.blocks.get_mut("a").unwrap()[0]^=1));
     assert!(broken(&|p|p.manifest.merkle_root=digest("x")));
+    // 块摘要和根摘要一起改得自洽，内容没动，也要拒。
+    assert!(broken(&|p|{
+        p.manifest.blocks.get_mut("a").unwrap().raw_sha256=digest("x");
+        p.manifest.merkle_root=manifest::merkle_root(&p.manifest.blocks);
+    }));
     assert!(broken(&|p|p.manifest.save_digest=digest("x")));
     assert!(broken(&|p|drop(p.blocks.insert("z".into(),vec![]))));
     // 内容或块名变了，两项摘要都要变。

@@ -165,6 +165,12 @@ mod tests{
         let (c,mut g)=world();
         for _ in 0..3{assert_eq!(g.step(&c,c.day)["result"],"ok");}
         let carry=c.parameters.stow["carryKind"].as_str().unwrap();
+        // 玩家可选的每一种出身，开局模板里同样只有货物、没有随身边。
+        let births:Vec<_>=c.births.values().flat_map(|h|h.values()).flat_map(|b|b.values()).flat_map(|o|o.values()).collect();
+        assert!(births.iter().any(|t|t.lots.iter().any(|l|l.holding.as_deref()==Some(carry))));
+        for t in births{
+            assert!(t.body.holdings.iter().all(|e|e["kind"]!=carry),"{}",t.subject);
+        }
         let mut pieces=0;
         for i in g.actors().ids(){
             let id=g.actors().name(i);
