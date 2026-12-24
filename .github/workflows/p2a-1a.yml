@@ -29,11 +29,11 @@ jobs:
         with: {ref: '${{ env.B_SHA }}', path: c}
       - uses: actions/setup-node@v4
         with: {node-version: '24'}
-      - name: 基线、本卡、本卡加回 recent，同机轮换四轮
+      - name: 基线、本卡、本卡换人名散列，同机轮换四轮
         run: |
           set -euo pipefail
           mkdir proof
-          (cd c/engine-rs; python3 ../../h/.github/p2a1a/recent.py; git diff --stat)
+          (cd c; git apply ../h/.github/p2a1a/hash.patch; git diff --stat)
           for s in a b c; do (cd $s/engine-rs; cargo build --release --locked 2>&1 | tail -1; target/release/county --day0 ../world target/day0); done
           i=0
           for order in 'a b c' 'c b a' 'b c a' 'a c b'; do
