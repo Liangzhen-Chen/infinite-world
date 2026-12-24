@@ -1,350 +1,243 @@
 name: County Rust
 on:
-  workflow_call:
-  workflow_dispatch:
-    inputs:
-      compare_release:
-        description: 仅手动在同一台机器复核迁移前后的县域日耗时
-        type: boolean
-        default: false
-      capture_browser:
-        description: 保留完整桌面行走截图
-        type: boolean
-        default: false
+  push:
+    branches: ['ci-run/p1-d-1']
 permissions:
   contents: read
-
+env:
+  BASE_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
+  HEAD_SHA: 308d8642e9e9991ac6ea2ed3d46a6b1257fa2609
+defaults:
+  run:
+    shell: bash
 jobs:
-  county:
-    if: github.event_name != 'workflow_dispatch' || !inputs.compare_release
+  build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
-    env:
-      RUST_BACKTRACE: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - name: 构建 Rust 宿主与校验真实创世
-        run: |
-          cargo build --release --locked
-          target/release/county --day0 ../world target/day0
-          cat target/day0/manifest.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-host
-          path: |
-            engine-rs/target/release/county
-            engine-rs/target/day0/
-          if-no-files-found: error
-          retention-days: 2
-
-  mutations:
-    if: github.event_name == 'workflow_dispatch' && !inputs.compare_release
-    needs: county
-    runs-on: ubuntu-latest
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        defect: [imports, affords, missing, doubled]
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - name: 生产写口和交付安全条件逐项变异
-        run: |
-          set -eu
-          case "${{ matrix.defect }}" in
-            imports)
-              target=arrivals_and_departures_are_real_accounts
-              sed -i '/\*register.entry(leg.resource.clone())/s/.*/if !enter { & }/' src/game/caravan.rs ;;
-            affords)
-              target=submit_requires_enough_time_to_survive_a_rejected_delivery
-              sed -i 's/return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));/return Some(Step::Submit(s,retry));/' src/mind/agreements.rs ;;
-            missing|doubled)
-              target=actual_fire_must_reconcile_with_county_outflow
-              factor=0
-              if [ "${{ matrix.defect }}" = doubled ]; then factor=2; fi
-              sed -i "/let total=self.outflow.get(resource)/s/checked_add(\*qty)/checked_add(if c.usage.home.fuels.contains_key(resource) { *qty * $factor } else { *qty })/" src/ledger.rs ;;
-          esac
-          git diff --exit-code && exit 1
-          if cargo test --release --locked "$target" > target/mutation.log 2>&1; then
-            cat target/mutation.log
-            exit 1
-          fi
-          tail -n 42 target/mutation.log
-          grep "$target .* FAILED" target/mutation.log
-
-  native:
-    needs: county
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
+        seed: [0, 7]
     env:
-      RUST_BACKTRACE: '1'
-      COUNTY_AUDIT_STATE: ${{ github.workspace }}/engine-rs/target/minute-state.json
-      COUNTY_PROTOCOL_TEMP: ${{ github.workspace }}/engine-rs/target/protocol
+      SEED: ${{ matrix.seed }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci --prefix ..
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - run: chmod +x target/release/county
-      - name: 原生单测与县域 45、90、140 日体检
-        run: cargo test --release --locked -- --show-output
-      - name: 手动复核失能拦截的反证
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
-        run: |
-          set -eu
-          cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
-          sed -i '/if !self.actors()\[id\].able(c){/,/^        }/d' src/mind.rs
-          if cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
-            cat target/negative.log
-            exit 1
-          fi
-          grep 'suppressed_need_blocks_even_a_resident_with_a_valid_plan .* FAILED' target/negative.log
-          git restore src/mind.rs
-      - name: 逐分钟与整日推进、存读一致性
-        if: ${{ !cancelled() }}
-        run: |
-          sha256sum "$COUNTY_AUDIT_STATE" > "$COUNTY_AUDIT_STATE.sha256"
-          mkdir "$COUNTY_PROTOCOL_TEMP"
-          TMPDIR="$COUNTY_PROTOCOL_TEMP" node --test tests/protocol.mjs
-          node offline/check-day.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/recovery.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/share-web.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/culture-web.mjs
-      - if: ${{ !cancelled() }}
-        run: node offline/craft-web.mjs
-
-  host:
-    needs: county
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - run: chmod +x engine-rs/target/release/county
-      - id: deps
-        run: npm ci
-      - name: 原生网格逐字节复烤
-        run: node tools/bake/build-grid.mjs --check
-      - name: 动作与效果数据拔线
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: node tools/guard/wire-cut.mjs
-      - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npm test
-      - if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npm run test:e2e
-      - name: 真实宿主与浏览器
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        working-directory: engine-rs
-        run: |
-          node offline/transport.mjs
-          node offline/play.mjs
-          node offline/market.mjs
-          node offline/limits.mjs
-          node offline/streets.mjs --smoke
-      - if: inputs.capture_browser
-        working-directory: engine-rs
-        run: node offline/streets.mjs
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: street-play
-          path: engine-rs/target/street-play/
-          if-no-files-found: error
-
-  performance:
-    needs: county
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: engine-rs
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - name: 独立进程计时、逐日计数与内存
-        run: |
-          chmod +x target/release/county
-          mkdir target/evidence
-          out=target/evidence
-          trap 'tail -n 8 "$out"/*.log' ERR
-          lscpu | tee "$out/cpu.txt"
-          for days in 10 30 90 140; do
-            COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days "$days" > "$out/$days.log" 2>&1
-            tail -n 2 "$out/$days.log"
-          done
-          COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > "$out/profile-90.log" 2>&1
-          node offline/profile-growth.mjs "$out" | tee "$out/growth.log"
-      - name: 从第 45 日复跑到第 140 日，核对终局摘要和实物交割轨迹
-        run: |
-          out=target/evidence
-          replay="$RUNNER_TEMP/county-replay.log"
-          trap 'tail -n 12 "$replay"' ERR
-          COUNTY_FLOW=1 node offline/harvest.mjs "$out/140.log" > "$replay" 2>&1
-          tail -1 "$replay" | tee "$out/replay.log"
-          node offline/agreements.mjs "$replay" | tee "$out/agreements.log"
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: county-evidence
-          path: engine-rs/target/evidence/
-          if-no-files-found: error
-
-  faults:
-    needs: county
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [rescue, panic-cloud]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-host
-          path: engine-rs/target
-      - run: npm ci
-      - working-directory: engine-rs
-        run: |
-          chmod +x target/release/county
-          node offline/${{ matrix.scenario }}.mjs
-
-  comparison:
-    if: github.event_name == 'workflow_dispatch' && inputs.compare_release
-    runs-on: ubuntu-latest
-    env:
-      BASE_SHA: 9eae41953a06574e856db8623724a870b7c18a5c
-      IF_ENGINE: rust
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.BASE_SHA }}
-          path: base
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: candidate
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: 分目录核对两版提交、独立构建与输入
-        shell: bash
+        with: {fetch-depth: 0, path: candidate}
+      - name: 准备两版，只改临时副本的世界种子
         run: |
           set -euo pipefail
-          mkdir proof
-          { uname -a; lscpu; rustc -Vv; node -v; } | tee proof/machine.txt
+          git -C candidate checkout --detach "$HEAD_SHA"
+          git -C candidate worktree add --detach ../base "$BASE_SHA"
           for side in base candidate; do
-            sha=$(git -C "$side" rev-parse HEAD)
-            echo "$side $sha" | tee -a proof/inputs.txt
-            if [[ "$side" == base ]]; then test "$sha" = "$BASE_SHA"; else test "$sha" = "$GITHUB_SHA"; fi
-            (
-              cd "$side/engine-rs"
-              npm ci --prefix ..
-              test ! -e target
-              cargo build --locked --release
-              target/release/county --day0 ../world target/day0
-              git diff --exit-code
-              sha256sum Cargo.lock target/release/county offline/cloud.mjs target/day0/{state,manifest}.json
-              cat target/day0/manifest.json
-              echo
-            ) | tee -a proof/inputs.txt
+            python3 - "$side/world/rules/tables/worldgen.json" "$SEED" <<'PY'
+          import re,sys
+          p,seed=sys.argv[1:]
+          s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+seed,s)
+          assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          PY
           done
-      - name: 同机交替三轮纯计时，另取一次剖析拆分 RPC 与引擎
-        shell: bash
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0) & p+=($!)
+          done
+          for q in "${p[@]}"; do wait "$q"; done
+          cat {base,candidate}/engine-rs/target/day0/manifest.json
+          cmp {base,candidate}/engine-rs/target/day0/state.json
+          tar czf bins.tgz {base,candidate}/world/rules/tables/worldgen.json {base,candidate}/engine-rs/target/{release/county,day0}
+      - uses: actions/upload-artifact@v4
+        with: {name: "bins-${{ matrix.seed }}", path: bins.tgz, retention-days: 3}
+
+  five:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/download-artifact@v4
+        with: {name: "bins-${{ matrix.seed }}"}
+      - name: 展开两版
         run: |
           set -euo pipefail
-          for run in 1 2 3 profile; do
-            for side in base candidate; do
-              log="$PWD/proof/$side-$run.log"
-              echo "$side $run $(date -u +%FT%TZ)" | tee -a proof/order.txt
-              (
-                cd "$side"
-                if [[ "$run" == profile ]]; then export COUNTY_PROFILE=1; fi
-                cd engine-rs
-                node offline/cloud.mjs --days 90
-              ) > "$log" 2>&1 || { tail -12 "$log"; exit 1; }
-              tail -2 "$log"
-            done
+          git -C candidate checkout --detach "$HEAD_SHA"
+          git -C candidate worktree add --detach ../base "$BASE_SHA"
+          tar xzf bins.tgz
+          mkdir proof; lscpu > proof/cpu.txt; grep 'Model name' proof/cpu.txt
+          for side in base candidate; do git -C $side rev-parse HEAD | tee -a proof/inputs.txt; npm ci --prefix $side; done
+      - name: 四个窗口五字段逐比特对比
+        run: |
+          set -euo pipefail
+          one(){ (cd $1/engine-rs && node offline/cloud.mjs --days $2) > proof/$1-$2.log 2>&1; }
+          p=()
+          for side in base candidate; do
+            one $side 140 & p+=($!)
+            { one $side 90 && one $side 30 && one $side 10; } & p+=($!)
           done
-          python - <<'PY' | tee proof/results.txt
-          from pathlib import Path
-          from statistics import mean
+          for q in "${p[@]}"; do wait "$q"; done
+          python3 - <<'PY' | tee proof/five.txt
           import json
-          inputs = set()
-          def windows(v):
-              assert len(v)==90
-              return [mean(v[i:i+30]) for i in (0,30,60)]
-          def report(label,v):
-              print(label, "means", *windows(v), "peak", max(v), "day", 1+v.index(max(v)))
-          grouped = {}
-          for side in ['base','candidate']:
-              stamps, endings, series = set(), set(), []
-              for run in [1,2,3,'profile']:
-                  lines=Path(f'proof/{side}-{run}.log').read_text().splitlines()
-                  start=next(json.loads(l) for l in lines if l.startswith('{"manifest":'))
-                  inputs.add(json.dumps([start[k] for k in ['slots','people','at','minutesPerDay','days','market']]+[start['manifest']['seed']],sort_keys=True))
-                  stamps.add(start['manifest']['stateDigest'])
-                  endings.add(json.loads(lines[-1])['digest'])
-                  days=[json.loads(l) for l in lines if l.startswith('{"phase":')]
-                  rpc=[d['seconds'] for d in days]
-                  report(f'{side}-{run} RPC',rpc)
-                  if run!='profile':
-                      series.append(rpc)
-                      continue
-                  rows=[json.loads(l[7:]) for l in lines if l.startswith('COUNTY ')]
-                  assert len(rows)==len(days) and all((r['from'],r['to'])==(d['from'],d['to']) for r,d in zip(rows,days))
-                  engine=[r['profile']['totalUs']/1e6 for r in rows]
-                  report(side+' profiled engine',engine)
-                  report(side+' profiled RPC overhead',[a-b for a,b in zip(rpc,engine)])
-              assert len(stamps)==len(endings)==1
-              grouped[side]=windows(list(map(mean,zip(*series))))
-              print(side,'3-run means',*grouped[side],'peak',max(map(max,series)))
-          print('inputs',inputs)
-          assert len(inputs)==1
-          print('change %',*[100*(n/b-1) for n,b in zip(grouped['candidate'],grouped['base'])])
+          def row(side,days):
+              v=json.loads(open(f'proof/{side}-{days}.log').read().splitlines()[-1])
+              return {k:v[k] for k in ['digest','offerSeq','events','inputs','bytes']}
+          for days in (10,30,90,140):
+              a,b=row('base',days),row('candidate',days)
+              print(f'D{days} A',json.dumps(a)); print(f'D{days} B',json.dumps(b)); assert a==b
+          print('FIVE FIELDS SAME')
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with:
-          name: comparison
-          path: proof/
-          if-no-files-found: error
+        with: {name: "p1-d-five-${{ matrix.seed }}", path: proof/}
+
+  tests:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [save, board]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate}
+      - uses: actions/download-artifact@v4
+        with: {name: bins-0}
+      - name: 展开两版，看板取证测试只补在临时副本
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          git -C candidate checkout --detach "$HEAD_SHA"
+          git -C candidate worktree add --detach ../base "$BASE_SHA"
+          tar xzf bins.tgz
+          mkdir proof; lscpu > proof/cpu.txt
+          if [ $PART = board ]; then python3 - <<'PY'
+          test='''
+          #[test]
+          fn evidence_board_text(){
+              let mut s=session();
+              // 每八人取一席，其余居民照常自主过日子。
+              let seats:Vec<_>=s.data.residents.keys().step_by(8).cloned().collect();
+              s.configure(&json!({"seats":seats})).unwrap();
+              let opening=s.d.initial.opening.clone();
+              let mut doing=std::collections::BTreeSet::new();
+              for hour in 0..=240{
+                  if hour>0{assert_eq!(s.game.step(&s.data,60)["result"],"ok");}
+                  let mut text=String::new();let (mut people,mut listed)=(0,0);
+                  for id in &seats{
+                      let v=s.game.snapshot_as(&s.data,&opening,&json!({}),Some(id));
+                      for p in v["scene"]["people"].as_array().into_iter().flatten(){
+                          people+=1;listed+=usize::from(p["listings"]!=json!([]));doing.insert(p["activity"].to_string());
+                      }
+                      text+=&v.to_string();text.push('|');
+                  }
+                  println!("BOARD hour={hour} seats={} people={people} listed={listed} bytes={} digest={}",seats.len(),text.len(),digest(&text));
+              }
+              println!("BOARD activities={doing:?}");
+          }
+          '''.replace('\n          ','\n')
+          for side in ('base','candidate'):
+              p=side+'/engine-rs/src/session/desktop_polish_r1.rs'
+              s=open(p,encoding='utf8').read(); open(p,'w',encoding='utf8').write(s+test)
+          PY
+          fi
+          git -C base diff --stat; git -C candidate diff --stat
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib --no-run) > proof/build-$side.log 2>&1 & p+=($!)
+          done
+          for q in "${p[@]}"; do wait "$q" || { tail -40 proof/build-*.log; exit 1; }; done
+      - name: 140 日存档同机对比
+        if: matrix.part == 'save'
+        run: |
+          set -euo pipefail
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days) > proof/test-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          for side in base candidate; do
+            grep -E 'test result' proof/test-$side.log || true
+            grep -oE 'SAVE day=(45|140) .*' proof/test-$side.log | tee proof/$side.save
+          done
+          test $ok = 0
+          cmp proof/base.save proof/candidate.save
+          test "$(wc -l < proof/candidate.save)" = 2
+      - name: 十天逐小时，全部席位的看板原文对比
+        if: matrix.part == 'board'
+        run: |
+          set -euo pipefail
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture evidence_board_text) > proof/board-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          for side in base candidate; do grep -oE 'BOARD .*' proof/board-$side.log > proof/$side.board || tail -30 proof/board-$side.log; done
+          test $ok = 0
+          awk 'NR%24==1' proof/candidate.board; tail -1 proof/candidate.board
+          cmp proof/base.board proof/candidate.board
+          test "$(wc -l < proof/candidate.board)" = 242
+          echo "BOARD TEXT SAME $(sha256sum < proof/candidate.board)"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "p1-d-${{ matrix.part }}", path: proof/}
+
+  mutations:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        defect: [order, crowd, activity, place, person, sync-person, sync-book, private-game, private-book]
+    env:
+      CARGO_PROFILE_TEST_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate}
+      - uses: actions/download-artifact@v4
+        with: {name: bins-0}
+      - name: 逐项撤掉，点名的测试必须变红
+        run: |
+          set -euo pipefail
+          git -C candidate checkout --detach "$HEAD_SHA"
+          tar xzf bins.tgz
+          cd candidate/engine-rs
+          python3 - "${{ matrix.defect }}" <<'PY'
+          import sys
+          cap='capability.rs'; people='people_on_the_board_stay_in_name_order_with_the_same_fields'; shared='cannot be shared between threads safely'
+          cases={
+           'order':('view.rs',[('self.visible_people(id,site).map(|other|LocalActorView','self.visible_people(id,site).collect::<Vec<_>>().into_iter().rev().map(|other|LocalActorView')],people),
+           'crowd':('view.rs',[('*other!=id&&self.actors()[*other].visible_at(site))','*other!=id)')],people),
+           'activity':(cap,[('map_or("idle",|x|x.action.activity())','map_or("idle",|_|"idle")')],people),
+           'place':(cap,[('Self(book,v.site)','Self(book,v.id)')],'a_local_book_never_shows_offers_from_elsewhere'),
+           'person':(cap,[('Self{inner,id,site:inner.actors()[id].site()}','{let id=inner.names()[0].as_str();Self{inner,id,site:inner.actors()[id].site()}}')],'a_cap_answers_only_for_its_own_person_and_place'),
+           'sync-person':(cap,[("activity:&'static str}\n","activity:&'static str,spare:std::cell::Cell<u8>}\n"),('|x|x.action.activity())}','|x|x.action.activity()),spare:Default::default()}')],'!'+shared),
+           'sync-book':('trade.rs',[('    hearing:BTreeMap<i64,BTreeSet<String>>,\n','    hearing:BTreeMap<i64,BTreeSet<String>>,\n    spare:std::cell::RefCell<u8>,\n')],'!'+shared),
+           'private-game':('mind/work.rs',[('use crate::trade::Listing;\n',"use crate::trade::Listing;\nfn leak<'a>(cap:crate::capability::ActorCap<'a>)->&'a Game{cap.inner}\n")],'!is private'),
+           'private-book':('mind/work.rs',[('use crate::trade::Listing;\n',"use crate::trade::Listing;\nfn leak(book:&mut crate::capability::LocalOfferBook<'_>){book.1=\"\";}\n")],'!is private'),
+          }
+          f,edits,test=cases[sys.argv[1]]
+          p='src/'+f; s=open(p,encoding='utf8').read()
+          for a,b in edits: assert s.count(a)==1,(a,s.count(a)); s=s.replace(a,b)
+          open(p,'w',encoding='utf8').write(s); open('target/name','w').write(test)
+          PY
+          git diff
+          name=$(cat target/name)
+          case "$name" in '!'*)
+            if cargo check --locked > target/mutation.log 2>&1; then exit 1; fi
+            test "$(grep -cE '^error(\[|:)' target/mutation.log)" = 2
+            grep -F "${name#!}" -A12 target/mutation.log
+            exit 0;;
+          esac
+          cargo test --locked --lib --no-run
+          if cargo test --locked --lib -- "$name" > target/mutation.log 2>&1; then tail -30 target/mutation.log; exit 1; fi
+          grep -E '^test |panicked|^assertion|left:|right:' -A1 target/mutation.log | cut -c1-300 | head -30
+          grep -E "$name .*FAILED" target/mutation.log
