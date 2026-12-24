@@ -131,6 +131,35 @@ mod tests{
         }
     }
 
+    // 亲属按人物编号排，不按听到的先后。旧话全过期后，先听见编号大的，再听见或转述到编号小的。
+    #[test]
+    fn kin_reports_keep_person_order_however_they_were_heard(){
+        let (c,mut g)=world();
+        assert_eq!(g.step(&c,c.day)["result"],"ok");
+        g.minute+=c.parameters.stability*1000;
+        for i in g.actors.ids(){g.actors[i].expire_memories(&c.parameters,g.minute);}
+        let ids=|g:&Game,i:Person|g.actors[i].recall.kin.iter().map(|k|(k.id,k.direct)).collect::<Vec<_>>();
+        let names=g.names().clone();
+        let mut heard=0;
+        for i in g.actors.ids(){
+            let home=g.family_here(i).filter(|&j|j!=i&&!g.actors[j].lost&&g.actors[j].home.as_deref()==Some(g.actors[j].site())).collect::<Vec<_>>();
+            let &[low,..,high]=home.as_slice() else{continue};
+            for relayed in [false,true]{
+                let mut g=copy(&c,&g);
+                assert!(ids(&g,i).is_empty());
+                g.meet(&c,&names[high.0]);
+                assert_eq!(ids(&g,i),[(high,true)]);
+                if relayed{g.welcome(&c,&names[i.0]);}else{g.meet(&c,&names[low.0]);}
+                let kin=ids(&g,i);
+                assert!(kin.contains(&(low,!relayed))&&kin.contains(&(high,true)));
+                assert!(kin.is_sorted_by(|a,b|a.0<b.0),"{kin:?}");
+                heard+=1;
+            }
+            if heard>=8{break;}
+        }
+        assert!(heard>=8);
+    }
+
     #[test]
     fn carried_pieces_live_only_in_the_ledger_and_the_view_derives_them(){
         let (c,mut g)=world();
