@@ -15,6 +15,8 @@ pub struct Ground {
     distances:std::cell::RefCell<Distances>,
     // 按起点格、目的地点缓存直线段。不同居民到达同一建筑的落脚格不一定相同。
     segments:std::cell::RefCell<Vec<Vec<(Site,Vec<Segment>)>>>,
+    // 地名 → 关联路边在 parameters.roads 中的下标，升序。只查不遍历。
+    road_edges:std::collections::HashMap<String,Vec<u32>>,
 }
 
 struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
@@ -37,7 +39,18 @@ impl Ground {
             for key in std::mem::take(&mut p.dry){g.regions.insert(key,c.geo.by_name[name]);}
         }
         g.index_paths(c);
+        g.index_roads(&c.parameters.roads);
         g
+    }
+
+    // 路边表改动后须重建。自环只登记一次，与逐条扫描时访问一次相同。
+    pub(crate) fn index_roads(&mut self,roads:&[crate::data::Road]){
+        self.road_edges.clear();
+        for (k,edge) in roads.iter().enumerate(){
+            let k=u32::try_from(k).expect("road index");
+            self.road_edges.entry(edge.from.clone()).or_default().push(k);
+            if edge.to!=edge.from{self.road_edges.entry(edge.to.clone()).or_default().push(k);}
+        }
     }
 
     // 无建筑的整块干地只存一个编号。有建筑时才逐格标注，屋顶不连通两侧街道。
@@ -186,8 +199,9 @@ impl County{
                 path.reverse();
                 return Ok(path);
             }
-            for edge in &self.parameters.roads{
-                let to=if edge.from==here{edge.to.as_str()}else if edge.to==here{edge.from.as_str()}else{continue};
+            for &k in self.outdoors.road_edges.get(here).into_iter().flatten(){
+                let edge=&self.parameters.roads[k as usize];
+                let to=if edge.from==here{edge.to.as_str()}else{edge.from.as_str()};
                 let next=length+edge.length as i128;
                 if best.get(to).is_some_and(|(d,_)|*d<=next){continue;}
                 if !edge.closed.is_empty(){
@@ -356,6 +370,23 @@ mod tests{
     }
 
     #[test]
+    fn equal_roads_keep_the_smaller_predecessor(){
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        // 两条等长路。乙先出队，丙后到的等长候选不能改掉丁的前驱，与路边登记先后和朝向无关。
+        let edges=[("c","d"),("d","b"),("b","b"),("a","c"),("b","a")];
+        for flip in [false,true]{
+            let mut roads:Vec<_>=edges.iter().map(|&(from,to)|crate::data::Road{from:from.into(),to:to.into(),length:c.scale,closed:vec![]}).collect();
+            if flip{roads.reverse();}
+            c.parameters.roads=roads;
+            c.outdoors.index_roads(&c.parameters.roads);
+            let km=i128::from(c.parameters.km);
+            assert_eq!(c.road("a","d",c.at).unwrap(),[("a",0),("b",km),("d",2*km)]);
+            assert_eq!(c.road("a","e",c.at),Err(DENIED));
+        }
+    }
+
+    #[test]
     fn road_closing_at_midnight_does_not_rewrite_departure(){
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let mut c=County::take(&mut day).unwrap();
@@ -374,6 +405,7 @@ mod tests{
         assert_ne!(c.season(&a,0).unwrap().1["order"],closed);
         c.parameters.roads.retain(|r|(r.from==a&&r.to==b)||(r.from==b&&r.to==a));
         for r in &mut c.parameters.roads{r.closed=vec![closed];}
+        c.outdoors.index_roads(&c.parameters.roads);
         let now=c.day;
         let start=now-1;
         let pos=c.arrive(&c.avatar,&a,start).unwrap();
