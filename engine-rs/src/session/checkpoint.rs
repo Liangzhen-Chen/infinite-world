@@ -135,6 +135,12 @@ impl Session {
                 ||a.reshape.is_some()&&!a.lost
                 ||a.recall.haggle.iter().any(|h|h.site.0>=site_count||h.minute>now||h.cost<=0||h.qty<=0
                     ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){return Err(CORRUPT);}
+            // 家人的近况和淡去后留下的长期事实共用一套核验。
+            let unsound=|k:&crate::memory::Kin|k.id.0>=point.names().len()||k.id==i||k.courses.len()!=b.needs.len()||
+                k.species!=point.actors()[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||
+                k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
+                k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0);
+            let relatives=a.recall.relatives.rows();
             if c.geo.by_name.get(a.site())!=Some(&a.location())||a.home.as_ref().is_some_and(|k|!c.places.contains_key(k))
                 ||a.settled<c.at||a.settled>now||a.alarm_time().is_some()&&a.activity().is_some()
                 ||a.alarm_time().is_some()&&(a.lost||a.autonomous.is_none())
@@ -157,10 +163,10 @@ impl Session {
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.kin.windows(2).any(|pair|pair[0].id>=pair[1].id)
                 ||a.recall.goal.is_some_and(|(site,need)|site.0>=site_count||need>=b.needs.len())
-                ||a.recall.kin.iter().any(|k|k.id.0>=point.names().len()||k.id==i||k.seen.minute>now||k.courses.len()!=b.needs.len()||
-                    k.species!=point.actors()[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||
-                    k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
-                    k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
+                ||a.recall.kin.iter().any(|k|k.seen.minute>now||unsound(k))
+                // 同一人只在一处，淡去的条目不得残留近况。
+                ||relatives.windows(2).any(|pair|pair[0].id>=pair[1].id)
+                ||relatives.iter().any(|k|unsound(k)||*k!=k.faded()||a.recall.kin.binary_search_by_key(&k.id,|r|r.id).is_ok())
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
                 ||!distinct(&b.household)||b.household.iter().any(|h|!houses.contains(h))
                 ||!distinct(&b.grants)||b.grants.iter().any(|h|!houses.contains(h)&&point.actors().find(h).is_none())
