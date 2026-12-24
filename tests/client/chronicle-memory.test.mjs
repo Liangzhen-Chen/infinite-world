@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import originalLabels from '../../world/i18n/labels.zh.json' with { type: 'json' };
 import routeDoc from '../../world/display/client-route.json' with { type: 'json' };
 import { mountClient } from '../../tools/host/transport/client-route.mjs';
-import { formatChronicle, formatGameClock, formatGameDay, formatGameDuration, formatGameTime } from '../../client/chronicle.mjs';
+import { assertDay, clockOf, formatChronicle, formatGameClock, formatGameDay, formatGameDuration, formatGameTime } from '../../client/chronicle.mjs';
 import { projectMemoryBook } from '../../client/memory-book.mjs';
 
 const labels = Object.freeze({
@@ -182,6 +182,22 @@ test('HUD 零基日期、钟点边界与白话时长', () => {
   assert.throws(() => formatGameDay(Number.MAX_SAFE_INTEGER), /E-CHRONICLE-DAY/);
   assert.throws(() => formatGameClock(-1), /E-CHRONICLE-CLOCK/);
   assert.throws(() => formatGameDuration(Number.NaN), /E-CHRONICLE-DURATION/);
+});
+
+test('历法只由单位表推出，缺项、为零、除不尽和日长不符都报错', () => {
+  const units = (/** @type {unknown} */ minute, /** @type {unknown} */ hour, /** @type {unknown} */ day) =>
+    [{ id: 'minute', si: minute }, { id: 'hour', si: hour }, { id: 'day', si: day }];
+  const other = clockOf(units(60, 6000, 60000));
+  assert.deepEqual(other, { minutesPerHour: 100, hoursPerDay: 10 });
+  assert.equal(formatGameClock(250, other), '02:50');
+  assert.equal(formatGameDuration(1100, undefined, other), '1天1小时');
+  for (const rows of [[], units(0, 3600, 86400), units(60, null, 86400), units(60, 3630, 86400), units(60, 3600, 90001)]) {
+    assert.throws(() => clockOf(rows), /E-CHRONICLE-CLOCK/);
+  }
+  assert.throws(() => formatGameClock(1, null), /E-CHRONICLE-CLOCK/);
+  assert.throws(() => formatGameDuration(1, undefined, { minutesPerHour: 0, hoursPerDay: 24 }), /E-CHRONICLE-DURATION/);
+  assertDay(1440);
+  for (const day of [1439, 0, null, undefined]) assert.throws(() => assertDay(day), /E-CHRONICLE-CLOCK/);
 });
 
 /** @param {number} day @param {number} minute @param {number} sequence @param {number} minuteOfDay */
@@ -378,4 +394,11 @@ test('真实静态路由与浏览器渲染、筛选、同一投影更换词典�
   assert.doesNotMatch(text, /距截止还有0分钟|照墨渡|回音栗|日内第/);
   assert.equal(await page.locator('aside').textContent(), '旁边的内容');
   readable(text);
+});
+
+test('报价保留商户，空值按未记下处理，坏值报错', () => {
+  const priced = (/** @type {unknown} */ merchant) => project([{ id: 'stall', ...quote, at: morning, place: 'place_ink', amount: 8, merchant }]).prices[0];
+  assert.equal(priced('person_yao').merchant, 'person_yao');
+  for (const absent of [undefined, null]) assert.equal(Object.hasOwn(priced(absent), 'merchant'), false);
+  for (const bad of ['', 7]) assert.throws(() => priced(bad), { code: 'FIELD', field: 'merchant' });
 });

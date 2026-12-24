@@ -29,13 +29,13 @@
   {"ns": "species.playable","type": "boolean", "args": 0, "setFields": [], "entry": "被筛的物种候选是否可扮演：该物种行 classes 含 rules.chargen.playableClass 所指组件类（rules/act/catalog.mjs 读数；对象筛选 tf_playable_species 读它）", "shape": "boolean", "volume": "卷四 docs/统一底层设计/卷四-生物身体与人物.md G-2 :1085、:320、:323；设计册 docs/世界设计/14-历史传说与玩家来历.md §4.7 :217（S1-3d）"}
  ],
  "inputEdge": {"modules": [], "process": "server", "outputSchema": "schema:input-edge-v1"},
- "display": {"modules": ["extension/**/*.mjs", "!extension/host/**", "!extension/textcore/**"], "process": "client"},
+ "display": {"modules": ["client/**/*.mjs"], "process": "client"},
  "gate": {"modules": [], "process": "server"},
  "outputGate": {"modules": [], "process": "server"},
  "aiGate": {"modules": [], "process": "server"},
- "host": {"modules": ["extension/host/**/*.mjs"], "process": "client"},
+ "host": {"modules": [], "process": "client"},
  "textcore": {"modules": [], "process": "server"},
- "clientTextcore": {"modules": ["extension/textcore/**/*.mjs"], "process": "client"},
+ "clientTextcore": {"modules": [], "process": "client"},
  "kernel": {"modules": ["tools/host/transport/*.mjs"], "process": "server", "filesList": "tools/host/transport/files.json",
   "emits": ["verb_due_elapsed", "verb_entity_revived", "verb_entity_terminated", "verb_holding_changed", "verb_domicile_changed"]},
  "assembly": {"files": ["engine-rs/bridge.mjs", "tools/host/serve.mjs"], "process": "server", "calls": ["initRust", "createRouterCaps", "mountClient"]},
@@ -62,8 +62,7 @@
    "assembly": {"groups": ["kernel", "rules"],
     "builtins": {"node:fs": ["engine-rs/bridge.mjs", "tools/host/serve.mjs"], "node:url": ["engine-rs/bridge.mjs", "tools/host/serve.mjs"],
      "node:child_process": ["engine-rs/bridge.mjs"], "node:http": ["tools/host/serve.mjs"]}},
-   "host": {"groups": ["host", "display", "clientTextcore"],
-    "external": {"../../../extensions.js": ["extension/host/bootstrap.mjs"]}},
+   "host": {"groups": ["host", "display", "clientTextcore"]},
    "display": {"groups": ["display", "clientTextcore"]},
    "clientTextcore": {"groups": ["clientTextcore"]}
   }

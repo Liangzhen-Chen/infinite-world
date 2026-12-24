@@ -66,13 +66,6 @@
       "minimumParticipants": 2,
       "effects": [
         {
-          "kind": "standing",
-          "holder": "loc_hw",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加修渠灶饭日共食"
-        },
-        {
           "kind": "rumor",
           "id": "ditchmeal_shared",
           "claim": "今年修渠灶饭日，南田渠旁照常开了灶，各家带自家薄饼共食，先给病人留了份。",
@@ -152,13 +145,6 @@
       "minimumParticipants": 1,
       "effects": [
         {
-          "kind": "standing",
-          "holder": "loc_hw",
-          "target": "player",
-          "delta": 1,
-          "reason": "参加水痕描槛日"
-        },
-        {
           "kind": "rumor",
           "id": "threshold_marks",
           "claim": "水痕描槛日那天，几户人家请屋主指认后描了旧水线，老人又讲了当年搬粮避水的路。",
@@ -237,13 +223,6 @@
       "durationMinutes": 75,
       "minimumParticipants": 1,
       "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_riverhomes",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加果枝空篮日分果"
-        },
         {
           "kind": "rumor",
           "id": "orchard_baskets",
@@ -326,15 +305,7 @@
       "startMinute": 600,
       "durationMinutes": 90,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_returnorder",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加借凳归途日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -402,15 +373,7 @@
       "startMinute": 480,
       "durationMinutes": 60,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_thresholdhouse",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加清阶开庭日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -478,15 +441,7 @@
       "startMinute": 1080,
       "durationMinutes": 60,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_civicartisans",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加公灯交值日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -554,15 +509,7 @@
       "startMinute": 600,
       "durationMinutes": 45,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_quietledger",
-          "target": "player",
-          "delta": 1,
-          "reason": "参加留白忆亲日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -630,15 +577,7 @@
       "startMinute": 540,
       "durationMinutes": 90,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_oathkeepers",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加副契晾墨日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -706,15 +645,7 @@
       "startMinute": 420,
       "durationMinutes": 60,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_wellkin",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加交绳歇井日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -782,15 +713,7 @@
       "startMinute": 480,
       "durationMinutes": 50,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_hoofguild",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加识蹄骨哨日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -858,15 +781,7 @@
       "startMinute": 600,
       "durationMinutes": 80,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_seedcourt",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加晒种会"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -934,15 +849,7 @@
       "startMinute": 540,
       "durationMinutes": 100,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_forestcouncil",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加换绑听枝日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1010,15 +917,7 @@
       "startMinute": 600,
       "durationMinutes": 60,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_scentkin",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加晒嗅布日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1086,15 +985,7 @@
       "startMinute": 1140,
       "durationMinutes": 70,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_scentkin",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加低鸣忆路日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1162,15 +1053,7 @@
       "startMinute": 1140,
       "durationMinutes": 120,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_patchsail",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加补帆夜"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1238,15 +1121,7 @@
       "startMinute": 600,
       "durationMinutes": 50,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_harboroffice",
-          "target": "player",
-          "delta": 1,
-          "reason": "参加空泊阅潮日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1314,15 +1189,7 @@
       "startMinute": 600,
       "durationMinutes": 90,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_winterstore",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加封湾验具日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1390,15 +1257,7 @@
       "startMinute": 1200,
       "durationMinutes": 60,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_lamporder",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加换芯长夜"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1466,15 +1325,7 @@
       "startMinute": 480,
       "durationMinutes": 80,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_watercourt",
-          "target": "player",
-          "delta": 1,
-          "reason": "参加换罐候雨市"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1542,15 +1393,7 @@
       "startMinute": 840,
       "durationMinutes": 40,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_shadeorder",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加量影歇行日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1618,15 +1461,7 @@
       "startMinute": 600,
       "durationMinutes": 120,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_wedgeorder",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加停炉补架日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1694,15 +1529,7 @@
       "startMinute": 600,
       "durationMinutes": 60,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_kilnkin",
-          "target": "player",
-          "delta": 1,
-          "reason": "参加退楔示裂日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1770,15 +1597,7 @@
       "startMinute": 540,
       "durationMinutes": 90,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_bankorder",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加撤旧符日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   },
@@ -1846,15 +1665,7 @@
       "startMinute": 660,
       "durationMinutes": 70,
       "minimumParticipants": 1,
-      "effects": [
-        {
-          "kind": "standing",
-          "holder": "faction_reedpaper",
-          "target": "player",
-          "delta": 2,
-          "reason": "参加晴檐拓尺日"
-        }
-      ],
+      "effects": [],
       "cancellation": "条件未满足则不执行该项活动；不得以节日名义迁移NPC、扣款或发放资源"
     }
   }
