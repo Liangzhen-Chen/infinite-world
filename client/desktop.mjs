@@ -1,5 +1,5 @@
 import { paintMap } from './landscape.mjs';
-import { formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement } from './chronicle.mjs';
+import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -34,6 +34,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const bar=node('div','vitals'), sidebar=node('aside','rail'), grip=node('div','split');
   const bag=section('pack','pack'), list=node('div','kit'), news=section('news','news');
   const journal=section('journal','journal'), entries=node('ol','entries');
+  const stowAll=button(t('stowAll'),()=>unload(),'use');
+  bag.querySelector('h2').append(stowAll);
   bag.append(list);journal.append(entries);sidebar.append(bag,news,journal);
   const canvas=node('canvas','world'), pins=node('div','pins'), tabs=node('div','levels');
   const corner=button('',()=>switchTo('settlement'),'compass'), mini=node('canvas','mini');
@@ -101,7 +103,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const close=button('×',()=>notebook.close(),'close');
   close.setAttribute('aria-label',copy.memory.close);
   notebook.append(close,nav,pages);
-  stage.append(notebook);
+  const batches=node('dialog','unload');
+  stage.append(notebook,batches);
   function turn(index){
     Array.from(nav.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(index===i)));
     pages.querySelectorAll('section').forEach((page,i)=>{page.hidden=index!==i;});
@@ -121,6 +124,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const night=()=>view.now.daylightMinutes==null?null:
     Math.abs(view.now.minuteOfDay-details().day/2)>view.now.daylightMinutes/2;
   const fmt=(key,n)=>amountNode(key,n).textContent;
+  const wear=l=>l.durability==null?'':` ${Math.round(l.durability*100)}%`;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
   function showMemory(){
     const id=view.self.subject;
@@ -184,6 +188,38 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(a.op==='offer.accept')pendingTrade=view.offers.find(o=>o.id===a.slots.offer[selected.offer]);
     form.requestSubmit();
   }
+  // 可放下的随身批次。钱币不算货，穿在身上的不在候选里。
+  function stowable(){
+    const a=view.menu.find(a=>a.direction==='put');
+    return (a?.slots.goods??[]).map((resource,goods)=>({a,goods,resource,...a.notes.goods[goods]}))
+      .filter(l=>!details().currencies.includes(l.resource));
+  }
+  function unload(resource){
+    const queue=stowable().filter(l=>resource===undefined||l.resource===resource);
+    if(!queue.length)return;
+    held.clear();destination=null;running=false;
+    const title=t(resource===undefined?'stowAll':'stowSame'), rows=node('ul','');
+    rows.append(...queue.map(l=>node('li','',lot(l)+wear(l))));
+    const confirm=button(name(queue[0].a.act),async()=>{
+      confirm.disabled=true;
+      try{
+        // 每放一批都换了序号，须到最新菜单里重找同一批。关掉窗口即停手。
+        while(batches.open&&queue.length){
+          const next=queue.shift();
+          const l=stowable().find(l=>l.resource===next.resource&&l.durability===next.durability&&l.qty===next.qty);
+          if(!l)break;
+          const done=await perform(l.a,{targets:{goods:l.resource},slots:{goods:l.goods},numbers:{qty:Number(l.qty)}});
+          if(!done?.view||done.reply.result!=='ok'||done.reply.code||done.reply.stoppedByWatch)break;
+          rows.firstElementChild.remove();
+        }
+      }finally{batches.close();}
+    },'use');
+    const cancel=button('×',()=>batches.close(),'close');
+    cancel.setAttribute('aria-label',t('close'));
+    batches.setAttribute('aria-label',title);
+    batches.replaceChildren(cancel,node('h2','',title+' · '+name(view.here?.place)),rows,confirm);
+    batches.showModal();
+  }
   function status(){
     const {self,now,here}=view, data=details();
     const weather=name(now.weather?.state,night()?t('moon'):t('sun'));
@@ -192,18 +228,20 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const placeName=here?.place!==district&&district?t('position',name(district),name(here.place)):name(here?.place,t('continuing'));
     at.append(node('b','',placeName),node('small','',formatGameTime(now)+'  ·  '+weather));
     bar.replaceChildren(at);
-    const eat=row('ingest');
-    const carried=eat?.notes.goods??[];
+    // 储备一动用就算告急，不等引擎的体感阈值。
+    const pressing=n=>data.urgent.includes(n.need)||spec.meters[n.status]?.reserve&&n.severity>0;
     for(const need of self.needs){
-      const key=spec.meters[need.status];
-      if(!key)continue;
-      const i=carried.findIndex(l=>l.carried&&l.supplies.includes(need.need));
-      const m=button('',()=>submit(eat,{goods:i}),'meter '+key+(data.urgent.includes(need.need)?' low':''));
-      m.disabled=i<0;
+      const meter=spec.meters[need.status];
+      if(!meter)continue;
+      const {key}=meter, act=meter.op&&row(meter.op), goods=act?.notes?.goods;
+      const i=goods?goods.findIndex(l=>l.carried&&l.supplies.includes(need.need)):-1;
+      const ready=!!act&&(!goods||i>=0);
+      const m=button('',()=>submit(act,goods?{goods:i}:{}),'meter '+key+(pressing(need)?' low':'')+(meter.reserve?' reserve':''));
+      m.disabled=!ready;
       const percent=Math.round((1-need.severity)*100);
       m.append(node('span','',t(key)+'  '+percent+'%'),node('i',''));
       m.style.setProperty('--fill',percent+'%');
-      if(i>=0)m.title=t('quick')+' · '+name(eat.slots.goods[i]);
+      if(ready)m.title=t('quick')+' · '+name(goods?act.slots.goods[i]:act.act);
       bar.append(m);
     }
     const load=node('div',now.loadRatio>1?'load low':'load');
@@ -211,9 +249,21 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const coins=self.carried.filter(l=>data.currencies.includes(l.resource));
     bar.append(load,node('strong','coins',coins.map(l=>name(l.resource)+' '+l.balance).join(' · ')||t('money')+' 0'),notice);
     list.replaceChildren();
+    const puts=stowable(), seen=new Map();
+    stowAll.hidden=puts.length<2;
     for(const [index,item] of self.carried.entries()){
-      const line=node('div','item');
-      line.append(node('span','',name(item.resource)+(item.durability==null?'':` ${Math.round(item.durability*100)}%`)),amountNode(item.resource,item.balance));
+      const line=node('div','item'), batch=(seen.get(item.resource)??0)+1;
+      seen.set(item.resource,batch);
+      if(batch===1){
+        const same=puts.filter(l=>l.resource===item.resource).length;
+        if(same>1){
+          const head=node('div','same');
+          head.append(button(t('stowSame')+' ('+same+')',()=>unload(item.resource),'use'));
+          list.append(head);
+        }
+      }
+      const many=self.carried.filter(l=>l.resource===item.resource).length>1;
+      line.append(node('span','',name(item.resource)+(many?' #'+batch:'')+wear(item)),amountNode(item.resource,item.balance));
       for(const a of view.menu){
         if(!(a.op==='ingest'||a.direction==='wear'||a.direction==='doff'||a.direction==='put'))continue;
         const i=a.slots.goods.findIndex((r,j)=>r===item.resource&&a.notes.goods[j].carriedIndex===index);
@@ -223,7 +273,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     }
     if(!list.childElementCount)list.append(t('noBag'));
     news.replaceChildren(node('h2','',t('news')));
-    const warnings=self.needs.filter(n=>data.urgent.includes(n.need)).sort((a,b)=>b.severity-a.severity).map(n=>name(n.status)+' '+Math.round(n.severity*100)+'%');
+    const warnings=self.needs.filter(pressing).sort((a,b)=>b.severity-a.severity).map(n=>name(n.status)+' '+Math.round(n.severity*100)+'%');
 
     if(now.loadRatio>1)warnings.unshift(load.textContent);
     if(data.county.travel)warnings.unshift(t('onRoad',name(data.county.travel.to)));
@@ -460,7 +510,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   };
   const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
   viewport.addEventListener('keydown',e=>{
-    if(notebook.open||!details()||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+    if(notebook.open||batches.open||!details()||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
     if(stage.getBoundingClientRect().bottom<viewport.innerHeight/2&&e.code!=='Escape')return;
     if(e.code==='Escape'){running=false;switchTo('street');scroll(stage);return;}
     if(!keys[e.code]||level!=='street')return;
@@ -500,7 +550,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     arrivals=null;
     if(view?.self?.subject!==next.self?.subject){
       if(view?.self)panel('log')?.querySelector('ul')?.replaceChildren();
-      notebook.close();pages.replaceChildren();turn(0);
+      notebook.close();batches.close();pages.replaceChildren();turn(0);
       lastReply=focus=traded=pendingTrade=lastTown=lastSite=trail=destination=null;
       running=false;held.clear();
     }else if(view?.scene&&next.scene&&view.here.place===next.here.place&&view.now.minute<next.now.minute){
@@ -514,6 +564,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       if(from.size)arrivals={from,start:viewport.performance.now()};
     }
 
+    if(next.spatial)assertDay(next.spatial.day);
     view=next;
     root.classList.add('visual');
     root.classList.toggle('opening',!view.self);

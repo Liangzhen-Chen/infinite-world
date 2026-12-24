@@ -243,7 +243,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     }
     if(!mini&&a>28&&t.cover.length&&!written.has(t.cover.join())){
       written.add(t.cover.join());
-      g.font='13px IF Title';g.fillStyle='#354535';g.fillText(t.cover.join(' '),x+a*.25,y-b*.4);
+      g.font='13px IF Title';g.fillStyle='#354535';g.fillText(t.cover.map(k=>theme.name(k)).join(' '),x+a*.25,y-b*.4);
     }
   }
   let marker=pose;

@@ -52,3 +52,55 @@ fn check(wire: &Value, spec: &Value, value: &Value) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::ledger::{DENIED,INVALID,UNKNOWN};
+
+    fn read(path:&str)->Value{
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    // 与 tests/kernel/wire-golden.test.mjs 共用一份原文，两端各用自己的解析器。
+    #[test]
+    fn golden_vectors_match_the_host_validator(){
+        let wire=read("../world/schema/wire-v1.json");
+        let rows=read("../tests/support/wire-v1-golden.json");
+        let wrong:Vec<_>=rows.as_array().unwrap().iter().filter(|row|{
+            let got=serde_json::from_str::<Value>(row["raw"].as_str().unwrap())
+                .is_ok_and(|body|valid(&wire,row["schema"].as_str().unwrap(),&body));
+            got!=row["valid"].as_bool().unwrap()
+        }).map(|row|row["name"].as_str().unwrap()).collect();
+        assert!(wrong.is_empty(),"{wrong:?}");
+    }
+
+    // 会经回复送到玩家眼前的错误码。E-DET-DOMAIN 由定点数学返回。
+    const RUNTIME:[&str;26]=[DENIED,UNKNOWN,INVALID,
+        "E-ACT-BUSY","E-ACT-CAPACITY","E-ACT-CRAFT-INPUT","E-ACT-CRAFT-TOOL","E-ACT-SLOT","E-ACT-STALE","E-ACT-UNKNOWN",
+        "E-DET-DOMAIN","E-DIM-DOMAIN-RANGE","E-DIM-STRUCT-FIELD","E-DISPLAY-SUBJECT","E-ENGINE-FAULT","E-ENGINE-LOST",
+        "E-GRID-LAND-UNKNOWN","E-LEDGER-UNBALANCED","E-SAVE-EMPTY","E-SAVE-IMPORT-SIZE","E-SAVE-RULES-MISMATCH",
+        "E-SAVE-SHARD-DIGEST","E-SAVE-SLOT-INVALID","E-SAVE-WRITE-FAIL","E-WIRE-ENVELOPE","E-WIRE-REPLY"];
+
+    #[test]
+    fn runtime_error_codes_and_ui_keys_have_zh_labels(){
+        let labels=read("../world/i18n/labels.zh.json");
+        let han=|key:&str,form:&str|labels[key][form].as_str().is_some_and(|s|s.chars().any(|c|('\u{4e00}'..='\u{9fff}').contains(&c)));
+        let mut missing:Vec<String>=RUNTIME.iter().flat_map(|code|["label","hint"].map(|form|(code,form)))
+            .filter(|(code,form)|!han(code,form)).map(|(code,form)|format!("{code}.{form}")).collect();
+        let atlas=&read("../client/layout.json")["atlas"];
+        let mut keys:Vec<String>=atlas["meters"].as_object().unwrap().values()
+            .map(|m|format!("atlas_{}",m["key"].as_str().unwrap())).collect();
+        let palette=atlas["biome"].as_object().unwrap();
+        keys.extend(palette.keys().cloned());
+        for place in read("../world/geo/biomes.json")["locations"].as_object().unwrap().values(){
+            for cover in place["biome"].as_array().unwrap(){
+                let cover=cover.as_str().unwrap();
+                if !palette.contains_key(cover){missing.push(format!("{cover}.color"));}
+                keys.push(cover.to_owned());
+            }
+        }
+        missing.extend(keys.into_iter().filter(|key|!key.is_ascii()||!han(key,"label")));
+        assert!(missing.is_empty(),"{missing:?}");
+    }
+}
