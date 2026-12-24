@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [windows-0, windows-7, save, perf-1, perf-2, growth]
+        part: [abba-1, abba-2, abba-3, abba-4]
     defaults:
       run:
         shell: bash
@@ -73,6 +73,14 @@ jobs:
           export COUNTY_PROFILE=1
           for i in 1 2 3; do go a p-a$i; go b p-b$i; done
           python3 h/.github/p0a2/report.py perf | tee proof/result.txt
+      - name: 每决策耗时复测，抵消机器漂移
+        if: startsWith(matrix.part, 'abba')
+        run: |
+          set -euo pipefail
+          go(){ (cd $1/engine-rs; taskset -c 2 node offline/cloud.mjs --days 60) > proof/$2.log 2>&1 || { tail -n 12 proof/$2.log; exit 1; }; }
+          go a warm; go b warm
+          for i in 1 2 3 4; do go a r-${i}a1; go b r-${i}b1; go b r-${i}b2; go a r-${i}a2; done
+          python3 h/.github/p0a2/abba.py | tee proof/result.txt
       - name: 增长阶基准，并在基线上跑同一份读口对照
         if: matrix.part == 'growth'
         run: |
