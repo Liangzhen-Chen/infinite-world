@@ -1,5 +1,6 @@
 # 用法：compare.py <种子>            a 基线 v1 对 b 本卡 v2，另加 b 逐日存读、b 从三个窗口的存档续跑
-#       compare.py <种子> <类> <侧>   把一类例外也在存盘时剔除，逐日存读，看是否与连续运行分岔
+#       compare.py <种子> <类> <侧>   把一类例外也在存盘时剔除（none 为本卡原样），一天当中多个时刻存读，看是否与连续运行分岔
+#                                    每天零点会统一清扫，只在零点存读等于没剔，所以时刻逐日错开，并数出真正剔掉的行数
 import base64,gzip,hashlib,json,lzma,os,shutil,subprocess,sys,tempfile,threading
 from norm import norm,diff,CARRY
 seed=sys.argv[1]; variant=sys.argv[2:]
@@ -9,11 +10,12 @@ D0={s:json.load(open(s+'/engine-rs/target/day0/state.json',encoding='utf8')) for
 C,O=D0['b']['county'],D0['b']['opening'][0]
 class Rpc:
     def __init__(s,side,root,env={}):
-        s.side=side; s.root=root; s.n=0; s.counts=[]
+        s.side=side; s.root=root; s.n=0; s.counts=[]; s.dropped=[0]*9
         s.p=subprocess.Popen([exe(side),'../world','target/day0',root],cwd=side+'/engine-rs',stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,'COUNTY_METRICS':'1',**env})
         s.t=threading.Thread(target=s.drain); s.t.start(); s.call('createSession',{})
     def drain(s):
         for l in s.p.stderr:
+            if l.startswith(b'DROPPED '): s.dropped=[x+int(y) for x,y in zip(s.dropped,l.split()[1:])]
             if l.startswith(b'COUNTY '): r=json.loads(l[7:]); r.pop('profile',None); s.counts.append(r)
     def call(s,m,p):
         s.n+=1; s.p.stdin.write((json.dumps({'jsonrpc':'2.0','id':s.n,'method':m,'params':p})+'\n').encode()); s.p.stdin.flush()
@@ -33,8 +35,9 @@ def read(side,root,n):
         raw=open(f'{root}/county/{n}.json','rb').read(); p=json.loads(raw); return None,json.loads(p['shards'][p['manifest']['shardDigests']['state']]),len(raw)
     out=subprocess.run([exe(side),'--inspect-save','../world','target/day0',f'{root}/county/slot-{n}'],cwd=side+'/engine-rs',stdout=subprocess.PIPE,check=True).stdout.split(b'\n')
     m=json.loads(out[0]); return m,json.loads(out[1]),None
-got={}; views={}; counts={}; raws={}; fail=[]
-def run(name,side,daily=False,since=None):
+dropped={}; got={}; views={}; counts={}; raws={}; fail=[]
+def cuts(d,day): return sorted({b+(d*97)%479+1 for b in (0,480,960)}|{day-1})+[day]
+def run(name,side,daily=False,since=None,split=False):
     try:
         root=tempfile.mkdtemp(prefix=name+'-'); d=0
         if since is not None:
@@ -44,7 +47,11 @@ def run(name,side,daily=False,since=None):
         if since is None: birth(r); views[name,0]=r.view()
         else: r.slot('load',0)
         while d<DAYS:
-            x=r.call('step',{'minutes':C['day']}); assert x['result']=='ok' and x['advancedMinutes']==C['day']; d+=1
+            at=0
+            for t in cuts(d,C['day']) if split else [C['day']]:
+                x=r.call('step',{'minutes':t-at}); assert x['result']=='ok' and x['advancedMinutes']==t-at,x; at=t
+                if split and name=='v' and t<C['day']: r.slot('save',1); r.slot('load',1)
+            d+=1
             if daily: r.slot('save',1); r.slot('load',1)
             if d in WIN:
                 r.slot('save',0); m,s,size=read(side,root,0); views[name,d]=r.view()
@@ -52,7 +59,7 @@ def run(name,side,daily=False,since=None):
                     shutil.copytree(root+'/county/slot-0',f'{keep}/{d}'); raws[d]=open(dump,'rb').read()
                     e=base64.b64decode(r.call('act',{'route':'save_export','body':{'slot':0}})['bytes'],validate=True); assert e==raws[d]
                 got[name,d]=(m,s,size)
-        r.close(); counts[name]=r.counts
+        r.close(); counts[name]=r.counts; dropped[name]=r.dropped
     except BaseException as e: fail.append((name,repr(e))); raise
 def together(jobs):
     ts=[threading.Thread(target=run,args=j[:2],kwargs=j[2]) for j in jobs]
@@ -68,9 +75,13 @@ def same(label,d,x,y,extra=()):
     return x==y
 if variant:
     kind,side=variant
-    together([('b','b',{}),('v',side,{'daily':True})])
+    together([('b','b',{'split':True}),('v',side,{'split':True})])
     r=[same(f'EXCEPTION {kind}',d,got['b',d][1],got['v',d][1],(kind,)) for d in WIN]
-    print(f'EXCEPTION {kind} seed={seed}','ZERO-DIVERGENCE' if all(r) and work(counts['b'])==work(counts['v']) else 'DIVERGED','daily_counts_equal=',work(counts['b'])==work(counts['v']))
+    n=dict(zip(['people','trials','stock','kin','deals','orders','prices','observations','markets'],dropped['v']))
+    print(f'EXCEPTION {kind} seed={seed} rows_dropped_at_save={n}')
+    real=n[kind]>0 if kind!='none' else any(list(n.values())[:6])
+    c=work(counts['b'])==work(counts['v'])
+    print(f'EXCEPTION {kind} seed={seed}','NO-EVIDENCE' if not real else 'ZERO-DIVERGENCE' if all(r) and c else 'DIVERGED','daily_counts_equal=',c)
     sys.exit(0)
 # 开局快照只少了随身边。
 def strip(x):

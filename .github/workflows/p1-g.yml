@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   A_SHA: 882d4746a28ab1f33eff72534389debd1d6d8089
-  B_SHA: 039d766630b6757a5b1e1181fdb0c6e2f1ae0bc6
+  B_SHA: 94314a15b26f0c66705d1729e4c73d9551d78d18
 defaults:
   run:
     shell: bash
@@ -46,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         seed: [0, 7]
-        kind: [observations, prices, markets]
+        kind: [none, observations, prices, markets]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
@@ -54,16 +54,10 @@ jobs:
         with: {ref: '${{ env.B_SHA }}', path: b}
       - uses: actions/checkout@v4
         with: {ref: '${{ env.B_SHA }}', path: v}
-      - name: 存盘时连这一类过期行也剔除，逐日存读，看是否分岔
+      - name: 存盘时连这一类过期行也剔除（none 为原样），日间多时刻存读，看是否分岔
         run: |
           set -euo pipefail
-          python3 - ${{ matrix.kind }} <<'PY'
-          import sys
-          line={'observations':'self.observations.retain(|o|o.trace().fresh(p,now));','prices':'self.recall.prices.retain(|f|f.time.fresh(p,now));','markets':'self.recall.markets.retain(|e|e.time.fresh(p,now));'}[sys.argv[1]]
-          p='v/engine-rs/src/memory.rs'; s=open(p,encoding='utf8').read(); at='        self.recall.people.retain(|f|f.time.fresh(p,now));\n'
-          assert s.count(line)==1 and s.count(at)==1
-          open(p,'w',encoding='utf8').write(s.replace(at,at+'        '+line+'\n'))
-          PY
+          python3 h/.github/p1g/drop.py v ${{ matrix.kind }}
           bash h/.github/p1g/build.sh ${{ matrix.seed }} b v
           python3 h/.github/p1g/compare.py ${{ matrix.seed }} ${{ matrix.kind }} v
   mutations:
