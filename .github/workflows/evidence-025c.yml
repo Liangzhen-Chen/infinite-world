@@ -1,0 +1,164 @@
+name: 025c evidence
+on:
+  push:
+    branches: ['ci-run/025c-1']
+permissions:
+  contents: read
+env:
+  BASE_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
+  HEAD_SHA: aeedf1f9ee8c4ad1966e2072ba4380d3b782d1d2
+defaults:
+  run:
+    shell: bash
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+        part: [windows, health]
+    env:
+      SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 同机准备两版，只改临时副本的世界种子
+        run: |
+          set -euo pipefail
+          git -C candidate checkout --detach "$HEAD_SHA"
+          git -C candidate worktree add --detach ../base "$BASE_SHA"
+          mkdir proof; lscpu > proof/cpu.txt; rustc -Vv >> proof/cpu.txt
+          for side in base candidate; do
+            git -C $side rev-parse HEAD | tee -a proof/inputs.txt
+            python3 - "$side/world/rules/tables/worldgen.json" "$SEED" <<'PY'
+          import re,sys
+          p,seed=sys.argv[1:]
+          s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+seed,s)
+          assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          PY
+          done
+          p=()
+          for side in base candidate; do
+            (npm ci --prefix $side; cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0) > proof/build-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          test $ok = 0 || { tail -60 proof/build-*.log; exit 1; }
+          cat {base,candidate}/engine-rs/target/day0/manifest.json
+      - name: 四个窗口五字段逐比特对比
+        if: matrix.part == 'windows'
+        run: |
+          set -euo pipefail
+          for pair in '10 30' '90 140'; do
+            p=()
+            for days in $pair; do for side in base candidate; do
+              (cd $side/engine-rs && node offline/cloud.mjs --days $days) > proof/$side-$days.log 2>&1 & p+=($!)
+            done; done
+            ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+            test $ok = 0 || { tail -12 proof/*-*.log; exit 1; }
+          done
+          python3 - <<'PY' | tee proof/five.txt
+          import json
+          def row(side,days):
+              v=json.loads(open(f'proof/{side}-{days}.log').read().splitlines()[-1])
+              return {k:v[k] for k in ['digest','offerSeq','events','inputs','bytes']}
+          for days in (10,30,90,140):
+              a,b=row('base',days),row('candidate',days)
+              print(f'D{days} A',json.dumps(a)); print(f'D{days} B',json.dumps(b)); assert a==b
+          print('FIVE FIELDS SAME')
+          PY
+      - name: 140 日体检与存档同机对比
+        if: matrix.part == 'health'
+        run: |
+          set -euo pipefail
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days) > proof/test-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          for side in base candidate; do
+            echo "== $side"; grep -E '^error|panicked|test result' -A6 proof/test-$side.log || true
+            grep -oE 'SAVE day=.*' proof/test-$side.log | tee proof/$side.save || true
+          done
+          grep -oE '(WEEKLY_NUTRITION|W6_|WAREHOUSE|SALT_BUCKETS|NUTRITION|CENSUS|HEALTH|ECONOMY).*' proof/test-candidate.log | tee proof/summary.txt || true
+          cmp proof/base.save proof/candidate.save && echo SAVES SAME
+          test $ok = 0
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "025c-${{ matrix.part }}-${{ matrix.seed }}", path: proof/}
+
+  negative:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [units, audit, climate, delay]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 取本卡提交，按需改坏临时副本
+        run: |
+          set -euo pipefail
+          git checkout --detach "$HEAD_SHA"
+          python3 - "${{ matrix.part }}" <<'PY'
+          import re,sys
+          part=sys.argv[1]
+          def sub(p,a,b):
+              s=open(p,encoding='utf8').read(); s,n=re.subn(a,lambda m:b,s,flags=re.S); assert n==1,(p,n)
+              open(p,'w',encoding='utf8').write(s)
+          if part=='audit':
+              sub('engine-rs/src/game/caravan.rs',r'let Some\(a\)=self\.actors\.find\(id\) else\{\s+assert!.*?continue;\s+\};','let a=&self.actors[id];')
+          if part=='climate':
+              sub('world/ontology/dimensions/_vocab.json',r'"mu": 0\.6701\b','"mu": 41')
+          if part=='delay':
+              sub('engine-rs/src/game/caravan.rs',r'let \(from,to\)=if enter\{',
+                  'if enter&&std::ptr::eq(r,&c.routes[0])&&self.minute==r.arrival(c,c.at){return Ok(false);}\n        let (from,to)=if enter{')
+          PY
+          git diff
+          npm ci
+      - name: 构建
+        working-directory: engine-rs
+        run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+      - name: 定向单测全绿
+        if: matrix.part == 'units'
+        working-directory: engine-rs
+        run: |
+          cargo test --release --locked --lib -- game::caravan:: game::obligation:: session::hardening session::health:: numeric:: environment:: --skip real_county_140_days --show-output
+      - name: 审计改回直接下标，顺延单测必红
+        if: matrix.part == 'audit'
+        working-directory: engine-rs
+        run: |
+          if cargo test --release --locked --lib missing_equipment_defers > target/n.log 2>&1; then cat target/n.log; exit 1; fi
+          tail -30 target/n.log
+          grep 'missing_equipment_defers.* FAILED' target/n.log
+      - name: 真实世界表某项均值越界，自检必红并点名
+        if: matrix.part == 'climate'
+        working-directory: engine-rs
+        run: |
+          if cargo test --release --locked --lib climate_exponents > target/n.log 2>&1; then cat target/n.log; exit 1; fi
+          tail -30 target/n.log
+          grep 'climate_exponents.* FAILED' target/n.log
+          grep -E 'wx_clear.windMps .*E-DET-DOMAIN' target/n.log
+      - name: 真实宿主推迟一路首达，旧脚本必红，新脚本必绿
+        if: matrix.part == 'delay'
+        working-directory: engine-rs
+        run: |
+          cp offline/cloud.mjs offline/new.mjs
+          git show "$BASE_SHA:engine-rs/offline/cloud.mjs" > offline/old.mjs
+          p=()
+          for days in 7 12; do for v in old new; do
+            (node offline/$v.mjs --days $days > target/$v-$days.log 2>&1; echo $? > target/$v-$days.code) & p+=($!)
+          done; done
+          wait "${p[@]}"
+          for f in target/{old,new}-{7,12}; do echo "== $f $(cat $f.code)"; grep -E 'Error|TypeError|^\+|^-|actual|expected' $f.log | head -8 || true; tail -n 1 $f.log | cut -c1-300; done
+          for d in 7 12; do test "$(cat target/new-$d.code)" = 0; test "$(cat target/old-$d.code)" != 0; done
