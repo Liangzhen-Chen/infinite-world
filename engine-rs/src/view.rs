@@ -140,32 +140,36 @@ impl Game {
         if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,v.id));}
         if !v.known.is_empty(){return;}
         let chain=&c.geo.chain[a.location().0];
-        // 只归并本次能看见和记得的地点，与全县地点总数无关。编号升序就是地名字典序，
-        // 到过的地点和各聚落的地标本来就按编号升序，不必重新排序。
-        let mut known=a.familiar.clone();
-        let mut loose:Vec<Site>=chain.clone();
+        // 只合并本次能看见和记得的地点。编号升序就是地名字典序，
+        // 同一地点经多个地标出现时只置一次位，不反复排序整个地标表。
+        let mut bits=vec![0u64;c.geo.names.len().div_ceil(u64::BITS as usize)];
+        let mut include=|s:Site|bits[s.0/64]|=1u64<<(s.0%64);
+        for &site in a.familiar.iter().chain(chain){include(site);}
         // 亲见或当面听来的存量也指明了取用点。原事发时刻到期后不再据此指路。
         // 这里仅加入该点，不把转述当成到访，不展开周围地标或读取远处实存。
         for fact in &a.recall.stock{
-            if fact.time.fresh(&c.parameters,v.minute){loose.push(c.geo.sources[fact.key.0].0);}
+            if fact.time.fresh(&c.parameters,v.minute){include(c.geo.sources[fact.key.0].0);}
         }
         let mut expanded=None;
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location())){
-            let access=&c.geo.adjacent[site.0];
-            loose.push(site);
+            let near=&c.geo.adjacent[site.0];
+            include(site);
             // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
-            if access.len()>1{
+            if near.len()>1{
                 let town=c.geo.town[site.0];
                 if town.is_none()||expanded!=town{
                     expanded=town;
-                    known=union(&known,&access[1..]);
+                    for &other in &near[1..]{include(other);}
                 }
             }
         }
-        for site in loose{
-            if let Err(k)=known.binary_search(&site){known.insert(k,site);}
+        v.known.reserve(bits.iter().map(|word|word.count_ones() as usize).sum());
+        for (i,mut word) in bits.into_iter().enumerate(){
+            while word!=0{
+                v.known.push(Site(i*64+word.trailing_zeros() as usize));
+                word&=word-1;
+            }
         }
-        v.known=known;
     }
 
     // 看板与居民都只能在本人所在地点看见尚未离场的人。
@@ -302,21 +306,6 @@ impl Game {
         out["unavailable"]=Value::Array(menu.unavailable);
         out
     }
-}
-
-// 两列各自升序、不重复，合起来仍然如此。
-fn union(a:&[Site],b:&[Site])->Vec<Site>{
-    let mut out=Vec::with_capacity(a.len()+b.len());
-    let (mut i,mut j)=(0,0);
-    while i<a.len()&&j<b.len(){
-        let (x,y)=(a[i],b[j]);
-        out.push(x.min(y));
-        i+=usize::from(x<=y);
-        j+=usize::from(y<=x);
-    }
-    out.extend_from_slice(&a[i..]);
-    out.extend_from_slice(&b[j..]);
-    out
 }
 
 impl LocalStock<'_>{
