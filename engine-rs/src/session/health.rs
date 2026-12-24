@@ -41,7 +41,7 @@ fn nutrition_week_rejects_funded_children_over_the_limit(){
 
 type PersonDays=BTreeSet<(usize,String)>;
 
-// 同日同户的成儿对照。率的分母只取当日有成人实际摄盐的户，成人与儿童同口径。
+// 同日同户的成儿对照。率的分母取当日有盐的户，即有人摄盐或日末有存量，不以成人是否吃过来挑户。
 fn same_day_salt(houses:&BTreeMap<String,String>,children:&BTreeSet<String>,days:std::ops::RangeInclusive<usize>,
     ate:&PersonDays,lack:&PersonDays,stocked:&PersonDays)->Value{
     let eaters=|child:bool|ate.iter().filter(|(_,id)|children.contains(id)==child)
@@ -55,14 +55,14 @@ fn same_day_salt(houses:&BTreeMap<String,String>,children:&BTreeSet<String>,days
             let key=(d,id.clone());
             let at=(d,house.as_str());
             let (child,short,own)=(children.contains(id),lack.contains(&key),ate.contains(&key));
-            let adult=by_adult.contains(&at);
-            if adult{
+            let (adult,kid)=(by_adult.contains(&at),by_child.contains(&at));
+            let left=stocked.contains(&(d,house.clone()));
+            if adult||kid||left{
                 let row=&mut fed[usize::from(child)];
                 row[0]+=1;row[1]+=usize::from(own);row[2]+=usize::from(short);
             }
             if !child||!short{continue;}
-            for (i,hit) in [adult,!adult&&!by_child.contains(&at),!adult&&by_child.contains(&at),adult&&!own,
-                adult&&!own&&stocked.contains(&(d,house.clone()))].into_iter().enumerate(){
+            for (i,hit) in [adult,!adult&&!kid,!adult&&kid,adult&&!own,adult&&!own&&left].into_iter().enumerate(){
                 if hit{groups[i]+=1;homes[i].insert(house);}
             }
         }
@@ -72,7 +72,7 @@ fn same_day_salt(houses:&BTreeMap<String,String>,children:&BTreeSet<String>,days
     json!({"same_day_same_house_adult_ate_child_deficit_days":row(0),
         "same_day_same_house_no_adult_salt_child_deficit_days":row(1),
         "only_children_ate":row(2),"adult_ate_this_child_did_not":row(3),"adult_ate_this_child_did_not_salt_left_at_day_end":row(4),
-        "adult_salt_house_days":{"adults":rate(fed[0]),"children":rate(fed[1])}})
+        "salt_house_days":{"adults":rate(fed[0]),"children":rate(fed[1])}})
 }
 
 #[test]
@@ -90,8 +90,8 @@ fn same_day_salt_separates_houses_days_and_children(){
     assert_eq!(got["only_children_ate"],row(1,1));
     assert_eq!(got["adult_ate_this_child_did_not"],row(1,1));
     assert_eq!(got["adult_ate_this_child_did_not_salt_left_at_day_end"],row(1,1));
-    assert_eq!(got["adult_salt_house_days"],json!({"adults":{"person_days":2,"ate":2,"deficit":0},
-        "children":{"person_days":2,"ate":1,"deficit":2}}));
+    assert_eq!(got["salt_house_days"],json!({"adults":{"person_days":3,"ate":2,"deficit":0},
+        "children":{"person_days":4,"ate":2,"deficit":3}}));
 }
 
 // 与天气抽取同一自变量算式，越界与否只问定点指数本身。
