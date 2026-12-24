@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   BASE_SHA: a295af2a8895fa9c3736dfc314c48b22faae850d
-  HEAD_SHA: aeedf1f9ee8c4ad1966e2072ba4380d3b782d1d2
+  HEAD_SHA: adb12bb09082376de6166014264f9f2dfe81ed9a
 defaults:
   run:
     shell: bash
@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [units, audit, climate, delay]
+        part: [units, audit, climate, delay, detail]
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -121,6 +121,25 @@ jobs:
           if part=='delay':
               sub('engine-rs/src/game/caravan.rs',r'let \(from,to\)=if enter\{',
                   'if enter&&std::ptr::eq(r,&c.routes[0])&&self.minute==r.arrival(c,c.at){return Ok(false);}\n        let (from,to)=if enter{')
+          if part=='detail':
+              h='engine-rs/src/session/health.rs'
+              sub(h,r'let mut w6_salt=PersonDays::new\(\);','let mut w6_salt=PersonDays::new();let mut detail:BTreeMap<String,Vec<String>>=BTreeMap::new();')
+              sub(h,r'let size=g\.footprint\(c\);','''
+              if (34..=46).contains(&day){for (id,h) in &houses{
+                  let a=&g.actors()[id];
+                  let lack=a.body_at(c,g.minute).needs.iter().find(|n|n.status=="status_salt_deficit").unwrap().severity;
+                  let lots=|k:&str|g.ledger().held(k).filter(|(_,l)|l.resource==salt).map(|(_,l)|json!([l.place,l.qty as i64,l.spendable])).collect::<Vec<_>>();
+                  let ate=g.metrics.eaten.iter().filter(|e|&e.1==id&&e.2==salt).map(|e|json!([(e.0-c.at)%c.day,e.3])).collect::<Vec<_>>();
+                  detail.entry(h.clone()).or_default().push(format!("DETAIL day={day} {} {id} site={} home={:?} lack={:.3} own={} house={} ate={}",
+                      if children.contains(id){"child"}else{"adult"},a.site(),a.home,lack as f64/UNIT as f64,json!(lots(id)),json!(lots(h)),json!(ate)));
+              }}
+              if day==46{for (d,id) in &w6_lack{
+                  if children.contains(id)&&w6_salt.iter().any(|(e,x)|e==d&&houses[x]==houses[id]&&!children.contains(x)){
+                      println!("CASE day={d} child={id} house={}",houses[id]);
+                      for l in &detail[&houses[id]]{println!("{l}");}
+                  }
+              }}
+              let size=g.footprint(c);''')
           PY
           git diff
           npm ci
@@ -134,6 +153,10 @@ jobs:
         working-directory: engine-rs
         run: |
           cargo test --release --locked --lib -- game::caravan:: game::obligation:: session::hardening session::health:: numeric:: environment:: --skip real_county_140_days --show-output
+      - name: 列出成人吃盐而孩子缺盐的每一例
+        if: matrix.part == 'detail'
+        working-directory: engine-rs
+        run: cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days
       - name: 审计改回直接下标，顺延单测必红
         if: matrix.part == 'audit'
         working-directory: engine-rs
@@ -157,8 +180,8 @@ jobs:
           git show "$BASE_SHA:engine-rs/offline/cloud.mjs" > offline/old.mjs
           p=()
           for days in 7 12; do for v in old new; do
-            (node offline/$v.mjs --days $days > target/$v-$days.log 2>&1; echo $? > target/$v-$days.code) & p+=($!)
+            (code=0; node offline/$v.mjs --days $days > target/$v-$days.log 2>&1 || code=$?; echo $code > target/$v-$days.code) & p+=($!)
           done; done
           wait "${p[@]}"
           for f in target/{old,new}-{7,12}; do echo "== $f $(cat $f.code)"; grep -E 'Error|TypeError|^\+|^-|actual|expected' $f.log | head -8 || true; tail -n 1 $f.log | cut -c1-300; done
-          for d in 7 12; do test "$(cat target/new-$d.code)" = 0; test "$(cat target/old-$d.code)" != 0; done
+          for d in 7 12; do test "$(cat target/new-$d.code)" = 0; test "$(cat target/old-$d.code)" = 1; done
