@@ -19,6 +19,8 @@ mod market_day;
 mod market_roads;
 #[cfg(test)]
 mod expiry;
+#[cfg(test)]
+use crate::body::Table;
 use crate::{body::{ratio,Need,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{capability::{ActorCap,LocalOfferBook},game::{Agreement,Experience},index::Site};
 
