@@ -6,7 +6,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { express } from '../support/express.mjs';
-import { startHost, view, act, saveAt, loadAt, exportAt, unpack } from '../support/wire-host.mjs';
+import { startHost, view, act, saveAt, loadAt, exportAt, unpack, inspect } from '../support/wire-host.mjs';
 import { testTempRoot } from '../support/temp-root.mjs';
 import { createRouterCaps } from '../../tools/host/transport/router.mjs';
 
