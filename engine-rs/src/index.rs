@@ -407,7 +407,8 @@ mod tests{
             assert!(**i<c.products.skills);
             for (b,k) in &crafts{assert_eq!(a.skill==b.skill,i==k,"{} {}",a.skill,b.skill);}
         }
-        let world=crate::game::Game::new(&c);
+        let mut world=crate::game::Game::new(&c);
+        world.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
         for name in c.residents.keys(){
             let who=name.whom(world.actors());
             assert_eq!((who.name(),world.actors().name(who.i())),(name.as_str(),name.as_str()));
