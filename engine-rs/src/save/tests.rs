@@ -34,6 +34,16 @@ fn digests_describe_content_not_compression(){
     let both:[&dyn SaveCodec;2]=[&IdentityCodec,&Folded];
     for p in [&plain,&packed]{assert_eq!(Package::parse(&p.bytes()).unwrap().raw(&both).unwrap(),raw);}
     assert!(packed.raw(&[&IdentityCodec]).is_none());
+    // 块被改过，或任一项摘要对不上，都解不出来。
+    let broken=|edit:&dyn Fn(&mut Package)|{
+        let mut p=Package::seal(header(),&raw,&IdentityCodec);
+        edit(&mut p);
+        p.raw(&both).is_none()
+    };
+    assert!(broken(&|p|p.blocks.get_mut("a").unwrap()[0]^=1));
+    assert!(broken(&|p|p.manifest.merkle_root=digest("x")));
+    assert!(broken(&|p|p.manifest.save_digest=digest("x")));
+    assert!(broken(&|p|drop(p.blocks.insert("z".into(),vec![]))));
     // 内容或块名变了，两项摘要都要变。
     for other in [Blocks::from([("a".into(),b"alphA".to_vec()),("b".into(),vec![]),("c".into(),vec![0,255,3])]),
         Blocks::from([("a".into(),b"alpha".to_vec()),("x".into(),vec![]),("c".into(),vec![0,255,3])])]{
