@@ -705,6 +705,11 @@ impl Ledger {
     }
 
     fn post_checked(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
+        if legs.iter().any(|leg|matches!(leg.from,Source::Craft)&&!c.craftable(&leg.resource)){return Err(INVALID);}
+        self.settle(c,legs,partition,commit)
+    }
+
+    fn settle(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
         // 单笔消耗在写入前完成全部核验，不需要复制整户财物来回滚。
         if let (true,[Leg{from,resource,qty,to:None}])=(commit,legs){
             if *qty<=0{return Err(INVALID);}
@@ -906,6 +911,11 @@ mod settlement;
 
 #[cfg(test)]
 impl Ledger{
+    // 测试布场专用。把固定设施换成同一件可搬实物时登记来源，不放宽正式过账的来源名单。
+    pub(crate) fn lay_fixture(&mut self,c:&County,owner:&str,place:&str,resource:&str){
+        self.restore_indexes(c);
+        self.settle(c,&[Leg{from:Source::Craft,resource:resource.into(),qty:1,to:Some((owner.into(),Some(place.into())))}],None,true).unwrap();
+    }
     pub(crate) fn corrupt_reserve(&mut self,unit:&str,stock:&str){
         *self.reserves.get_mut(unit).unwrap().get_mut(stock).unwrap()+=1;
     }
@@ -952,6 +962,41 @@ mod audit{
             return;
         }
         panic!("no completed repair");
+    }
+
+    #[test]
+    fn crafting_only_issues_registered_products_and_residues(){
+        let mut d=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut d).unwrap();
+        let mut book=Ledger::open(&c,&[]).unwrap();
+        let (owner,r)=c.residents.iter().next().unwrap();
+        let leg=|name:&str|Leg{from:Source::Craft,resource:name.into(),qty:1,to:Some((owner.clone(),Some(r.place.clone())))};
+        let mut lawful=BTreeSet::new();
+        for out in c.recipes.values().flat_map(|r|&r.outputs){
+            lawful.insert(out.resource.as_str());
+            lawful.extend(out.broken.as_ref().map(|(residue,_)|residue.as_str()));
+        }
+        for rule in c.usage.rules.values(){
+            lawful.extend(rule.salvage.as_deref());
+            if !rule.into.is_empty(){lawful.insert(&rule.into);}
+        }
+        let known=lawful.iter().next().unwrap().to_string();
+        // 村里的固定工具、原料和货币都不能凭创制腿登账，掺在合法产物里也整笔拒绝。
+        let tool=c.items.iter().find(|(k,it)|!lawful.contains(k.as_str())&&c.places.values().any(|p|p.tools.contains(&it.item))).unwrap().0;
+        let coin=c.items.iter().find(|(_,it)|it.medium).unwrap().0;
+        let raw=&c.sources.values().flatten().next().unwrap().product;
+        let before=serde_json::to_vec(&book).unwrap();
+        for name in [tool,coin,raw,"","res_unregistered"]{
+            assert_eq!(book.post(&c,&[leg(name)]),Err(INVALID),"{name}");
+            assert_eq!(book.check_post(&c,&[leg(&known),leg(name)]),Err(INVALID),"{name}");
+            assert_eq!(book.post(&c,&[leg(&known),leg(name)]),Err(INVALID),"{name}");
+        }
+        assert_eq!(serde_json::to_vec(&book).unwrap(),before);
+        for name in lawful{
+            book.post(&c,&[leg(name)]).unwrap();
+            assert_eq!(book.production()[name],1,"{name}");
+        }
+        book.verify(&c,&[]).unwrap();
     }
 
     #[test]

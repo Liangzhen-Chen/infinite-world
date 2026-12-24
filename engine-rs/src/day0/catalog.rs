@@ -22,6 +22,15 @@ fn allows(gate:&Value,mat:&Value)->bool{
     })
 }
 
+// 只列实物进出的行由配方质量核约束。其余一律按能量或超自然转换边处理，须显式声明受载体约束。
+pub(super) fn validate_conversion_edge(row:&Value)->Result<(),&'static str>{
+    let mortal=["from","to","carrierConstraint"].iter().all(|k|row.get(k).is_none())
+        &&row["inputs"]["groups"].as_array().is_some_and(|groups|groups.iter().all(|g|g.as_array().is_some_and(|options|
+            options.iter().all(|o|o["items"].as_array().is_some_and(|items|!items.is_empty())))))
+        &&row["outputs"].as_array().is_some_and(|out|out.iter().all(|o|o["item"].is_string()));
+    if mortal||row["carrierConstraint"]==true{Ok(())}else{Err("conversion edge without carrier constraint")}
+}
+
 impl World<'_>{
     pub fn si(&self,unit:&str)->i64{
         let row=list(&self.dims["_units"]["units"]).iter().find(|u|u["id"]==unit).unwrap();
@@ -175,6 +184,7 @@ impl World<'_>{
         let thermal:crate::wear::Household=serde_json::from_value(home.clone()).unwrap();
         let energy=|res:&str|thermal.heat(res,int(&items[res]["mass"]),self.scale).expect("nonpositive fuel value");
         let recipes=rows(self.table("recipe"),|key,r|{
+            validate_conversion_edge(r).unwrap_or_else(|e|panic!("{key}: {e}"));
             let mend=obj(&home["service"]).values().find(|life|life["mend"]==key).map(|life|fixed(&life["restore"]));
             let outputs:Vec<_>=list(&r["outputs"]).iter().map(|v|{
                 let item=text(&v["item"]);
@@ -200,4 +210,39 @@ impl World<'_>{
         });
         Catalog{items,measures,recipes,usage,resources,pairs}
     }
+}
+
+#[cfg(test)]
+#[test]
+fn energy_edges_must_declare_their_carrier_constraint(){
+    let recipes:Value=super::json(std::path::Path::new("../world/ontology/dimensions/recipe.json")).unwrap();
+    for (key,row) in obj(&recipes["rows"]){assert_eq!(validate_conversion_edge(row),Ok(()),"{key}");}
+    let edge=json!({"from":"heat","to":"qi","etaCap":0.3});
+    let with=|row:&Value,key:&str,value:Value|{let mut row=row.clone();row[key]=value;row};
+    assert!(validate_conversion_edge(&edge).is_err());
+    for value in [json!(null),json!(false),json!("true")]{assert!(validate_conversion_edge(&with(&edge,"carrierConstraint",value)).is_err());}
+    assert_eq!(validate_conversion_edge(&with(&edge,"carrierConstraint",json!(true))),Ok(()));
+    // 实物配方掺进能量进出，就不再是凡人实物配方。
+    let craft=obj(&recipes["rows"]).values().find(|r|!list(&r["outputs"]).is_empty()).unwrap();
+    let mut charged=craft.clone();
+    charged["outputs"].as_array_mut().unwrap().push(json!({"energy":"qi","qty":1}));
+    let mut fed=craft.clone();
+    fed["inputs"]["groups"].as_array_mut().unwrap().push(json!([{"energy":"qi","qty":1,"consumed":true}]));
+    for row in [charged,fed,with(craft,"to",json!("qi"))]{
+        assert!(validate_conversion_edge(&row).is_err());
+        assert_eq!(validate_conversion_edge(&with(&row,"carrierConstraint",json!(true))),Ok(()));
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[should_panic(expected="conversion edge without carrier constraint")]
+fn catalog_refuses_an_unconstrained_edge_in_the_recipe_table(){
+    let root=std::path::Path::new("../world");
+    let (_,rules)=super::load_rules(root).unwrap();
+    let mut world=World::read(root,&rules).unwrap();
+    let rows=world.dims.get_mut("recipe").unwrap()["rows"].as_object_mut().unwrap();
+    rows.values_mut().next().unwrap()["to"]=json!("qi");
+    let species=world.playable();
+    world.catalog(&species);
 }
