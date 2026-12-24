@@ -68,6 +68,8 @@ fn a_newcomer_draws_water_witnesses_and_survives_save_and_load(){
     s.game.seats.insert(guest.into());
     s.controls.insert(guest.into());
     assert_eq!((a.0,b.0),(people,people+1));
+    // 开局的人按姓名升序编号，与读档时的排法一致。这里还没有读过档，看到的是建人当时的顺序。
+    assert!(s.game.names()[..people].iter().eq(s.data.residents.keys()));
     s.game.wake(kin,now+1);
     s.game.verify_invariants(&s.data).unwrap();
     assert!(s.game.actors()[&like].family.contains(&a)&&s.game.actors()[kin].family.contains(&s.game.actors().id(&like)));
@@ -120,6 +122,11 @@ fn a_newcomer_draws_water_witnesses_and_survives_save_and_load(){
         s.game.instantiate(c,autonomous(spec(c,id,&like,json!(["household_new"]),json!([])),now)).unwrap();
     }
     s.game.wake("npc_c_later",now+1);
+    // 新户头一次存水，账户由过账当场开出，此前没有登记过。
+    let site=c.residents[&like].place.clone();
+    assert!(s.game.ledger().owner("household_new").is_none());
+    s.game.post(c,&[Leg{from,resource:water.clone(),qty:1,to:Some(("household_new".into(),Some(site)))}]).unwrap();
+    s.game.verify_invariants(c).unwrap();
     s.game.terminate(c,"npc_c_late").unwrap();
     let family=|g:&Game|["npc_c_late","npc_c_later"].map(|id|g.actors()[id].family.clone());
     assert!(family(&s.game).iter().all(|f|f.len()==2));
