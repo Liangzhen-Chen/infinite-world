@@ -53,7 +53,7 @@ impl Belief<'_>{
                     row.facility&&row.product==name
                 }){continue;}
                 let Some((_,time,gain))=self.portion(i,&self.items[name],i128::MAX) else{continue};
-                let Ok((back,_))=c.walk_in(&self.game.travel,t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
+                let Ok((back,_))=c.walk_in(self.cap.travel(),t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
                 let cost=t.minutes+time+back.max(1);
                 if cost>=due-v.minute{continue;}
                 // 已返场且到第一档前仍来得及往返，先在交接点候场。急需、途中及到井后优先补给。
@@ -99,14 +99,14 @@ impl Belief<'_>{
     fn return_time(&self,c:&County,from:&str,cell:&Cell,place:&str,after:i64,extra:i128)->Option<i64>{
         if from==place{return Some(0);}
         let speed=self.view.motion.speed(&c.parameters.speed,c.scale,self.carried_mass()+extra);
-        let (time,_)=c.walk_in(&self.game.travel,from,cell,place,self.view.minute.checked_add(after)?,speed).ok()?;
+        let (time,_)=c.walk_in(self.cap.travel(),from,cell,place,self.view.minute.checked_add(after)?,speed).ok()?;
         Some(time.max(1))
     }
 
     fn outward(&self,c:&County,pos:&Cell,point:&str)->Option<(i64,Cell)>{
         let v=&self.view;
         let speed=v.motion.speed(&c.parameters.speed,c.scale,self.carried_mass());
-        c.walk_in(&self.game.travel,v.site,pos,point,v.minute,speed).ok()
+        c.walk_in(self.cap.travel(),v.site,pos,point,v.minute,speed).ok()
     }
 
     fn assignment_from(&self,c:&County,point:&str,name:&str,n:i64,outward:&(i64,Cell))->Option<i64>{
@@ -186,6 +186,11 @@ impl Belief<'_>{
 }
 
 impl Game{
+    // 试算备具后这一步仍要去往何处。只交出地名，不交出整步行动。
+    pub(crate) fn agreement_walk(&self,c:&County,id:&str,b:&Belief<'_>)->Option<String>{
+        match self.agreement_step(c,id,b)?{Step::Go(Action::Walk{place,..},_)=>Some(place),_=>None}
+    }
+
     pub(super) fn agreement_step(&self,c:&County,id:&str,b:&Belief<'_>)->Option<Step>{
         let v=&b.view;
         let _span=crate::phases::Phase::Agreements.start();

@@ -2,6 +2,8 @@ use super::*;
 pub(crate) mod chronicle;
 #[cfg(test)]
 mod expiry;
+#[cfg(test)]
+mod home_goods;
 use crate::memory::{Trace,witness};
 use crate::index::Good;
 
@@ -107,7 +109,9 @@ impl Game{
         for t in a.trials.iter_mut().filter(|t|t.site==site){t.seen=seen;}
     }
 
-    pub fn observe(&mut self,c:&County,id:&str,arrived:bool){
+    // observe、observe_goods、share_home_goods 是引擎写端，只由开局、动作收尾和家人碰面调用。
+    // 决策只读已有见闻，不能自己补记。
+    pub(crate) fn observe(&mut self,c:&County,id:&str,arrived:bool){
         if self.actors[id].lost{return;}
         self.public_facts(c,id,arrived);
         self.observe_goods(c,id,arrived);

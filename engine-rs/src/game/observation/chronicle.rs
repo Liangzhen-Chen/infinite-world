@@ -403,6 +403,8 @@ impl Game {
 }
 
 #[cfg(test)]
+mod privacy;
+#[cfg(test)]
 mod tests{
     use super::*;
 
