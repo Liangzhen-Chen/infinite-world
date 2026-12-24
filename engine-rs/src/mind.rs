@@ -17,6 +17,8 @@ mod sources;
 mod market_day;
 #[cfg(test)]
 mod market_roads;
+#[cfg(test)]
+mod expiry;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{game::Experience,index::Site};
 
@@ -1011,7 +1013,7 @@ impl Game{
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
             // 外地的非食用原料不能在本地备货。只影响此处择路，已知取用点仍按原逻辑计入。
             if !feeds&&!shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()
-                &&!a.trials.iter().any(|t|t.site==site){continue;}
+                &&!a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute)){continue;}
             // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
             let local_supply=!commerce&&c.geo.town[site.0]==belief.town&&products.iter().any(|name|
                 c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));

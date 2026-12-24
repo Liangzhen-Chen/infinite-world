@@ -154,8 +154,7 @@ impl Belief<'_>{
     }
 
     fn recent(&self,d:&crate::memory::Deal)->bool{
-        let age=self.view.minute-d.minute;
-        age<self.parameters.history&&age<=self.parameters.stability
+        d.fresh(self.parameters,self.view.minute)
     }
 
     fn public_price(&self,good:&str,coin:&str)->Option<(i128,i128)>{

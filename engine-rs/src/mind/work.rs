@@ -131,7 +131,7 @@ impl Game{
                 }
             }
             // 熟食收购离场时已从本集订单中删除，不随其他挂牌重新生效。
-            if orders!=*b.recall.orders(){
+            if orders.iter().ne(b.recall.orders().iter().filter(|(_,_,t)|t.fresh(&c.parameters,now))){
                 for (_,_,seen) in &mut orders{*seen=Trace{minute:now,repeats:0};}
             }
         }

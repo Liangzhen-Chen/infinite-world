@@ -102,7 +102,7 @@ impl Game {
         let b=&self.actors()[id].body;
         let mut list=vec![id.to_owned()];
         for group in [&b.household,&b.grants]{
-            let mut sorted=group.clone();
+            let mut sorted=group.to_vec();
             sorted.sort();
             for owner in sorted{
                 if !list.contains(&owner)&&self.can_receive(id,Direction::Put,Some(&owner)){list.push(owner);}
