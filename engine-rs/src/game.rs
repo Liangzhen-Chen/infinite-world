@@ -6,6 +6,8 @@ mod observation;
 pub(crate) use observation::chronicle::{Journal,Event,Use,Change,Seen,PriceKey,Stamp};
 pub(crate) mod regrowth;
 mod invariants;
+mod custody;
+pub(crate) use custody::Sealed;
 mod event_log;
 #[cfg(test)]
 mod scale_bench;
@@ -95,15 +97,21 @@ pub struct Actor {
     #[serde(default,skip_serializing_if="Option::is_none")]
     walk_fraction:Option<WalkFraction>,
     pub home: Option<String>,
-    pub known: BTreeSet<String>,
-    pub memory: Value,
+    // 只为保持存档内容。引擎读 familiar，两者由 learn_place 一起改。
+    pub known: Sealed<BTreeSet<String>>,
+    // 开局见闻在 compile 里转成 trials，之后恒为空。
+    memory: Value,
     pub recall:crate::memory::Recall,
     pub observations:Vec<Observation>,
-    pub familiar:Vec<Site>,
+    pub familiar:Sealed<Vec<Site>>,
     pub trials:Vec<Experience>,
     // 索引只缩小同户候选范围。当前位置与当前持有关系仍逐次重验。
     #[serde(skip)]
-    pub family:Vec<Person>,
+    pub(crate) family:Vec<Person>,
+    // 曾属的各户。死亡解除当前同户关系，但不会抹去别人记得的亲属。
+    // 过渡期不进存档，读档时由开局户籍和当前户籍补回。
+    #[serde(skip)]
+    origin_houses:Vec<String>,
     location:Site,
     pub autonomous: Option<i64>,
     wake: Option<i64>,
@@ -159,18 +167,15 @@ impl Actor{
     fn forget(&mut self){
         self.autonomous=None;
         self.observations.clear();
-        self.memory=json!({});
-        self.known.clear();
+        self.forget_places();
         self.trials.clear();
         let serial=self.recall.serial.cleared();
         self.recall=Default::default();
         self.recall.serial=serial;
-        self.familiar.clear();
     }
 
     fn compile(&mut self,c:&County)->Result<(),Refusal>{
-        self.familiar=self.known.iter().filter_map(|name|c.geo.by_name.get(name).copied()).collect();
-        if let Some(entries)=self.memory.as_object(){
+        if let Some(entries)=std::mem::replace(&mut self.memory,json!({})).as_object(){
             for (site,m) in entries{
                 let Some(&site)=c.geo.by_name.get(site) else{continue};
                 if let Some(attempts)=m["tries"]["v"].as_object(){
@@ -248,13 +253,13 @@ pub struct Game {
     #[serde(skip)]
     pub metrics:crate::metrics::Counts,
     actors: Population,
-    pub seats: BTreeSet<String>,
+    pub(crate) seats: BTreeSet<String>,
     pub created: Value,
     ledger: Ledger,
     #[serde(default)]
     hearths:Table<(i64,i64)>,
     fields:regrowth::Fields,
-    pub abandoned:BTreeSet<String>,
+    pub abandoned:Sealed<BTreeSet<String>>,
     #[serde(default)]
     obligations:obligation::Book,
     offers: Offers,
@@ -288,7 +293,7 @@ pub struct Game {
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
+            abandoned:Sealed::new(c.abandoned.clone()),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
             occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
@@ -613,17 +618,15 @@ impl Game {
                 self.give_lot(c,from,key,&released,n)?;
             }else{self.handover(c,from,key,n)?;}
             if let Some(instance)=&self.ledger.goods()[from.as_str()][key].instance{
-                if self.actors[to.as_str()].body.holdings.iter().any(|e|e["subject"]==*instance){return Err(DENIED);}
+                if self.actors[to.as_str()].body.holds(instance){return Err(DENIED);}
                 moves.push((from,to,instance.clone()));
             }
         }
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
         else{self.post(c,legs)?;}
         for (from,to,instance) in moves{
-            let edges=&mut self.actors.get_mut(from).unwrap().body.holdings;
-            let index=edges.iter().position(|e|e["subject"]==instance).expect("verified carry edge");
-            let edge=edges.remove(index);
-            self.actors.get_mut(to).unwrap().body.holdings.push(edge);
+            let edge=self.actors.get_mut(from).unwrap().body.detach(&instance).expect("verified carry edge");
+            self.actors.get_mut(to).unwrap().body.attach(edge);
             if self.metrics.flow{
                 let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
                 eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
@@ -649,9 +652,9 @@ impl Game {
         let owners:BTreeSet<_>=legs.iter().filter(|l|matches!(l.from,Source::Craft)).filter_map(|l|l.to.as_ref().map(|p|p.0.as_str())).collect();
         for owner in owners{
             let Some(actor)=self.actors.get_mut(owner) else{continue};
-            for lot in self.ledger.carried(owner).filter(|l|l.instance.is_some()&&l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()){
-                if !actor.body.holdings.iter().any(|e|e["subject"].as_str()==lot.instance.as_deref()){
-                    actor.body.holdings.push(json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item}));
+            for lot in self.ledger.carried(owner).filter(|l|l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()){
+                if lot.instance.as_ref().is_some_and(|instance|!actor.body.holds(instance)){
+                    actor.body.attach(json!({"subject":lot.instance,"kind":lot.holding,"template":c.items[&lot.resource].item}));
                 }
             }
         }
@@ -668,7 +671,7 @@ impl Game {
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
             self.notice(c,id,"notice_broken",&name,1);
-            if let Some(a)=self.actors.get_mut(&owner){a.body.holdings.retain(|h|h["subject"]!=instance);}
+            if let Some(a)=self.actors.get_mut(&owner){a.body.detach(&instance);}
             #[cfg(test)]
             {*self.metrics.losses.entry(name.clone()).or_default()+=1;self.metrics.lost_pieces.push((owner,name.clone()));}
             let target=self.known_count(c,id,&name)+1;
@@ -687,20 +690,20 @@ impl Game {
     pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::wear::Wear,
         added:Vec<Value>,lost:impl Iterator<Item=String>)->Result<(),Refusal>{
         self.ledger.post_take(c,id,legs,self.minute/c.day,wear)?;
-        let holdings=&mut self.actors.get_mut(id).unwrap().body.holdings;
-        holdings.extend(added);
-        for instance in lost{holdings.retain(|e|e["subject"]!=instance);}
+        let body=&mut self.actors.get_mut(id).unwrap().body;
+        for edge in added{body.attach(edge);}
+        for instance in lost{body.detach(&instance);}
         Ok(())
     }
     pub(crate) fn set_holding(&mut self,c:&County,id:&str,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
         let lot=self.ledger.set_holding(c,owner,key,held)?;
         let Some(instance)=&lot.instance else{return Ok(())};
-        let holdings=&mut self.actors.get_mut(id).unwrap().body.holdings;
-        holdings.retain(|e|e["subject"]!=*instance);
+        let body=&mut self.actors.get_mut(id).unwrap().body;
+        body.detach(instance);
         if let Some(kind)=&lot.holding{
             let template=self.created.get(instance).and_then(|r|r.get("template")).cloned()
                 .unwrap_or_else(||json!(c.items[&lot.resource].item));
-            holdings.push(json!({"subject":instance,"kind":kind,"template":template}));
+            body.attach(json!({"subject":instance,"kind":kind,"template":template}));
         }
         Ok(())
     }
@@ -732,7 +735,7 @@ impl Game {
         self.terminate_agreements(c,id)?;
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
-        self.abandoned.insert(corpse);
+        self.abandon(corpse);
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=reshape;
         a.walk_fraction=None;
@@ -742,9 +745,8 @@ impl Game {
         if here.is_empty(){self.occupants.remove(&a.site);}
         a.anchor=None;
         a.body.meals.clear();
-        a.body.household.clear();
-        a.body.grants.clear();
-        a.body.holdings.retain(|e|e["kind"]==c.parameters.seat);
+        a.body.leave_households();
+        a.body.retain_edges(|e|e["kind"]==c.parameters.seat);
         a.home=None;
         if clear{a.forget();self.clear_audience(id);}
         self.withdraw(id);
@@ -792,16 +794,18 @@ impl Game {
         c.residents.iter().map(|(id,r)| (id.clone(),Self::from_entry(c,r))).collect()
     }
     fn from_entry(c:&County,r:&crate::data::Resident)->Actor{
-        Actor{
+        let mut actor=Actor{
             visit:None,body:r.body.starting_body(), site:r.place.clone(), pos:r.pos.clone(), home:r.home.clone(),
             recall:crate::memory::Recall{
                 currencies:r.empty_currencies.iter().map(|coin|c.products.id[coin]).collect(),
                 wants:r.wants.iter().filter_map(|(key,qty)|c.items.iter().find(|(_,it)|it.item==*key).map(|(name,_)|(c.products.id[name],*qty))).collect(),
                 buffer:Some(r.buffer),market:r.market.as_ref().and_then(|site|c.geo.by_name.get(site)).copied(),..Default::default()},
-            known:r.known.iter().cloned().collect(), memory:r.memory.clone(), observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[&r.place],
+            known:Sealed::new(BTreeSet::new()), memory:r.memory.clone(), observations:vec![],familiar:Sealed::new(vec![]),trials:vec![],location:c.geo.by_name[&r.place],
             autonomous:Some(r.since),wake:r.wake,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
-            family:vec![]
-        }
+            family:vec![],origin_houses:r.body.household.to_vec()
+        };
+        actor.learn_names(c,&r.known);
+        actor
     }
 
     pub fn resident_start(&mut self,c:&County,seats:BTreeSet<String>)->Result<(),Refusal>{
@@ -811,7 +815,7 @@ impl Game {
             let actor=actors.get_mut(name).ok_or("E-DISPLAY-SUBJECT")?;
             actor.autonomous=None;
             actor.wake=None;
-            actor.body.holdings.push(json!({"subject":name,"kind":c.parameters.seat,"template":null}));
+            actor.body.attach(json!({"subject":name,"kind":c.parameters.seat,"template":null}));
         }
         self.install(c,actors,Ledger::open(c,&[])?,seats,Value::Null)
     }
@@ -831,10 +835,12 @@ impl Game {
         let mut known=BTreeSet::from([home.clone()]);
         if let Some(town)=&place.town {known.extend(c.landmarks(town));}
         let mut actors=Self::residents(c);
-        actors.insert(subject.clone(),Actor{visit:None,body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
+        let mut avatar=Actor{visit:None,origin_houses:body.household.to_vec(),body,site:home.clone(),pos:pos.clone(),home:Some(home.clone()),
             recall:Default::default(),
-            known,memory:json!({}),observations:vec![],familiar:vec![],trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
-            activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![]});
+            known:Sealed::new(BTreeSet::new()),memory:json!({}),observations:vec![],familiar:Sealed::new(vec![]),trials:vec![],location:c.geo.by_name[home],autonomous:None,wake:None,settled:c.at,anchor:None,
+            activity:None,walk_fraction:None,lost:false,reshape:None,family:vec![]};
+        avatar.learn_names(c,&known);
+        actors.insert(subject.clone(),avatar);
         let mut created = template.created.clone();
         created[subject]["props"]["pos"]=json!(pos);
         self.birth=Some(choice.clone());
@@ -842,24 +848,30 @@ impl Game {
         Ok(json!({}))
     }
 
-    // 亲属传闻的候选范围取自开局。死亡解除当前同户关系，但不会抹去别人记得的亲属。
-    // 读档沿用开局候选范围，现场在场和取用资格仍由当刻的 household 决定。
-    fn initial_household<'c>(&self,c:&'c County,i:Person)->&'c [String]{
-        let id=self.actors.name(i);
-        if let Some(r)=c.residents.get(id){return &r.body.household;}
-        self.birth.as_ref().and_then(|choice|c.birth(choice)).filter(|t|t.subject==id)
-            .map_or(&[],|t|t.body.household.as_slice())
+    // 过渡期存档不含曾属的户。按开局户籍在前、当前户籍在后的次序补齐，已有记录不动。
+    fn restore_houses(&mut self,c:&County){
+        let birth=self.birth.as_ref().and_then(|choice|c.birth(choice));
+        for i in self.actors.ids(){
+            let id=self.actors.name(i);
+            let opening=c.residents.get(id).or_else(||c.visitors.get(id)).map(|r|&r.body)
+                .or_else(||birth.filter(|t|t.subject==id).map(|t|&t.body));
+            let a=&mut self.actors[i];
+            for house in opening.into_iter().flat_map(|b|&b.household).chain(&a.body.household){
+                if !a.origin_houses.contains(house){a.origin_houses.push(house.clone());}
+            }
+        }
     }
 
+    // 亲属传闻的候选范围取自曾属的户。现场在场和取用资格仍由当刻的 household 决定。
     fn index_families(&mut self,c:&County){
+        self.restore_houses(c);
         let mut members=Table::<Vec<Person>>::new();
         for i in self.actors.ids(){
-            for house in self.initial_household(c,i){members.entry(house.clone()).or_default().push(i);}
+            for house in &self.actors[i].origin_houses{members.entry(house.clone()).or_default().push(i);}
         }
         for i in self.actors.ids(){
-            let houses=self.initial_household(c,i);
             let a=&mut self.actors[i];
-            a.family=houses.iter().flat_map(|h|members[h].iter().copied()).collect();
+            a.family=a.origin_houses.iter().flat_map(|h|members[h].iter().copied()).collect();
             a.family.sort_unstable();
             a.family.dedup();
         }
@@ -1078,6 +1090,6 @@ impl Game{
     pub(crate) fn resume_resident(&mut self,id:&str,since:i64,seat:&str){
         let actor=self.actors.get_mut(id).unwrap();
         actor.autonomous=Some(since);
-        actor.body.holdings.retain(|h|h["kind"]!=seat);
+        actor.body.retain_edges(|h|h["kind"]!=seat);
     }
 }

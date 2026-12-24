@@ -5,6 +5,8 @@ use crate::{game::Action,ledger::Source};
 mod engine_hardening_013a;
 #[cfg(test)]
 mod baishi_town_013b;
+#[cfg(test)]
+mod custody;
 
 impl Session {
     // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。
@@ -109,6 +111,10 @@ impl Session {
         }
         let site_count=c.geo.names.len();
         let goods=c.products.names.len();
+        // 入户与授权不再绑定本人开局的那一户，只认世上确有的户和人。
+        let houses:std::collections::BTreeSet<_>=c.residents.values().chain(c.visitors.values()).map(|r|&r.body)
+            .chain(birth.map(|t|&t.body)).flat_map(|b|&b.household).collect();
+        let distinct=|keys:&[String]|keys.iter().enumerate().all(|(k,h)|!keys[..k].contains(h));
         for i in point.actors().ids(){
             let id=point.actors().name(i);
             let a=&point.actors()[i];
@@ -150,7 +156,8 @@ impl Session {
                     k.carried.iter().any(|(g,q)|g.0>=goods||*q<0)||
                     k.asks.iter().chain(&k.bids).chain(&k.stall).chain(&k.wants).any(|(g,q)|g.0>=goods||*q<0))
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
-                ||b.grants.iter().any(|h|!initial.grants.contains(h))||b.household.iter().any(|h|!initial.household.contains(h))
+                ||!distinct(&b.household)||b.household.iter().any(|h|!houses.contains(h))
+                ||!distinct(&b.grants)||b.grants.iter().any(|h|!houses.contains(h)&&point.actors().find(h).is_none())
                 ||!c.learning.valid_skills(b){return Err(CORRUPT);}
             if let Some(x)=a.activity(){
                 if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}

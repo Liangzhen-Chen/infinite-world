@@ -1,3 +1,4 @@
+use crate::game::Sealed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -95,9 +96,9 @@ pub struct Body {
     pub capacity: i64,
     pub speed: i64,
     pub stomach: i64,
-    pub household: Vec<String>,
-    pub grants: Vec<String>,
-    pub holdings: Vec<Value>,
+    pub household: Sealed<Vec<String>>,
+    pub grants: Sealed<Vec<String>>,
+    pub holdings: Sealed<Vec<Value>>,
     pub skills: Table<crate::practice::Record>,
     // 仅用于装载时核对开局 workInputs。运行时和存档都不保留这份开局读数。
     #[serde(rename="factors",default,skip_serializing)]
