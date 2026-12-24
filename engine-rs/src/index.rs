@@ -120,38 +120,45 @@ impl Population{
     }
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
-    pub(crate) fn who(&self,i:Person)->Who<'_>{Who{i,name:self.name(i)}}
 }
 // 已经认定的一个人。编号与名字一起传，后面取本人记录不再按名反查。只由人员表发出。
 #[derive(Copy,Clone)]
 pub struct Who<'a>{i:Person,name:&'a str}
 impl<'a> Who<'a>{
+    // 由已借出的人名表取，不占用人员表。
+    pub(crate) fn of(names:&'a [String],i:Person)->Self{Self{i,name:&names[i.0]}}
     pub(crate) fn i(self)->Person{self.i}
     pub(crate) fn name(self)->&'a str{self.name}
+}
+impl std::fmt::Display for Who<'_>{
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str(self.name)}
+}
+impl Serialize for Who<'_>{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.serialize_str(self.name)}
 }
 impl std::ops::Deref for Who<'_>{
     type Target=str;
     fn deref(&self)->&str{self.name}
 }
 // 指明一个人的凭据。只有名字时查一次散列表，已经认定的人直接沿用。
-pub trait Whom<'a>:Copy{
-    fn seek(self,people:&Population)->Option<Who<'a>>;
-    fn whom(self,people:&Population)->Who<'a>{self.seek(people).expect("unknown actor")}
+pub trait Whom:Copy{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a;
+    fn whom<'a>(self,people:&Population)->Who<'a> where Self:'a{self.seek(people).expect("unknown actor")}
 }
-impl<'a> Whom<'a> for Who<'a>{
-    fn seek(self,_:&Population)->Option<Who<'a>>{Some(self)}
+impl Whom for Who<'_>{
+    fn seek<'a>(self,_:&Population)->Option<Who<'a>> where Self:'a{Some(self)}
 }
-impl<'a> Whom<'a> for &'a str{
-    fn seek(self,people:&Population)->Option<Who<'a>>{people.locate(self).map(|i|Who{i,name:self})}
+impl Whom for &str{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{people.locate(self).map(|i|Who{i,name:self})}
 }
-impl<'a> Whom<'a> for &'a String{
-    fn seek(self,people:&Population)->Option<Who<'a>>{self.as_str().seek(people)}
+impl Whom for &String{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{self.as_str().seek(people)}
 }
-impl<'a> Whom<'a> for &'a &'a str{
-    fn seek(self,people:&Population)->Option<Who<'a>>{(*self).seek(people)}
+impl Whom for &&str{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{(*self).seek(people)}
 }
-impl<'a> Whom<'a> for &'a &'a String{
-    fn seek(self,people:&Population)->Option<Who<'a>>{self.as_str().seek(people)}
+impl Whom for &&String{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{self.as_str().seek(people)}
 }
 impl Population{
     // 按存下的编号还原。编号有缺口、重复或重名时照样排好，由整盘核验报出。

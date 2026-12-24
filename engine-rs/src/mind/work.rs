@@ -1,6 +1,6 @@
 use super::{Action,Belief,Game,County,Plan,Trip,UNIT,ratio,ceiling};
 use crate::trade::Listing;
-use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site},memory::{Order,Trace},trade::Quote};
+use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site,Whom},memory::{Order,Trace},trade::Quote};
 
 enum Pickup { Ingredient, FullBatch, ForSale }
 
@@ -85,8 +85,9 @@ impl Order{
 impl Game{
     // 只读本次亲眼所见。与 standing 一样排除自己的单、私下还价、忙碌和不能交货的挂单。
     // 是否付得起是听者的事，不能拿 cannot 当作挂单失效。
-    pub(super) fn order_update<'a>(&'a self,c:&'a County,id:&str,b:&mut Belief<'a>)
+    pub(super) fn order_update<'a>(&'a self,c:&'a County,id:impl Whom,b:&mut Belief<'a>)
         ->Option<(Option<Order>,Vec<(Good,i128,Trace)>)>{
+        let id=id.whom(self.actors());
         let location=b.location;
         let now=b.view.minute;
         let market=b.recall.market==Some(location);

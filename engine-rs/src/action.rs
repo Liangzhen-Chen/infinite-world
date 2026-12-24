@@ -1,4 +1,4 @@
-use crate::{body::{curve,ratio,Body},data::{County,Direction,Source as Point},game::{Action,Activity,Game},ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
+use crate::{body::{curve,ratio,Body},data::{County,Direction,Source as Point},game::{Action,Activity,Game},index::Whom,ledger::{Leg,Lot,Source,Refusal,DENIED,INVALID,UNKNOWN},view::{Selection,SubjectiveView}};
 use serde_json::{json,Value};
 
 impl crate::data::Parameters {
@@ -112,37 +112,41 @@ impl Game {
         list
     }
 
-    pub(crate) fn can_receive(&self,id:&str,direction:Direction,to:Option<&str>)->bool{
+    pub(crate) fn can_receive(&self,id:impl Whom,direction:Direction,to:Option<&str>)->bool{
+        let id=id.whom(self.actors());
         let Some(target)=to else{return true};
         // 与 standingWith 一样，允许同户在世个人和授权方；能捡无主物不等于能交给无主账户。
         direction==Direction::Put&&!self.abandoned.contains(target)
             &&!self.actors().find(target).is_some_and(|a|a.lost)&&self.may_take(id,target)
     }
 
-    pub(crate) fn prepare_stow(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
+    pub(crate) fn prepare_stow(&self,c:&County,id:impl Whom,action:&Action)->Result<(),Refusal>{
+        let id=id.whom(self.actors());
         let Action::Stow{direction,owner,key,qty,to}=action else{return Ok(())};
         if !self.can_receive(id,*direction,to.as_deref()){return Err("why_not_yours");}
         let lot=self.ledger().lot(owner,key).ok_or("why_not_enough")?;
         if *qty<=0||lot.qty<i128::from(*qty){return Err("why_not_enough");}
-        if !c.can_stow(*direction,lot,id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
-        if *direction==Direction::Pick{self.pickup_room(c,id,lot,i128::from(*qty))?;}
+        if !c.can_stow(*direction,lot,&id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
+        if *direction==Direction::Pick{self.pickup_room(c,&id,lot,i128::from(*qty))?;}
         Ok(())
     }
 
     // 通用动作允许行使授权、取同户放下的货或无主物。居民自己安排吃饭和备料只看本人以及在家能动的家户库存。
-    pub fn may_take(&self,id:&str,owner:&str)->bool{
-        if id==owner||self.abandoned.contains(owner){return true;}
+    pub fn may_take(&self,id:impl Whom,owner:&str)->bool{
+        let id=id.whom(self.actors());
+        if id.name()==owner||self.abandoned.contains(owner){return true;}
         let body=&self.actors()[id].body;
         if body.grants.iter().chain(&body.household).any(|h|h==owner){return true;}
         self.actors().find(owner).is_some_and(|a|a.lost||a.shares_household(&self.actors()[id]))
     }
 
-    pub fn limit(&self,c:&County,id:&str,point:&Point)->Result<i128,Refusal>{
+    pub fn limit(&self,c:&County,id:impl Whom,point:&Point)->Result<i128,Refusal>{
+        let id=id.whom(self.actors());
         let max=self.ledger().reserves()[&point.unit][&point.stock];
-        self.limit_at(c,id,point,max,||{
+        self.limit_at(c,&id,point,max,||{
             let a=&self.actors()[id];
             let motion=if a.settled==self.minute{a.motion(c,&a.body)}else{a.motion(c,&a.body_at(c,self.minute))};
-            (motion,self.ledger().mass(c,id))
+            (motion,self.ledger().mass(c,&id))
         })
     }
 
@@ -161,12 +165,14 @@ impl Game {
         Ok(n)
     }
 
-    pub fn harvest(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
+    pub fn harvest(&self,c:&County,id:impl Whom,point:&str,stock:&str,method:&str,minutes:i64)->Result<Leg,Refusal>{
+        let id=id.whom(self.actors());
         self.work_yield(c,id,point,stock,method,minutes,None)
     }
 
     // 只有已开工的整件劳动可落地。开工和菜单仍按当前随身余量，上限由开工时封存的件数决定。
-    fn work_yield(&self,c:&County,id:&str,point:&str,stock:&str,method:&str,minutes:i64,done:Option<i64>)->Result<Leg,Refusal>{
+    fn work_yield(&self,c:&County,id:impl Whom,point:&str,stock:&str,method:&str,minutes:i64,done:Option<i64>)->Result<Leg,Refusal>{
+        let id=id.whom(self.actors());
         let a=&self.actors()[id];
         if !(1..=c.parameters.work_limit).contains(&minutes){return Err("why_outing_too_long");}
         if !c.places[a.site()].points.iter().any(|p|p==point){return Err("why_not_same_place");}
@@ -182,19 +188,21 @@ impl Game {
             (made,(capacity<made).then(||a.site().clone()))
         }else{(room?.min(effort).min(done.map_or(effort,i128::from)),None)};
         if qty<=0{return Err("why_effort_too_small");}
-        Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.into(),place))})
+        Ok(Leg{from:Source::Field(row.unit.clone(),stock.into()),resource:row.product.clone(),qty,to:Some((id.name().into(),place))})
     }
 
     // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
-    pub(crate) fn craft_inputs(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
+    pub(crate) fn craft_inputs(&self,c:&County,id:impl Whom,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
+        let id=id.whom(self.actors());
         self.inputs_for(c,id,recipe,batches,Tools::Required,&mut Vec::new())
     }
 
-    fn inputs_for(&self,c:&County,id:&str,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
+    fn inputs_for(&self,c:&County,id:impl Whom,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
+        let id=id.whom(self.actors());
         let actor=&self.actors()[id];
         let mut legs=Vec::new();
         if recipe.mend.is_some()&&batches!=1{return Err("why_too_long");}
-        let mut pool=self.ledger().reachable(id,&actor.body,actor.site(),actor.home.as_deref());
+        let mut pool=self.ledger().reachable(&id,&actor.body,actor.site(),actor.home.as_deref());
         pool.sort_by(|(k,a),(l,b)|(&a.owner,k).cmp(&(&b.owner,l)));
         let tools=&c.places[actor.site()].tools;
         let mut rest:Vec<i128>=pool.iter().map(|(_,l)|l.qty).collect();
@@ -255,11 +263,13 @@ impl Game {
         Ok(legs)
     }
 
-    pub fn craft_plan(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
+    pub fn craft_plan(&self,c:&County,id:impl Whom,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
+        let id=id.whom(self.actors());
         self.craft_for(c,id,name,batches,start,locked,Tools::Required)
     }
 
-    fn craft_for(&self,c:&County,id:&str,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools)->Result<Craft,Refusal>{
+    fn craft_for(&self,c:&County,id:impl Whom,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools)->Result<Craft,Refusal>{
+        let id=id.whom(self.actors());
         let actor=&self.actors()[id];
         let recipe=c.recipes.get(name).ok_or(DENIED)?;
         let skill=locked.or_else(||actor.score(c,&recipe.skill,start).1).ok_or("E-ACT-CAPACITY")?;
@@ -275,7 +285,7 @@ impl Game {
         let loss=curve(&c.parameters.spill,scaled);
         let mut produce=|name:&str,qty:i64,ground:bool|{
             if qty>0{legs.push(Leg{from:Source::Craft,resource:name.into(),qty:qty.into(),
-                to:Some((id.into(),ground.then(||actor.site().clone())))});}
+                to:Some((id.name().into(),ground.then(||actor.site().clone())))});}
         };
         for out in &recipe.outputs {
             let made=out.qty*(batches-failed);
@@ -287,7 +297,8 @@ impl Game {
         Ok(Craft{skill,failure,minutes,legs,tools,facts:json!({"batches":batches,"asked":batches,"failed":failed})})
     }
 
-    pub(crate) fn directly_available(&self,c:&County,id:&str,unit:&str,stock:&str,resource:&str)->bool{
+    pub(crate) fn directly_available(&self,c:&County,id:impl Whom,unit:&str,stock:&str,resource:&str)->bool{
+        let id=id.whom(self.actors());
         c.geo.nearby[self.actors()[id].location().0].iter().any(|&tap|{
             let row=c.geo.source(tap).1;
             row.facility&&row.unit==unit&&row.stock==stock&&row.product==resource
@@ -343,13 +354,14 @@ impl Game {
         }
     }
 
-    pub(crate) fn finish_activity(&mut self,c:&County,id:&str,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
+    pub(crate) fn finish_activity(&mut self,c:&County,id:impl Whom,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
+        let id=id.whom(self.actors());
         let Activity{started,due,action,extra,precise,audience,obligation}=pending.into_activity();
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
         use crate::game::{Event,Use};
-        let receipt=self.seats.contains(id);
+        let receipt=self.seats.contains(id.name());
         let arrived=matches!(action,Action::Walk{..});
         let mut facts=Value::Null;
         match action {
@@ -360,10 +372,10 @@ impl Game {
                     if self.minute<due{return Ok(Value::Null);}
                     (place,landing)
                 }else if interrupted{
-                    let Some(p)=c.interrupted_walk(id,a.site(),a.pos(),&place,started,self.minute,due)? else{return Ok(Value::Null)};
+                    let Some(p)=c.interrupted_walk(&id,a.site(),a.pos(),&place,started,self.minute,due)? else{return Ok(Value::Null)};
                     p
                 }else{
-                    let cell=c.arrive(id,&place,self.minute)?;
+                    let cell=c.arrive(&id,&place,self.minute)?;
                     (place,cell)
                 };
                 self.land(c,id,place,landing,precise);
@@ -375,23 +387,23 @@ impl Game {
                 let made=leg.qty;
                 let product=receipt.then(||leg.resource.clone());
                 if let Some(key)=&obligation{
-                    self.check_commission(c,key,id,&point,&stock,made)?;
+                    self.check_commission(c,key,&id,&point,&stock,made)?;
                 }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
-                let tool=self.ledger().held(id).find(|(_,l)|l.place.is_none()&&l.instance.is_some()&&l.spendable&&
+                let tool=self.ledger().held(&id).find(|(_,l)|l.place.is_none()&&l.instance.is_some()&&l.spendable&&
                     l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()&&
                     c.usage.rules.get(&l.resource).is_some_and(|r|r.methods.contains(&method)))
-                    .map(|(key,_)|(id.to_owned(),key.clone(),1));
+                    .map(|(key,_)|(id.name().to_owned(),key.clone(),1));
                 let (spill,broken)=if let Some(tool)=tool.filter(|_|!c.products.needs_vessel(&leg.resource)){
                     self.use_pieces(c,id,vec![leg],&[tool])?;
                     self.metrics.used_tools+=1;
                     (0,0)
-                }else{self.write_take(c,id,leg)?};
+                }else{self.write_take(c,&id,leg)?};
                 if let Some(key)=obligation{self.record_draw(key,made as i64);}
                 if receipt{
                     let item=product.unwrap();
                     for (kind,n) in [(Use::Gather,made-ground-spill),(Use::Ground,ground),(Use::Spill,spill)]{
-                        if n>0{self.remember(c,id,Event::Goods(kind,item.clone(),n));}
+                        if n>0{self.remember(c,&id,Event::Goods(kind,item.clone(),n));}
                     }
                     facts=json!({"qty":made-ground-spill,"asked":asked});
                     if ground>0{facts["ground"]=json!(ground);}
@@ -412,7 +424,7 @@ impl Game {
                     Source::Lot(owner,key)=>{
                         let l=self.ledger().lot(owner,key).ok_or("why_not_enough")?;
                         if !self.may_take(id,owner){return Err("why_not_yours");}
-                        if l.place.as_ref().map_or(owner!=id,|p|p!=self.actors()[id].site()){return Err("why_not_same_place");}
+                        if l.place.as_ref().map_or(owner!=id.name(),|p|p!=self.actors()[id].site()){return Err("why_not_same_place");}
                         l.qty
                     }
                     _=>return Err(INVALID)
@@ -423,15 +435,15 @@ impl Game {
                 if interrupted&&n==0{return Ok(Value::Null);}
                 self.actors()[id].body.intake(c,&resource,n,self.minute)?;
                 self.post(c,&[Leg{from,resource:resource.clone(),qty:n as i128,to:None}])?;
-                if self.metrics.focus.contains(id){
+                if self.metrics.focus.contains(id.name()){
                     eprintln!("MEAL {}",json!([self.minute,id,resource,n,qty]));
                 }
                 self.consume(c,id,&resource,n);
-                if self.metrics.flow&&self.has_assignment(id){
+                if self.metrics.flow&&self.has_assignment(&id){
                     eprintln!("ASSIGNMENT-MEAL {}",json!([self.minute,id,self.actors()[id].site(),resource,n,started]));
                 }
                 if receipt{
-                    self.remember(c,id,Event::Goods(Use::Ingest,resource,n.into()));
+                    self.remember(c,&id,Event::Goods(Use::Ingest,resource,n.into()));
                     facts=json!({"qty":n,"asked":qty});
                 }
             }
@@ -440,16 +452,16 @@ impl Game {
                 if interrupted{return Ok(Value::Null);}
                 let a=&self.actors()[id];
                 let lot=self.ledger().lot(&owner,&key).ok_or("why_not_enough")?;
-                if !c.can_stow(direction,lot,id,a.site(),self.may_take(id,&owner)){return Err("why_not_within_reach");}
+                if !c.can_stow(direction,lot,&id,a.site(),self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
-                if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
+                if direction==Direction::Pick{self.pickup_room(c,&id,lot,qty)?;}
                 let individual=lot.instance.is_some();
                 let item=receipt.then(||lot.resource.clone());
                 let carry=c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?;
                 let held=match direction{
                     Direction::Put|Direction::Pick=>{
                         let put=direction==Direction::Put;
-                        let target=to.as_deref().unwrap_or(id);
+                        let target=to.as_deref().unwrap_or(&id);
                         if !self.can_receive(id,direction,to.as_deref()){return Err("why_not_yours");}
                         let dest=(target.into(),put.then(||a.site().clone()));
                         let mut legs=Vec::new();
@@ -457,13 +469,13 @@ impl Game {
                         if lot.good.is_none_or(|g|c.products.container[g.0]){containers.push((key.as_str(),qty));}
                         let mut instances=vec![];
                         for (other,n) in &extra{
-                            let l=self.ledger().lot(id,other).ok_or("why_not_enough")?;
-                            if !put||!c.can_stow(direction,l,id,a.site(),true){return Err(DENIED);}
+                            let l=self.ledger().lot(&id,other).ok_or("why_not_enough")?;
+                            if !put||!c.can_stow(direction,l,&id,a.site(),true){return Err(DENIED);}
                             let count=l.qty.min(*n as i128);
                             if l.good.is_some_and(|g|c.products.container[g.0]){
                                 containers.push((other.as_str(),count));
                             }
-                            legs.push(Leg{from:Source::Lot(id.into(),other.clone()),resource:l.resource.clone(),qty:count,to:None});
+                            legs.push(Leg{from:Source::Lot(id.name().into(),other.clone()),resource:l.resource.clone(),qty:count,to:None});
                             if l.instance.is_some(){instances.push(other);}
                         }
                         if !containers.is_empty(){
@@ -475,21 +487,21 @@ impl Game {
                         for leg in &mut legs{leg.to=Some(dest.clone());}
                         self.post(c,&legs)?;
                         #[cfg(test)]
-                        if let Some(leg)=legs.last(){self.metrics.moves.push((id.into(),leg.resource.clone(),leg.qty,put,self.minute));}
+                        if let Some(leg)=legs.last(){self.metrics.moves.push((id.name().into(),leg.resource.clone(),leg.qty,put,self.minute));}
                         for k in instances{self.set_holding(c,id,target,k,None)?;}
                         (!put).then(||carry.to_owned())
                     }
                     Direction::Wear=>Some(c.wearable(lot).ok_or(DENIED)?.to_owned()),
                     Direction::Doff|Direction::Takeout=>Some(carry.to_owned()),
                 };
-                if individual{self.set_holding(c,id,to.as_deref().unwrap_or(id),&key,held)?;}
-                if let Some(house)=to.as_deref().filter(|&h|h!=id){
-                    self.handed(c,id,house,&audience);
+                if individual{self.set_holding(c,id,to.as_deref().unwrap_or(&id),&key,held)?;}
+                if let Some(house)=to.as_deref().filter(|&h|h!=id.name()){
+                    self.handed(c,&id,house,&audience);
                 }
                 if let Some(item)=item{
                     let kind=match direction{Direction::Put=>Use::Put,Direction::Pick=>Use::Pick,Direction::Wear=>Use::WearClothes,
                         Direction::Doff=>Use::Doff,Direction::Takeout=>Use::Takeout};
-                    self.remember(c,id,Event::Goods(kind,item,qty));
+                    self.remember(c,&id,Event::Goods(kind,item,qty));
                     facts=json!({"qty":qty as i64,"asked":asked});
                 }
             }
@@ -524,29 +536,29 @@ impl Game {
                     .map(|l|(l.resource.clone(),l.qty,l.to.as_ref().is_some_and(|(_,p)|p.is_some()))).collect::<Vec<_>>());
                 if let Some(restore)=c.recipes[&recipe].mend{
                     let [piece]=plan.tools.as_slice() else{return Err(UNKNOWN)};
-                    if plan.facts["failed"]==0{self.mend(c,id,&plan.legs,piece,restore)?;}
+                    if plan.facts["failed"]==0{self.mend(c,&id,&plan.legs,piece,restore)?;}
                     else{self.post(c,&plan.legs)?;}
                 }else{self.use_pieces(c,id,plan.legs,&plan.tools)?;}
-                for (resource,n) in fuel{self.notice(c,id,"notice_firing",&resource,n);}
+                for (resource,n) in fuel{self.notice(c,&id,"notice_firing",&resource,n);}
                 if let Some(output)=output{
                     for (item,n,ground) in output{
-                        self.remember(c,id,Event::Goods(if ground{Use::Ground}else{Use::Craft},item,n));
+                        self.remember(c,&id,Event::Goods(if ground{Use::Ground}else{Use::Craft},item,n));
                     }
-                    if plan.facts["failed"]!=0{self.remember(c,id,Event::Failed(recipe));}
+                    if plan.facts["failed"]!=0{self.remember(c,&id,Event::Failed(recipe));}
                 }
                 self.metrics.used_tools+=plan.tools.len() as u64;
                 #[cfg(test)]
                 self.metrics.transformed.extend(inputs);
                 self.metrics.craft_posted+=1;
-                self.record_practice(id,name,record);
+                self.record_practice(&id,name,record);
                 facts=plan.facts;
                 facts["asked"]=json!(batches);
             }
             Action::Sleep=>{
-                self.warm_rest(c,id,started,elapsed)?;
-                if receipt&&interrupted{self.remember(c,id,Event::Awaken(elapsed));}
+                self.warm_rest(c,&id,started,elapsed)?;
+                if receipt&&interrupted{self.remember(c,&id,Event::Awaken(elapsed));}
             }
-            Action::Wait=>if receipt{self.remember(c,id,Event::Wait{elapsed,interrupted});},
+            Action::Wait=>if receipt{self.remember(c,&id,Event::Wait{elapsed,interrupted});},
             Action::Await=>{}
         }
         let observation=crate::phases::Phase::Observation.start();
@@ -556,7 +568,7 @@ impl Game {
         drop(observation);
         if arrived{
             let _welcome=crate::phases::Phase::Welcome.start();
-            self.welcome(c,id);
+            self.welcome(c,&id);
         }
         Ok(if receipt && facts.is_null(){json!({})}else{facts})
     }

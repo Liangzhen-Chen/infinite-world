@@ -1,4 +1,4 @@
-use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
+use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap,Whom}};
 use serde::Serialize;
 
 impl crate::view::SubjectiveView<'_>{
@@ -290,8 +290,9 @@ impl Game{
         for peer in present{self.report_stock(c,peer,&mut add);}
     }
 
-    pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<std::borrow::Cow<'a,Kin>>{
-        let me=self.actors().id(id);
+    pub fn household<'a>(&'a self,c:&County,id:impl Whom)->Vec<std::borrow::Cow<'a,Kin>>{
+        let id=id.whom(self.actors());
+        let me=id.i();
         let present=self.housemates(me);
         let heard=self.heard_kin(c,me,&present);
         let mut reports=Vec::with_capacity(self.actors()[me].recall.kin.len()+present.len());
@@ -301,8 +302,9 @@ impl Game{
     }
 
     // 离家后只能凭分开时听到的自述。反复听到原话不延长记忆。
-    pub fn meet(&mut self,c:&County,id:&str){
-        let me=self.actors().id(id);
+    pub fn meet(&mut self,c:&County,id:impl Whom){
+        let id=id.whom(self.actors());
+        let me=id.i();
         for peer in self.housemates(me){
             for (listener,speaker) in [(me,peer),(peer,me)]{
                 let next=self.report(c,listener,speaker);
@@ -345,13 +347,14 @@ impl Recall{
 }
 
 impl Game{
-    pub fn public_facts(&mut self,c:&County,id:&str,arrived:bool){
-        let i=self.actors().id(id);
+    pub fn public_facts(&mut self,c:&County,id:impl Whom,arrived:bool){
+        let id=id.whom(self.actors());
+        let i=id.i();
         let site=self.actors()[i].location();
         let now=self.minute;
         self.remember_stock(c,i,site,arrived);
-        let personal=self.seats.contains(id)&&!self.actors()[i].away();
-        if personal{self.observe_people(c,id);}
+        let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
+        if personal{self.observe_people(c,&id);}
         if self.offers().is_empty()&&self.actors()[i].recall.markets.is_empty(){return;}
         let mut prices=std::collections::BTreeMap::new();
         let mut tally=Tally::default();

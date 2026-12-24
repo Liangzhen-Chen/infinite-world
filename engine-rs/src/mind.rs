@@ -22,7 +22,7 @@ mod expiry;
 #[cfg(test)]
 use crate::body::Table;
 use crate::{body::{ratio,Need,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
-use crate::{capability::{ActorCap,LocalOfferBook},game::{Agreement,Experience},index::Site};
+use crate::{capability::{ActorCap,LocalOfferBook},game::{Agreement,Experience},index::{Site,Whom}};
 
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
 // 世界、账本和全县挂单都不进这里，只留锁定本人的 cap 和锁定当前地点的 offer_book。
@@ -144,7 +144,7 @@ impl PendingOverlay{
         #[cfg(test)]
         assert!(!self.pending&&self.value.is_none(),"unflushed decision overlay at world write or exit");
     }
-    fn flush(&mut self,game:&mut Game,id:&str){
+    fn flush(&mut self,game:&mut Game,id:impl Whom){
         if let Some(value)=self.value.take(){
             // Belief 必须先结束借用，故唯一剩余持有者就是本决策。
             let overlay=std::sync::Arc::try_unwrap(value).unwrap_or_else(|_|panic!("live overlay projection at flush"));
@@ -839,26 +839,30 @@ impl<'a> Belief<'a>{
 }
 
 impl Game{
-    fn walk_tool(&self,c:&County,id:&str,b:&Belief<'_>,place:&str,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
-        debug_assert_eq!(id,b.view.id);
+    fn walk_tool(&self,c:&County,id:impl Whom,b:&Belief<'_>,place:&str,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
+        let id=id.whom(self.actors());
+        debug_assert_eq!(id.name(),b.view.id);
         b.checked_tool(c,place,|probe|{
             let plan=probe.choose_plan(&mut work::Intent::default(),after)?;
             Ok(matches!(plan,Some(Plan::Start(Action::Walk{place:ref next,..},_)) if next==place))
         })
     }
-    fn agreement_tool(&self,c:&County,id:&str,b:&Belief<'_>,place:&str)->Result<Option<Plan>,Refusal>{
-        debug_assert_eq!(id,b.view.id);
+    fn agreement_tool(&self,c:&County,id:impl Whom,b:&Belief<'_>,place:&str)->Result<Option<Plan>,Refusal>{
+        let id=id.whom(self.actors());
+        debug_assert_eq!(id.name(),b.view.id);
         b.checked_tool(c,place,|probe|Ok(probe.cap.agreement_walk(probe.county,probe).is_some_and(|next|next==place)))
     }
     // 现金交割已落账，只在集市营业、本人未忙且确有下一笔买卖时提前醒来。
-    pub(crate) fn cash_continuation(&self,c:&County,id:&str)->bool{
+    pub(crate) fn cash_continuation(&self,c:&County,id:impl Whom)->bool{
+        let id=id.whom(self.actors());
         let a=&self.actors()[id];
-        let market=c.visitors.get(id).or_else(||c.residents.get(id)).and_then(|r|r.market.as_deref());
+        let market=c.visitors.get(id.name()).or_else(||c.residents.get(id.name())).and_then(|r|r.market.as_deref());
         if a.busy()||a.outside()||market!=Some(a.site())||c.parameters.market.hours(self.minute,c.day).1.is_none(){return false;}
-        a.departure(c).is_some()&&self.caravan_continuation(c,id)
+        a.departure(c).is_some()&&self.caravan_continuation(c,&id)
     }
 
-    pub(crate) fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
+    pub(crate) fn available_crafts<'a>(&self,c:&'a County,id:impl Whom)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
+        let id=id.whom(self.actors());
         let a=&self.actors()[id];
         let mut skills:Vec<(&str,Option<i64>)>=Vec::new();
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
@@ -876,7 +880,8 @@ impl Game{
         }).collect()
     }
 
-    fn perceive_core<'a>(&'a self,c:&'a County,id:&'a str)->SubjectiveView<'a>{
+    fn perceive_core<'a>(&'a self,c:&'a County,id:impl Whom+'a)->SubjectiveView<'a>{
+        let id=id.whom(self.actors());
         use crate::phases::Phase;
         #[cfg(test)]
         overlay_tests::core();
@@ -885,20 +890,24 @@ impl Game{
         v
     }
 
-    fn projected<'a>(&'a self,c:&'a County,id:&'a str)->Result<Belief<'a>,Refusal>{
+    fn projected<'a>(&'a self,c:&'a County,id:impl Whom+'a)->Result<Belief<'a>,Refusal>{
+        let id=id.whom(self.actors());
         self.believe_with_timing(c,id,self.perceive_core(c,id),RecallView::new(&self.actors()[id].recall,None),true,None)
     }
 
-    fn believe<'a>(&'a self,c:&'a County,id:&'a str,v:SubjectiveView<'a>,recall:RecallView<'a>)->Result<Belief<'a>,Refusal>{
+    fn believe<'a>(&'a self,c:&'a County,id:impl Whom+'a,v:SubjectiveView<'a>,recall:RecallView<'a>)->Result<Belief<'a>,Refusal>{
+        let id=id.whom(self.actors());
         self.believe_with_timing(c,id,v,recall,false,None)
     }
 
     // 同一人换一份负重重做感知，沿用原来的记忆投影。世界由本人句柄转来，感知自身不持有。
-    pub(crate) fn rebelieve<'a>(&'a self,c:&'a County,id:&'a str,v:SubjectiveView<'a>,prior:&'a Belief<'_>,load:i128)->Result<Belief<'a>,Refusal>{
+    pub(crate) fn rebelieve<'a>(&'a self,c:&'a County,id:impl Whom+'a,v:SubjectiveView<'a>,prior:&'a Belief<'_>,load:i128)->Result<Belief<'a>,Refusal>{
+        let id=id.whom(self.actors());
         self.believe_with_timing(c,id,v,prior.recall.clone(),false,Some(load))
     }
 
-    fn believe_with_timing<'a>(&'a self,c:&'a County,id:&'a str,mut v:SubjectiveView<'a>,recall:RecallView<'a>,projection:bool,load:Option<i128>)->Result<Belief<'a>,Refusal>{
+    fn believe_with_timing<'a>(&'a self,c:&'a County,id:impl Whom+'a,mut v:SubjectiveView<'a>,recall:RecallView<'a>,projection:bool,load:Option<i128>)->Result<Belief<'a>,Refusal>{
+        let id=id.whom(self.actors());
         use crate::phases::Phase;
         // 完整投影才记分项；覆盖层重建由调用处的 Memory 计时。
         let detail=|phase:Phase|projection.then(||phase.start()).flatten();
@@ -908,13 +917,13 @@ impl Game{
         let open=hours.1.is_some();
         let visit=open||recall.remembers_market(&c.parameters,self.minute);
         // 同一份感知只筛一次本人可见的条款。交易或签约后与报价一起重新投影。
-        let agreements:Vec<_>=self.known_agreements(id).collect();
-        let supply=agreements.iter().any(|r|r.issuer!=id&&r.deliver.source.is_none());
+        let agreements:Vec<_>=self.known_agreements(id.name()).collect();
+        let supply=agreements.iter().any(|r|r.issuer!=id.name()&&r.deliver.source.is_none());
         let order_active=recall.orders().iter().any(|&(g,_,t)|t.fresh(&c.parameters,self.minute)&&work::current(&c.products,&v,c.day,hours.1,g,t));
         let orders=supply||recall.job().is_some()||order_active;
         let commerce=visit||orders||!v.offers.is_empty()||recall.market==Some(a.location());
         let payer=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.spendable&&l.good.is_some_and(|g|c.products.medium[g.0]));
-        let household_enabled=commerce||payer||v.lots.iter().any(|(_,l)|l.for_home(id,&v.body,&c.items,&c.products));
+        let household_enabled=commerce||payer||v.lots.iter().any(|(_,l)|l.for_home(&id,&v.body,&c.items,&c.products));
         let equipment=detail(Phase::Equipment);
         let mut picking=vec![];
         let itinerary=detail(Phase::Itinerary);
@@ -931,7 +940,7 @@ impl Game{
         let skills_enabled=job_offer&&recall.market==Some(a.location())||
             (orders||open||job_offer)&&(!payer||!v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)));
         if v.lots.iter().any(|(_,l)|l.place.is_some()){
-            for other in self.family_here(self.actors().id(id)){
+            for other in self.family_here(id.i()){
                 let b=&self.actors()[other];
                 if let Some(crate::game::Activity{action:Action::Stow{
                     direction:crate::data::Direction::Pick,owner,key,qty,..},..})=b.activity(){
@@ -951,7 +960,7 @@ impl Game{
             daily:Default::default(),next_need:Default::default(),margins:Default::default(),prices:Default::default(),
             filled:Default::default(),local_town,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),goods:Default::default(),
-            focus:self.metrics.focus.contains(id),
+            focus:self.metrics.focus.contains(id.name()),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft:Default::default(),tools:&c.geo.tools[a.location().0],town,picking,recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
@@ -960,12 +969,13 @@ impl Game{
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
-    pub(crate) fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
+    pub(crate) fn routes<'a>(&'a self,c:&'a County,id:impl Whom,belief:&mut Belief<'a>){
+        let id=id.whom(self.actors());
         if belief.routes_ready{return;}
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
-        let delivery=belief.agreements.iter().find(|r|r.deliver.source.is_none()&&r.counterparty.as_deref()==Some(id))
+        let delivery=belief.agreements.iter().find(|r|r.deliver.source.is_none()&&r.counterparty.as_deref()==Some(&id))
             .map(|r|r.place.as_str());
         let commerce=delivery.is_some()||belief.supply_contract||
             belief.market_active||!belief.craft().is_empty()||!v.offers.is_empty()||belief.recall.job().is_some()||belief.order_active;
@@ -1058,8 +1068,9 @@ impl Game{
         belief.routes_ready=true;
     }
 
-    pub fn decide(&mut self,c:&County,id:&str)->Result<(),Refusal>{
-        Decision{game:self,id,pending:PendingOverlay::default()}.run(c)
+    pub fn decide(&mut self,c:&County,id:impl Whom)->Result<(),Refusal>{
+        let id=id.whom(self.actors());
+        Decision{game:self,id:id.name(),pending:PendingOverlay::default()}.run(c)
     }
 }
 
@@ -1067,7 +1078,7 @@ impl Decision<'_>{
     fn run(&mut self,c:&County)->Result<(),Refusal>{
         let Self{game,id,pending}=self;
         let game=&mut **game;
-        let id=*id;
+        let id=(*id).whom(game.actors());
         macro_rules! write{
             ($method:ident($($arg:tt)*))=>{{
                 pending.flush(game,id);
@@ -1113,7 +1124,7 @@ impl Decision<'_>{
                     core.speed=0;
                     belief=game.believe(c,id,core,RecallView::new(&game.actors()[id].recall,pending.value.clone()))?;
                     #[cfg(test)]
-                    overlay_tests::reused(game,c,id,&mut belief,pending.value.as_ref().unwrap());
+                    overlay_tests::reused(game,c,id.name(),&mut belief,pending.value.as_ref().unwrap());
                 }
             }
             if belief.supply_contract||belief.agreements.iter().any(|r|r.status=="active"){
@@ -1127,10 +1138,10 @@ impl Decision<'_>{
                 drop(belief);
                 match step{
                     agreements::Step::Commit(op,selection)=>{
-                        if write!(mutate_obligation(c,id,op,&selection)).is_ok(){continue;}
+                        if write!(mutate_obligation(c,&id,op,&selection)).is_ok(){continue;}
                     }
                     agreements::Step::Submit(selection,retry)=>{
-                        if write!(mutate_obligation(c,id,"obligation.fulfill",&selection)).is_ok(){continue;}
+                        if write!(mutate_obligation(c,&id,"obligation.fulfill",&selection)).is_ok(){continue;}
                         // 对方接不动等拒因只在写口获知。仍在约定地点等下次会面或身体提醒。
                         write!(wake(id,retry));
                         return Ok(());
@@ -1142,7 +1153,7 @@ impl Decision<'_>{
                         }
                     }
                     agreements::Step::Work(action,time,key)=>{
-                        if write!(begin_commission(c,id,action,game.minute+time,&key)).is_ok(){return Ok(());}
+                        if write!(begin_commission(c,&id,action,game.minute+time,&key)).is_ok(){return Ok(());}
                     }
                     agreements::Step::Meet(until)=>{
                         write!(wake(id,until));
@@ -1172,7 +1183,7 @@ impl Decision<'_>{
                     if !matches!(action,Action::Sleep){return write!(begin(c,id,action,game.minute+dt));}
                     if game.minute<close{return write!(begin(c,id,action,close.min(game.minute+dt)));}
                 }
-                return write!(caravan_step(c,id,delay));
+                return write!(caravan_step(c,&id,delay));
             }
             // 只在自己能见到修料和磨薄的实物时才试做。与玩家共用配方和交付复查。
             if sold.is_none()&&belief.view.site==belief.home&&belief.agreements.is_empty()
@@ -1204,7 +1215,7 @@ impl Decision<'_>{
                 match game.prepare_stow(c,id,action){
                     Ok(())=>plan,
                     Err(reason) if crate::ledger::precondition(reason)=>{
-                        declined=Some((game.pickup_snapshot(c,id,action),reason));
+                        declined=Some((game.pickup_snapshot(c,&id,action),reason));
                         belief.unload(&mut intent).unwrap_or_else(||Plan::Idle(belief.idle_delay()))
                     }
                     Err(e)=>return Err(e)
@@ -1228,7 +1239,7 @@ impl Decision<'_>{
                 }
             }
             if belief.focus{
-                game.trace_balances(id);
+                game.trace_balances(&id);
                 let b=&belief;
                 let v=&b.view;
                 let body=&v.body;
@@ -1245,7 +1256,7 @@ impl Decision<'_>{
                 let mut stock=Vec::new();
                 if game.metrics.trace.is_some(){
                     for &(key,l) in &v.lots{
-                        if l.owner!=id||!c.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
+                        if l.owner!=id.name()||!c.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
                         let load=b.cap.contents(c,key).ok().map(|legs|legs.into_iter().map(|a|(a.resource,a.qty)).collect::<Vec<_>>());
                         pieces.push((&l.resource,key,l.qty,load,b.sale_lot(key,l)));
                         let g=b.products.id[&l.resource];
@@ -1255,7 +1266,7 @@ impl Decision<'_>{
                 eprintln!("FOCUS {}",serde_json::json!({"at":game.minute,"id":id,"site":v.site,"action":action,
                     "own":own,"pieces":pieces,"stock":stock,"stall":b.recall.stall,
                     "tried":tried,"goal":intent.goal,"job":intent.job,"orders":b.recall.orders(),
-                    "marks":next,"gastric":gastric,"room":b.room,"pending":game.waiting(id),"lots":lots,"pantry":pantry,
+                    "marks":next,"gastric":gastric,"room":b.room,"pending":game.waiting(&id),"lots":lots,"pantry":pantry,
                     "courses":courses,"days":b.recall.buffer,"bids":bids,"observed":b.recall.market_evidence(&c.parameters,game.minute),
                     "market":b.recall.market.map(|m|c.geo.name(m)),
                     "offers":v.offers.iter().map(|o|(o.id,o.give,o.qty,o.want,o.want_qty,o.busy,o.answerable,o.reason,o.cannot())).collect::<Vec<_>>() }));
@@ -1316,7 +1327,7 @@ impl Decision<'_>{
                     }
                 }
                 if belief.residence==Some(belief.view.site)&&belief.view.lots.iter().any(|(_,l)|
-                    l.for_home(id,&belief.view.body,&c.items,&c.products)){
+                    l.for_home(&id,&belief.view.body,&c.items,&c.products)){
                     let b=&belief;
                     let stock:Vec<_>=b.pantry().iter().map(|&(g,n)|(b.products.name(g),n,b.surplus(b.products.name(g)))).collect();
                     let reports:Vec<_>=b.kin().iter().map(|r|(game.actors().name(r.id),r.seen.minute,&r.carried)).collect();
@@ -1339,7 +1350,7 @@ impl Decision<'_>{
             game.metrics.county_rows+=game.offers().len() as u64;
             game.metrics.routes+=trips as u64;
             #[cfg(test)]
-            comparison::record(game,c,id,&plan);
+            comparison::record(game,c,&id,&plan);
             let _span=Phase::Start.start();
             let r=write!(recall_mut(id));
             if intent.drop_job||intent.job.is_some(){r.job=intent.job;}
@@ -1371,15 +1382,15 @@ impl Decision<'_>{
                         Err(e) if crate::ledger::precondition(e)=>{},
                         Err(e)=>return Err(e)
                     }
-                    if let Some(by)=game.waiting(id){write!(hold_listings(c,id,by))?;}
-                    let wake=game.waiting(id)
+                    if let Some(by)=game.waiting(&id){write!(hold_listings(c,id,by))?;}
+                    let wake=game.waiting(&id)
                         .or_else(||game.actors()[id].body.alarm(c.day,false,true).map(|t|game.minute+t));
                     if let Some(at)=wake{write!(wake(id,at));}
                 }
                 Plan::Idle(delay)=>{
                     let next=delay.map(|dt|game.minute+dt);
                     if let Some(at)=next{write!(wake(id,at));}
-                    if let Some(by)=game.waiting(id){write!(hold_listings(c,id,by))?;}
+                    if let Some(by)=game.waiting(&id){write!(hold_listings(c,id,by))?;}
                     else{write!(reconcile_after(c,id,intent.listings,next,spoke))?;}
                 }
             }

@@ -8,8 +8,9 @@ use crate::memory::{Trace,witness};
 use crate::index::Good;
 
 impl Game{
-    pub(crate) fn recall_mut(&mut self,id:&str)->&mut crate::memory::Recall{
-        &mut self.actors.get_mut(id).unwrap().recall
+    pub(crate) fn recall_mut(&mut self,id:impl Whom)->&mut crate::memory::Recall{
+        let id=id.whom(self.actors());
+        &mut self.actors[id].recall
     }
 
     pub(crate) fn recall_at_mut(&mut self,i:Person)->&mut crate::memory::Recall{
@@ -57,8 +58,9 @@ impl Game{
     }
 
     // 只在为特定需要到达目的地时修订亲历。已经忘掉的目的地不凭空重建记录。
-    pub fn check_goal(&mut self,c:&County,id:&str){
-        let index=self.actors.id(id);
+    pub fn check_goal(&mut self,c:&County,id:impl Whom){
+        let id=id.whom(self.actors());
+        let index=id.i();
         let a=&mut self.actors[index];
         let felt=|n:&crate::body::Need|n.severity>0&&n.feel.is_some_and(|f|f<=n.severity);
         for t in &mut a.trials{
@@ -110,13 +112,14 @@ impl Game{
 
     // observe、observe_goods、share_home_goods 是引擎写端，只由开局、动作收尾和家人碰面调用。
     // 决策只读已有见闻，不能自己补记。
-    pub(crate) fn observe(&mut self,c:&County,id:&str,arrived:bool){
+    pub(crate) fn observe(&mut self,c:&County,id:impl Whom,arrived:bool){
+        let id=id.whom(self.actors());
         if self.actors[id].lost{return;}
         self.public_facts(c,id,arrived);
         self.observe_goods(c,id,arrived);
         // 与 JS noteGoods 同刻：到场和主动离场才销缺。原地动作收尾
         // 只刷新脚下存放，不因进食或等待提前放弃补回来的器物。
-        self.settle_wants(c,id);
+        self.settle_wants(c,&id);
     }
 
     // 到家碰面时，照 TALK.kin 转述刚看到的家户存货。只更正听者在同一住处记下的
@@ -138,14 +141,15 @@ impl Game{
         self.actors[to].observations[j].household=reported;
     }
 
-    pub(crate) fn observe_goods(&mut self,c:&County,id:&str,arrived:bool){
+    pub(crate) fn observe_goods(&mut self,c:&County,id:impl Whom,arrived:bool){
+        let id=id.whom(self.actors());
         if self.actors[id].lost{return;}
-        let i=self.actors.id(id);
+        let i=id.i();
         let a=&self.actors[i];
         let site=a.location;
         // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
         let mut stored:Vec<Stored>=Vec::new();
-        for (_,l) in self.ledger.held(id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.good.is_some()){
+        for (_,l) in self.ledger.held(&id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.good.is_some()){
             if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
                 row.balance+=l.qty;
             }else{
@@ -161,7 +165,7 @@ impl Game{
         }else{Vec::new()};
         let actor=&mut self.actors[i];
         let observations=&mut actor.observations;
-        let personal=self.seats.contains(id);
+        let personal=self.seats.contains(id.name());
         match observations.binary_search_by_key(&site,|o|o.site){
             Ok(k)=>{
                 let old=&mut observations[k];

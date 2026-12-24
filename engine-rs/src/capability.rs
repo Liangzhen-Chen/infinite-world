@@ -1,5 +1,5 @@
 //! 决策与看板的只读能力。每个句柄在构造时锁定本人或当前地点，之后不再接受别的人名和地名。
-use crate::{data::{Cell,County,Recipe,Source},game::{Actor,Game},index::Good,ledger::{Leg,Lot,Refusal},
+use crate::{data::{Cell,County,Recipe,Source},game::{Actor,Game},index::{Good,Who,Whom},ledger::{Leg,Lot,Refusal},
     memory::Kin,mind::Belief,motion::Motion,trade::{OfferIndex,Quote},travel::TravelMemo,view::SubjectiveView};
 use std::borrow::Cow;
 
@@ -24,13 +24,16 @@ impl<'a> LocalOfferBook<'a>{
 
 // 本人的只读入口。世界引用只在本模块可见，调用方拿不到账本，也换不了人和地点。
 #[derive(Clone,Copy)]
-pub(crate) struct ActorCap<'a>{inner:&'a Game,id:&'a str,site:&'a str}
+pub(crate) struct ActorCap<'a>{inner:&'a Game,me:Who<'a>,id:&'a str,site:&'a str}
 impl<'a> ActorCap<'a>{
-    pub(crate) fn new(inner:&'a Game,id:&'a str)->Self{Self{inner,id,site:inner.actors()[id].site()}}
-    pub(crate) fn visible_terms(&self,c:&'a County,lots:&[(&'a String,&'a Lot)])->Vec<Quote<'a>>{
-        self.inner.visible_terms(c,self.id,self.site,lots)
+    pub(crate) fn new(inner:&'a Game,id:impl Whom+'a)->Self{
+        let me=id.whom(inner.actors());
+        Self{inner,me,id:me.name(),site:inner.actors()[me].site()}
     }
-    pub(crate) fn household_kin(&self,c:&County)->Vec<Cow<'a,Kin>>{self.inner.household(c,self.id)}
+    pub(crate) fn visible_terms(&self,c:&'a County,lots:&[(&'a String,&'a Lot)])->Vec<Quote<'a>>{
+        self.inner.visible_terms(c,self.me,self.site,lots)
+    }
+    pub(crate) fn household_kin(&self,c:&County)->Vec<Cow<'a,Kin>>{self.inner.household(c,self.me)}
     pub(crate) fn project_vessels(&self,c:&County,lots:&[(&String,&Lot)])->Result<Vec<(usize,Good)>,Refusal>{
         self.inner.ledger().project_vessels(c,lots)
     }
@@ -42,13 +45,13 @@ impl<'a> ActorCap<'a>{
     pub(crate) fn carried(&self)->impl Iterator<Item=&'a Lot>+use<'a>{self.inner.ledger().carried(self.id)}
     pub(crate) fn contents(&self,c:&County,key:&str)->Result<Vec<Leg>,Refusal>{self.inner.ledger().contents(c,self.id,key,1)}
     pub(crate) fn travel(&self)->&'a TravelMemo{&self.inner.travel}
-    pub(crate) fn available_crafts<'c>(&self,c:&'c County)->Vec<(&'c str,&'c Recipe,i64)>{self.inner.available_crafts(c,self.id)}
+    pub(crate) fn available_crafts<'c>(&self,c:&'c County)->Vec<(&'c str,&'c Recipe,i64)>{self.inner.available_crafts(c,self.me)}
     // 以下三项只重做或续算本人的感知。
     pub(crate) fn rebuild_belief(&self,c:&'a County,core:SubjectiveView<'a>,prior:&'a Belief<'_>,load:i128)->Result<Belief<'a>,Refusal>{
-        self.inner.rebelieve(c,self.id,core,prior,load)
+        self.inner.rebelieve(c,self.me,core,prior,load)
     }
-    pub(crate) fn fill_routes(&self,c:&'a County,b:&mut Belief<'a>){self.inner.routes(c,self.id,b);}
-    pub(crate) fn agreement_walk(&self,c:&County,b:&Belief<'_>)->Option<String>{self.inner.agreement_walk(c,self.id,b)}
+    pub(crate) fn fill_routes(&self,c:&'a County,b:&mut Belief<'a>){self.inner.routes(c,self.me,b);}
+    pub(crate) fn agreement_walk(&self,c:&County,b:&Belief<'_>)->Option<String>{self.inner.agreement_walk(c,self.me,b)}
 }
 
 // 分片线程共读这两种投影。混入单线程缓存时，这里编不过。
