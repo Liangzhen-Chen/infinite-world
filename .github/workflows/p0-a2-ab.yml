@@ -1,0 +1,96 @@
+name: P0-A2 同机对照（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/p0-a2-1']
+permissions:
+  contents: read
+env:
+  A_SHA: ff3703b430a2727c9725c57bd83bb8f186d2c20b
+  B_SHA: cc4b76e4b056cc299ef5a0473d57277034fddcb3
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [windows-0, windows-7, save, perf-1, perf-2, growth]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 同机构建两侧
+        run: |
+          mkdir proof
+          seed=0; [ "${{ matrix.part }}" = windows-7 ] && seed=7
+          bash h/.github/p0a2/build.sh $seed
+      - name: 四窗五字段与逐日计数
+        if: startsWith(matrix.part, 'windows')
+        run: |
+          set -euo pipefail
+          part=${{ matrix.part }}
+          for d in 10 30 90 140; do
+            pids=()
+            for s in a b; do
+              (cd $s/engine-rs; COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days $d) > proof/$s-$d.log 2>&1 & pids+=($!)
+            done
+            for p in "${pids[@]}"; do wait $p || { tail -n 12 proof/*-$d.log; exit 1; }; done
+          done
+          python3 h/.github/p0a2/report.py windows ${part#windows-} | tee proof/result.txt
+      - name: 一百四十日存档两行
+        if: matrix.part == 'save'
+        run: |
+          set -euo pipefail
+          for s in a b; do (cd $s/engine-rs; cargo test --release --locked --lib --no-run 2>&1 | tail -1); done
+          pids=()
+          for s in a b; do
+            (cd $s/engine-rs; cargo test --release --locked --lib real_county_140_days -- --nocapture) > proof/save-$s.log 2>&1 & pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait $p || { tail -n 20 proof/save-*.log; exit 1; }; done
+          for s in a b; do
+            grep -E '^SAVE day=(45|140) ' proof/save-$s.log > proof/save-$s.txt
+            test "$(wc -l < proof/save-$s.txt)" = 2
+            grep 'test result: ok. 1 passed' proof/save-$s.log
+            sed "s/^/$s /" proof/save-$s.txt
+          done | tee proof/result.txt
+          cmp proof/save-a.txt proof/save-b.txt && echo 'SAVE PASS' | tee -a proof/result.txt
+      - name: 每决策耗时与分段
+        if: startsWith(matrix.part, 'perf')
+        run: |
+          set -euo pipefail
+          go(){ (cd $1/engine-rs; taskset -c 2 node offline/cloud.mjs --days 60) > proof/$2.log 2>&1 || { tail -n 12 proof/$2.log; exit 1; }; }
+          go a warm; go b warm
+          go a t-aa1; go a t-aa2
+          for i in 1 2 3; do go a t-a$i; go b t-b$i; done
+          export COUNTY_PROFILE=1
+          for i in 1 2 3; do go a p-a$i; go b p-b$i; done
+          python3 h/.github/p0a2/report.py perf | tee proof/result.txt
+      - name: 增长阶基准，并在基线上跑同一份读口对照
+        if: matrix.part == 'growth'
+        run: |
+          set -euo pipefail
+          cp b/engine-rs/src/game/obligation/indexes.rs a/engine-rs/src/game/obligation/
+          sed -i '0,/^mod engine_hardening_013a;$/s//mod engine_hardening_013a;\n#[cfg(test)]\nmod indexes;/' a/engine-rs/src/game/obligation.rs
+          git -C a diff | tee proof/base-patch.txt
+          for s in a b; do (cd $s/engine-rs; cargo test --release --locked --lib --no-run 2>&1 | tail -1); done
+          for i in 1 2 3; do for s in a b; do
+            (cd $s/engine-rs; taskset -c 2 cargo test --release --locked --lib agreement_lookup_growth -- --ignored --nocapture) > proof/growth-$s$i.log 2>&1 || { tail -n 20 proof/growth-$s$i.log; exit 1; }
+            grep AGREEMENT-GROWTH proof/growth-$s$i.log | sed "s/^/$s$i /"
+          done; done | tee proof/result.txt
+          for s in a b; do for t in due_history_and_party unfilled_lookup; do
+            (cd $s/engine-rs; cargo test --release --locked --lib $t) > proof/same-$s-$t.log 2>&1 && r=ok || r=FAILED
+            echo "SAME-TEST $s $t $r $(grep '^test result' proof/same-$s-$t.log)"
+          done; done | tee -a proof/result.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: p0a2-${{ matrix.part }}
+          path: proof/
