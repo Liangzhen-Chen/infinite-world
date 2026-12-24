@@ -31,7 +31,7 @@ impl Game{
     pub(super) fn delivery_audience(&self,c:&County,i:Person,action:&Action)->Vec<(Person,Option<i64>)>{
         let Action::Stow{to:Some(house),owner,key,..}=action else{return Vec::new()};
         let a=&self.actors[i];
-        if !a.body.household.contains(house)||!self.ledger.goods().get(owner).and_then(|r|r.get(key))
+        if !a.body.household.contains(house)||!self.ledger.lot(owner,key)
             .is_some_and(|lot|lot.for_home(self.actors.name(i),&a.body,&c.items,&c.products)){return Vec::new();}
         self.family_here(i).filter_map(|peer|{
             let b=&self.actors[peer];
@@ -44,17 +44,16 @@ impl Game{
     pub(crate) fn handed(&mut self,c:&County,giver:&str,house:&str,audience:&[(Person,Option<i64>)]){
         let mut notified=Vec::new();
         let site=self.actors[giver].location;
-        for id in &self.occupants[c.geo.name(site)]{
-            if id==giver{continue;}
-            let peer=self.actors.id(id);
-            let a=self.actors.get_mut(id).unwrap();
-            if a.lost||!a.body.household.iter().any(|h|h==house){continue;}
-            if audience.contains(&(peer,a.wake)){notified.push(id.clone());}
+        let family:Vec<_>=self.people_at(c.geo.name(site)).filter(|id|*id!=giver).map(|id|self.actors.id(id))
+            .filter(|&i|!self.actors[i].lost&&self.actors[i].body.household.iter().any(|h|h==house)).collect();
+        for peer in family{
+            let a=&mut self.actors[peer];
+            if audience.contains(&(peer,a.wake)){notified.push(peer);}
             for t in &mut a.trials{
                 if t.site==site&&t.stuck.is_some()&&t.seen.fresh(&c.parameters,self.minute){t.stuck=None;}
             }
         }
-        for id in notified{self.wake(&id,self.minute);}
+        for i in notified{self.wake(&self.names().clone()[i.0],self.minute);}
     }
 
     // 只在为特定需要到达目的地时修订亲历。已经忘掉的目的地不凭空重建记录。

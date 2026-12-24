@@ -85,7 +85,8 @@ enum Edit<'a>{
     Remove{key:&'a str,pause:bool},
     Extend{key:&'a str,expires:i64},
 }
-impl Change<'_>{
+impl<'a> Change<'a>{
+    pub(crate) fn removed(&self)->Option<&'a str>{if let Edit::Remove{key,..}=self.0{Some(key)}else{None}}
     pub(crate) fn apply(self,orders:&mut Offers,people:&Population,seq:&mut u64){
         match self.0{
             Edit::Publish(o)=>{
@@ -127,6 +128,8 @@ impl Offers{
         }
     }
 
+    // 此刻到期、将由 expire 撤下的单号。
+    pub(crate) fn lapsed(&self,now:i64)->impl Iterator<Item=&String>{self.book.until.range(..=now).flat_map(|(_,keys)|keys)}
     pub(crate) fn expire(&mut self,people:&Population,now:i64)->u64{
         let mut expired=0;
         while self.book.until.first_key_value().is_some_and(|(&time,_)|time<=now){
@@ -159,7 +162,6 @@ impl Offers{
                 ||!c.places.contains_key(&o.place)||o.start>now||o.expires<=now{return Err("invalid offer");}
             o.restore_pair(c);
             o.publisher=Some(people.id(&o.maker));
-            o.checked.set(None);
         }
         for o in self.rows.values(){
             self.book.add(people,o,|key|&self.rows[key]);
@@ -374,11 +376,6 @@ pub struct Offer{
     pair:Option<GoodsPair>,
     #[serde(skip)]
     publisher:Option<Person>,
-    #[serde(skip)]
-    checked:std::cell::Cell<Option<(crate::ledger::Owner,u64,Option<MobileCheck>,Result<(),Refusal>)>>,
-    #[cfg(test)]
-    #[serde(skip)]
-    pub(crate) checked_counts:std::cell::Cell<(usize,usize)>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub words:Vec<Word>,
     pub seq:u64,
@@ -400,6 +397,42 @@ pub struct Offer{
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
 struct MobileCheck{departure:Option<i64>,location:crate::index::Site,pos:[i64;3],motion:crate::motion::Motion}
+// 挂单人名下的账户、核验时的账户版本、行商当时的脚程，以及核验结果。
+type MakerCheck=(crate::ledger::Owner,u64,Option<MobileCheck>,Result<(),Refusal>);
+// 只存可重算的核验结果，丢掉也不改变任何结算。按单号只查不遍历，撤单、到期和读档时清掉。
+#[derive(Default)]
+pub(crate) struct WorkerScratch{
+    checked:std::cell::RefCell<std::collections::HashMap<String,MakerCheck>>,
+    #[cfg(test)]
+    checked_counts:std::cell::RefCell<std::collections::HashMap<String,(usize,usize)>>,
+}
+impl WorkerScratch{
+    fn checked(&self,key:&str)->Option<MakerCheck>{self.checked.borrow().get(key).copied()}
+    fn remember(&self,key:&str,row:MakerCheck){
+        let mut rows=self.checked.borrow_mut();
+        if let Some(old)=rows.get_mut(key){*old=row;}else{rows.insert(key.to_owned(),row);}
+    }
+    pub(crate) fn forget(&mut self,key:&str){
+        self.checked.get_mut().remove(key);
+        #[cfg(test)]
+        self.checked_counts.get_mut().remove(key);
+    }
+    pub(crate) fn clear(&mut self){
+        self.checked.get_mut().clear();
+        #[cfg(test)]
+        self.checked_counts.get_mut().clear();
+    }
+    #[cfg(test)]
+    pub(crate) fn checked_counts(&self,key:&str)->(usize,usize){self.checked_counts.borrow().get(key).copied().unwrap_or_default()}
+    #[cfg(test)]
+    fn count(&self,key:&str,hit:bool){
+        let mut rows=self.checked_counts.borrow_mut();
+        let n=rows.entry(key.to_owned()).or_default();
+        if hit{n.0+=1;}else{n.1+=1;}
+    }
+}
+// 挂单与簿子由分片线程共读，核验缓存只能放在 WorkerScratch。混回来时，这里编不过。
+const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Offer>();assert_sync::<Offers>();};
 fn extra_mass(c:&County,give:&str,qty:i64,take:&str,n:i64)->i128{
     let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
     mass(take)*i128::from(n)-mass(give)*i128::from(qty)
@@ -604,7 +637,7 @@ impl Game {
     // 两腿都按交割后的容积核算。允许先挂出暂时收不下的单，界面和居民应单都看同一份拒因。
     fn side(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
-        let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(missing)?;
+        let lot=self.ledger().lot(who,key).ok_or(missing)?;
         self.side_lot(c,who,key,lot,qty,take,n,maker)?;
         if c.visitors.contains_key(who){self.mobile_goods(c,who,&lot.resource,qty,take,n,maker)?;}
         Ok(())
@@ -636,7 +669,7 @@ impl Game {
         Ok(())
     }
     pub(crate) fn mobile_exchange(&self,c:&County,who:&str,key:&str,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
-        let lot=self.ledger().goods().get(who).and_then(|r|r.get(key)).ok_or(INVALID)?;
+        let lot=self.ledger().lot(who,key).ok_or(INVALID)?;
         self.mobile_goods(c,who,&lot.resource,qty,take,n,maker)
     }
     // 同种付款货按整组总量计净重，义务履约仍通过原有单来源接口调用。
@@ -659,7 +692,7 @@ impl Game {
 
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
-        let cached=o.checked.get();
+        let cached=self.scratch.checked(&o.id);
         let valid=cached.is_some_and(|(slot,version,_,_)|version==self.ledger().version(slot));
         let mut extra=0;
         let state=if valid&&cached.unwrap().2.is_none(){None}else{
@@ -673,18 +706,18 @@ impl Game {
         if let Some((_,_,previous,out))=cached{
             if valid&&previous==state{
                 #[cfg(test)]
-                {let (hit,miss)=o.checked_counts.get();o.checked_counts.set((hit+1,miss));
+                {self.scratch.count(&o.id,true);
                 assert_eq!(out,self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true),"stale maker side {}",o.id);}
                 return out;
             }
         }
-        let lot=self.ledger().goods().get(&o.maker).and_then(|m|m.get(&o.from)).ok_or("why_maker_not_enough")?;
+        let lot=self.ledger().lot(&o.maker,&o.from).ok_or("why_maker_not_enough")?;
         #[cfg(test)]
-        {let (hit,miss)=o.checked_counts.get();o.checked_counts.set((hit,miss+1));}
+        self.scratch.count(&o.id,false);
         let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true).and_then(|()|
             if let Some(state)=state{self.mobile_load(c,&o.maker,extra,true,state.motion)}else{Ok(())});
         if let Some(slot)=self.ledger().owner(&o.maker).filter(|_|lot.loose){
-            o.checked.set(Some((slot,self.ledger().version(slot),state,result)));
+            self.scratch.remember(&o.id,(slot,self.ledger().version(slot),state,result));
         }
         result
     }
@@ -704,7 +737,7 @@ impl Game {
     }
 
     pub fn handover(&self,c:&County,owner:&str,key:&str,amount:i64)->Result<(),Refusal>{
-        let lot=self.ledger().goods().get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
+        let lot=self.ledger().lot(owner,key).ok_or("why_not_enough")?;
         self.give_lot(c,owner,key,lot,amount)
     }
     pub(crate) fn give_lot(&self,c:&County,owner:&str,key:&str,lot:&crate::ledger::Lot,amount:i64)->Result<(),Refusal>{
@@ -787,7 +820,7 @@ impl Game {
         for o in self.posted(actor).filter(|o|o.party.is_none()){
             let found=desired.iter().position(|(_,s)|&o.place==self.actors()[actor].site()&&
                 s.want==o.want&&(
-                    hold&&o.goods().gives_money&&self.ledger().goods().get(id).and_then(|r|r.get(&s.from)).is_some_and(|l|c.items[&l.resource].medium)||
+                    hold&&o.goods().gives_money&&self.ledger().lot(id,&s.from).is_some_and(|l|c.items[&l.resource].medium)||
                     // 同批易物换相同件数时，原价仍在本轮愿付量内就续期，不跟自己抬价。
                     s.from==o.from&&s.want_qty==o.want_qty&&
                         (s.qty==o.qty||!o.goods().gives_money&&!o.goods().wants_money&&o.qty<s.qty)));
@@ -807,7 +840,7 @@ impl Game {
         for (_,listing) in desired{
             // 原单已对账。易物不能在本人忙碌时交割，下一次决定再按当时缺口和可付量开新单。
             if self.actors()[actor].busy()&&!c.items[&listing.want].medium{
-                if let Some(l)=self.ledger().goods().get(id).and_then(|r|r.get(&listing.from))
+                if let Some(l)=self.ledger().lot(id,&listing.from)
                     .filter(|l|!c.items[&l.resource].medium){
                     if self.metrics.flow{eprintln!("DEFERRED-BID {}",json!([self.minute,id,l.resource,listing.want]));}
                     continue;
@@ -838,7 +871,7 @@ impl Game {
         };
         if o.party.is_some(){return Err("why_word_not_renewable");}
         if &o.place!=actor.site(){return Err("why_not_same_place");}
-        let lot=self.ledger().goods().get(id).and_then(|m|m.get(&o.from))
+        let lot=self.ledger().lot(id,&o.from)
             .filter(|lot|lot.resource==o.give).ok_or("why_not_enough")?;
         self.give_lot(c,id,&o.from,lot,o.qty)?;
         let prior=o.expires;
@@ -967,7 +1000,7 @@ impl Game {
             _=>return Err(INVALID)
         };
         let (holder,key)=s.lot.filter(|(holder,_)|*holder==id).ok_or(DENIED)?;
-        let lot=self.ledger().goods().get(holder).and_then(|row|row.get(key)).ok_or(DENIED)?;
+        let lot=self.ledger().lot(holder,key).ok_or(DENIED)?;
         let qty=quantity(s.qty.ok_or(INVALID)?.into()).ok_or(INVALID)?;
         let want_qty=quantity(s.want_qty.ok_or(INVALID)?.into()).ok_or(INVALID)?;
         if lot.qty<i128::from(qty){
@@ -983,8 +1016,7 @@ impl Game {
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
         let seq=self.offer_seq()+1;
         let tag=format!("offer_{seq}");
-        let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(self.actors().id(id)),checked:Default::default(),
-            #[cfg(test)] checked_counts:Default::default(),
+        let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(self.actors().id(id)),
             words:Vec::new(),seq,id:tag,place:site.clone(),maker:id.into(),from:key.to_owned(),give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{
@@ -1170,6 +1202,41 @@ mod price_ordered_021{
         let remaining=offers.len() as u64;
         assert_eq!(offers.expire(g.actors(),MAX_SAFE),remaining);
         assert!(offers.book.pairs.is_empty());
+    }
+
+    // 核验缓存按单号另存，单子撤下、到期或读档后必须一并清掉，否则只增不减。
+    #[test]
+    fn a_withdrawn_or_lapsed_listing_leaves_no_cached_check(){
+        let (c,mut g,ids,_)=fixture();
+        let o=&g.offers()[ids[0].as_str()];
+        let (maker,site,expires)=(o.maker.clone(),o.place.clone(),o.expires);
+        let peer=c.residents.keys().find(|id|**id!=maker&&g.actors()[*id].visible_at(&site)).unwrap().clone();
+        let look=|g:&Game|{g.standing(&c,&peer,&site).count();};
+        let cached=|g:&Game|g.scratch.checked.borrow().keys().chain(g.scratch.checked_counts.borrow().keys()).cloned().collect::<BTreeSet<_>>();
+        assert!(cached(&g).is_empty());
+        look(&g);
+        assert!(ids.iter().all(|id|g.scratch.checked(id).is_some()&&g.checked_counts(id)==(0,1)));
+
+        // 主动撤单只清这一张。
+        let mut s=Selection::default();
+        s.targets.insert("offer".into(),ids[0].clone());
+        g.trade(&c,&maker,"offer.cancel",&s).unwrap();
+        assert!(!cached(&g).contains(&ids[0]));
+        assert!(ids[1..].iter().all(|id|g.scratch.checked(id).is_some()));
+
+        // 读档重建时整份清空，之后照常重新核验。
+        g.restore_indexes(&c).unwrap();
+        assert!(cached(&g).is_empty());
+        look(&g);
+        assert!(ids[1..].iter().all(|id|g.scratch.checked(id).is_some()));
+
+        // 到期由时钟撤下，留下的缓存只能属于仍然挂着的单。
+        g.advance(&c,expires,None).unwrap();
+        assert!(ids.iter().all(|id|g.offers().get(id).is_none()));
+        let left=cached(&g);
+        assert!(ids.iter().all(|id|!left.contains(id)));
+        assert!(left.iter().all(|id|g.offers().get(id).is_some()));
+        g.verify_invariants(&c).unwrap();
     }
 
     #[test]

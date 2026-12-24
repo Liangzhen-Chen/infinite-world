@@ -122,7 +122,7 @@ impl Game{
         let now=self.minute;
         let names=self.names().clone();
         let sort=crate::phases::Phase::Order.start();
-        let mut order:Vec<_>=self.due().range(..=now).flat_map(|(_,batch)|batch.iter().copied()).collect();
+        let mut order:Vec<_>=self.due_until(now).collect();
         let hearing=self.audible();
         for peer in &hearing{
             let id=&names[peer.0];
@@ -183,15 +183,13 @@ impl Game{
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
-                if let Some(due)=self.due().get(&now){
-                    let added:Vec<_>=due.iter().copied().filter(|i|!order.contains(i)).collect();
-                    if !added.is_empty(){
-                        let finished:std::collections::BTreeSet<_>=order.iter().copied().zip(ended)
-                            .filter_map(|(i,done)|done.then_some(i)).collect();
-                        order.extend(added);
-                        sort_order(&mut order);
-                        ended=order.iter().map(|i|finished.contains(i)).collect();
-                    }
+                let added:Vec<_>=self.due_at(now).iter().copied().filter(|i|!order.contains(i)).collect();
+                if !added.is_empty(){
+                    let finished:std::collections::BTreeSet<_>=order.iter().copied().zip(ended)
+                        .filter_map(|(i,done)|done.then_some(i)).collect();
+                    order.extend(added);
+                    sort_order(&mut order);
+                    ended=order.iter().map(|i|finished.contains(i)).collect();
                 }
             }
         }
@@ -258,7 +256,7 @@ impl Game{
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
-                let next=self.due().keys().next().copied().unwrap_or(end).max(now+1);
+                let next=self.next_due().unwrap_or(end).max(now+1);
                 let heard=self.next_hearing().unwrap_or(end);
                 let at=end.min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;

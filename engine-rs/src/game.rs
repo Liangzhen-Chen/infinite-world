@@ -296,13 +296,17 @@ pub struct Game {
     pub(crate) travel:crate::travel::TravelMemo,
     #[serde(skip)]
     pub(crate) weather:crate::environment::WeatherMemo,
+    #[serde(skip)]
+    pub(crate) scratch:crate::trade::WorkerScratch,
 }
+// 整个世界可以移交给另一个线程，但不能共享，行程等备忘录只供一个线程用。
+const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<Game>();};
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:Sealed::new(c.abandoned.clone()),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),stopped:false,watch_seat:None,panicked:false,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -368,8 +372,28 @@ impl Game {
     pub(crate) fn names(&self)->&std::sync::Arc<Vec<String>>{self.actors.names()}
     pub fn actors(&self)->&Population{&self.actors}
     pub fn ledger(&self)->&Ledger{&self.ledger}
+    #[cfg(test)]
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
+    #[cfg(test)]
     pub fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
+    // 在场名单按人名升序，不按人物编号。
+    pub(crate) fn people_at<'a>(&'a self,site:&str)->impl Iterator<Item=&'a String>+use<'a>{self.occupants.get(site).into_iter().flatten()}
+    fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{self.occupants.iter()}
+    // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。
+    fn enter(&mut self,i:Person){
+        self.occupants.entry(self.actors[i].site.clone()).or_default().insert(self.actors.name(i).to_owned());
+    }
+    fn leave(&mut self,i:Person){
+        let site=&self.actors[i].site;
+        let here=self.occupants.get_mut(site).unwrap();
+        here.remove(self.actors.name(i));
+        if here.is_empty(){self.occupants.remove(site);}
+    }
+    // 日程按时刻升序，同刻各人的先后由调度另排。
+    pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.due.iter().map(|(&at,batch)|(at,batch.as_slice()))}
+    pub(crate) fn next_due(&self)->Option<i64>{self.due.keys().next().copied()}
+    pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+'_{self.due.range(..=now).flat_map(|(_,batch)|batch.iter().copied())}
+    pub(crate) fn due_at(&self,now:i64)->&[Person]{self.due.get(&now).map_or(&[],Vec::as_slice)}
     pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
     // 取走待核的做工者。登记撤下后残留的人不再核。
     pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{
@@ -381,10 +405,12 @@ impl Game {
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
+        if let Some(key)=change.removed(){self.scratch.forget(key);}
         change.apply(&mut self.offers,&self.actors,&mut self.offer_seq);
     }
 
     pub fn expire(&mut self){
+        for key in self.offers.lapsed(self.minute){self.scratch.forget(key);}
         self.metrics.expired+=self.offers.expire(&self.actors,self.minute);
     }
 
@@ -393,6 +419,7 @@ impl Game {
         for i in self.actors.ids(){self.actors[i].restore_names(c);}
         self.restore_agreements();
         self.index_actors(c);
+        self.scratch.clear();
         self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq,self.minute)
     }
     pub fn offer_seq(&self)->u64{self.offer_seq}
@@ -501,7 +528,7 @@ impl Game {
             if owner!=id{return Err(DENIED);}
             let mut keys=BTreeSet::from([key]);
             for (other,n) in &extra{
-                if !keys.insert(other)||*n<=0||!self.ledger.goods().get(id).and_then(|r|r.get(other))
+                if !keys.insert(other)||*n<=0||!self.ledger.lot(id,other)
                     .is_some_and(|l|l.qty>=i128::from(*n)&&c.can_stow(crate::data::Direction::Put,l,id,self.actors[id].site(),true)){
                     return Err(DENIED);
                 }
@@ -597,16 +624,15 @@ impl Game {
 
     pub(crate) fn land(&mut self,c:&County,id:&str,place:String,landing:Cell,precise:Option<WalkFraction>){
         let location=c.geo.by_name[&place];
-        let a=self.actors.get_mut(id).unwrap();
-        let old=self.occupants.get_mut(&a.site).unwrap();
-        old.remove(id);
-        if old.is_empty(){self.occupants.remove(&a.site);}
+        let i=self.actors.id(id);
+        self.leave(i);
+        let a=&mut self.actors[i];
         let moved=a.location!=location;
         a.location=location;
         a.site=place;
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
-        self.occupants.entry(a.site.clone()).or_default().insert(id.into());
+        self.enter(i);
         if moved&&self.seats.contains(id){self.remember(c,id,Event::Move);}
     }
 
@@ -620,14 +646,14 @@ impl Game {
             if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
             let n=i64::try_from(leg.qty).map_err(|_|DENIED)?;
             if partition.as_ref().is_some_and(|p|p.unlocks(from,key)){
-                let mut released=self.ledger.goods()[from.as_str()][key].clone();
+                let mut released=self.ledger.lot(from,key).unwrap().clone();
                 released.spendable=true;
                 self.give_lot(c,from,key,&released,n)?;
             }else{self.handover(c,from,key,n)?;}
         }
         let pieces:Vec<_>=if self.metrics.flow{legs.iter().filter_map(|leg|{
             let (Source::Lot(from,key),Some((to,_)))=(&leg.from,&leg.to) else{return None};
-            Some((from,to,self.ledger.goods()[from.as_str()][key].instance.clone()?))
+            Some((from,to,self.ledger.lot(from,key).unwrap().instance.clone()?))
         }).collect()}else{vec![]};
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
         else{self.post(c,legs)?;}
@@ -685,7 +711,7 @@ impl Game {
     }
     pub(crate) fn set_holding(&mut self,c:&County,id:&str,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
         self.ledger.set_holding(c,owner,key,held)?;
-        let lot=&self.ledger.goods()[owner][key];
+        let lot=self.ledger.lot(owner,key).unwrap();
         let Some(instance)=lot.instance.clone() else{return Ok(())};
         // 身上只登记穿戴等专门的关系。随身携带由账本批次说明，不另记一份。
         let edge=lot.holding.as_ref().filter(|kind|c.parameters.stow["carryKind"]!=**kind).map(|_|self.piece_edge(c,lot,&instance));
@@ -734,13 +760,11 @@ impl Game {
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
         self.abandon(corpse);
+        self.leave(self.actors.id(id));
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=reshape;
         a.walk_fraction=None;
         a.lost=true;
-        let here=self.occupants.get_mut(&a.site).unwrap();
-        here.remove(id);
-        if here.is_empty(){self.occupants.remove(&a.site);}
         a.anchor=None;
         a.body.meals.clear();
         a.body.leave_households();
@@ -765,10 +789,10 @@ impl Game {
         if clear{a.forget();}
         a.reshape=None;
         a.lost=false;
-        self.occupants.entry(a.site.clone()).or_default().insert(id.to_owned());
         c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
         a.settled=self.minute;
         for n in &mut a.body.needs{n.severity=n.revive.unwrap_or(0);}
+        self.enter(self.actors.id(id));
         if clear{self.clear_audience(id);}
         self.remember(c,id,Event::Reshape);
         self.wake(id,self.minute);
@@ -954,7 +978,7 @@ impl Game {
                 self.prepare(c,&actor,primitive,&selection).map_err(|why|{
                     if why=="why_not_enough"{
                         if let (Some((owner,key)),Some(want))=(&selection.lot,selection.numbers.get("qty")){
-                            if let Some(lot)=self.ledger().goods().get(owner).and_then(|lots|lots.get(key)){
+                            if let Some(lot)=self.ledger().lot(owner,key){
                                 return Rejection(why,json!({"reason":why,"have":lot.qty,"want":want}));
                             }
                         }
@@ -1041,6 +1065,8 @@ impl County {
 
 #[cfg(test)]
 impl Game{
+    // 某单挂单人腿的核验次数，依次为沿用缓存、重新核验。
+    pub(crate) fn checked_counts(&self,key:&str)->(usize,usize){self.scratch.checked_counts(key)}
     pub(crate) fn corrupt_site(&mut self,id:&str,site:String){
         self.actors.get_mut(id).unwrap().site=site;
     }

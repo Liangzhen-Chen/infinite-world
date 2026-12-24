@@ -122,7 +122,7 @@ impl Game {
     pub(crate) fn prepare_stow(&self,c:&County,id:&str,action:&Action)->Result<(),Refusal>{
         let Action::Stow{direction,owner,key,qty,to}=action else{return Ok(())};
         if !self.can_receive(id,*direction,to.as_deref()){return Err("why_not_yours");}
-        let lot=self.ledger().goods().get(owner).and_then(|m|m.get(key)).ok_or("why_not_enough")?;
+        let lot=self.ledger().lot(owner,key).ok_or("why_not_enough")?;
         if *qty<=0||lot.qty<i128::from(*qty){return Err("why_not_enough");}
         if !c.can_stow(*direction,lot,id,self.actors()[id].site(),self.may_take(id,owner)){return Err("why_not_within_reach");}
         if *direction==Direction::Pick{self.pickup_room(c,id,lot,i128::from(*qty))?;}
@@ -315,7 +315,7 @@ impl Game {
             }
             "ingest"|"ingest.stock"=>{
                 let (from,resource,have)=if let Some((holder,key))=&selection.lot{
-                    let lot=&self.ledger().goods()[holder][key];
+                    let lot=self.ledger().lot(holder,key).unwrap();
                     if !self.may_take(id,holder){return Err("why_not_yours");}
                     (Source::Lot(holder.clone(),key.clone()),lot.resource.clone(),lot.qty)
                 }else{
@@ -410,7 +410,7 @@ impl Game {
                         balance
                     }
                     Source::Lot(owner,key)=>{
-                        let l=self.ledger().goods().get(owner).and_then(|r|r.get(key)).ok_or("why_not_enough")?;
+                        let l=self.ledger().lot(owner,key).ok_or("why_not_enough")?;
                         if !self.may_take(id,owner){return Err("why_not_yours");}
                         if l.place.as_ref().map_or(owner!=id,|p|p!=self.actors()[id].site()){return Err("why_not_same_place");}
                         l.qty
@@ -439,7 +439,7 @@ impl Game {
                 let _storage=crate::phases::Phase::Storage.start();
                 if interrupted{return Ok(Value::Null);}
                 let a=&self.actors()[id];
-                let lot=self.ledger().goods().get(&owner).and_then(|r|r.get(&key)).ok_or("why_not_enough")?;
+                let lot=self.ledger().lot(&owner,&key).ok_or("why_not_enough")?;
                 if !c.can_stow(direction,lot,id,a.site(),self.may_take(id,&owner)){return Err("why_not_within_reach");}
                 let qty=lot.qty.min(asked.into());
                 if direction==Direction::Pick{self.pickup_room(c,id,lot,qty)?;}
@@ -457,7 +457,7 @@ impl Game {
                         if lot.good.is_none_or(|g|c.products.container[g.0]){containers.push((key.as_str(),qty));}
                         let mut instances=vec![];
                         for (other,n) in &extra{
-                            let l=self.ledger().goods()[id].get(other).ok_or("why_not_enough")?;
+                            let l=self.ledger().lot(id,other).ok_or("why_not_enough")?;
                             if !put||!c.can_stow(direction,l,id,a.site(),true){return Err(DENIED);}
                             let count=l.qty.min(*n as i128);
                             if l.good.is_some_and(|g|c.products.container[g.0]){

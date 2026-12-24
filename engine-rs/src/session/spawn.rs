@@ -140,6 +140,41 @@ fn a_newcomer_draws_water_witnesses_and_survives_save_and_load(){
     assert!(s.encode(&s.game,0).unwrap()==s.encode(&loaded,0).unwrap());
 }
 
+// 户号按开户先后发，读档时按户名重发。地面货物的遍历次序只看户名和批次键，不随户号变。
+#[test]
+fn ground_goods_keep_their_order_after_a_new_household_is_reloaded(){
+    let mut s=session("ground");
+    let like=host(&s.data);
+    s.configure(&json!({"seats":[like]})).unwrap();
+    let c=&s.data;
+    let now=s.game.minute;
+    // 户名排在所有户之前，户号却是最后发的。
+    let (id,house)=("npc_c_new","a_new_household");
+    assert!(s.game.ledger().accounts().all(|o|house<o.as_str()));
+    let site=c.places.keys().find(|p|s.game.ledger().ground_at(p).next().is_some()).unwrap().clone();
+    s.game.instantiate(c,autonomous(spec(c,id,&like,json!([house]),json!([])),now)).unwrap();
+    s.game.wake(id,now+1);
+    let src=c.sources.values().flatten().find(|x|x.qty.parse::<i128>().unwrap()>4).unwrap();
+    s.game.post(c,&[Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:src.product.clone(),qty:1,
+        to:Some((house.into(),Some(site.clone())))}]).unwrap();
+    s.game.verify_invariants(c).unwrap();
+
+    let order=|g:&Game|c.places.keys().map(|p|g.ledger().ground_at(p).map(|(k,l)|(l.owner.clone(),k.clone())).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let before=order(&s.game);
+    assert!(before.iter().all(|row|row.is_sorted()));
+    let here:Vec<_>=s.game.ledger().ground_at(&site).map(|(_,l)|l.owner.as_str()).collect();
+    assert_eq!(here[0],house);
+    assert!(here.iter().any(|o|*o!=house),"需要与别户的货同处一地");
+    let bytes=s.encode(&s.game,0).unwrap();
+    let mut loaded=s.restore(&bytes).unwrap();
+    assert_ne!(loaded.ledger().owner(house),s.game.ledger().owner(house),"户号须真的重发过");
+    assert_eq!(order(&loaded),before);
+    assert_eq!(s.game.step(c,c.day)["result"],"ok");
+    assert_eq!(loaded.step(c,c.day)["result"],"ok");
+    assert_eq!(order(&loaded),order(&s.game));
+    assert!(s.encode(&s.game,0).unwrap()==s.encode(&loaded,0).unwrap());
+}
+
 #[test]
 fn invalid_newcomers_are_refused_without_touching_the_world(){
     let mut s=session("refuse");

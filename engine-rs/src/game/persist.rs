@@ -47,7 +47,7 @@ impl Game{
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
         let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields,abandoned,obligations,offers,offer_seq,
-            events,halt,stopped,metrics:_,panicked:_,watch_seat:_,occupants:_,due:_,dependent:_,travel:_,weather:_,
+            events,halt,stopped,metrics:_,panicked:_,watch_seat:_,occupants:_,due:_,dependent:_,travel:_,weather:_,scratch:_,
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
         let mut out=Encoder::default();
         out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped})?;

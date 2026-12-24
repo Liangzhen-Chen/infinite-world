@@ -81,7 +81,7 @@ impl Game{
             if let Some(i)=self.actors.ids().find(|&i|self.actors[i].body.holdings.iter().any(|e|e["kind"]==carry)){
                 return Err(format!("carry edge on body {}",self.actors.name(i)));
             }
-            for lot in self.ledger.goods().values().flat_map(|row|row.values()){
+            for lot in self.ledger.lots(){
                 let Some(instance)=&lot.instance else{continue};
                 if lot.loose||lot.qty!=1||!instances.insert(instance){return Err(format!("duplicate instance {instance}"));}
                 if lot.holding.as_deref()==Some(carry)&&(lot.place.is_some()||!self.actors.contains(&lot.owner)){
@@ -159,11 +159,11 @@ impl Game{
                 agenda.insert(i,t);
             }
         }
-        if occupants!=self.occupants{return Err("occupants".into());}
+        if !occupants.iter().eq(self.presence()){return Err("occupants".into());}
         if dependent!=self.dependent{return Err("dependent crafts".into());}
         // 登记的户必须等于当刻取料的户，做工期间同户关系、住处或地点一旦改变就在这里报出。
         if !self.ledger.watches(dependent.iter().map(|&i|(i,self.craft_accounts(i))).collect()){return Err("craft watchers".into());}
-        for (&at,ids) in &self.due{
+        for (at,ids) in self.agenda(){
             if ids.is_empty(){return Err(format!("empty due time {at}"));}
             for i in ids{
                 if agenda.remove(i)!=Some(at){return Err(format!("unexpected due {i:?} at {at}"));}
