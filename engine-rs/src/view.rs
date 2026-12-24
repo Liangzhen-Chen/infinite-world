@@ -140,29 +140,32 @@ impl Game {
         if v.speed==0{v.speed=v.motion.speed(&c.parameters.speed,c.scale,self.ledger().mass(c,v.id));}
         if !v.known.is_empty(){return;}
         let chain=&c.geo.chain[a.location().0];
-        // 只合并本次能看见和记得的地点，与全县地点总数无关。编号升序就是地名字典序。
-        let mut seen:Vec<Site>=a.familiar.iter().chain(chain).copied().collect();
+        // 只归并本次能看见和记得的地点，与全县地点总数无关。编号升序就是地名字典序，
+        // 到过的地点和各聚落的地标本来就按编号升序，不必重新排序。
+        let mut known=a.familiar.clone();
+        let mut loose:Vec<Site>=chain.clone();
         // 亲见或当面听来的存量也指明了取用点。原事发时刻到期后不再据此指路。
         // 这里仅加入该点，不把转述当成到访，不展开周围地标或读取远处实存。
         for fact in &a.recall.stock{
-            if fact.time.fresh(&c.parameters,v.minute){seen.push(c.geo.sources[fact.key.0].0);}
+            if fact.time.fresh(&c.parameters,v.minute){loose.push(c.geo.sources[fact.key.0].0);}
         }
         let mut expanded=None;
         for site in v.recalled.iter().map(|(_,o)|o.site).chain(std::iter::once(a.location())){
-            let near=&c.geo.adjacent[site.0];
-            seen.push(site);
+            let access=&c.geo.adjacent[site.0];
+            loose.push(site);
             // adjacent 首项是地点本身，后缀是所属聚落的同一份公共地标。
-            if near.len()>1{
+            if access.len()>1{
                 let town=c.geo.town[site.0];
                 if town.is_none()||expanded!=town{
                     expanded=town;
-                    seen.extend_from_slice(&near[1..]);
+                    known=union(&known,&access[1..]);
                 }
             }
         }
-        seen.sort_unstable();
-        seen.dedup();
-        v.known=seen;
+        for site in loose{
+            if let Err(k)=known.binary_search(&site){known.insert(k,site);}
+        }
+        v.known=known;
     }
 
     // 看板与居民都只能在本人所在地点看见尚未离场的人。
@@ -299,6 +302,21 @@ impl Game {
         out["unavailable"]=Value::Array(menu.unavailable);
         out
     }
+}
+
+// 两列各自升序、不重复，合起来仍然如此。
+fn union(a:&[Site],b:&[Site])->Vec<Site>{
+    let mut out=Vec::with_capacity(a.len()+b.len());
+    let (mut i,mut j)=(0,0);
+    while i<a.len()&&j<b.len(){
+        let (x,y)=(a[i],b[j]);
+        out.push(x.min(y));
+        i+=usize::from(x<=y);
+        j+=usize::from(y<=x);
+    }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    out
 }
 
 impl LocalStock<'_>{

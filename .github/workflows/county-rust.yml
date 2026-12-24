@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   BASE_SHA: 7dd4da807
-  HEAD_SHA: da4cebb2613484e2fc6b357ab83c7e5712d68fdb
+  HEAD_SHA: b42ebc396ff48025f1a00dfb83e5ac38f3182991
 defaults:
   run:
     shell: bash
@@ -292,8 +292,8 @@ jobs:
            'empties':(log,[('        rows.retain(|row|row["audience"].as_object().is_none_or(|seen|!seen.is_empty()));\n','')],'outside_edits_rebuild_the_window'),
            'diagnostic':(log,[('            return;\n        };\n','            for queue in window.seats.values_mut(){while queue.len()>cap{let k=window.serials.binary_search(&queue.pop_front().unwrap()).unwrap();self.rows.remove(k);window.serials.remove(k);}}\n            return;\n        };\n')],'a_new_row_trims_only_its_own_windows'),
            'version':('ledger.rs',[('    fn index_owner(&mut self,owner:&str,add:bool){\n','    fn index_owner(&mut self,owner:&str,add:bool){\n        if !add{for v in &mut self.versions{*v+=1;}}\n')],'a_death_elsewhere_keeps_other_offers_checked'),
-           'dedup':('view.rs',[('        seen.dedup();\n','')],'known_places_are_sorted_once_each'),
-           'sort':('view.rs',[('        seen.sort_unstable();\n','')],'known_places_are_sorted_once_each'),
+           'dedup':('view.rs',[('usize::from(y<=x)','usize::from(y<x)')],'known_places_are_sorted_once_each'),
+           'sort':('view.rs',[('known.insert(k,site);','let _=k;known.push(site);')],'known_places_are_sorted_once_each'),
            'sync':('travel.rs',[('    road_edges:std::collections::HashMap<String,Vec<u32>>,\n','    road_edges:std::collections::HashMap<String,Vec<u32>>,\n    spare:RefCell<Distances>,\n')],''),
            'travel':('travel.rs',[('{return *result;}','{return result.map(|n|n+1);}')],'remembered_journeys_equal_fresh_ones'),
            'date':('travel.rs',[('find(|(date,_)|*date==day)','next()')],'remembered_journeys_equal_fresh_ones'),
