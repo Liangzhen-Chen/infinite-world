@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   A_SHA: f20c9777732690c452c33d64cf739c5d19f4f3ec
-  B_SHA: 505b16223ceb77f2893f605316b95b710ba404e4
+  B_SHA: e0bc0757ef4e643ceeddba60a67646ff1b6f3fb8
 defaults:
   run:
     shell: bash
