@@ -758,23 +758,14 @@ export async function mount(caps) {
         const bytes = await files.pick();
         if (bytes === null) return;
         await exclusive(async () => {
-          const target = slot();
-          const raw = await send('import', { slot: target, bytes });
+          const raw = await send('import', { slot: slot(), bytes });
           if (raw === null) return;
           const result = json(raw);
           record(block.buttons.import, result);
-          if (!recovery.hidden) {
-            let restored = result;
-            if (result.result === RESULT_OK) {
-              const load = await send('menu', { payload: 'act', save: 'load', saveSlot: target });
-              if (!load) return;
-              restored = json(load);
-              record(enumCode('save', 'load'), restored);
-            }
-            if (restored.result !== RESULT_OK) {
-              if (restored.code) recovery.querySelector('p')?.replaceChildren(named('span', restored.code, HINT));
-              return;
-            }
+          // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
+          if (!recovery.hidden && result.result !== RESULT_OK) {
+            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
+            return;
           }
           await refresh();
         });
