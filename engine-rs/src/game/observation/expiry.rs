@@ -1,6 +1,6 @@
 //! 过期即不存在。同一局里，过期项留着与先剔除，此后的观测、决策和整盘状态必须相同。
 use super::*;
-use crate::{data::Parameters,day0::Day0,memory::{Fact,Tally}};
+use crate::{data::Parameters,day0::Day0,index::Tap,memory::{Fact,Tally}};
 use std::path::Path;
 
 const CLASSES:[&str;9]=["people","prices","observations","trials","stock","markets","kin","deals","orders"];
@@ -182,4 +182,15 @@ fn repeats_need_a_later_minute_and_deals_lapse_by_both_windows(){
         c.parameters.history=history;
         assert!(deal.fresh(&c.parameters,c.at+last)&&!deal.fresh(&c.parameters,c.at+last+1));
     }
+    // 记得的余量和行情各有一个读取口。到期后等于没见过，不能再当成见底、还有或有人收。
+    let (tap,site,time)=(Tap(0),Site(0),Trace{minute:c.at,repeats:0});
+    let recall=crate::memory::Recall{
+        market:Some(site),
+        stock:vec![Fact{key:tap,value:0,time}],
+        markets:vec![Fact{key:site,value:Tally{bids:vec![(Good(0),1)],asks:vec![]},time}],
+        ..Default::default()
+    };
+    let last=c.at+c.parameters.stability;
+    assert_eq!([last,last+1].map(|at|recall.draw(tap,&c.parameters,at)),[Some(0),None]);
+    assert_eq!([last,last+1].map(|at|recall.market_evidence(&c.parameters,at)),[(true,false),(false,false)]);
 }
