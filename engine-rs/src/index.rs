@@ -1,7 +1,81 @@
 use crate::{body::Table, data::{County,Source},game::Actor};
 use serde::{ser::SerializeMap,Serialize,Serializer};
 use std::ops::{Index,IndexMut};
-use std::{collections::HashMap,sync::Arc};
+use std::{collections::HashMap,hash::{BuildHasherDefault,Hasher},sync::Arc};
+
+// 按名查找专用的散列。键全是本世界自己的名字，碰撞只会让查找变慢，不会改结果。
+// 表只按名取值，要遍历的地方一律先排序，所以换散列不影响任何次序。
+#[derive(Copy,Clone,Default)]
+pub struct NameHasher(u64);
+impl NameHasher{
+    fn mix(&mut self,word:u64){
+        let n=u128::from(self.0^word^0x9e37_79b9_7f4a_7c15)*0xd6e8_feb8_6659_fd93;
+        self.0=n as u64^(n>>64) as u64;
+    }
+}
+impl Hasher for NameHasher{
+    fn write(&mut self,bytes:&[u8]){
+        let mut words=bytes.chunks_exact(8);
+        for word in &mut words{self.mix(u64::from_le_bytes(word.try_into().unwrap()));}
+        let rest=words.remainder();
+        if rest.is_empty(){return;}
+        let mut tail=[0;8];
+        tail[..rest.len()].copy_from_slice(rest);
+        self.mix(u64::from_le_bytes(tail)^(rest.len() as u64)<<56);
+    }
+    // 字符串以一个定值字节收尾，长短已由上面的余数分开。
+    fn write_u8(&mut self,n:u8){self.0=self.0.rotate_left(5)^u64::from(n);}
+    fn finish(&self)->u64{self.0}
+}
+pub type NameMap<K,V>=HashMap<K,V,BuildHasherDefault<NameHasher>>;
+
+// 静态名册。内容按名字升序，读入后不再增删名字，所以取一行只查一次散列表。
+pub struct Roster<T>{
+    rows:Vec<(String,T)>,
+    lookup:NameMap<String,usize>,
+}
+impl<T> Default for Roster<T>{
+    fn default()->Self{Table::new().into()}
+}
+impl<T> From<Table<T>> for Roster<T>{
+    fn from(rows:Table<T>)->Self{
+        let rows:Vec<_>=rows.into_iter().collect();
+        let lookup=rows.iter().enumerate().map(|(i,(name,_))|(name.clone(),i)).collect();
+        Self{rows,lookup}
+    }
+}
+impl<T> Roster<T>{
+    pub fn get_key_value(&self,name:&str)->Option<(&String,&T)>{
+        self.lookup.get(name).map(|&i|{let (name,row)=&self.rows[i];(name,row)})
+    }
+    pub fn get(&self,name:&str)->Option<&T>{self.lookup.get(name).map(|&i|&self.rows[i].1)}
+    pub fn get_mut(&mut self,name:&str)->Option<&mut T>{self.lookup.get(name).map(|&i|&mut self.rows[i].1)}
+    pub fn contains_key(&self,name:&str)->bool{self.lookup.contains_key(name)}
+    pub fn len(&self)->usize{self.rows.len()}
+    pub fn is_empty(&self)->bool{self.rows.is_empty()}
+    pub fn iter(&self)->RosterIter<'_,T>{self.rows.iter().map(|(name,row)|(name,row))}
+    pub fn keys(&self)->impl DoubleEndedIterator<Item=&String>+ExactSizeIterator+Clone{self.rows.iter().map(|(name,_)|name)}
+    pub fn values(&self)->impl DoubleEndedIterator<Item=&T>+ExactSizeIterator+Clone{self.rows.iter().map(|(_,row)|row)}
+    pub fn values_mut(&mut self)->impl DoubleEndedIterator<Item=&mut T>{self.rows.iter_mut().map(|(_,row)|row)}
+}
+type RosterIter<'a,T>=std::iter::Map<std::slice::Iter<'a,(String,T)>,fn(&'a (String,T))->(&'a String,&'a T)>;
+impl<'a,T> IntoIterator for &'a Roster<T>{
+    type Item=(&'a String,&'a T);
+    type IntoIter=RosterIter<'a,T>;
+    fn into_iter(self)->Self::IntoIter{self.iter()}
+}
+impl<'a,T> IntoIterator for &'a mut Roster<T>{
+    type Item=(&'a String,&'a mut T);
+    type IntoIter=std::iter::Map<std::slice::IterMut<'a,(String,T)>,fn(&'a mut (String,T))->(&'a String,&'a mut T)>;
+    fn into_iter(self)->Self::IntoIter{self.rows.iter_mut().map(|(name,row)|(name,row))}
+}
+impl<T,Q:AsRef<str>+?Sized> Index<&Q> for Roster<T>{
+    type Output=T;
+    fn index(&self,name:&Q)->&T{self.get(name.as_ref()).expect("no entry found for key")}
+}
+impl<'de,T:serde::Deserialize<'de>> serde::Deserialize<'de> for Roster<T>{
+    fn deserialize<D:serde::Deserializer<'de>>(input:D)->Result<Self,D::Error>{Table::deserialize(input).map(Self::from)}
+}
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
@@ -23,7 +97,7 @@ pub struct Population{
     // 全引擎唯一的人名表。调度时整份借出，只加一次引用计数。
     names:Arc<Vec<String>>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
-    lookup:HashMap<String,Person>,
+    lookup:NameMap<String,Person>,
     // 读入的编号不是从零起逐一相连。
     misplaced:bool,
 }
@@ -46,6 +120,38 @@ impl Population{
     }
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
+    pub(crate) fn who(&self,i:Person)->Who<'_>{Who{i,name:self.name(i)}}
+}
+// 已经认定的一个人。编号与名字一起传，后面取本人记录不再按名反查。只由人员表发出。
+#[derive(Copy,Clone)]
+pub struct Who<'a>{i:Person,name:&'a str}
+impl<'a> Who<'a>{
+    pub(crate) fn i(self)->Person{self.i}
+    pub(crate) fn name(self)->&'a str{self.name}
+}
+impl std::ops::Deref for Who<'_>{
+    type Target=str;
+    fn deref(&self)->&str{self.name}
+}
+// 指明一个人的凭据。只有名字时查一次散列表，已经认定的人直接沿用。
+pub trait Whom<'a>:Copy{
+    fn seek(self,people:&Population)->Option<Who<'a>>;
+    fn whom(self,people:&Population)->Who<'a>{self.seek(people).expect("unknown actor")}
+}
+impl<'a> Whom<'a> for Who<'a>{
+    fn seek(self,_:&Population)->Option<Who<'a>>{Some(self)}
+}
+impl<'a> Whom<'a> for &'a str{
+    fn seek(self,people:&Population)->Option<Who<'a>>{people.locate(self).map(|i|Who{i,name:self})}
+}
+impl<'a> Whom<'a> for &'a String{
+    fn seek(self,people:&Population)->Option<Who<'a>>{self.as_str().seek(people)}
+}
+impl<'a> Whom<'a> for &'a &'a str{
+    fn seek(self,people:&Population)->Option<Who<'a>>{(*self).seek(people)}
+}
+impl<'a> Whom<'a> for &'a &'a String{
+    fn seek(self,people:&Population)->Option<Who<'a>>{self.as_str().seek(people)}
 }
 impl Population{
     // 按存下的编号还原。编号有缺口、重复或重名时照样排好，由整盘核验报出。
@@ -53,7 +159,7 @@ impl Population{
         rows.sort_by_key(|row|row.0);
         let slots=rows.iter().enumerate().all(|(i,row)|row.0.0==i);
         let (names,rows):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
-        let lookup:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
+        let lookup:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
         let misplaced=!slots||lookup.len()!=names.len();
         Self{names:Arc::new(names),rows,lookup,misplaced}
     }
@@ -67,6 +173,13 @@ impl Index<Person> for Population{
 }
 impl IndexMut<Person> for Population{
     fn index_mut(&mut self,i:Person)->&mut Actor{&mut self.rows[i.0]}
+}
+impl Index<Who<'_>> for Population{
+    type Output=Actor;
+    fn index(&self,who:Who<'_>)->&Actor{&self.rows[who.i.0]}
+}
+impl IndexMut<Who<'_>> for Population{
+    fn index_mut(&mut self,who:Who<'_>)->&mut Actor{&mut self.rows[who.i.0]}
 }
 impl Index<&str> for Population{
     type Output=Actor;
@@ -94,7 +207,7 @@ const SLOT:&str="person_slot";
 #[derive(Default)]
 pub struct Geography{
     pub names:Vec<String>,
-    pub by_name:HashMap<String,Site>,
+    pub by_name:NameMap<String,Site>,
     pub adjacent:Vec<Vec<Site>>,
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
@@ -104,7 +217,7 @@ pub struct Geography{
     pub chain:Vec<Vec<Site>>,
     pub sources:Vec<(Site,Source)>,
     // 存量单元 → 各存量在取用点表中首次出现的一行。多个取用点共用一份存量，只查不遍历。
-    stocks:HashMap<String,Vec<(String,Tap)>>,
+    stocks:NameMap<String,Vec<(String,Tap)>>,
 }
 
 impl Geography{
@@ -118,10 +231,10 @@ impl Geography{
     }
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.places.keys().cloned().collect();
-        let by_name:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
+        let by_name:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
         let mut direct=vec![vec![];names.len()];
         let mut sources=Vec::new();
-        let mut stocks=HashMap::<String,Vec<(String,Tap)>>::new();
+        let mut stocks=NameMap::<String,Vec<(String,Tap)>>::default();
         for (place,rows) in &c.sources{
             let site=by_name[place];
             for row in rows{
@@ -167,7 +280,7 @@ pub struct Good(pub usize);
 pub struct Products{
     pub plain:Vec<bool>,
     pub names:Vec<String>,
-    pub id:HashMap<String,Good>,
+    pub id:NameMap<String,Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
     pub fuel:Vec<bool>,
@@ -189,7 +302,7 @@ pub struct Products{
 impl Products{
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.items.keys().cloned().collect();
-        let id:HashMap<_,_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let id:NameMap<_,_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
         let mut vessel=vec![false;names.len()];
         let mut made=vessel.clone();
         let mut solid=vessel.clone();

@@ -48,7 +48,7 @@ impl Lot {
             (self.instance.is_none()||self.holding.as_deref()==p.stow["carryKind"].as_str())
     }
     // 归户给家人吃用的散货才通知同户。放回工具、容器不改变食物候选。
-    pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::body::Table<crate::data::Item>,products:&crate::index::Products)->bool{
+    pub(crate) fn for_home(&self,id:&str,body:&Body,items:&crate::index::Roster<crate::data::Item>,products:&crate::index::Products)->bool{
         if !self.loose||self.place.is_some()||self.owner!=id{return false;}
         if let (Some(g),Some(food))=(self.good,products.nourishing.get(&body.species)){
             return !products.vessel[g.0]&&!products.medium[g.0]&&food[g.0];

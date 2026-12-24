@@ -25,7 +25,7 @@ impl crate::view::SubjectiveView<'_>{
 
     // knownSupplies 先按地点展开 tapsKnown，再用非空 homeKnown 整处覆盖。
     // 有针对某需要的亲身尝试时，调用者仍优先读该条记录。
-    pub(crate) fn home_supply<'a>(&'a self,items:&crate::body::Table<crate::data::Item>,
+    pub(crate) fn home_supply<'a>(&'a self,items:&crate::index::Roster<crate::data::Item>,
         products:&'a crate::index::Products,p:&Parameters,site:Site,need:usize)->(bool,Option<&'a str>){
         let held=self.lots.iter().map(|(_,l)|(l.resource.as_str(),l.good));
         let stored=self.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(p,self.minute))

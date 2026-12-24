@@ -19,7 +19,7 @@ mod market_day;
 mod market_roads;
 #[cfg(test)]
 mod expiry;
-use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
+use crate::{body::{ratio,Need,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
 use crate::{capability::{ActorCap,LocalOfferBook},game::{Agreement,Experience},index::Site};
 
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
@@ -55,7 +55,7 @@ pub(crate) struct Belief<'a>{
     goods:goods::GoodsIndex,
     scale:i64,
     tools:&'a [String],
-    recipes:&'a Table<crate::data::Recipe>,
+    recipes:&'a crate::index::Roster<crate::data::Recipe>,
     craft:std::cell::OnceCell<Vec<(&'a str,&'a crate::data::Recipe,i64)>>,
     town:Option<Site>,
     local_town:Option<Site>,
@@ -66,7 +66,7 @@ pub(crate) struct Belief<'a>{
     location:Site,
     room:i64,
     memories:&'a [Experience],
-    items:&'a Table<Item>,
+    items:&'a crate::index::Roster<Item>,
     parameters:&'a Parameters,
     day:i64,
     home:&'a str,

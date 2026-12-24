@@ -54,7 +54,7 @@ mod quantity {
 // 全账遍历、存档及恢复校验都保留原来的两层字典序。
 #[derive(Deserialize)]
 #[serde(transparent)]
-pub struct Accounts<T>(std::collections::HashMap<String,Table<T>>);
+pub struct Accounts<T>(crate::index::NameMap<String,Table<T>>);
 impl<T> Default for Accounts<T>{
     fn default()->Self{Self(Default::default())}
 }
@@ -96,7 +96,7 @@ pub struct Owner(u32);
 #[derive(Default)]
 struct OwnerIndex{
     names:Vec<String>,
-    by_name:std::collections::HashMap<String,u32>,
+    by_name:crate::index::NameMap<String,u32>,
 }
 
 #[derive(Serialize, Default,serde::Deserialize)]
@@ -121,10 +121,10 @@ pub struct Ledger {
     revision:u64,
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     #[serde(skip)]
-    packed:std::cell::RefCell<std::collections::HashMap<String,Table<Vec<crate::index::Good>>>>,
+    packed:std::cell::RefCell<crate::index::NameMap<String,Table<Vec<crate::index::Good>>>>,
     // 户名 → 正从该户取料做工的人。只按户名查，不遍历。
     #[serde(skip)]
-    watchers:std::collections::HashMap<String,BTreeSet<Person>>,
+    watchers:crate::index::NameMap<String,BTreeSet<Person>>,
     // 人 → 登记过的各户，收工时据此撤登记。
     #[serde(skip)]
     watching:std::collections::BTreeMap<Person,Vec<String>>,
@@ -249,7 +249,7 @@ impl Ledger {
     pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){self.pending.extend(rest);}
     // 正反两张登记表都须与按当刻状态重建的结果相同。
     pub(crate) fn watches(&self,expected:std::collections::BTreeMap<Person,Vec<String>>)->bool{
-        let mut readers=std::collections::HashMap::<String,BTreeSet<Person>>::new();
+        let mut readers=crate::index::NameMap::<String,BTreeSet<Person>>::default();
         for (&i,owners) in &expected{
             for owner in owners{readers.entry(owner.clone()).or_default().insert(i);}
         }

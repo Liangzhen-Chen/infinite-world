@@ -73,7 +73,7 @@ impl<'a> PaymentStock<'a>{
 #[derive(Default,serde::Deserialize)]
 #[serde(transparent)]
 pub struct Offers{
-    rows:std::collections::HashMap<String,Offer>,
+    rows:crate::index::NameMap<String,Offer>,
     #[serde(skip)]
     book:OfferIndex,
 }
@@ -402,9 +402,9 @@ type MakerCheck=(crate::ledger::Owner,u64,Option<MobileCheck>,Result<(),Refusal>
 // 只存可重算的核验结果，丢掉也不改变任何结算。按单号只查不遍历，撤单、到期和读档时清掉。
 #[derive(Default)]
 pub(crate) struct WorkerScratch{
-    checked:std::cell::RefCell<std::collections::HashMap<String,MakerCheck>>,
+    checked:std::cell::RefCell<crate::index::NameMap<String,MakerCheck>>,
     #[cfg(test)]
-    checked_counts:std::cell::RefCell<std::collections::HashMap<String,(usize,usize)>>,
+    checked_counts:std::cell::RefCell<crate::index::NameMap<String,(usize,usize)>>,
 }
 impl WorkerScratch{
     fn checked(&self,key:&str)->Option<MakerCheck>{self.checked.borrow().get(key).copied()}
