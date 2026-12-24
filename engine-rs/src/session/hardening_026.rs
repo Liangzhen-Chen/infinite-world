@@ -87,6 +87,7 @@ fn missing_equipment_defers_first_entry_and_next_market_can_restore(){
     let ids=routes[0]["party"].as_array().unwrap().iter().map(|p|p["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     assert!(ids.iter().all(|id|s.game.actors().find(id).is_none()));
     s.game.verify_invariants(&s.data).unwrap();
+    s.game.caravan_audit(&s.data);
     roundtrip(&mut s);
     // 同一批真实外仓物资经账本调拨补足；同步外仓分配基准，全球实物总量保持不变。
     let other=routes.iter().enumerate().skip(1).find(|(_,r)|r["warehouse"][&good].as_i64().unwrap_or(0)>quota*(ids.len() as i64+1)).unwrap().0;

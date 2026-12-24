@@ -16,6 +16,7 @@ mod motion;
 mod metrics;
 mod menu;
 mod view;
+mod capability;
 mod spatial;
 mod action;
 mod wear;
