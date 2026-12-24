@@ -90,16 +90,19 @@ try{
   const manifestIds=[...locals,...routes.flatMap(r=>r.party.map(p=>p.id))];
   assert.equal(new Set(manifestIds).size,manifestIds.length);
   const visitors=[];
+  const period=market.periodDays*c.day;
   for(const route of routes){
     const first=Math.ceil((Math.floor(c.at/c.day)+route.journeyDays)/market.periodDays)*market.periodDays*c.day;
     assert.ok(first>=c.day);
     for(const {id} of route.party){
       assert.ok(!locals.includes(id)&&!visitors.includes(id));
       if(minute<first){assert.ok(!Object.hasOwn(state.actors,id));continue;}
+      // 缺装或体能不足的首达顺延到下一集日，此前名下不得有任何实物。
+      if(!Object.hasOwn(state.actors,id)){assert.ok(!Object.hasOwn(state.ledger.goods,id));continue;}
       visitors.push(id);
       const v=state.actors[id].visit;
-      assert.equal(v.first,first);
-      assert.ok(v.entered>=first&&v.entered<=minute);
+      assert.ok(v.first>=first&&v.first%period===0);
+      assert.ok(v.entered>=v.first&&v.entered<=minute);
       if(v.departed!==null){
         assert.ok(v.departed>=v.entered&&v.departed<=minute);
         assert.equal(state.actors[id].site,route.gate);
