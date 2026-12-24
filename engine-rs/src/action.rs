@@ -306,7 +306,7 @@ impl Game {
             "sleep"=>Ok((Action::Sleep,v.body.sleep(c.day).ok_or("why_not_tired")?)),
             "walk"=>{
                 let place=&t["place"];
-                let (minutes,landing)=c.walk(actor.site(),actor.pos(),place,self.minute,v.speed)?;
+                let (minutes,landing)=c.walk_in(&self.travel,actor.site(),actor.pos(),place,self.minute,v.speed)?;
                 Ok((Action::Walk{place:place.clone(),landing},minutes.max(1)))
             }
             "take"=>{

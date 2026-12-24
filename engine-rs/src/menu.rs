@@ -121,7 +121,7 @@ impl Game {
                         let Some(p)=c.places.get(place) else{return false;};
                         let from=&c.places[v.site];
                         if p.town!=from.town && p.town.as_deref()!=Some(place)&&!disclosed.contains(&c.geo.by_name[place]){return false;}
-                        c.walk(v.site,actor.pos(),place,self.minute,v.speed).is_ok()
+                        c.walk_in(&self.travel,v.site,actor.pos(),place,self.minute,v.speed).is_ok()
                     }).map(|s|s.to_string()).collect(),
                     "id"|"obligation"=>self.known_agreements(id).filter(|r|match op{
                         "obligation.accept"=>r.status=="open"&&r.issuer!=id,

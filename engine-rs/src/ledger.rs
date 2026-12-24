@@ -438,8 +438,6 @@ impl Ledger {
         self.mark(owner);
         self.revision+=1;
         self.packed.get_mut().remove(owner);
-        // 终止和重塑会直接移交整批财物，旧交货判断全部失效。
-        if !add{for v in &mut self.versions{*v+=1;}}
         let Some(row)=self.goods.get(owner) else{return};
         for (key,l) in row{
             if let Some(site)=&l.place{

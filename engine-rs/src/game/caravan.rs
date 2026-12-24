@@ -93,10 +93,10 @@ impl Actor{
 }
 
 impl Game{
-    fn caravan_return(c:&County,r:&Route,site:&str,pos:&Cell,motion:crate::motion::Motion,close:i64,until:i64,mass:i128)->Result<(),Refusal>{
+    fn caravan_return(c:&County,memo:&crate::travel::TravelMemo,r:&Route,site:&str,pos:&Cell,motion:crate::motion::Motion,close:i64,until:i64,mass:i128)->Result<(),Refusal>{
         if mass>i128::from(motion.capacity){return Err("why_too_heavy");}
         let speed=motion.speed(&c.parameters.speed,c.scale,mass);
-        let (dt,_)=c.walk(site,pos,&r.gate,close,speed).map_err(|why|if why==DENIED{"why_too_heavy"}else{why})?;
+        let (dt,_)=c.walk_in(memo,site,pos,&r.gate,close,speed).map_err(|why|if why==DENIED{"why_too_heavy"}else{why})?;
         if close.checked_add(dt).is_none_or(|due|due>=until){return Err("why_too_heavy");}
         Ok(())
     }
@@ -109,7 +109,7 @@ impl Game{
         let a=&self.actors[id];
         let Some(close)=a.departure(c) else{return Ok(());};
         let r=&c.routes[c.visitors[id].route.ok_or(UNKNOWN)?];
-        Self::caravan_return(c,r,a.site(),a.pos(),motion,close,a.visit.as_ref().unwrap().entered+c.day,mass)
+        Self::caravan_return(c,&self.travel,r,a.site(),a.pos(),motion,close,a.visit.as_ref().unwrap().entered+c.day,mass)
     }
 
     pub(crate) fn caravan_continuation(&self,c:&County,id:&str)->bool{
@@ -166,10 +166,10 @@ impl Game{
             let close=self.minute+c.parameters.market.close_minute;
             let fits=|mass|{
                 let speed=motion.speed(&c.parameters.speed,c.scale,mass);
-                let (dt,landing)=c.walk(a.site(),a.pos(),market,self.minute,speed)
+                let (dt,landing)=c.walk_in(&self.travel,a.site(),a.pos(),market,self.minute,speed)
                     .map_err(|why|if why==DENIED{"why_too_heavy"}else{why})?;
                 if self.minute+dt>=close{return Err("why_too_heavy");}
-                Self::caravan_return(c,r,market,&landing,motion,close,self.minute+c.day,mass)
+                Self::caravan_return(c,&self.travel,r,market,&landing,motion,close,self.minute+c.day,mass)
             };
             match fits(gear){Ok(())=>{},Err("why_too_heavy")=>return Ok(false),Err(why)=>return Err(why)}
             // 搜索始终保留已实走核验通过的下界，货量向下取整后仍重新核验。
@@ -329,7 +329,7 @@ impl Game{
         let dest=if returning{&r.gate}else{t.market.as_ref().ok_or(UNKNOWN)?};
         if a.site()!=dest{
             let speed=a.motion(c,&a.body).speed(&c.parameters.speed,c.scale,self.ledger.mass(c,id));
-            if let Ok((dt,landing))=c.walk(a.site(),a.pos(),dest,now,speed){
+            if let Ok((dt,landing))=c.walk_in(&self.travel,a.site(),a.pos(),dest,now,speed){
                 return self.begin(c,id,Action::Walk{place:dest.clone(),landing},now+dt.max(1));
             }
             self.wake(id,now+alarm.unwrap_or(c.day));

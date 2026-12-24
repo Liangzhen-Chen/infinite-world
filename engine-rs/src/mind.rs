@@ -907,7 +907,7 @@ impl Game{
         // 备货与途中补给共用脚下器具装载投影。补给可取盛物器具，待售不可。
         let route=recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
             v.speed=v.motion.speed(&c.parameters.speed,c.scale,mass());
-            c.journey(a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
+            c.journey_in(Some(&self.travel),a.location(),a.pos(),market,v.minute,v.speed).ok().map(|(dt,cell)|(market,dt.max(1),cell))
         });
         drop(itinerary);
         let packing_enabled=commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some()));
@@ -958,7 +958,7 @@ impl Game{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
                 return Ok((*time,cell.clone()));
             }
-            c.journey(a.location(),a.pos(),site,v.minute,v.speed)
+            c.journey_in(Some(&self.travel),a.location(),a.pos(),site,v.minute,v.speed)
         };
         let felt=|i:usize|{
             let n=&v.body.needs[i];
