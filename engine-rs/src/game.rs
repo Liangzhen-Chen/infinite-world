@@ -6,6 +6,8 @@ mod observation;
 pub(crate) use observation::chronicle::{Journal,Event,Use,Change,Seen,PriceKey,Stamp};
 pub(crate) mod regrowth;
 mod invariants;
+#[cfg(test)]
+mod scale_bench;
 
 use crate::index::{Person,Population,Site};
 use crate::scheduler::Rejection;
@@ -275,17 +277,13 @@ pub struct Game {
     due: BTreeMap<i64,Vec<Person>>,
     #[serde(skip)]
     dependent:BTreeSet<Person>,
-    // 离家做工只接触本人随身和当地自有货，场地工具由静态表定义。
-    // 只缓存本次活动已核验的账本版本，回家、停止或读档时仍须重新验料。
-    #[serde(skip)]
-    checked_inputs:BTreeMap<Person,u64>,
 }
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, names:Default::default(), metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:c.abandoned.clone(),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:vec![], halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),checked_inputs:BTreeMap::new(),stopped:false,watch_seat:None,panicked:false,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -376,17 +374,13 @@ impl Game {
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
     pub fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
     pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
-    pub(crate) fn input_version(&self,c:&County,i:Person)->Option<u64>{
-        let a=&self.actors[i];
-        if a.home.as_ref()==Some(a.site())&&!a.body.household.is_empty(){return None;}
-        Some(self.ledger.version(*c.agent_names.get(self.actors.name(i))?))
+    // 取走待核的做工者。登记撤下后残留的人不再核。
+    pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{
+        let mut pending=self.ledger.take_pending();
+        pending.retain(|i|self.dependent.contains(i));
+        pending
     }
-    pub(crate) fn inputs_current(&self,c:&County,i:Person)->bool{
-        self.checked_inputs.get(&i).is_some_and(|&v|self.input_version(c,i)==Some(v))
-    }
-    pub(crate) fn checked_inputs(&mut self,c:&County,i:Person){
-        if let Some(version)=self.input_version(c,i){self.checked_inputs.insert(i,version);}
-    }
+    pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){self.ledger.requeue(rest);}
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
@@ -413,11 +407,21 @@ impl Game {
     fn track(&mut self,i:Person){
         let a=&self.actors[i];
         if let Some(x)=&a.activity{
-            if matches!(x.action,Action::Craft{..}){self.dependent.insert(i);}
+            if matches!(x.action,Action::Craft{..}){
+                self.dependent.insert(i);
+                self.ledger.watch(i,self.craft_accounts(i));
+            }
             self.due.entry(x.due).or_default().push(i);
         }else if let Some(at)=a.wake{
             self.due.entry(at).or_default().push(i);
         }
+    }
+
+    // 做工者当刻取料的各户，去重后按户名排列。登记与存读核验共用。
+    fn craft_accounts(&self,i:Person)->Vec<String>{
+        let a=&self.actors[i];
+        let owners:BTreeSet<_>=Ledger::read_accounts(self.actors.name(i),&a.body,a.site(),a.home.as_deref()).collect();
+        owners.into_iter().map(str::to_owned).collect()
     }
 
     fn untrack(&mut self,i:Person,at:i64){
@@ -445,7 +449,7 @@ impl Game {
         let i=self.actors.id(id);
         let x=self.actors[i].activity.take()?;
         self.untrack(i,x.due);
-        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);self.checked_inputs.remove(&i);}
+        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);self.ledger.unwatch(i);}
         Some(x)
     }
 
@@ -792,7 +796,7 @@ impl Game {
         self.occupants.clear();
         self.due.clear();
         self.dependent.clear();
-        self.checked_inputs.clear();
+        self.ledger.clear_watch();
         for i in self.actors.ids(){
             let a=&self.actors[i];
             if !a.lost&&!a.outside(){self.occupants.entry(a.site.clone()).or_default().insert(self.actors.name(i).to_owned());}
@@ -896,8 +900,9 @@ impl Game {
             }
         }
         self.actors=actors.into();
-        self.index_actors(c);
+        // 做工登记落在账本里，须先换上新账本再重建。
         self.ledger = ledger;
+        self.index_actors(c);
         self.fields=c.regrowth.open(c);
         // 开局在登记自主资格之后让同住者互报近况。
         for id in c.residents.keys(){self.meet(c,id);}

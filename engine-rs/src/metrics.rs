@@ -38,6 +38,8 @@ pub struct Counts {
     pub dressed:u64,
     pub used_tools:u64,
     pub craft_interrupted:u64,
+    // 每次为做工者重算一遍取料计入一次，供增长阶基准核对。
+    pub craft_rechecks:u64,
     pub craft:u64,
     pub post:u64,
     pub counter:u64,
