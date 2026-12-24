@@ -20,11 +20,12 @@ mod market_roads;
 #[cfg(test)]
 mod expiry;
 use crate::{body::{ratio,Need,Table,UNIT},data::{County,Item,Cell,Parameters},game::{Game,Action},ledger::{Refusal,Source,UNKNOWN},view::{SubjectiveView,Selection}};
-use crate::{game::Experience,index::Site};
+use crate::{capability::{ActorCap,LocalOfferBook},game::{Agreement,Experience},index::Site};
 
 // 主观决策只接收自己的体验和规则。可走的地点由已知地标及尚记得的经历投影，不转交异地存量。
-struct Belief<'a>{
-    game:&'a Game,
+// 世界、账本和全县挂单都不进这里，只留锁定本人的 cap 和锁定当前地点的 offer_book。
+pub(crate) struct Belief<'a>{
+    cap:ActorCap<'a>,
     county:&'a County,
     household_enabled:bool,
     packing_enabled:bool,
@@ -35,7 +36,7 @@ struct Belief<'a>{
     #[cfg(test)]
     builds:lazy_belief_023::Builds,
     view:SubjectiveView<'a>,
-    agreements:Vec<&'a crate::game::Agreement>,
+    agreements:Vec<&'a Agreement>,
     products:&'a crate::index::Products,
     usage:&'a crate::wear::Usage,
     nutrition:&'a [(String,Vec<i64>)],
@@ -50,7 +51,7 @@ struct Belief<'a>{
     margins:std::cell::OnceCell<Vec<std::cell::OnceCell<i128>>>,
     sale_limit:std::cell::Cell<Option<(crate::index::Good,i128)>>,
     prices:std::cell::RefCell<exchange::Prices>,
-    offer_book:&'a crate::trade::OfferIndex,
+    offer_book:LocalOfferBook<'a>,
     goods:goods::GoodsIndex,
     scale:i64,
     tools:&'a [String],
@@ -155,6 +156,7 @@ impl PendingOverlay{
     }
 }
 
+// 写事务守护，合法独占世界：提交覆盖层和过账都从这里走。Belief 借不到它。
 struct Decision<'a>{game:&'a mut Game,id:&'a str,pending:PendingOverlay}
 impl Drop for Decision<'_>{
     fn drop(&mut self){
@@ -557,9 +559,9 @@ impl Belief<'_>{
         if speed<=0{return Ok(None);}
         let core=SubjectiveView{id:v.id,site:v.site,body:v.body.clone(),motion:v.motion,lots:v.lots.clone(),
             here:v.here.iter().map(|s|crate::view::LocalStock{point:s.point,tap:s.tap,row:s.row,available:s.available}).collect(),
-            known:vec![],recalled:v.recalled.clone(),offers:self.game.visible_terms(c,v.id,v.site,&v.lots),speed,minute:v.minute};
-        let mut probe=self.game.believe_with_timing(c,core.id,core,self.recall.clone(),false,Some(mass))?;
-        if self.routes_ready{self.game.routes(c,self.view.id,&mut probe);}
+            known:vec![],recalled:v.recalled.clone(),offers:self.cap.visible_terms(c,&v.lots),speed,minute:v.minute};
+        let mut probe=self.cap.rebuild_belief(c,core,self,mass)?;
+        if self.routes_ready{self.cap.fill_routes(c,&mut probe);}
         let keep=match replay(&mut probe){Ok(keep)=>keep,Err(e) if crate::ledger::precondition(e)=>return Ok(None),Err(e)=>return Err(e)};
         match probe.check(){Ok(())=>{},Err(e) if crate::ledger::precondition(e)=>return Ok(None),Err(e)=>return Err(e)}
         Ok(keep.then_some(candidate))
@@ -812,35 +814,39 @@ impl Belief<'_>{
     }
 }
 
-impl Game{
-    fn choose_plan<'a>(&'a self,c:&'a County,id:&str,b:&mut Belief<'a>,intent:&mut work::Intent,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
+impl<'a> Belief<'a>{
+    fn choose_plan(&mut self,intent:&mut work::Intent,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
         use crate::phases::Phase;
-        if !b.routes_ready&&(after.is_some()||b.view.offers.iter().any(|o|!o.mine)||b.requires_route()){
-            let _span=Phase::Travel.start();self.routes(c,id,b);
+        let (cap,c)=(self.cap,self.county);
+        if !self.routes_ready&&(after.is_some()||self.view.offers.iter().any(|o|!o.mine)||self.requires_route()){
+            let _span=Phase::Travel.start();cap.fill_routes(c,self);
         }
         let local=Phase::LocalChoice.start();
-        let choice=match after{Some(state)=>b.after_talk(intent,state.clone()),None=>b.evaluate(intent)};
-        drop(local);b.check()?;
+        let choice=match after{Some(state)=>self.after_talk(intent,state.clone()),None=>self.evaluate(intent)};
+        drop(local);self.check()?;
         match choice{
             Some(plan)=>Ok(Some(plan)),
             None=>{
                 *intent=work::Intent{resume:intent.resume.take(),..Default::default()};
-                let travel=Phase::Travel.start();self.routes(c,id,b);drop(travel);
+                let travel=Phase::Travel.start();cap.fill_routes(c,self);drop(travel);
                 let _span=Phase::FullChoice.start();
-                let choice=b.evaluate(intent);b.check()?;Ok(choice)
+                let choice=self.evaluate(intent);self.check()?;Ok(choice)
             }
         }
     }
+}
+
+impl Game{
     fn walk_tool(&self,c:&County,id:&str,b:&Belief<'_>,place:&str,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
+        debug_assert_eq!(id,b.view.id);
         b.checked_tool(c,place,|probe|{
-            let game=probe.game;let county=probe.county;
-            let plan=game.choose_plan(county,id,probe,&mut work::Intent::default(),after)?;
+            let plan=probe.choose_plan(&mut work::Intent::default(),after)?;
             Ok(matches!(plan,Some(Plan::Start(Action::Walk{place:ref next,..},_)) if next==place))
         })
     }
     fn agreement_tool(&self,c:&County,id:&str,b:&Belief<'_>,place:&str)->Result<Option<Plan>,Refusal>{
-        b.checked_tool(c,place,|probe|Ok(matches!(probe.game.agreement_step(probe.county,id,probe),
-            Some(agreements::Step::Go(Action::Walk{place:ref next,..},_)) if next==place)))
+        debug_assert_eq!(id,b.view.id);
+        b.checked_tool(c,place,|probe|Ok(probe.cap.agreement_walk(probe.county,probe).is_some_and(|next|next==place)))
     }
     // 现金交割已落账，只在集市营业、本人未忙且确有下一笔买卖时提前醒来。
     pub(crate) fn cash_continuation(&self,c:&County,id:&str)->bool{
@@ -850,7 +856,7 @@ impl Game{
         a.departure(c).is_some()&&self.caravan_continuation(c,id)
     }
 
-    fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
+    pub(crate) fn available_crafts<'a>(&self,c:&'a County,id:&str)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let a=&self.actors()[id];
         let mut skills:Vec<(&str,Option<i64>)>=Vec::new();
         c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
@@ -885,11 +891,17 @@ impl Game{
         self.believe_with_timing(c,id,v,recall,false,None)
     }
 
+    // 同一人换一份负重重做感知，沿用原来的记忆投影。世界由本人句柄转来，感知自身不持有。
+    pub(crate) fn rebelieve<'a>(&'a self,c:&'a County,id:&'a str,v:SubjectiveView<'a>,prior:&'a Belief<'_>,load:i128)->Result<Belief<'a>,Refusal>{
+        self.believe_with_timing(c,id,v,prior.recall.clone(),false,Some(load))
+    }
+
     fn believe_with_timing<'a>(&'a self,c:&'a County,id:&'a str,mut v:SubjectiveView<'a>,recall:RecallView<'a>,projection:bool,load:Option<i128>)->Result<Belief<'a>,Refusal>{
         use crate::phases::Phase;
         // 完整投影才记分项；覆盖层重建由调用处的 Memory 计时。
         let detail=|phase:Phase|projection.then(||phase.start()).flatten();
         let a=&self.actors()[id];
+        let cap=ActorCap::new(self,id);
         let hours=c.parameters.market.hours(self.minute,c.day);
         let open=hours.1.is_some();
         let visit=open||recall.remembers_market(&c.parameters,self.minute);
@@ -905,7 +917,7 @@ impl Game{
         let mut picking=vec![];
         let itinerary=detail(Phase::Itinerary);
         let carried=load.map_or_else(std::cell::OnceCell::new,std::cell::OnceCell::from);
-        let mass=||*carried.get_or_init(||self.ledger().mass(c,id));
+        let mass=||*carried.get_or_init(||cap.carried_mass(c));
         // 备货与途中补给共用脚下器具装载投影。补给可取盛物器具，待售不可。
         let route=recall.market.filter(|&m|visit&&m!=a.location()&&v.lots.iter().any(|(_,l)|l.place.is_some())).and_then(|market|{
             v.speed=v.motion.speed(&c.parameters.speed,c.scale,mass());
@@ -930,10 +942,10 @@ impl Game{
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
         let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
-        Ok(Belief{game:self,county:c,household_enabled,packing_enabled,skills_enabled,orders,mass:carried,load,
+        Ok(Belief{cap,county:c,household_enabled,packing_enabled,skills_enabled,orders,mass:carried,load,
             #[cfg(test)]
             builds:lazy_belief_023::Builds::new(),
-            household:Default::default(),unavailable:Default::default(),agreements,offer_book:self.book(),view:v,supply_contract:supply,
+            household:Default::default(),unavailable:Default::default(),agreements,offer_book:LocalOfferBook::seen_by(self.book(),&v),view:v,supply_contract:supply,
             daily:Default::default(),next_need:Default::default(),margins:Default::default(),prices:Default::default(),
             filled:Default::default(),local_town,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),goods:Default::default(),
@@ -946,7 +958,7 @@ impl Game{
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
-    fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
+    pub(crate) fn routes<'a>(&'a self,c:&'a County,id:&str,belief:&mut Belief<'a>){
         if belief.routes_ready{return;}
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
@@ -1178,7 +1190,7 @@ impl Decision<'_>{
             // 没有本地急需、本人待答还价或到家交货时，赶集分支必定要求路线。
             // 在第一遍估价前准备它，避免先生成一份随即丢弃的挂单计划。
             let after=sold.take();
-            let plan=game.choose_plan(c,id,&mut belief,&mut intent,after.as_ref())?.ok_or(UNKNOWN)?;
+            let plan=belief.choose_plan(&mut intent,after.as_ref())?.ok_or(UNKNOWN)?;
             // 出门前只拿目的地确能用的作业工具，取件仍需逐笔过账。
             let plan=if let Plan::Start(Action::Walk{place,..},_)=&plan{
                 game.walk_tool(c,id,&belief,place,after.as_ref())?.unwrap_or(plan)
@@ -1232,7 +1244,7 @@ impl Decision<'_>{
                 if game.metrics.trace.is_some(){
                     for &(key,l) in &v.lots{
                         if l.owner!=id||!c.items.get(&l.resource).is_some_and(|it|!it.fits.is_empty()){continue;}
-                        let load=game.ledger().contents(c,id,key,1).ok().map(|legs|legs.into_iter().map(|a|(a.resource,a.qty)).collect::<Vec<_>>());
+                        let load=b.cap.contents(c,key).ok().map(|legs|legs.into_iter().map(|a|(a.resource,a.qty)).collect::<Vec<_>>());
                         pieces.push((&l.resource,key,l.qty,load,b.sale_lot(key,l)));
                         let g=b.products.id[&l.resource];
                         stock.push((&l.resource,b.owned(&l.resource),b.wants(g),b.reserve_goods(g),b.surplus(&l.resource),b.ready_to_sell(g)));
@@ -1290,10 +1302,10 @@ impl Decision<'_>{
                     let a=&game.actors()[id];
                     let v=&belief.view;
                     if c.geo.town[a.location().0]!=c.geo.town[c.geo.by_name[place].0]{
-                        let held:Vec<_>=game.ledger().carried(id).map(|l|(&l.purpose,&l.resource,&l.key,l.qty)).collect();
+                        let held:Vec<_>=belief.cap.carried().map(|l|(&l.purpose,&l.resource,&l.key,l.qty)).collect();
                         let levels:Vec<_>=a.body.needs.iter().enumerate().map(|(i,n)|
                             (&n.status,a.anchor.as_ref().map_or(n.severity,|(_,s)|s[i]),v.body.needs[i].severity)).collect();
-                        let mass=game.ledger().mass(c,id);
+                        let mass=belief.cap.carried_mass(c);
                         let speed=a.motion(c,&a.body).speed(&c.parameters.speed,c.scale,mass);
                         eprintln!("DEPART {}",serde_json::json!({"at":game.minute,"id":id,"from":a.site(),"pos":a.pos(),
                             "to":place,"minutes":duration,"settled":a.anchor.as_ref().map_or(a.settled,|(t,_)|*t),

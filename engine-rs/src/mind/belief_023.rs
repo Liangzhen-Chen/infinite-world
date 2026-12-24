@@ -12,7 +12,7 @@ impl<'a> Belief<'a>{
             self.builds.built(0);
             let mut pantry=Vec::new();
             let kin=if self.household_enabled{
-                let kin=self.game.household(self.county,self.view.id);
+                let kin=self.cap.household_kin(self.county);
                 pantry.reserve(self.view.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
                     self.view.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
                 self.view.inventory(self.county,&kin,|g,q|pantry.push((g,q)));
@@ -45,7 +45,7 @@ impl<'a> Belief<'a>{
             let _span=Phase::Skills.start();
             #[cfg(test)]
             self.builds.built(3);
-            if self.skills_enabled{self.game.available_crafts(self.county,self.view.id)}else{vec![]}
+            if self.skills_enabled{self.cap.available_crafts(self.county)}else{vec![]}
         })
     }
     pub(super) fn filled(&self)->Result<&Vec<(usize,crate::index::Good)>,Refusal>{
@@ -54,7 +54,7 @@ impl<'a> Belief<'a>{
             #[cfg(test)]
             self.builds.built(2);
             // project_vessels 管理 packed 的唯一借用；这里不另借 packed。
-            if self.packing_enabled{self.game.ledger().project_vessels(self.county,&self.view.lots)}else{Ok(vec![])}
+            if self.packing_enabled{self.cap.project_vessels(self.county,&self.view.lots)}else{Ok(vec![])}
         }).as_ref().map_err(|e|*e)
     }
     pub(super) fn harvest(&self)->Result<&Vec<(Draw<'a>,i64,&'a str,i64)>,Refusal>{
@@ -77,8 +77,8 @@ impl<'a> Belief<'a>{
                         v.lots.iter().any(|(_,l)|l.good.is_some_and(|k|c.products.made[k.0])&&l.place.is_none())))
                     &&!assigned{continue;}
                 if row.vessel&&!v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|k|c.products.container[k.0])){continue;}
-                let mut qty=match self.game.limit_at(c,id,row,s.available,||(v.motion,
-                    *self.mass.get_or_init(||self.game.ledger().mass(c,id)))){
+                let mut qty=match self.cap.limit_at(c,row,s.available,||(v.motion,
+                    *self.mass.get_or_init(||self.cap.carried_mass(c)))){
                     Ok(n)=>n,Err(e) if crate::ledger::precondition(e)=>continue,Err(e)=>return Err(e)
                 };
                 if row.vessel&&self.order_active{
@@ -107,7 +107,7 @@ impl<'a> Belief<'a>{
             self.view.lots.iter().filter(|(k,l)|l.owner==id&&l.place.is_none()&&
                 (!l.loose||l.good.is_some_and(|g|self.products.container[g.0]))&&
                 (!l.loose&&l.holding.as_deref()!=self.parameters.stow["carryKind"].as_str()||
-                    !self.game.can_pay(self.county,id,k,l))).map(|(k,_)|k.as_str()).collect()
+                    !self.cap.can_pay(self.county,k,l))).map(|(k,_)|k.as_str()).collect()
         })
     }
     // 内层候选函数可提前终止，但 Err 始终留在原 Result 中，绝不替换成空组件。

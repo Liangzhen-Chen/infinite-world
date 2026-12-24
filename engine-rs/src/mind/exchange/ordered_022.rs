@@ -16,7 +16,7 @@ impl<'v,'a,'f> Ordered<'v,'a,'f>{
         let rows=b.view.offers.as_slice();
         debug_assert!(rows.windows(2).all(|w|w[0].id<w[1].id));
         let mut result=Self{rows,heap:Vec::new(),accept,compare};
-        for (&(give,want),ids) in b.offer_book.place_pairs(b.view.site){
+        for (&(give,want),ids) in b.offer_book.place_pairs(){
             if !related(give,want){continue;}
             let mut source=Source{ids,next:0,head:0};
             if result.advance(&mut source){result.push(source);}

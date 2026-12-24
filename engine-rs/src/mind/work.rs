@@ -623,7 +623,7 @@ impl<'a> Belief<'a>{
         let mut orders=Vec::new();
         if let Some(job)=self.recall.job(){orders.push((0,job));}
         else{
-            for (&(_,want),ids) in crate::capability::LocalOfferBook::seen_by(self.offer_book,v).place_pairs(){
+            for (&(_,want),ids) in self.offer_book.place_pairs(){
                 if !self.products.made[want.0]||!self.craft().iter().any(|(_,r,_)|
                     r.outputs.iter().any(|o|self.products.id[&o.resource]==want)){continue;}
                 for id in ids{
