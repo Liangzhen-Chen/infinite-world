@@ -286,8 +286,8 @@ impl Game{
         }
     }
 
-    // 有感先吃喝：先吃家里的，再用外仓里超出下一趟行装的，然后就着井喝，最后才动行装。
-    // 手头没有就去地里取。困了便睡，闲下来补下一趟行装的缺口。
+    // 有感先吃喝：先吃家里的，再用外仓里超出下一趟行装的，然后就着井喝。都没有就去地里取，
+    // 地里也没有才动行装。困了便睡，闲下来补下一趟行装的缺口。
     fn chore(&self,c:&County,id:&str,r:&Route,now:i64,left:i64)->Result<Chore,Refusal>{
         let b=&self.actors[id].body;
         let emptying=&c.parameters.emptying;
@@ -316,6 +316,12 @@ impl Game{
                 choices.push((2,Source::Field(s.unit.clone(),s.stock.clone()),&s.product,self.ledger.reserves()[&s.unit][&s.stock]));
             }
             choices.retain(|(_,_,_,have)|*have>0);
+            // 手头只剩行装或什么都没有，先去地里取。取不到才往下动行装。
+            if choices.iter().all(|(tier,..)|*tier==3){
+                for s in taps(){
+                    if let Some(job)=self.gather(c,id,s,&r.settlement.household,i128::MAX,pause)?{return Ok(job);}
+                }
+            }
             let meal=choices.iter().filter_map(|(tier,from,good,have)|{
                 let (qty,gain)=b.serving(index,&c.items[*good],*have,room)?;
                 Some(((*tier,-gain),from,*good,qty))
@@ -324,11 +330,6 @@ impl Game{
             for (_,_,good,_) in &choices{
                 let piece=ratio(supply(good).ok_or(UNKNOWN)?,UNIT,n.reserve);
                 if let Some(t)=b.usable_in(index,piece,c.day,now,emptying){pause=pause.min(t);}
-            }
-            if choices.is_empty(){
-                for s in taps(){
-                    if let Some(job)=self.gather(c,id,s,&r.settlement.household,i128::MAX,pause)?{return Ok(job);}
-                }
             }
         }
         if felt.iter().any(|(_,n)|n.asleep<0){
