@@ -31,7 +31,8 @@ jobs:
           mkdir proof; lscpu > proof/cpu.txt; grep 'Model name' proof/cpu.txt
           cd a/engine-rs
           export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only RUSTFLAGS='-C relocation-model=static'
-          cargo build --release --locked 2>&1 | tail -1
+          cargo build --release --locked --target x86_64-unknown-linux-gnu 2>&1 | tail -1
+          mkdir -p target/release; cp target/x86_64-unknown-linux-gnu/release/county target/release/county
           target/release/county --day0 ../world target/day0
           "$PERF" record -q -e cpu-clock -F 499 --call-graph dwarf,16384 -o ../../perf.data -- node offline/cloud.mjs --days 90 > ../../proof/run.log 2>&1
           tail -1 ../../proof/run.log; ls -la ../../perf.data
