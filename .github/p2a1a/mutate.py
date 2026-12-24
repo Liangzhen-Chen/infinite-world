@@ -12,7 +12,7 @@ M=[
  ('到期不清缓存','game.rs','        for key in self.offers.lapsed(self.minute){self.scratch.forget(key);}\n','',[CACHE]),
  ('读档不清缓存','game.rs','        self.scratch.clear();\n','',[CACHE]),
  ('缓存不认账户版本','trade.rs','is_some_and(|(slot,version,_,_)|version==self.ledger().version(slot))','is_some()',['baishi_town_013b']),
- ('离场不撤名单','game.rs','        here.remove(self.actors.name(i));\n','',['people_on_the_board']),
+ ('离场不撤名单','game.rs','        here.remove(self.actors.name(i));\n','',[ORDER]),
 ]
 shard,of=map(int,sys.argv[1:]);bad=0
 def run(args):
