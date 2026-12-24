@@ -383,7 +383,11 @@ impl Game{
             let r=&c.routes[t.route.unwrap()];
             let first=r.arrival(c,c.at);
             if self.minute<first{assert!(self.actors.find(id).is_none());continue;}
-            let a=&self.actors[id];
+            // 缺装或体能不足的首达顺延到下一集日，此前名下不得有任何实物。
+            let Some(a)=self.actors.find(id) else{
+                assert!(self.ledger.held(id).next().is_none(),"deferred {id} owns goods");
+                continue;
+            };
             let v=a.visit.as_ref().unwrap();
             assert!(!a.lost,"traveller died {id}");
             entries+=v.trips;

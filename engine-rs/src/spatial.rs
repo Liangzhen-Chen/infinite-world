@@ -1,6 +1,6 @@
 //! Static geography is baked once. Only the observer's existing bearings, local
 //! occupants and visible quotes can add names or live information to the map.
-use crate::{data::{Cell,County,Place},game::Game,index::Site,
+use crate::{capability::LocalActorView,data::{Cell,County,Place},game::Game,index::Site,
     ledger::{Refusal,DENIED},view::SubjectiveView};
 use serde_json::{json,Value};
 use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
@@ -254,12 +254,10 @@ impl Game {
         facts.insert("busyCanStop".into(),json!(person==observer&&a.on_road().is_some()&&a.able(c)));
     }
 
-    pub(crate) fn visible_person(&self,other:&str,v:&SubjectiveView<'_>)->Value{
-        let a=&self.actors()[other];
-        let state=a.activity().as_ref().map_or("idle",|x|x.action.activity());
+    pub(crate) fn visible_person(&self,other:&LocalActorView<'_>,v:&SubjectiveView<'_>)->Value{
         let listings:Vec<_>=v.offers.iter().filter(|q|q.place==v.site &&
-            self.offers().get(q.id).is_some_and(|o|o.maker==other)).map(|q|q.id).collect();
-        json!({"id":other,"kind":"person","template":null,"pos":a.pos(),"activity":state,"listings":listings})
+            self.offers().get(q.id).is_some_and(|o|o.maker==other.id())).map(|q|q.id).collect();
+        json!({"id":other.id(),"kind":"person","template":null,"pos":other.pos(),"activity":other.activity(),"listings":listings})
     }
 
     pub(crate) fn spatial(&self,c:&County,v:&SubjectiveView<'_>)->Value{
