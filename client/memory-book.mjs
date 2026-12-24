@@ -1,7 +1,7 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 import {
   amountText, chronicleText, fillCopy, formatChronicle, formatObservation, formatGameDay,
-  formatGameDuration, formatGameTime, isGameMinute, projectChronicleEvent, formatAgreement,
+  formatGameDuration, formatGameTime, isGameMinute, personLabel, projectChronicleEvent, formatAgreement,
 } from './chronicle.mjs';
 
 /** @typedef {import('./chronicle.mjs').Dictionary} Dictionary */
@@ -21,7 +21,7 @@ import {
 /** @typedef {FactKey & {kind: 'event', event: Event}} EventFact */
 /** @typedef {FactKey & {kind: 'encounter', person: string, place: string, identity?: string, interaction?: Event, interactionAt?: Stamp}} Encounter */
 /** @typedef {FactKey & {kind: 'visit', place: string}} Visit */
-/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string, bid?: boolean}} Price */
+/** @typedef {FactKey & {kind: 'price', place: string, item: string, quantity: string | number, unit: string, amount: string | number, currency: string, bid?: boolean, merchant?: string}} Price */
 /** @typedef {FactKey & {kind: 'agreement', agreement: Agreement}} AgreementFact */
 /** @typedef {EventFact | Encounter | Visit | Price | AgreementFact} ProjectedFact */
 
@@ -131,6 +131,7 @@ function normalize(fact, observerId) {
     ...base, kind, place, item: key(fact.item, 'item', id),
     quantity: quantity(fact.quantity, 'quantity', id), unit: key(fact.unit, 'unit', id),
     amount: quantity(fact.amount, 'amount', id), currency: key(fact.currency, 'currency', id),
+    ...(fact.merchant == null ? {} : {merchant: key(fact.merchant, 'merchant', id)}),
   };
   const person = key(fact.person, 'person', id);
   if (person === observerId) fail('SELF-ENCOUNTER', 'person', id);
@@ -331,7 +332,9 @@ export function renderMemoryBook(container, view, labels, { filter = 'all', with
       ...values, item: text.name(row.item, 'item'),
       quantity: text.amount(row.quantity, row.unit, 'quantity'),
       amount: text.amount(row.amount, row.currency, 'amount'),
-    });
+    }) + (row.merchant === undefined ? '' : fillCopy(words.priceMerchant, {
+      merchant: personLabel(labels, row.merchant, context) ?? text.name(row.merchant, 'person', 'merchant'),
+    }));
   });
   const present = new Set(context?.scene?.people.map(p => p.id) ?? []);
   const personLinks = view.people.map(({lastSeen}) => present.has(lastSeen.person) ? {

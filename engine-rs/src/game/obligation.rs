@@ -5,7 +5,10 @@ mod evidence;
 mod quotes;
 #[cfg(test)]
 mod engine_hardening_013a;
+#[cfg(test)]
+mod indexes;
 use crate::ledger::{Lot,Source};
+use std::collections::{HashMap,HashSet,VecDeque};
 use serde::{Deserialize,Deserializer,Serializer,ser::{SerializeSeq,SerializeStruct,SerializeTuple}};
 
 const REFUSED:Refusal="why_obligation";
@@ -98,6 +101,8 @@ pub(super) struct Book {
     expiry:Option<i64>,
     #[serde(skip)]
     lookup:AgreementIndex,
+    #[serde(skip)]
+    past:HistoryIndex,
     #[cfg(test)]
     #[serde(skip)]
     cash_posts:Vec<CashPost>,
@@ -222,6 +227,7 @@ struct CashPost{
 struct AgreementIndex{
     parties:Table<BTreeSet<String>>,
     public:Table<BTreeSet<String>>,
+    due:BTreeSet<(i64,String)>,
 }
 impl AgreementIndex{
     fn update(&mut self,r:&Agreement,add:bool){
@@ -236,6 +242,8 @@ impl AgreementIndex{
         change(&mut self.parties,&r.issuer);
         if let Some(id)=&r.counterparty{change(&mut self.parties,id);}
         if r.status=="open"{change(&mut self.public,&r.place);}
+        let due=(r.due(),r.id.clone());
+        if add{self.due.insert(due);}else{self.due.remove(&due);}
     }
 
     fn from_live(live:&Table<Agreement>)->Self{
@@ -244,15 +252,79 @@ impl AgreementIndex{
         index
     }
 }
+
+// 历史行的绝对序号。裁剪队首只推进 base，其余序号不变；各键内按关闭先后升序。只按键查，不遍历。
+#[derive(Default,PartialEq,Eq)]
+struct HistoryIndex{
+    base:u64,
+    party:HashMap<String,VecDeque<u64>>,
+    expired_at:HashMap<String,VecDeque<u64>>,
+    id:HashMap<String,u64>,
+}
+impl HistoryIndex{
+    fn push(&mut self,r:&Agreement,at:u64){
+        self.party.entry(r.issuer.clone()).or_default().push_back(at);
+        if let Some(id)=&r.counterparty{self.party.entry(id.clone()).or_default().push_back(at);}
+        if r.expired{self.expired_at.entry(r.place.clone()).or_default().push_back(at);}
+        self.id.insert(r.id.clone(),at);
+    }
+    fn pop(&mut self,r:&Agreement){
+        let first=|table:&mut HashMap<String,VecDeque<u64>>,key:&str|{
+            if let Some(rows)=table.get_mut(key){
+                rows.pop_front();
+                if rows.is_empty(){table.remove(key);}
+            }
+        };
+        first(&mut self.party,&r.issuer);
+        if let Some(id)=&r.counterparty{first(&mut self.party,id);}
+        if r.expired{first(&mut self.expired_at,&r.place);}
+        if self.id.get(&r.id)==Some(&self.base){self.id.remove(&r.id);}
+        self.base+=1;
+    }
+    fn from_rows(base:u64,rows:&History)->Self{
+        let mut index=Self{base,..Self::default()};
+        for (at,r) in (base..).zip(rows){index.push(r,at);}
+        index
+    }
+}
 impl Book {
     fn restore(&mut self){
         self.lookup=AgreementIndex::from_live(&self.live);
-        self.expiry=self.live.values().map(Agreement::due).min();
+        self.past=HistoryIndex::from_rows(0,&self.history);
+        self.expiry=self.next_due();
     }
+    fn next_due(&self)->Option<i64>{self.lookup.due.first().map(|(at,_)|*at)}
 
     pub(super) fn verify_index(&self)->Result<(),String>{
-        if self.lookup!=AgreementIndex::from_live(&self.live){return Err("agreement index".into());}
+        if self.lookup!=AgreementIndex::from_live(&self.live)||
+            self.past!=HistoryIndex::from_rows(self.past.base,&self.history){return Err("agreement index".into());}
         Ok(())
+    }
+
+    fn push_history(&mut self,row:Agreement){
+        self.past.push(&row,self.past.base+self.history.len() as u64);
+        self.history.push_back(row);
+    }
+    fn pop_history(&mut self)->Option<Agreement>{
+        let row=self.history.pop_front()?;
+        self.past.pop(&row);
+        Some(row)
+    }
+    fn history_at(&self,at:u64)->&Agreement{&self.history[(at-self.past.base) as usize]}
+    fn history_of<'a>(&'a self,id:&str)->impl DoubleEndedIterator<Item=&'a Agreement>{
+        self.past.party.get(id).into_iter().flatten().map(|&at|self.history_at(at))
+    }
+    fn expired_history_at<'a>(&'a self,place:&str)->impl Iterator<Item=&'a Agreement>{
+        self.past.expired_at.get(place).into_iter().flatten().map(|&at|self.history_at(at))
+    }
+    fn history_by_id(&self,id:&str)->Option<&Agreement>{self.past.id.get(id).map(|&at|self.history_at(at))}
+    // 按约号升序，与 live 的键序一致。
+    fn live_of<'a>(&'a self,id:&str)->impl Iterator<Item=&'a Agreement>{
+        self.lookup.parties.get(id).into_iter().flatten().filter_map(|k|self.live.get(k))
+    }
+    // 到期先后不同的约仍按约号升序关闭。
+    fn overdue(&self,now:i64)->BTreeSet<&String>{
+        self.lookup.due.iter().take_while(|(at,_)|*at<=now).map(|(_,id)|id).collect()
     }
 
     fn record(&mut self,row:Agreement,live:bool){
@@ -262,9 +334,9 @@ impl Book {
             self.live.insert(row.id.clone(),row);
         }else{
             self.live.remove(&row.id);
-            self.history.push_back(row);
+            self.push_history(row);
         }
-        self.expiry=self.live.values().map(Agreement::due).min();
+        self.expiry=self.next_due();
     }
 
     fn known<'a>(&'a self,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{
@@ -275,9 +347,9 @@ impl Book {
             (r.party(id)||r.status=="open"&&!away&&r.place==site))
     }
 
-    pub(super) fn has_assignment(&self,id:&str)->bool{self.live.values().any(|row|row.counterparty.as_deref()==Some(id))}
+    pub(super) fn has_assignment(&self,id:&str)->bool{self.live_of(id).any(|row|row.counterparty.as_deref()==Some(id))}
     pub(super) fn receiving<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
-        self.live.values().filter(move |row|row.issuer==id&&row.status=="active")
+        self.live_of(id).filter(move |row|row.issuer==id&&row.status=="active")
     }
 }
 #[derive(Clone,Serialize,Deserialize)]
@@ -351,16 +423,16 @@ impl Game{
     }
     // 只看本人刚过期的委托。下一次开集、现场新见闻或重新走完一趟的时间才可能改变供求。
     pub(crate) fn previously_unfilled(&self,id:&str,place:&str,point:&str,good:&str,since:i64)->bool{
-        self.obligations.history.iter().rev().take_while(|r|r.closed_at_minute.is_some_and(|m|m>since))
+        self.obligations.history_of(id).rev().take_while(|r|r.closed_at_minute.is_some_and(|m|m>since))
             .any(|r|r.issuer==id&&r.place==place&&r.expired&&
                 r.deliver.source.as_deref()==Some(point)&&r.deliver.resource==good)
     }
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
     pub(crate) fn personal_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
-        self.obligations.live.values().chain(&self.obligations.history).filter(move |r|r.party(id))
+        self.obligations.live_of(id).chain(self.obligations.history_of(id))
     }
     pub(crate) fn expired_invitations<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
-        self.obligations.history.iter().filter(move |r|r.expired&&r.issuer!=id&&r.place==*self.actors[id].site())
+        self.obligations.expired_history_at(self.actors[id].site()).filter(move |r|r.issuer!=id)
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let actor=&self.actors[id];
@@ -507,7 +579,7 @@ impl Game{
         if self.metrics.flow{eprintln!("OBLIGATION {}",json!([self.minute,&row]));}
         book.record(row,live);
         while self.obligations.history.front().is_some_and(|r|r.closed_at_minute.is_some_and(|m|m<self.minute-c.parameters.history)){
-            let old=self.obligations.history.pop_front().unwrap();
+            let old=self.obligations.pop_history().unwrap();
             self.forget_terms(&old.id);
         }
     }
@@ -528,8 +600,8 @@ impl Game{
             (row,Change::PostAgreement)
         }else{
             let key=s.targets.get("id").ok_or(REFUSED)?;
-            let record=self.obligations.live.get(key).or_else(||self.obligations.history.iter().rev()
-                .find(|r|r.id==*key&&r.party(id))).or_else(||
+            let record=self.obligations.live.get(key).or_else(||self.obligations.history_by_id(key)
+                .filter(|r|r.party(id))).or_else(||
                 (op=="obligation.accept").then(||self.expired_invitations(id).find(|r|r.id==*key)).flatten()).ok_or(REFUSED)?;
             record.check_time(self.minute)?;
             if record.closed_at_minute.is_some(){return Err(REFUSED);}
@@ -563,7 +635,11 @@ impl Game{
         Ok(())
     }
     fn close_agreements(&mut self,c:&County,party:Option<&str>)->Result<(),Refusal>{
-        let rows:Vec<_>=self.obligations.live.values().filter(|r|party.map_or_else(||r.check_time(self.minute).is_err(),|id|r.party(id))).cloned().collect();
+        let book=&self.obligations;
+        let rows:Vec<_>=match party{
+            Some(id)=>book.live_of(id).cloned().collect(),
+            None=>book.overdue(self.minute).into_iter().filter_map(|k|book.live.get(k)).cloned().collect(),
+        };
         for mut r in rows{
             self.refund(c,&r)?;
             r.expired=party.is_none()&&r.status=="open";
@@ -630,6 +706,14 @@ impl Game{
             r.deliver.qty<=0||r.reward.qty<=0||self.actors.find(&r.issuer).is_none()||
             r.counterparty.as_ref().is_some_and(|p|p==&r.issuer||self.actors.find(p).is_none())
         ){return Err("invalid closed agreement or missing escrow".into());}
+        // 历史按关闭先后追加，约号永不复用。按当事人与约号取历史行都依赖这两点。
+        let (mut ids,mut last)=(HashSet::new(),None);
+        for r in &self.obligations.history{
+            if r.closed_at_minute<last||!ids.insert(&r.id)||self.obligations.live.contains_key(&r.id){
+                return Err(format!("disordered closed agreement {}",r.id));
+            }
+            last=r.closed_at_minute;
+        }
         Ok(())
     }
 }

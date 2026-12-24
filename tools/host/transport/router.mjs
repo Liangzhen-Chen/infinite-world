@@ -78,6 +78,8 @@ function readBody(req, maxBodyBytes) {
 
 // 下行回应的 schema 名（wire-v1.json）。
 const REPLY_SCHEMA = 'reply-result-v1';
+// 不成对的 UTF-16 代理项写不成合法的 UTF-8，引擎读到会报帧错误并断线，须在宿主拒收。
+const LONE_SURROGATE = /\p{Surrogate}/u;
 // 宿主只解释 wire-v1 数据中的结构。未知字段、未知类型和无效判别值均拒绝。
 function valid(wire, spec, v) {
   if (!spec) return false;
@@ -91,7 +93,7 @@ function valid(wire, spec, v) {
       return object && Object.entries(v).every(([k,x]) => valid(wire,spec.key,k) && valid(wire,spec.value,x));
     case 'list': return Array.isArray(v) && v.every(x => valid(wire,spec.of,x));
     case 'union': return spec.oneOf.some(s => valid(wire,s,v));
-    case 'string': return typeof v === 'string' && (spec.maxLength == null || v.length <= spec.maxLength);
+    case 'string': return typeof v === 'string' && (spec.maxLength == null || v.length <= spec.maxLength) && !LONE_SURROGATE.test(v);
     case 'enum': return spec.vocab === 'reply_result' ? results.has(v) : wire.enums[spec.vocab]?.includes(v) === true;
     case 'integer': return Number.isSafeInteger(v) && v >= (spec.domain?.[0] ?? -Infinity) && v <= (spec.domain?.[1] ?? Infinity);
     case 'number': return Number.isFinite(v);
