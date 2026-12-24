@@ -143,6 +143,57 @@
  "atlas_hydration": {
   "label": "解渴"
  },
+ "atlas_sleepy": {
+  "label": "精力"
+ },
+ "atlas_salt_deficit": {
+  "label": "盐分"
+ },
+ "atlas_starving": {
+  "label": "体储"
+ },
+ "atlas_stowAll": {
+  "label": "全部存入"
+ },
+ "atlas_stowSame": {
+  "label": "卸下同类"
+ },
+ "biome_field": {
+  "label": "田"
+ },
+ "biome_orchard": {
+  "label": "果园"
+ },
+ "biome_forest": {
+  "label": "林"
+ },
+ "biome_ridge": {
+  "label": "埂"
+ },
+ "biome_river": {
+  "label": "河"
+ },
+ "biome_bank": {
+  "label": "滩"
+ },
+ "biome_apiary": {
+  "label": "蜂"
+ },
+ "biome_grass": {
+  "label": "草"
+ },
+ "biome_garden": {
+  "label": "圃"
+ },
+ "biome_shoal": {
+  "label": "汀"
+ },
+ "biome_reed": {
+  "label": "苇"
+ },
+ "biome_spring": {
+  "label": "泉"
+ },
  "atlas_load": {
   "label": "负重"
  },
@@ -884,36 +935,67 @@
   "hint": "现在没有这个动作。"
  },
  "E-DISPLAY-SUBJECT": {
-  "label": "看不到该对象"
+  "label": "看不到该对象",
+  "hint": "现在看不到这个对象，换一个再试。"
  },
  "E-SAVE-EMPTY": {
   "label": "槽位为空",
   "hint": "这个槽位还没有存档。"
  },
  "E-SAVE-IMPORT-SIZE": {
-  "label": "导入文件过大"
+  "label": "导入文件过大",
+  "hint": "这份存档文件太大，没有导入。请确认选的是本游戏导出的存档。"
  },
  "E-SAVE-RULES-MISMATCH": {
-  "label": "存档与当前规则不符"
+  "label": "存档与当前规则不符",
+  "hint": "这份存档出自另一版世界规则，当前版本读不了。请换用同一版本的存档。"
  },
  "E-SAVE-SHARD-DIGEST": {
-  "label": "存档校验不符"
+  "label": "存档校验不符",
+  "hint": "存档内容不完整或被改动过，没有读入。请换一份存档。"
  },
  "E-SAVE-SLOT-INVALID": {
-  "label": "槽位不合"
+  "label": "槽位不合",
+  "hint": "没有这个存档槽，请重新选择。"
  },
  "E-SAVE-TORN": {
   "label": "存档残缺"
  },
  "E-SAVE-WRITE-FAIL": {
-  "label": "写存档失败"
+  "label": "写存档失败",
+  "hint": "存档没能写入。请检查磁盘空间后再存一次。"
  },
  "E-WIRE-ENVELOPE": {
-  "label": "请求格式不合"
+  "label": "请求格式不合",
+  "hint": "这次请求没能识别，操作未执行。请刷新页面后再试。"
  },
  "E-WIRE-REPLY": {
   "label": "回应缺失",
   "hint": "刚才出了意外。已经做成的事和过去的时间都保留了，你可以继续操作。"
+ },
+ "E-DET-DOMAIN": {
+  "label": "数值超出定义域",
+  "hint": "这项计算的输入超出了允许范围，未执行。"
+ },
+ "E-DIM-DOMAIN-RANGE": {
+  "label": "数值超出范围",
+  "hint": "这项数值超过了允许的上下限，无法更新。"
+ },
+ "E-DIM-STRUCT-FIELD": {
+  "label": "数据字段缺失或不合",
+  "hint": "相关记录缺少必要字段或路径无法解析，操作未执行。"
+ },
+ "E-DIM-UNKNOWN-READ": {
+  "label": "缺少所需信息",
+  "hint": "系统读取不到这项操作需要的数据，请稍后再试或重新读取存档。"
+ },
+ "E-GRID-LAND-UNKNOWN": {
+  "label": "地点无法通行",
+  "hint": "目标地点没有可用的落脚格，暂时走不过去。"
+ },
+ "E-LEDGER-UNBALANCED": {
+  "label": "账目校验不平",
+  "hint": "物品或账目总数不一致，本次操作已拒收以防损坏数据。"
  },
  "E-ACT-WRITER-NOT-READY": {
   "label": "还做不了",
@@ -6450,7 +6532,7 @@
   "label": "有内容被丢弃"
  },
  "uitok_notice_previous": {
-  "label": "最新存档损坏，已退回上一份。恢复到了"
+  "label": "最新存档缺失或损坏，已退回上一份。恢复到了"
  },
  "uitok_notice_slots": {
   "label": "没能读取存档槽数，存读档暂不可用。请检查宿主连接后刷新。"

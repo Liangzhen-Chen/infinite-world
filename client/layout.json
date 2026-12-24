@@ -3,8 +3,17 @@
  "title": "uitok_title",
  "atlas": {
   "wells": ["fac_well"], "markets": ["fac_trading_post"],
-  "biome": {"田": {"color":"#c8ad65"}, "果园": {"color":"#a7b46a","trees":true}, "林": {"color":"#7b9159","trees":true}},
-  "meters": {"status_hungry":"satiety","status_thirsty":"hydration"},
+  "biome": {
+   "biome_field": {"color":"#c8ad65"}, "biome_orchard": {"color":"#a7b46a","trees":true}, "biome_forest": {"color":"#7b9159","trees":true},
+   "biome_ridge": {"color":"#b89f62"}, "biome_river": {"color":"#648e8d"}, "biome_bank": {"color":"#cdb883"},
+   "biome_apiary": {"color":"#b5a85f"}, "biome_grass": {"color":"#94a664"}, "biome_garden": {"color":"#8fa45e"},
+   "biome_shoal": {"color":"#c2b487"}, "biome_reed": {"color":"#8e9f6d"}, "biome_spring": {"color":"#6ca3a0"}
+  },
+  "meters": {
+   "status_hungry": {"key":"satiety","op":"ingest"}, "status_thirsty": {"key":"hydration","op":"ingest"},
+   "status_sleepy": {"key":"sleepy","op":"sleep"}, "status_salt_deficit": {"key":"salt_deficit","op":"ingest"},
+   "status_starving": {"key":"starving","reserve":true}
+  },
   "dock": [
    {"key":"pack","icon":"▤"}, {"key":"news","icon":"✧"}, {"key":"stats","icon":"◈"},
    {"key":"actions","icon":"✥"}, {"key":"county","icon":"⌖"}, {"key":"memory","icon":"▥"}, {"key":"save","icon":"▣"},

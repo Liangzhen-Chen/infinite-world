@@ -1,5 +1,10 @@
 import zh from './chronicle.zh.json' with { type: 'json' };
 
+// 时、日、分的换算只认世界单位表。浏览器经静态白名单取它，Node 直接读仓库里的同一份。
+const unitsUrl = new URL(import.meta.url.startsWith('file:')
+  ? '../world/ontology/dimensions/_units.json' : 'units/_units.json', import.meta.url);
+const { units } = (await import(unitsUrl.href, { with: { type: 'json' } })).default;
+
 /** @typedef {import('./labels.mjs').Labels & {amountOf?:(key:string, qty:string)=>{text:string,unit:string|null}}} DisplayLabels */
 /** @typedef {Readonly<Record<string, string | Readonly<{label: string}>>> | DisplayLabels} Dictionary */
 /** @typedef {'travel' | 'trade' | 'work' | 'sights'} EventCategory */
@@ -65,8 +70,27 @@ const events = new Map([
 
 const roles = { actor: 'person', counterparty: 'person', wanted: 'item', location: 'place' };
 const quantityFields = ['item', 'wanted'];
-const minutesPerHour = 60;
-const hoursPerDay = 24;
+
+/** @typedef {{minutesPerHour: number, hoursPerDay: number}} Clock */
+
+/** @param {readonly {id: string, si: unknown}[]} rows @returns {Clock} */
+export function clockOf(rows) {
+  const [minute, hour, day] = ['minute', 'hour', 'day'].map(id => Number(rows.find(row => row.id === id)?.si));
+  return checkClock({ minutesPerHour: hour / minute, hoursPerDay: day / hour }, 'E-CHRONICLE-CLOCK');
+}
+
+/** @param {Clock} clock @param {string} code */
+function checkClock(clock, code) {
+  for (const n of [clock?.minutesPerHour, clock?.hoursPerDay]) if (!Number.isSafeInteger(n) || n <= 0) throw new TypeError(code);
+  return clock;
+}
+
+const worldClock = clockOf(units);
+
+/** 引擎下发的日长须与单位表一致，不一致就报错，不显示错的时刻。 @param {number} day @param {Clock} [clock] */
+export function assertDay(day, clock = worldClock) {
+  if (clock.minutesPerHour * clock.hoursPerDay !== day) throw new TypeError('E-CHRONICLE-CLOCK');
+}
 
 /** @param {unknown} value @returns {value is string} */
 export function isDisplayText(value) {
@@ -148,21 +172,23 @@ export function formatGameDay(day, copy = zh) {
   return fillCopy(copy.day, { day: day + 1 });
 }
 
-/** @param {number} minuteOfDay */
-export function formatGameClock(minuteOfDay) {
+/** @param {number} minuteOfDay @param {Clock} [clock] */
+export function formatGameClock(minuteOfDay, clock = worldClock) {
   if (!isGameMinute(minuteOfDay)) throw new TypeError('E-CHRONICLE-CLOCK');
+  const { minutesPerHour } = checkClock(clock, 'E-CHRONICLE-CLOCK');
   return [Math.floor(minuteOfDay / minutesPerHour), minuteOfDay % minutesPerHour]
     .map(value => String(value).padStart(2, '0')).join(':');
 }
 
-/** @param {{day: number, minuteOfDay: number}} at @param {typeof zh} [copy] */
-export function formatGameTime(at, copy = zh) {
-  return fillCopy(copy.clock, { day: formatGameDay(at.day, copy), clock: formatGameClock(at.minuteOfDay) });
+/** @param {{day: number, minuteOfDay: number}} at @param {typeof zh} [copy] @param {Clock} [clock] */
+export function formatGameTime(at, copy = zh, clock = worldClock) {
+  return fillCopy(copy.clock, { day: formatGameDay(at.day, copy), clock: formatGameClock(at.minuteOfDay, clock) });
 }
 
-/** 只格式化引擎给出的时长，不从时钟推算。 @param {number} minutes @param {typeof zh} [copy] */
-export function formatGameDuration(minutes, copy = zh) {
+/** 只格式化引擎给出的时长，不从时钟推算。 @param {number} minutes @param {typeof zh} [copy] @param {Clock} [clock] */
+export function formatGameDuration(minutes, copy = zh, clock = worldClock) {
   if (!isGameMinute(minutes)) throw new TypeError('E-CHRONICLE-DURATION');
+  const { minutesPerHour, hoursPerDay } = checkClock(clock, 'E-CHRONICLE-DURATION');
   const totalHours = Math.floor(minutes / minutesPerHour);
   const day = Math.floor(totalHours / hoursPerDay);
   const hour = totalHours % hoursPerDay;
