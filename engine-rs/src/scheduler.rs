@@ -19,8 +19,9 @@ impl Game{
     // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的替代原料和工具重算，
     // 不占库存，也不把开工时看见的批号当作唯一来源。保留当前分钟其他人的结算和决策。
     pub(crate) fn check_dependencies(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
-        if self.dependent().is_empty(){return Ok(());}
-        if self.dependent().iter().all(|&i|self.inputs_current(c,i)){
+        // 账本每次改动一户，都会把正读这户的做工者放进待核集。集外的人所读各户自上次核验后没有变过。
+        let mut pending=self.take_pending();
+        if pending.is_empty(){
             #[cfg(test)]
             for &i in self.dependent(){
                 let a=self.actors()[i].activity().as_ref().unwrap();
@@ -30,34 +31,41 @@ impl Game{
             return Ok(());
         }
         let names=self.names().clone();
-        let mut pending=self.dependent().clone();
         while let Some(i)=pending.pop_first(){
-            if self.inputs_current(c,i){continue;}
-            let id=&names[i.0];
-            let Some(activity)=self.actors()[i].activity() else{continue;};
-            let Action::Craft{recipe,batches,..}=&activity.action else{continue;};
-            let reason=match self.craft_inputs(c,id,&c.recipes[recipe],*batches){
-                Err(reason) if crate::ledger::precondition(reason)=>reason,
-                Err(e)=>return Err(e),
-                Ok(_)=>{self.checked_inputs(c,i);continue;},
-            };
-            if self.metrics.trace.is_some(){
-                eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,activity.started,activity.due,reason]));
+            if let Err(cause)=self.recheck(c,i,&names[i.0],watch,settled){
+                // 没核完的人连同出错者都留到下一次重核。
+                pending.insert(i);
+                self.requeue(pending);
+                return Err(cause);
             }
-            let asked=*batches;
-            let version=self.ledger().revision();
-            self.metabolic(c,i)?;
-            let mut facts=self.interrupt(c,id)?;
-            // 中断按已过工时和仍能取用的材料结算，零整批时不扣料也不练习。
-            if facts.is_null(){facts=json!({"batches":0,"asked":asked,"failed":0});}
-            facts["reason"]=json!(reason);
-            self.metrics.craft_interrupted+=1;
-            self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason,"facts":facts}));
-            if Some(id.as_str())==watch{*settled=Some(Err(Rejection(reason,facts)));}
-            self.wake(id,self.minute+1);
             // 这次交付也可能消耗另一位制作者已经检查过的公用材料。
-            if self.ledger().revision()!=version{pending=self.dependent().clone();}
+            pending.append(&mut self.take_pending());
         }
+        Ok(())
+    }
+
+    fn recheck(&mut self,c:&County,i:Person,id:&str,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
+        let Some(activity)=self.actors()[i].activity() else{return Ok(());};
+        let Action::Craft{recipe,batches,..}=&activity.action else{return Ok(());};
+        let (recipe,rule)=c.recipes.get_key_value(recipe).expect("active recipe");
+        let (asked,started,due)=(*batches,activity.started,activity.due);
+        self.metrics.craft_rechecks+=1;
+        let reason=match self.craft_inputs(c,id,rule,asked){
+            Err(reason) if crate::ledger::precondition(reason)=>reason,
+            other=>return other.map(|_|()),
+        };
+        if self.metrics.trace.is_some(){
+            eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,started,due,reason]));
+        }
+        self.metabolic(c,i)?;
+        let mut facts=self.interrupt(c,id)?;
+        // 中断按已过工时和仍能取用的材料结算，零整批时不扣料也不练习。
+        if facts.is_null(){facts=json!({"batches":0,"asked":asked,"failed":0});}
+        facts["reason"]=json!(reason);
+        self.metrics.craft_interrupted+=1;
+        self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason,"facts":facts}));
+        if Some(id)==watch{*settled=Some(Err(Rejection(reason,facts)));}
+        self.wake(id,self.minute+1);
         Ok(())
     }
 

@@ -1,4 +1,4 @@
-use crate::{body::{Body, Table}, data::{County,Fit}};
+use crate::{body::{Body, Table}, data::{County,Fit}, index::Person};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::borrow::Cow;
@@ -110,6 +110,15 @@ pub struct Ledger {
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     #[serde(skip)]
     packed:std::cell::RefCell<std::collections::HashMap<String,Table<Vec<crate::index::Good>>>>,
+    // 户名 → 正从该户取料做工的人。只按户名查，不遍历。
+    #[serde(skip)]
+    watchers:std::collections::HashMap<String,BTreeSet<Person>>,
+    // 人 → 登记过的各户，收工时据此撤登记。
+    #[serde(skip)]
+    watching:std::collections::BTreeMap<Person,Vec<String>>,
+    // 自上次取走后所读各户有过变动的做工者。允许残留已收工的人，由取用方过滤。
+    #[serde(skip)]
+    pending:BTreeSet<Person>,
 }
 
 // 单笔事务内保留原有批次的字典序，仅复制被改的批次。空位留到提交时再删。
@@ -197,6 +206,46 @@ impl Ledger {
         self.goods.is_empty()&&self.reserves.is_empty()&&self.regrowth.is_empty()&&self.outflow.is_empty()&&self.production.is_empty()
             &&self.next==0&&self.issued.is_empty()&&self.ground.is_empty()&&self.versions.is_empty()
             &&self.revision==0&&self.packed.borrow().is_empty()
+            &&self.watchers.is_empty()&&self.watching.is_empty()&&self.pending.is_empty()
+    }
+
+    // 取料户的唯一判据。本人在前，在家时再加同户各账户。
+    pub(crate) fn read_accounts<'a>(actor:&'a str,body:&'a Body,place:&str,home:Option<&str>)->impl Iterator<Item=&'a str>+use<'a>{
+        let shared=if home==Some(place){body.household.as_slice()}else{&[]};
+        std::iter::once(actor).chain(shared.iter().map(String::as_str))
+    }
+    // 新登记者一律待核，开工和读档后的首次重核都会查到他。
+    pub(crate) fn watch(&mut self,i:Person,accounts:Vec<String>){
+        for owner in &accounts{self.watchers.entry(owner.clone()).or_default().insert(i);}
+        self.watching.insert(i,accounts);
+        self.pending.insert(i);
+    }
+    pub(crate) fn unwatch(&mut self,i:Person){
+        for owner in self.watching.remove(&i).into_iter().flatten(){
+            if let Some(readers)=self.watchers.get_mut(&owner){
+                readers.remove(&i);
+                if readers.is_empty(){self.watchers.remove(&owner);}
+            }
+        }
+    }
+    pub(crate) fn clear_watch(&mut self){
+        self.watchers.clear();
+        self.watching.clear();
+        self.pending.clear();
+    }
+    pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{std::mem::take(&mut self.pending)}
+    pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){self.pending.extend(rest);}
+    // 正反两张登记表都须与按当刻状态重建的结果相同。
+    pub(crate) fn watches(&self,expected:std::collections::BTreeMap<Person,Vec<String>>)->bool{
+        let mut readers=std::collections::HashMap::<String,BTreeSet<Person>>::new();
+        for (&i,owners) in &expected{
+            for owner in owners{readers.entry(owner.clone()).or_default().insert(i);}
+        }
+        self.watching==expected&&self.watchers==readers
+    }
+    // 每个改动 goods 的写口都经 changed 或 index_owner 走到这里。
+    fn mark(&mut self,owner:&str){
+        if let Some(readers)=self.watchers.get(owner){self.pending.extend(readers.iter().copied());}
     }
 
     pub(crate) fn goods(&self)->&Accounts<Lot>{&self.goods}
@@ -309,6 +358,7 @@ impl Ledger {
         self.versions.get(slot).copied().unwrap_or(0)
     }
     fn changed(&mut self,c:&County,owner:&str,packing:bool){
+        self.mark(owner);
         self.revision+=1;
         if packing{self.packed.get_mut().remove(owner);}
         if let Some(&slot)=c.agent_names.get(owner){
@@ -385,6 +435,7 @@ impl Ledger {
     }
 
     fn index_owner(&mut self,owner:&str,add:bool){
+        self.mark(owner);
         self.revision+=1;
         self.packed.get_mut().remove(owner);
         // 终止和重塑会直接移交整批财物，旧交货判断全部失效。
@@ -409,7 +460,7 @@ impl Ledger {
         let mut rows=Table::new();
         for &(unit,qty) in credits{
             let stock=c.regrowth.credit_stock(unit,qty).ok_or(INVALID)?;
-            let src=c.sources.values().flatten().find(|s|s.unit==unit&&s.stock==stock).ok_or(UNKNOWN)?;
+            let src=c.geo.stock_source(unit,stock).ok_or(UNKNOWN)?;
             let cap=c.regrowth.capacity(src).ok_or(INVALID)?;
             let balance=self.reserves[unit][stock].checked_add(qty).filter(|&n|n<=cap).ok_or(INVALID)?;
             let prior=self.credited(c,unit);
@@ -442,7 +493,7 @@ impl Ledger {
         }
         for (unit,stocks) in &self.reserves{
             for (stock,n) in stocks{
-                let src=c.sources.values().flatten().find(|s|s.unit==*unit&&s.stock==*stock)?;
+                let src=c.geo.stock_source(unit,stock)?;
                 let opening=src.qty.parse::<i128>().ok()?;
                 if *n<0||*n>c.regrowth.capacity(src)?||*n>opening.checked_add(self.credited(c,unit))?{return None;}
                 account(&src.product,*n)?;
@@ -452,7 +503,7 @@ impl Ledger {
             if source!=c.regrowth.source()||rows.is_empty(){return None;}
             for (unit,&n) in rows{
                 let stock=c.regrowth.credit_stock(unit,n)?;
-                let src=c.sources.values().flatten().find(|s|s.unit==*unit&&s.stock==stock)?;
+                let src=c.geo.stock_source(unit,stock)?;
                 account(&src.product,-n)?;
             }
         }
@@ -626,15 +677,11 @@ impl Ledger {
 
     pub fn reachable(&self, actor: &str, body: &Body, place: &str, home:Option<&str>) -> Vec<(&String, &Lot)> {
         let mut out:Vec<(&String,&Lot)>=Vec::new();
-        if let Some(row)=self.goods.get(actor){
-            out.reserve(row.len());
-            out.extend(row.iter().filter(|(_,l)|l.spendable&&l.place.as_deref().is_none_or(|p|p==place)));
-        }
-        if home!=Some(place){return out;}
-        for holder in &body.household {
+        // 首户是本人，随身货也可取。其余各户只取放在此地的。
+        for (k,holder) in Self::read_accounts(actor,body,place,home).enumerate(){
             if let Some(row)=self.goods.get(holder){
                 out.reserve(row.len());
-                out.extend(row.iter().filter(|(_,l)|l.spendable&&l.place.as_deref()==Some(place)));
+                out.extend(row.iter().filter(|(_,l)|l.spendable&&l.place.as_deref().map_or(k==0,|p|p==place)));
             }
         }
         out
