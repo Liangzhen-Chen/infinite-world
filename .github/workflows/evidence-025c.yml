@@ -12,6 +12,7 @@ defaults:
     shell: bash
 jobs:
   ab:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -98,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [units, audit, climate, delay, detail]
+        part: [detail]
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -122,6 +123,7 @@ jobs:
               sub('engine-rs/src/game/caravan.rs',r'let \(from,to\)=if enter\{',
                   'if enter&&std::ptr::eq(r,&c.routes[0])&&self.minute==r.arrival(c,c.at){return Ok(false);}\n        let (from,to)=if enter{')
           if part=='detail':
+              sub('world/rules/tables/worldgen.json',r'"key": "worldSeed",\s*"value": 0\b','"key": "worldSeed", "value": 7')
               h='engine-rs/src/session/health.rs'
               sub(h,r'let mut w6_salt=PersonDays::new\(\);','let mut w6_salt=PersonDays::new();let mut detail:BTreeMap<String,Vec<String>>=BTreeMap::new();')
               sub(h,r'let size=g\.footprint\(c\);','''
