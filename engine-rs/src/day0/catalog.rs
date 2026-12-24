@@ -127,6 +127,10 @@ impl World<'_>{
             (&resources[v],mass/unit)
         });
         let units=self.get("act","measureUnits");
+        // 器具盛量只为县内有存量的货登记。外埠独有的货不改变居民收拾器具时一并带走什么。
+        let kinds:Vec<_>=obj(self.vocab("stock_kind")).values().map(|k|text(&k["unitField"])).collect();
+        let packed:Vec<_>=pairs.iter().filter(|(stock,_)|obj(self.table("place")).values()
+            .any(|r|kinds.iter().any(|&k|r[k]==stock.as_str()))).map(|(_,pair)|pair).collect();
         for (name,entry) in entries{
             let Some(item)=entry["item"].as_str() else{continue};
             let it=&self.table("item")[item];
@@ -150,7 +154,7 @@ impl World<'_>{
             }
             let mut fits=json!({});
             if list(&classes).contains(&outfit["containerClass"]){
-                for pair in pairs.values(){
+                for pair in &packed{
                     let flags=&self.vocab("matter")[format!("matter_{}",pair.phase)];
                     fits[&pair.product]=if flags["needsContainer"]!=true||flags["needsHolds"]==true&&it["holdsLiquid"]!=true||
                         flags["needsSealed"]==true&&it["sealed"]!=true{json!(0)}

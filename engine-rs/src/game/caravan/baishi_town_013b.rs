@@ -573,3 +573,290 @@ fn baishi_013b_tired_caravan_unloads_but_heavier_quotes_recheck_motion(){
     assert_eq!(reason(&g,&buy_id),None);
     g.verify_routes(&c).unwrap();g.verify_invariants(&c).unwrap();
 }
+
+fn outland()->County{
+    let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
+    County::take(&mut day).unwrap()
+}
+fn opening(c:&County)->Game{
+    let mut g=Game::new(c);
+    g.resident_start(c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    g
+}
+// 只推进过境与地块：在场的行商散集即从口岸离境，随后翻到下一个零点。
+fn nightfall(c:&County,g:&mut Game){
+    for id in c.visitors.keys(){
+        if g.actors.find(id).is_none_or(|a|a.lost||a.outside()){continue;}
+        g.minute=g.actors[id].departure(c).unwrap();
+        g.caravan_step(c,id,None).unwrap();
+        assert!(g.actors[id].outside());
+    }
+    g.minute=(g.minute/c.day+1)*c.day;
+    g.grow_fields(c).unwrap();
+    g.crossings(c).unwrap();
+}
+fn need<'a>(g:&'a Game,id:&str,key:&str)->&'a crate::body::Need{
+    g.actors[id].body.needs.iter().find(|n|n.id==key).unwrap()
+}
+// 登记过的最重一档，尚未致死。
+fn worst(n:&crate::body::Need)->i64{
+    let limit=n.lethal.unwrap_or(crate::body::UNIT+1);
+    n.marks.iter().copied().filter(|&m|m<limit).max().unwrap()
+}
+fn burden(g:&mut Game,id:&str,keys:&[&str]){
+    let a=g.actors.get_mut(id).unwrap();
+    assert!(a.outside()&&a.anchor.is_none());
+    for n in a.body.needs.iter_mut().filter(|n|keys.contains(&n.id.as_str())){n.severity=worst(n);}
+}
+fn stock(g:&Game,holder:&str,good:&str)->i128{
+    g.ledger.carried(holder).filter(|l|l.resource==good).map(|l|l.qty).sum()
+}
+fn feeds(c:&County,g:&Game,id:&str,good:&str,keys:&[&str])->bool{
+    c.items.get(good).and_then(|it|it.supply.get(&g.actors[id].body.species)).is_some_and(|s|keys.iter().any(|k|s.get(*k).is_some_and(|&n|n>0)))
+}
+// 把一处外埠里能满足这些需要的存货和地里的存量全部耗尽。照常过账，记作队员所耗。
+fn exhaust(c:&County,g:&mut Game,r:&Route,keys:&[&str]){
+    let eater=&r.party[0].id;
+    let mut legs=vec![];
+    for holder in [&r.node,&r.settlement.household]{
+        for (key,l) in g.ledger.held(holder).filter(|(_,l)|feeds(c,g,eater,&l.resource,keys)){
+            legs.push(Leg{from:Source::Lot(holder.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty,to:None});
+        }
+    }
+    let drained=legs.len();
+    for s in r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]).filter(|s|feeds(c,g,eater,&s.product,keys)){
+        let qty=g.ledger.reserves()[&s.unit][&s.stock];
+        if qty>0{legs.push(Leg{from:Source::Field(s.unit.clone(),s.stock.clone()),resource:s.product.clone(),qty,to:None});}
+    }
+    assert!(drained>0);
+    g.post(c,&legs).unwrap();
+    let eaten=&mut g.actors.get_mut(eater).unwrap().visit.as_mut().unwrap().eaten;
+    for l in &legs[..drained]{*eaten.entry(l.resource.clone()).or_default()+=l.qty as i64;}
+    g.verify_routes(c).unwrap();
+}
+fn reload(c:&County,g:&Game)->Game{
+    let bytes=serde_json::to_vec(g).unwrap();
+    let mut out:Game=serde_json::from_slice(&bytes).unwrap();
+    out.restore_indexes(c).unwrap();
+    out.verify_invariants(c).unwrap();
+    assert_eq!(serde_json::to_vec(&out).unwrap(),bytes);
+    out
+}
+
+// 真实日程跑完首趟，离境时又困又缺盐。十天后回来已睡足补足，吃喝全从外埠实账里扣。
+#[test]
+fn outland_025b_rest_and_meals_come_from_real_stock(){
+    let c=outland();
+    let mut g=opening(&c);
+    let first=c.routes[0].arrival(&c,c.at);
+    g.advance(&c,first+c.day-1,None).unwrap();
+    let total=g.ledger.opening_totals(&c).unwrap();
+    let mut debts=BTreeMap::new();
+    for id in c.visitors.keys(){
+        burden(&mut g,id,&["bneed_sleep","bneed_salt"]);
+        debts.insert(id.clone(),[need(&g,id,"bneed_sleep").severity,need(&g,id,"bneed_salt").severity]);
+    }
+    let out=g.actors[c.visitors.keys().next().unwrap()].visit.as_ref().unwrap().departed.unwrap();
+    let back=c.routes[0].arrival(&c,out);
+    assert!(back-first>=2*c.parameters.market.period_days*c.day);
+    g.advance(&c,back,None).unwrap();
+    for (id,[sleep,salt]) in &debts{
+        let a=&g.actors[id];
+        let v=a.visit.as_ref().unwrap();
+        assert!(!a.lost&&!a.outside()&&v.trips==2&&v.entered==back,"return {id}");
+        let now=[need(&g,id,"bneed_sleep").severity,need(&g,id,"bneed_salt").severity];
+        println!("REST025 {}",json!({"id":id,"before":[sleep,salt],"after":now,"eaten":v.eaten,"gathered":v.gathered}));
+        assert!(now[0]<sleep/2,"sleep {id}");
+        assert!(now[1]<salt/2,"salt {id}");
+        for key in ["bneed_water","bneed_satiety","bneed_salt"]{
+            assert!(v.eaten.iter().any(|(k,&n)|n>0&&feeds(&c,&g,id,k,&[key])),"{key} {id}");
+        }
+    }
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+    // 重返当刻存盘，读回后与原局各续一天，逐字节相同。
+    let mut twin=reload(&c,&g);
+    for game in [&mut g,&mut twin]{game.advance(&c,back+c.day,None).unwrap();}
+    g.verify_invariants(&c).unwrap();
+    assert!(serde_json::to_vec(&g).unwrap()==serde_json::to_vec(&twin).unwrap(),"reload drift");
+}
+
+// 家里没有余粮时，水、粮、盐都从外仓批次扣。
+#[test]
+fn outland_025b_node_itself_pays_water_grain_and_salt(){
+    let mut c=outland();
+    let homes=c.routes.iter().map(|r|r.settlement.household.clone()).collect::<BTreeSet<_>>();
+    assert!(homes.iter().all(|h|c.inventory.iter().any(|l|&l.owner==h)));
+    c.inventory.retain(|l|!homes.contains(&l.owner));
+    let mut g=opening(&c);
+    let total=g.ledger.opening_totals(&c).unwrap();
+    while g.minute<c.routes[0].arrival(&c,c.at){nightfall(&c,&mut g);}
+    nightfall(&c,&mut g);
+    for id in c.visitors.keys(){burden(&mut g,id,&["bneed_salt"]);}
+    let goods=["res_water","res_oats","res_salt"];
+    let before:Vec<_>=c.routes.iter().map(|r|goods.map(|k|stock(&g,&r.node,k))).collect();
+    let tally=|g:&Game,r:&Route|goods.map(|k|r.party.iter().map(|m|{
+        let v=g.actors[&m.id].visit.as_ref().unwrap();
+        v.eaten.get(k).copied().unwrap_or(0)
+    }).sum::<i64>());
+    let prior:Vec<_>=c.routes.iter().map(|r|tally(&g,r)).collect();
+    nightfall(&c,&mut g);
+    for (i,r) in c.routes.iter().enumerate(){
+        let after=goods.map(|k|stock(&g,&r.node,k));
+        let used=tally(&g,r);
+        println!("NODE025 {}",json!({"node":r.node,"before":before[i].map(|n|n as i64),"after":after.map(|n|n as i64),"used":used}));
+        for k in 0..goods.len(){
+            assert!(used[k]>prior[i][k]&&after[k]<before[i][k],"{} {}",r.node,goods[k]);
+        }
+    }
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+}
+
+// 粮盐断绝、只剩水：觉照睡，饥饿与缺盐按本人每日用量加重，不会凭空回满。
+#[test]
+fn outland_025b_empty_store_never_refills_hunger_or_salt(){
+    let c=outland();
+    let mut g=opening(&c);
+    let total=g.ledger.opening_totals(&c).unwrap();
+    while g.minute<c.routes[0].arrival(&c,c.at){nightfall(&c,&mut g);}
+    nightfall(&c,&mut g);
+    for r in &c.routes{exhaust(&c,&mut g,r,&["bneed_salt","bneed_satiety"]);}
+    for id in c.visitors.keys(){burden(&mut g,id,&["bneed_sleep"]);}
+    let keys=["bneed_salt","bneed_satiety"];
+    let start:BTreeMap<_,_>=c.visitors.keys().map(|id|(id.clone(),(g.minute,g.actors[id].body.needs.clone()))).collect();
+    let mut last=start.iter().map(|(id,(_,needs))|(id.clone(),needs.clone())).collect::<BTreeMap<_,_>>();
+    for _ in 0..3{
+        nightfall(&c,&mut g);
+        for (id,(from,needs)) in &start{
+            let elapsed=i128::from(g.minute-from);
+            for key in keys{
+                let n=needs.iter().find(|n|n.id==key).unwrap();
+                assert_eq!(n.awake,n.asleep);
+                let now=need(&g,id,key).severity;
+                assert!(now>=last[id].iter().find(|n|n.id==key).unwrap().severity,"{key} refilled {id}");
+                let due=i128::from(n.severity)+i128::from(n.awake)*elapsed/i128::from(c.day);
+                let due=due.min(n.lethal.unwrap_or(crate::body::UNIT).into());
+                // 每段推进各舍入一次，误差不会超过历时的分钟数。
+                assert!((i128::from(now)-due).abs()<=elapsed,"{key} {id} {now} {due}");
+            }
+            let debt=needs.iter().find(|n|n.id=="bneed_sleep").unwrap();
+            let slept=need(&g,id,"bneed_sleep").severity;
+            assert!(i128::from(debt.severity-slept)<=i128::from(-debt.asleep)*elapsed/i128::from(c.day)+elapsed,"sleep faster than rest {id}");
+            last.insert(id.clone(),g.actors[id].body.needs.clone());
+        }
+    }
+    for (id,(_,needs)) in &start{
+        let debt=needs.iter().find(|n|n.id=="bneed_sleep").unwrap().severity;
+        assert!(need(&g,id,"bneed_sleep").severity<debt/2,"rested {id}");
+        assert!(!g.actors[id].lost);
+    }
+    g.verify_invariants(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+}
+
+// 连水也断了的那一队在县外渴死。按期登记死亡，不再入境，其余两队照常，存读无碍。
+#[test]
+fn outland_025b_thirst_outside_is_a_plain_death(){
+    let c=outland();
+    let mut g=opening(&c);
+    let total=g.ledger.opening_totals(&c).unwrap();
+    while g.minute<c.routes[0].arrival(&c,c.at){nightfall(&c,&mut g);}
+    nightfall(&c,&mut g);
+    let r=&c.routes[0];
+    exhaust(&c,&mut g,r,&["bneed_water","bneed_salt","bneed_satiety"]);
+    // 期限由本人每日需水量推出，跨过致死线后的第一个零点登记。
+    let due:BTreeMap<_,_>=r.party.iter().map(|m|{
+        let n=need(&g,&m.id,"bneed_water");
+        assert_eq!(n.awake,n.asleep);
+        let gap=i128::from(n.lethal.unwrap()-n.severity)*i128::from(c.day);
+        (m.id.clone(),g.minute+(gap/i128::from(n.awake)) as i64)
+    }).collect();
+    let end=due.values().max().unwrap()+2*c.day;
+    while g.minute<end{
+        nightfall(&c,&mut g);
+        for (id,&at) in &due{
+            // 分段舍入可能让越线时刻差几分钟，零点恰落在这几分钟里时不判。
+            if (g.minute-at).abs()>c.parameters.tick{assert_eq!(g.actors[id].lost,g.minute>at,"{id} {} {at}",g.minute);}
+        }
+        g.verify_routes(&c).unwrap();
+    }
+    g.verify_invariants(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+    let mut twin=reload(&c,&g);
+    let again=c.routes[0].arrival(&c,g.minute);
+    while g.minute<again{
+        nightfall(&c,&mut g);
+        nightfall(&c,&mut twin);
+    }
+    assert!(serde_json::to_vec(&g).unwrap()==serde_json::to_vec(&twin).unwrap(),"reload drift");
+    for id in c.visitors.keys(){
+        let a=&g.actors[id];
+        assert_eq!(a.lost,due.contains_key(id),"{id}");
+        if a.lost{
+            assert_eq!(a.visit.as_ref().unwrap().trips,1);
+            assert!(g.ledger.held(id).next().is_none());
+        }else{assert!(a.visit.as_ref().unwrap().trips>1);}
+    }
+    g.verify_invariants(&c).unwrap();
+}
+
+// 二百天、每趟盐货都卖光。外埠靠自己的井、田、盐坑撑住行装和货源，登记规模不随天数增长。
+#[test]
+fn outland_025b_settlement_sustains_two_hundred_days(){
+    let c=outland();
+    let mut g=opening(&c);
+    let total=g.ledger.opening_totals(&c).unwrap();
+    let buyer=c.residents.keys().next().unwrap().clone();
+    let size=|g:&Game,r:&Route|[&r.node,&r.settlement.household].into_iter().map(|h|g.ledger.held(h).count()).sum::<usize>();
+    let opened:Vec<_>=c.routes.iter().map(|r|size(&g,r)).collect();
+    let yields=|r:&Route|r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]).map(|s|s.product.clone()).collect::<BTreeSet<_>>();
+    let mut sold=vec![Table::<i128>::new();c.routes.len()];
+    let end=c.at/c.day*c.day+200*c.day;
+    while g.minute<end{
+        for (i,r) in c.routes.iter().enumerate(){
+            let load=r.loadout().unwrap();
+            let present=r.party.iter().filter(|m|g.actors.find(&m.id).is_some_and(|a|!a.outside())).collect::<Vec<_>>();
+            if present.is_empty(){continue;}
+            assert_eq!(present.len(),r.party.len(),"whole party {} {}",r.node,g.minute);
+            for good in yields(r){
+                let have=stock(&g,&r.node,&good)+present.iter().map(|m|stock(&g,&m.id,&good)).sum::<i128>();
+                assert!(have>=i128::from(load.get(&good).copied().unwrap_or(0))*r.party.len() as i128,"{} short of {good} at {}",r.node,g.minute);
+            }
+            for m in present{
+                for (good,n) in &r.equipment{assert!(stock(&g,&m.id,good)>=i128::from(*n),"{} {good}",m.id);}
+                for good in yields(r).iter().filter(|k|r.supply.contains_key(*k)){
+                    let mut left=stock(&g,&m.id,good)-i128::from(r.equipment.get(good).copied().unwrap_or(0));
+                    let mut legs=vec![];
+                    for (key,l) in g.ledger.held(&m.id).filter(|(_,l)|l.resource==*good){
+                        let qty=l.qty.min(left);
+                        left-=qty;
+                        if qty>0{legs.push(Leg{from:Source::Lot(m.id.clone(),key.clone()),resource:good.clone(),qty,to:Some((buyer.clone(),Some(r.gate.clone())))});}
+                    }
+                    *sold[i].entry(good.clone()).or_default()+=legs.iter().map(|l|l.qty).sum::<i128>();
+                    if !legs.is_empty(){g.post(&c,&legs).unwrap();}
+                }
+            }
+        }
+        nightfall(&c,&mut g);
+        for id in c.visitors.keys(){assert!(g.actors.find(id).is_none_or(|a|!a.lost),"died {id} at {}",g.minute);}
+    }
+    for (i,r) in c.routes.iter().enumerate(){
+        let first=r.arrival(&c,c.at);
+        let trips=1+(g.minute-first)/(r.arrival(&c,first+1)-first);
+        for m in &r.party{assert_eq!(g.actors[&m.id].visit.as_ref().unwrap().trips,trips,"{}",m.id);}
+        for (good,n) in &sold[i]{assert!(*n>i128::from(r.warehouse[good]),"{} {good} only {n}",r.node);}
+        // 每种地里的出产在外仓和家里至多各多占一批。
+        assert!(size(&g,r)<=opened[i]+2*yields(r).len(),"{} {} {}",r.node,opened[i],size(&g,r));
+        println!("OUTLAND025 {}",json!({"node":r.node,"trips":trips,"sold":sold[i].iter().map(|(k,n)|(k.clone(),*n as i64)).collect::<Table<i64>>(),
+            "node_stock":r.warehouse.keys().map(|k|(k.clone(),stock(&g,&r.node,k) as i64)).collect::<Table<i64>>(),
+            "home_stock":g.ledger.carried(&r.settlement.household).map(|l|(l.resource.clone(),l.qty as i64)).collect::<Table<i64>>(),
+            "reserves":r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]).map(|s|(s.unit.clone(),g.ledger.reserves()[&s.unit][&s.stock] as i64)).collect::<Table<i64>>()}));
+    }
+    assert!(sold.iter().any(|s|!s.is_empty()));
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+}
