@@ -446,14 +446,14 @@ mod tests{
     }
 
     type Trip=(Site,Cell,Site,i64,i64);
+    fn half_year(c:&County)->i64{c.parameters.year["num"].as_i64().unwrap()/c.parameters.year["den"].as_i64().unwrap()/2}
     // 真实居民从当前位置去全县各处。次日与半年后各问一遍，再倒回第一天。
     fn trips(c:&County)->Vec<Trip>{
         let towns=c.geo.town.iter().flatten().copied().collect::<BTreeSet<_>>();
         let sites:Vec<_>=(0..c.geo.names.len()).step_by(c.geo.names.len()/40+1).map(Site).chain(towns).collect();
-        let half=c.parameters.year["num"].as_i64().unwrap()/c.parameters.year["den"].as_i64().unwrap()/2;
         let people:Vec<_>=c.residents.values().step_by(c.residents.len()/8).collect();
         let mut out=vec![];
-        for day in [0,1,half,0]{
+        for day in [0,1,half_year(c),0]{
             for r in &people{
                 for &to in &sites{
                     for speed in [r.body.speed,r.body.speed/2]{
@@ -469,15 +469,25 @@ mod tests{
     #[test]
     fn remembered_journeys_equal_fresh_ones(){
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
-        let c=County::take(&mut day).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        // 两头都有节气的路改为半年后那一季封闭，同一段路隔季的答案才不同。
+        let order=|c:&County,site:&str,at:i64|c.season(site,at/c.day).and_then(|(_,row)|row["order"].as_i64());
+        let later=c.at+half_year(&c)*c.day;
+        let closed:Vec<_>=c.parameters.roads.iter().map(|r|order(&c,&r.from,later).filter(|_|order(&c,&r.to,later).is_some())).collect();
+        for (road,season) in c.parameters.roads.iter_mut().zip(closed){road.closed=season.into_iter().collect();}
         let memo=TravelMemo::default();
-        let (mut local,mut far)=(0,0);
+        let (mut local,mut far,mut shut)=(0,0,0);
         for (from,pos,to,at,speed) in trips(&c){
             let fresh=plain(c.journey_in(None,from,&pos,to,at,speed));
             for _ in 0..2{assert_eq!(plain(c.journey_in(Some(&memo),from,&pos,to,at,speed)),fresh,"{from:?} {to:?} {at} {speed}");}
             if fresh.is_ok(){if c.geo.town[from.0]==c.geo.town[to.0]{local+=1;}else{far+=1;}}
+            else if at==later&&c.journey_in(None,from,&pos,to,c.at,speed).is_ok(){shut+=1;}
         }
-        assert!(local>0&&far>0&&memo.segment_count()>0&&!memo.distances.borrow().pairs.is_empty());
+        // 差几米会被整分钟盖住，记下的里程要逐条对上重算。
+        for (&(start,end),days) in &memo.distances.borrow().pairs{
+            for &(day,kept) in days.iter().flatten(){assert_eq!(kept,c.distance(None,start,end,day*c.day),"{start:?} {end:?} day {day}");}
+        }
+        assert!(local>0&&far>0&&shut>0&&memo.segment_count()>0&&!memo.distances.borrow().pairs.is_empty());
     }
 
     #[test]
