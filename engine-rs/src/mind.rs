@@ -575,14 +575,13 @@ impl Belief<'_>{
             .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum())
     }
 
+    // 本人第 idx 项需要按货种编号排的原始补给量。
+    fn units(&self,idx:usize)->Option<&'_ [i64]>{self.nutrition.get(idx).map(|(_,units)|units.as_slice())}
     // 只读物品和物种表。摄入收益仍用本人当前的储备、胃容量及曲线计算。
     fn nutrition_at(&self,idx:usize,name:&str)->i64{
         let b=&self.view.body;
-        let need=&b.needs[idx].id;
-        if let Some((_,units))=self.nutrition.get(idx).filter(|(id,_)|id==need){
-            return self.products.id.get(name).map_or(0,|g|units[g.0]);
-        }
-        self.items.get(name).and_then(|it|it.supply[&b.species].get(need)).copied().unwrap_or(0)
+        if let Some(units)=self.units(idx){return self.products.id.get(name).map_or(0,|g|units[g.0]);}
+        self.items.get(name).and_then(|it|it.supply[&b.species].get(&b.needs[idx].id)).copied().unwrap_or(0)
     }
 
     fn portion(&self,idx:usize,item:&Item,have:i128)->Option<(i64,i64,i64)>{
@@ -612,9 +611,9 @@ impl Belief<'_>{
     fn local_relief(&self,idx:usize,n:&Need,left:i64,intake_only:bool,held:Option<(&str,i64)>)->Option<Choice>{
         let v=&self.view;
         let mut best=None;
-        let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
+        let supply=self.units(idx);
         for (k,l) in &v.lots{
-            if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
+            if supply.zip(l.good).is_some_and(|(units,g)|units[g.0]<=0){continue;}
             let reserved=held.filter(|(key,_)|l.owner==v.id&&l.place.is_none()&&*key==k.as_str()).map_or(0,|(_,q)|i128::from(q));
             if let Some((qty,time,benefit))=self.items.get(&l.resource).and_then(|it|self.portion(idx,it,l.qty-reserved)){
                 Choice::local(&mut best,time,benefit,left,||Action::Ingest{
@@ -655,9 +654,9 @@ impl Belief<'_>{
                     next=Some(next.map_or(dt,|old|old.min(dt)));
                 }
             };
-            let supply=self.nutrition.get(i).filter(|(id,_)|*id==n.id);
+            let supply=self.units(i);
             for (_,l) in &v.lots{
-                if supply.zip(l.good).is_some_and(|((_,units),g)|units[g.0]<=0){continue;}
+                if supply.zip(l.good).is_some_and(|(units,g)|units[g.0]<=0){continue;}
                 check(&l.resource);
             }
             for stock in &v.here{if stock.available>0{check(&stock.row.product);}}
@@ -709,8 +708,8 @@ impl Belief<'_>{
             else{
                 // 眼前能补但暂时吃不下、仍愿去试、或记得能白取时，不为此项求购。
                 let helps=|name:&str|self.nutrition_at(idx,name)>0;
-                let supply=self.nutrition.get(idx).filter(|(id,_)|*id==n.id);
-                if v.lots.iter().any(|(_,l)|supply.zip(l.good).map_or_else(||helps(&l.resource),|((_,units),g)|units[g.0]>0))||
+                let supply=self.units(idx);
+                if v.lots.iter().any(|(_,l)|supply.zip(l.good).map_or_else(||helps(&l.resource),|(units,g)|units[g.0]>0))||
                     v.here.iter().any(|s|s.available>0&&helps(&s.row.product))||
                     self.trips.iter().any(|t|!t.hidden&&self.known_at(t,idx).is_some()){continue;}
                 unmet.push((idx,n.severity));
@@ -864,16 +863,9 @@ impl Game{
     pub(crate) fn available_crafts<'a>(&self,c:&'a County,id:impl Whom)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let id=id.whom(self.actors());
         let a=&self.actors()[id];
-        let mut skills:Vec<(&str,Option<i64>)>=Vec::new();
-        c.recipes.iter().filter(|(_,r)|!r.outputs.is_empty()).filter_map(|(name,r)|{
-            let skill=match skills.iter().find(|(name,_)|*name==r.skill.as_str()){
-                Some((_,value))=>*value,
-                None=>{
-                    let value=a.score(c,&r.skill,self.minute).1;
-                    skills.push((r.skill.as_str(),value));
-                    value
-                }
-            }?;
+        let mut skills=vec![None;c.products.skills];
+        c.recipes.iter().zip(&c.products.recipe_skill).filter(|((_,r),_)|!r.outputs.is_empty()).filter_map(|((name,r),&k)|{
+            let skill=(*skills[k].get_or_insert_with(||a.score(c,&r.skill,self.minute).1))?;
             c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
             r.outputs.iter().any(|o|work::yield_per_batch(&c.parameters,c.scale,r,skill,o.qty)>0)
                 .then_some((name.as_str(),r,skill))
@@ -952,7 +944,9 @@ impl Game{
         let room=v.body.room(self.minute,&c.parameters.emptying);
         let town=c.geo.town[a.home.as_ref().and_then(|s|c.geo.by_name.get(s)).copied().unwrap_or(a.location()).0];
         let local_town=c.geo.town[a.location().0];
-        let nutrition=c.products.supply.get(&v.body.species).map_or(&[][..],Vec::as_slice);
+        // 补给表各行与身体各项需要逐一对上才按编号取。对不上时整张不用，逐件读物品表。
+        let nutrition=c.products.supply.get(&v.body.species).filter(|rows|rows.iter().map(|(id,_)|id).eq(v.body.needs.iter().map(|n|&n.id)))
+            .map_or(&[][..],Vec::as_slice);
         Ok(Belief{cap,county:c,household_enabled,packing_enabled,skills_enabled,orders,mass:carried,load,
             #[cfg(test)]
             builds:lazy_belief_023::Builds::new(),

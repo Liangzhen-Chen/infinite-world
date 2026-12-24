@@ -50,6 +50,8 @@ impl<T> Roster<T>{
     }
     pub fn get(&self,name:&str)->Option<&T>{self.lookup.get(name).map(|&i|&self.rows[i].1)}
     pub fn get_mut(&mut self,name:&str)->Option<&mut T>{self.lookup.get(name).map(|&i|&mut self.rows[i].1)}
+    // 编号按名字升序发出的行，直接按编号取。
+    pub(crate) fn at(&self,i:usize)->&T{&self.rows[i].1}
     pub fn contains_key(&self,name:&str)->bool{self.lookup.contains_key(name)}
     pub fn len(&self)->usize{self.rows.len()}
     pub fn is_empty(&self)->bool{self.rows.is_empty()}
@@ -220,6 +222,8 @@ pub struct Geography{
     pub direct:Vec<Vec<Tap>>,
     pub town:Vec<Option<Site>>,
     pub equipped:Vec<bool>,
+    // 各地供跨镇路线进出的落脚格。
+    pub gates:Vec<Option<crate::data::Cell>>,
     pub tools:Vec<Vec<String>>,
     pub chain:Vec<Vec<Site>>,
     pub sources:Vec<(Site,Source)>,
@@ -263,9 +267,10 @@ impl Geography{
         }
         let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
+        let gates=c.places.values().map(|p|p.anchor.clone()).collect();
         let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain,stocks}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,gates,tools,chain,stocks}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{
@@ -302,8 +307,11 @@ pub struct Products{
     pub supply:Table<Vec<(String,Vec<i64>)>>,
     pub nourishing:Table<Vec<bool>>,
     pub vessel:Vec<bool>,
-    pub physical:Table<Good>,
+    pub physical:Roster<Good>,
     pub item:Vec<String>,
+    // 配方按名字升序，各取所需手艺在手艺名单中的位置。
+    pub(crate) skills:usize,
+    pub(crate) recipe_skill:Vec<usize>,
 }
 
 impl Products{
@@ -324,7 +332,13 @@ impl Products{
         let fuel=names.iter().map(|name|c.usage.home.fuels.contains_key(name)).collect();
         let tap_good=c.geo.sources.iter().map(|(_,row)|id[&row.product]).collect();
         let item=c.items.values().map(|v|v.item.clone()).collect();
-        let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
+        let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect::<Table<_>>().into();
+        let mut skills=Vec::new();
+        let recipe_skill=c.recipes.values().map(|r|skills.iter().position(|name|*name==&r.skill).unwrap_or_else(||{
+            skills.push(&r.skill);
+            skills.len()-1
+        })).collect();
+        let skills=skills.len();
         let medium=c.items.values().map(|it|it.medium).collect();
         let mass=c.items.values().map(|it|it.mass).collect();
         let container:Vec<_>=c.items.values().map(|it|!it.fits.is_empty()).collect();
@@ -366,7 +380,7 @@ impl Products{
             supply.insert(species,rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}
+        Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain,skills,recipe_skill}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

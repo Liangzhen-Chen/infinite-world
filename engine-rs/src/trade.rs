@@ -492,7 +492,10 @@ impl Offer{
     }
     pub fn goods(&self)->GoodsPair{self.pair.expect("indexed goods")}
     pub fn visible(&self,id:&str,site:&str,now:i64)->bool{
-        now<self.expires && (self.maker==id || (site==self.place && self.hear<=now && self.party.as_deref().is_none_or(|p|p==id)))
+        self.shown_to(self.maker==id,id,site,now)
+    }
+    fn shown_to(&self,mine:bool,id:&str,site:&str,now:i64)->bool{
+        now<self.expires && (mine || (self.hear<=now && self.party.as_deref().is_none_or(|p|p==id) && site==self.place))
     }
 }
 
@@ -598,8 +601,8 @@ impl Game {
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine.is_subset(local);
         let mut append=|o:&'a Offer|{
-            if !o.visible(&id,site,self.minute){return;}
             let maker=o.publisher.expect("indexed offer");
+            if !o.shown_to(maker==me,&id,site,self.minute){return;}
             let busy=self.actors()[maker].busy();
             let absent=(maker!=me&&!self.actors()[maker].visible_at(site)).then_some("why_maker_away");
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
@@ -626,7 +629,7 @@ impl Game {
                 #[cfg(test)] evaluations:std::cell::Cell::new(0),
                 seq:o.seq,id:&o.id,place:&o.place,mine:maker==me,reply:o.party.is_some(),give:&o.give,want:&o.want,
                 qty:o.qty,want_qty:o.want_qty,thread:o.thread.as_deref(),start:if let Some(key)=&o.thread{
-                    self.offers().get(key).filter(|r|r.maker==id.name()).map_or(o.start,|r|r.start)
+                    self.offers().get(key).filter(|r|r.publisher==Some(me)).map_or(o.start,|r|r.start)
                 }else{word.map_or(self.minute,|w|w.began)},
                 replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
                 expires:o.expires,hear:o.hear,busy:reason.is_some(),answerable});

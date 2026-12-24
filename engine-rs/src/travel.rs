@@ -297,7 +297,7 @@ impl County{
             return self.segment(memo,from,pos,to,speed);
         }
         let road=self.distance(memo,origin,end,at)?;
-        let gate=self.places[self.geo.name(end)].anchor.as_ref().ok_or(UNKNOWN)?;
+        let gate=self.geo.gates[end.0].as_ref().ok_or(UNKNOWN)?;
         let (into,landing)=if end==to{(0,gate.clone())}else{
             self.segment(memo,end,gate,to,speed)?
         };

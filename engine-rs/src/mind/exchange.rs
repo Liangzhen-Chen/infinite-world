@@ -71,7 +71,7 @@ impl Belief<'_>{
                     let n=&b.needs[i];
                     let peer=self.products.supply.get(&k.species).and_then(|rows|rows.get(i)).filter(|(id,_)|*id==n.id);
                     let piece=|g:crate::index::Good|{
-                        let unit=peer.map_or_else(||self.items[self.products.name(g)].supply[&k.species].get(&n.id).copied().unwrap_or(0),
+                        let unit=peer.map_or_else(||self.items.at(g.0).supply[&k.species].get(&n.id).copied().unwrap_or(0),
                             |(_,units)|units[g.0]);
                         if unit==0{0}else{ratio(unit,UNIT,course.reserve)}
                     };
@@ -139,7 +139,7 @@ impl Belief<'_>{
         if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
-            if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|**k==s.from&&a.resource==l.resource)){continue;}
+            if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|a.good==l.good&&**k==s.from)){continue;}
             let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
@@ -255,7 +255,7 @@ impl Belief<'_>{
         let scale=prices.as_ref().map_or(1,|p|p.iter().map(|r|r.1).product::<i128>());
         let weight=|i:usize|{
             let (g,count)=basket[i];
-            count*prices.as_ref().map_or_else(||self.items[self.products.name(g)].mass as i128,|p|p[i].0*(scale/p[i].1))
+            count*prices.as_ref().map_or_else(||self.items.at(g.0).mass as i128,|p|p[i].0*(scale/p[i].1))
         };
         let sum=(0..basket.len()).map(weight).sum::<i128>();
         ceil(wallet*weight(0),sum).max(1)

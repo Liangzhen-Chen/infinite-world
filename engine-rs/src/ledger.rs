@@ -630,19 +630,22 @@ impl Ledger {
             if count<=0||count>lot.qty{return Err(DENIED);}
             for (product,fit) in &item.fits{
                 if matches!(fit,Fit::Count(0)){continue;}
-                let here=||row.iter().filter(|(_,l)|l.place==lot.place);
-                let mut held=here().filter(|(_,l)|l.resource==*product).map(|(_,l)|l.qty).sum::<i128>();
+                // 货种编号与资源名一一对应。先比编号，同种货才再比放在哪里。
+                let Some(&want)=c.products.id.get(product) else{continue};
+                let same=||row.iter().filter(|(_,l)|l.good==Some(want)&&l.place==lot.place);
+                let mut held=same().map(|(_,l)|l.qty).sum::<i128>();
                 if held==0{continue;}
                 let Fit::Count(per)=*fit else{return Err(UNKNOWN);};
                 let per=i128::from(per);
                 let rank=(lot.instance.is_none(),lot.instance.as_deref().unwrap_or(key));
-                for (k,l) in here(){
+                // 装不了东西的批次不占容量，不必看它放在哪里。
+                for (k,l) in row.iter().filter(|(_,l)|l.spendable&&l.good.is_none_or(|g|c.products.container[g.0])&&l.place==lot.place){
                     if (l.instance.is_none(),l.instance.as_deref().unwrap_or(k.as_str()))<rank{
                         held-=Self::capacity(c,l,product)?*l.qty;
                     }
                 }
                 let mut left=(held-per*(lot.qty-count)).min(per*count);
-                for (k,l) in here().filter(|(_,l)|l.resource==*product){
+                for (k,l) in same(){
                     if left<=0{break;}
                     let balance=remaining.entry(k).or_insert(l.qty);
                     let qty=left.min(*balance);
