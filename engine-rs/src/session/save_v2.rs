@@ -236,3 +236,87 @@ fn inspection_runs_the_loading_checks_and_writes_nothing(){
     fs::write(&single,s.pack(&wrong,0).unwrap().bytes()).unwrap();
     assert_eq!(read(&single).unwrap_err(),CORRUPT);
 }
+
+// 近况过期后还没清扫就存档，与读回后再存是同一份档。家里有谁、每天吃多少不因存读而丢。
+#[test]
+fn relatives_outlive_their_news_across_saving(){
+    let mut s=open("kin");
+    let lapsed=|s:&Session|s.game.actors().ids().flat_map(|i|s.game.actors()[i].recall.kin.iter()
+        .filter(|k|!k.seen.fresh(&s.data.parameters,s.game.minute)).map(move |k|(i,k.clone()))).collect::<Vec<_>>();
+    let end=s.game.minute+40*s.data.day;
+    let mut gone=vec![];
+    while gone.is_empty(){
+        assert!(s.game.minute<end,"nobody stayed away long enough");
+        assert_eq!(s.game.step(&s.data,60)["result"],"ok");
+        gone=lapsed(&s);
+    }
+    let before=s.pack(&s.game,0).unwrap();
+    let mut back=s.restore(&save::to_base64(&before.bytes())).unwrap();
+    for (i,old) in &gone{
+        let r=&back.actors()[*i].recall;
+        assert!(r.kin.iter().all(|k|k.id!=old.id));
+        let kept=r.relatives.rows().iter().find(|k|k.id==old.id).unwrap();
+        assert_eq!(kept.species,old.species);
+        let rates=|k:&crate::memory::Kin|k.courses.iter().map(|r|(r.awake,r.reserve)).collect::<Vec<_>>();
+        assert_eq!(rates(kept),rates(old));
+        assert!(rates(kept).iter().any(|&(awake,_)|awake>0));
+    }
+    let homes=|g:&Game|s.data.residents.keys().map(|id|json!(g.household(&s.data,id))).collect::<Vec<_>>();
+    assert!(homes(&s.game)==homes(&back));
+    let after=s.pack(&back,0).unwrap();
+    assert_eq!(after.manifest.save_digest,before.manifest.save_digest);
+    assert!(after.bytes()==before.bytes());
+    // 清扫照常发生，续玩与不存不读的一局逐字节相同。
+    for _ in 0..2{
+        assert_eq!(back.step(&s.data,s.data.day)["result"],"ok");
+        assert_eq!(s.game.step(&s.data,s.data.day)["result"],"ok");
+        assert!(s.encode(&back,0).unwrap()==s.encode(&s.game,0).unwrap());
+    }
+}
+
+#[test]
+fn malformed_faded_relatives_are_refused(){
+    let mut s=open("faded");
+    assert_eq!(s.game.step(&s.data,s.data.day)["result"],"ok");
+    let who=s.game.actors().ids().find(|&i|s.game.actors()[i].recall.kin.len()>=3).unwrap();
+    let id=s.game.actors().name(who);
+    let mut state=json!(s.game);
+    // 前两位的近况淡去，只剩长期事实；第三位仍有近况。
+    let recall=&mut state["actors"][id]["recall"];
+    let news=recall["kin"].as_array().unwrap().clone();
+    recall["kin"]=json!(news[2..]);
+    recall["relatives"]=news[..2].iter().map(|k|json!({"id":k["id"],"species":k["species"],"direct":false,"medium":false,
+        "seen":{"minute":0,"repeats":0},"carried":[],"bids":[],"asks":[],"stall":[],"wants":[],
+        "courses":k["courses"].as_array().unwrap().iter().map(|r|json!({"severity":0,"felt":false,"awake":r["awake"],"reserve":r["reserve"]})).collect::<Vec<_>>()})).collect();
+    let load=|edit:&dyn Fn(&mut Vec<Value>)|{
+        let mut v=state.clone();
+        edit(v["actors"][id]["recall"]["relatives"].as_array_mut().unwrap());
+        s.checked_state(serde_json::from_value(v).unwrap()).map(|_|())
+    };
+    assert_eq!(load(&|_|()),Ok(()));
+    let need=news[0]["courses"].as_array().unwrap().iter().position(|r|r["reserve"].as_i64().unwrap()>0).unwrap();
+    let people=s.game.names().len();
+    let cases:Vec<(&str,Box<dyn Fn(&mut Vec<Value>)>)>=vec![
+        ("order",Box::new(|r|r.swap(0,1))),
+        ("twice",Box::new(|r|r[1]=r[0].clone())),
+        ("also in kin",Box::new(|r|r.push({let mut k=r[1].clone();k["id"]=news[2]["id"].clone();k}))),
+        ("self",Box::new(|r|{r.truncate(1);r[0]["id"]=json!(who.0);})),
+        ("nobody",Box::new(|r|r[1]["id"]=json!(people))),
+        ("species",Box::new(|r|r[0]["species"]=json!("nothing"))),
+        ("short",Box::new(|r|{r[0]["courses"].as_array_mut().unwrap().pop();})),
+        ("long",Box::new(|r|{let c=r[0]["courses"].as_array_mut().unwrap();c.push(c[0].clone());})),
+        ("awake",Box::new(move |r|r[0]["courses"][need]["awake"]=json!(-1))),
+        ("reserve",Box::new(move |r|r[0]["courses"][need]["reserve"]=json!(-1))),
+        ("severity",Box::new(move |r|r[0]["courses"][need]["severity"]=json!(1))),
+        ("felt",Box::new(move |r|r[0]["courses"][need]["felt"]=json!(true))),
+        ("medium",Box::new(|r|r[0]["medium"]=json!(true))),
+        ("direct",Box::new(|r|r[0]["direct"]=json!(true))),
+        ("seen",Box::new(|r|r[0]["seen"]["minute"]=json!(1))),
+        ("carried",Box::new(|r|r[0]["carried"]=json!([[0,1]]))),
+        ("bids",Box::new(|r|r[0]["bids"]=json!([[0,1]]))),
+        ("asks",Box::new(|r|r[0]["asks"]=json!([[0,1]]))),
+        ("stall",Box::new(|r|r[0]["stall"]=json!([[0,1]]))),
+        ("wants",Box::new(|r|r[0]["wants"]=json!([[0,1]]))),
+    ];
+    for (why,edit) in &cases{assert_eq!(load(edit.as_ref()),Err(CORRUPT),"{why}");}
+}
