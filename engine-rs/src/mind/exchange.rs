@@ -25,6 +25,20 @@ impl Terms{
     }
 }
 
+impl crate::game::Game{
+    // 例行层给常设挂单现算价格的入口。与当面决策用同一个保留价和出价函数，只是不看眼前的单，
+    // 剩下的依据全是本人记得的成交和本人的身家。target 是想备齐的总数，有它就是求购，没有就是出售。
+    pub(crate) fn standing_price(&self,c:&crate::data::County,id:&str,good:&str,coin:&str,qty:i128,target:Option<i128>)->Result<Option<i128>,crate::ledger::Refusal>{
+        let recall=super::RecallView::new(&self.actors()[id].recall,None);
+        let b=self.believe(c,id,self.local_goods(c,id),recall)?;
+        let Some(target)=target else{return Ok(b.ask(good,coin,qty))};
+        let wallet=b.wallet(coin);
+        let Some(days)=b.recall.buffer.map(|n|ceil(n.into(),UNIT.into())) else{return Ok(None)};
+        let severity=(qty*i128::from(UNIT)/target) as i64;
+        Ok((wallet>0).then(||bid_total(wallet,qty,qty.max(days),b.prior(good,coin,qty,false),severity)))
+    }
+}
+
 impl Belief<'_>{
     pub(super) fn daily(&self,index:usize)->i64{
         self.daily_values()[index]

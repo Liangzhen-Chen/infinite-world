@@ -84,6 +84,15 @@ pub struct Counts {
     pub county_rows:u64,
     pub routes:u64,
     pub peak_open:usize,
+    // 分层的人日与例行层的成败。按日界在世在场者计，不供决策读取。名册人日与展开户数由名册层启用。
+    pub f_actor_days:u64,
+    pub d_actor_days:u64,
+    pub s_slot_days:u64,
+    pub expanded_households:u64,
+    // 转回细算的缘由，依次为 T1 至 T8。
+    pub trigger_counts:[u64;8],
+    pub routine_leg_failures:u64,
+    pub standing_auth_execs:u64,
     #[serde(skip)]
     pub trace:Option<Vec<serde_json::Value>>,
     #[serde(skip)]

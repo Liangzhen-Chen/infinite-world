@@ -23,6 +23,8 @@ mod wear;
 mod trade;
 mod reshape;
 mod scheduler;
+pub(crate) mod tier;
+pub(crate) mod routine;
 mod shard;
 mod cluster;
 mod exec;

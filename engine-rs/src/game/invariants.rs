@@ -185,7 +185,29 @@ impl Game{
         if !agenda.is_empty(){return Err(format!("missing due {agenda:?}"));}
         self.verify_mail(c)?;
         self.verify_lot_numbers(c)?;
+        self.verify_tier_invariants(c)?;
         self.offers.verify(c,&self.actors,self.ledger.ids(),self.minute)
+    }
+    // 例行层的人手头没有活动，计划铺满一天且可执行。细算的人不留计划。过账守恒由账本核验一并管着。
+    fn verify_tier_invariants(&self,c:&County)->Result<(),String>{
+        for i in self.actors.ids(){
+            let a=&self.actors[i];
+            let bad=|why:&str|Err(format!("{why} {}",self.actors.name(i)));
+            if !(0..=self.minute).contains(&a.last_f_minute){return bad("tier minute");}
+            match (a.tier,&a.plan){
+                (Tier::F,None)=>{}
+                (Tier::D,Some(plan))=>{
+                    if a.activity.is_some()||a.lost||a.outside()||a.autonomous.is_none()||self.actors.is_afloat(i)||a.anchor.is_some(){return bad("routine actor engaged");}
+                    if let Err(why)=plan.verify(c){return bad(why);}
+                    if plan.compiled_day()>self.minute/c.day||plan.market_runner().is_some_and(|who|who.0>=self.actors.len())
+                        ||c.clusters.of(plan.stays()[0].site)!=c.clusters.of(a.location){return bad("routine plan");}
+                }
+                _=>return bad("tier"),
+            }
+            if a.hardships.iter().any(|h|h.day<c.at/c.day||h.day>self.minute/c.day||h.cause_site.0>=c.geo.names.len()
+                ||matches!(h.kind,HardshipKind::Need(k) if usize::from(k)>=a.body.needs.len())){return bad("hardship");}
+        }
+        Ok(())
     }
     // 散货批次与制造件的号都在当地计数以内，否则日后会重发。挂单与约定的号由各自的门面核对。
     fn verify_lot_numbers(&self,c:&County)->Result<(),String>{
