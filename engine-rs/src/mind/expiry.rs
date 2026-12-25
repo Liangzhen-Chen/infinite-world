@@ -331,7 +331,7 @@ impl Parting{
         c.items.iter().find_map(|(name,item)|{
             let &good=c.products.id.get(name)?;
             if !item.trade||item.medium||c.products.vessel[good.0]||c.products.container[good.0]||c.products.fuel[good.0]
-                ||c.geo.sources.iter().any(|(_,row)|row.product==*name){return None;}
+                ||c.geo.sources.iter().any(|(site,row)|row.product==*name&&c.places[&c.geo.names[site.0]].anchor.is_some()){return None;}
             let needs:Vec<_>=(0..own.needs.len()).filter(|&n|self.raw(name,n)>0).collect();
             let &[need]=needs.as_slice() else{return None};
             let unit=self.raw(name,need);
