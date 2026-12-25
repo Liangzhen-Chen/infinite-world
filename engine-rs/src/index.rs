@@ -142,6 +142,13 @@ impl Population{
 // 归片、移交与越界核验。
 impl Population{
     pub(crate) fn shard_of(&self,i:Person)->ShardId{self.seats[i.0].shard}
+    // 一片里的人，按人物编号升序，与本体在片内的先后无关。
+    pub(crate) fn in_shard(&self,s:ShardId)->Vec<(Person,&Actor)>{
+        let shard=self.shards.at(s);
+        let mut rows:Vec<_>=shard.people().iter().enumerate().map(|(row,&i)|(i,shard.at(row as u32))).collect();
+        rows.sort_unstable_by_key(|r|r.0);
+        rows
+    }
     fn active(&self,a:&Actor)->bool{self.active_cluster_sites.as_ref().is_none_or(|sites|sites[a.location().0])}
     #[inline]
     pub(crate) fn try_actor(&self,i:Person)->Result<&Actor,Refusal>{

@@ -187,7 +187,11 @@ mod tests{
         assert_eq!(serde_json::to_value(&g.metrics).unwrap(),serde_json::to_value(&serial.metrics).unwrap());
         assert_eq!(g.metrics.work,6);
         let done=g.blocks(&c).unwrap();
-        assert!(done==serial.blocks(&c).unwrap()&&done["actors"]!=untouched["actors"]);
+        assert!(done==serial.blocks(&c).unwrap());
+        // 两个分量各自有人的片都写出了变化。
+        for comp in &split{
+            assert!(comp.shards.iter().map(|s|format!("sigma_{}",s.0)).any(|name|done[&name]!=untouched[&name]),"{:?}",comp.id);
+        }
         g.verify_invariants(&c).unwrap();
     }
 

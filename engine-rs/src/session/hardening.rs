@@ -109,7 +109,8 @@ fn market_escrow_is_paid_for_food_without_a_source(){
     let history=old["obligations"]["history"]["rows"].as_array().unwrap().iter()
         .map(|row|records[row[0].as_str().unwrap()].clone()).collect::<Vec<_>>();
     old["obligations"]["history"]=json!(history);
-    let legacy:Game=serde_json::from_value(old).unwrap();
+    let mut legacy:Game=serde_json::from_value(old).unwrap();
+    legacy.restore_indexes(c).unwrap();
     let bytes=s.encode(&legacy,0).unwrap();
     let restored=s.restore(&bytes).unwrap();
     assert_eq!(s.encode(&restored,0).unwrap(),bytes);

@@ -120,7 +120,7 @@ impl Serialize for Live<'_>{
     fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_map(self.0.rows())}
 }
 #[derive(Default,Deserialize)]
-pub(super) struct StoredBook{next:u64,live:Table<Agreement>,history:History}
+pub(super) struct StoredBook{pub next:u64,pub live:Table<Agreement>,pub history:History}
 impl StoredBook{
     pub(super) fn open(self)->(u64,Book){
         let mut book=Book{history:self.history,..Book::default()};
@@ -131,7 +131,7 @@ impl StoredBook{
 
 // 只改变持久化投影。旧对象数组保留来源，索引恢复和只读访问不触发格式迁移。
 #[derive(Default)]
-struct History{rows:std::collections::VecDeque<Agreement>,legacy:bool}
+pub(super) struct History{rows:std::collections::VecDeque<Agreement>,legacy:bool}
 impl std::ops::Deref for History{
     type Target=std::collections::VecDeque<Agreement>;
     fn deref(&self)->&Self::Target{&self.rows}
@@ -317,6 +317,8 @@ impl Book {
     pub(crate) fn restore_shard(&mut self,s:ShardId,shard:ShardObligations){self.shards.restore(s,shard);}
 
     pub(super) fn stored(&self,next:u64)->BookView<'_>{BookView{next,live:Live(self),history:&self.history}}
+    pub(super) fn in_shard(&self,s:ShardId)->&Table<Agreement>{&self.shards.at(s).live}
+    pub(super) fn history(&self)->&History{&self.history}
     // 只归片，不建索引。存档里的键原样保留，与约号不符由整盘核验报出。
     fn place(&mut self,id:String,row:Agreement){
         let s=self.shards.map().of(&row.place);

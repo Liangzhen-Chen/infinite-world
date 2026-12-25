@@ -148,20 +148,20 @@ impl Column{
 const DICT:&str="dict";
 
 #[derive(Default)]
-pub(crate) struct Encoder{dict:Interner,columns:Vec<(&'static str,Column)>}
+pub(crate) struct Encoder{dict:Interner,columns:Vec<(String,Column)>}
 impl Encoder{
-    pub(crate) fn block(&mut self,name:&'static str,value:&impl Serialize)->Result<(),Error>{
+    pub(crate) fn block(&mut self,name:impl Into<String>,value:&impl Serialize)->Result<(),Error>{
         let mut column=Column::default();
         value.serialize(Writer{column:&mut column,dict:&mut self.dict})?;
-        self.columns.push((name,column));
+        self.columns.push((name.into(),column));
         Ok(())
     }
     pub(crate) fn seal(self)->Blocks{
         let dict=self.dict.seal();
-        let mut blocks:Blocks=self.columns.iter().map(|(name,column)|{
+        let mut blocks:Blocks=self.columns.into_iter().map(|(name,column)|{
             let mut out=Vec::new();
             column.write(&mut out,&dict);
-            ((*name).to_owned(),out)
+            (name,out)
         }).collect();
         blocks.insert(DICT.into(),dict.bytes());
         blocks

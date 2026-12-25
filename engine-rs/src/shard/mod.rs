@@ -572,27 +572,34 @@ mod tests{
         g.verify_invariants(&c).unwrap();
     }
 
-    // 块名、摘要口径与逐块字节不随划分变化。只有一片时即分片之前的摆法，其余划分须与它逐字节相同。
+    // 存档块一片一块，随划分变化。局面与行为不随划分变化：旧布局的写法看不出分片，各种划分须逐字节相同。
     #[test]
     fn p1g_block_layout_frozen_byte_for_byte(){
-        use crate::{day0::digest,save::{IdentityCodec,ManifestV2,Package}};
+        use crate::{day0::digest,save::{assert_f0_state_and_behavior_equivalent,IdentityCodec,ManifestV2,Package}};
         let run=|k,seed|{
             let (c,mut g)=world(k,seed);
             let mut out=vec![];
             for _ in 0..4{
-                out.push((g.blocks(&c).unwrap(),serde_json::to_vec(&g).unwrap()));
+                out.push((g.p1g_blocks(&c),serde_json::to_vec(&g).unwrap()));
                 assert_eq!(g.step(&c,c.day/4)["result"],"ok");
             }
             // 读档续跑与不停机一致。
             let mut loaded=reload(&c,&g);
-            assert!(loaded.blocks(&c).unwrap()==g.blocks(&c).unwrap());
+            let blocks=g.blocks(&c).unwrap();
+            assert!(loaded.blocks(&c).unwrap()==blocks);
+            // 每片恰有一块，此外只有公共块。
+            let names:BTreeSet<_>=["core","dict","encounter","mailbox","writings"].map(String::from).into_iter()
+                .chain(shards(&c).map(|s|format!("sigma_{}",s.0))).collect();
+            assert_eq!(blocks.keys().cloned().collect::<BTreeSet<_>>(),names);
+            assert!(["encounter","mailbox","writings"].iter().all(|name|blocks[*name].is_empty()));
             for g in [&mut g,&mut loaded]{assert_eq!(g.step(&c,c.day/4)["result"],"ok");}
             assert!(loaded.blocks(&c).unwrap()==g.blocks(&c).unwrap());
             g.verify_invariants(&c).unwrap();
-            out.push((g.blocks(&c).unwrap(),serde_json::to_vec(&g).unwrap()));
-            (c.shard_map.len(),out)
+            out.push((g.p1g_blocks(&c),serde_json::to_vec(&g).unwrap()));
+            (c,g,out)
         };
-        let (one,whole)=run(1,0);
+        let (c,first,whole)=run(1,0);
+        let one=c.shard_map.len();
         assert_eq!(one,1);
         for (blocks,_) in &whole{
             assert_eq!(blocks.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -606,12 +613,14 @@ mod tests{
             assert_eq!(m.save_digest,digest(all));
         }
         for (k,seed) in [(0,0),(3,7),(u32::MAX,9)]{
-            let (n,rows)=run(k,seed);
+            let (other,g,rows)=run(k,seed);
+            let n=other.shard_map.len();
             println!("SHARDS k={k} seed={seed} count={n}");
             for (i,(a,b)) in whole.iter().zip(&rows).enumerate(){
                 for (name,bytes) in &a.0{assert!(*bytes==b.0[name],"{n} shards, window {i}, block {name}");}
                 assert!(a.1==b.1,"{n} shards, window {i}, json");
             }
+            assert_f0_state_and_behavior_equivalent(&first,&g,&c);
         }
     }
 }
