@@ -49,7 +49,8 @@ pub(crate) fn verify_actor_body(c:&County,a:&Actor,initial:Option<&Body>,now:i64
     match initial{
         Some(initial)=>a.verify_body(c,initial,now),
         None=>a.verify_form(c,now),
-    }
+    }?;
+    a.body.verify_statuses(&c.statuses,now).map_err(str::to_owned)
 }
 
 impl Game{

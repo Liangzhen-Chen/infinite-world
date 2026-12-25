@@ -118,6 +118,10 @@ impl World<'_>{
         let family=self.row("status",status)?.text("family").and_then(|f|self.term("status_family",f)).at(format_args!("status.{status}"))?;
         Ok(["suppressesAwake","incapacitating","terminal"].iter().any(|k|family[*k]==true))
     }
+    // 能力在词表中的位置，运行时动态行的修正按它对上读数列。
+    pub(super) fn capability(&self,cap:&str)->Result<usize,Error>{
+        Ok(obj(self.vocab("capability")?)?.keys().position(|k|k==cap).ok_or_else(||format!("unknown capability {cap}"))?)
+    }
     pub fn motion(&self,species:&str,growth:&Value)->Result<Value,Error>{
         self.capabilities(species,growth).at(format_args!("species.{species}: motion"))
     }
@@ -138,13 +142,21 @@ impl World<'_>{
         let consciousness=slot(mind);
         let sleep_blocks=self.blocks(self.read_rule("health","sleep",|v|v.text("status"))?)?;
         let mut blocking=vec![];
+        let (mut shares,mut places)=(vec![],vec![]);
         let mut defs=vec![];
         for cap in &caps{
             let key=self.term("capability",cap)?.text("dimKey").at(format_args!("capability.{cap}"))?;
             let mut base=0;
-            for p in plan.list("parts").at("body_plan")?{
-                if p["contributes"][cap].is_number(){base+=p["contributes"].fixed(cap).at("body_plan: parts: contributes")?;}
+            let mut share=vec![];
+            for (i,p) in plan.list("parts").at("body_plan")?.iter().enumerate(){
+                if p["contributes"][cap].is_number(){
+                    let n=p["contributes"].fixed(cap).at("body_plan: parts: contributes")?;
+                    base+=n;
+                    share.push((i,n));
+                }
             }
+            shares.push(share);
+            places.push(self.capability(cap)?);
             let def=&self.dim("body_plan")?["capabilities"][key];
             let bounds=def.field("bounds",|v|Ok([fixed(&v[0])?,fixed(&v[1])?])).at(format_args!("body_plan.capabilities.{key}"))?;
             defs.push((key,base,def["stacking"]=="penalized",bounds));
@@ -210,7 +222,7 @@ impl World<'_>{
         let all_awake=values.iter().all(|v|v.get(consciousness).is_some_and(|&n|n>=awake));
         Ok(json!({"axes":axes,"values":values,"skills":skills,
             "consciousness":consciousness,"awake_min":awake,"all_awake":all_awake,
-            "sleep_blocks":sleep_blocks,"blocking":blocking,"floor":self.read_rule("skill","bodyFloor",fixed)?}))
+            "sleep_blocks":sleep_blocks,"blocking":blocking,"caps":places,"shares":shares,"bounds":defs.iter().map(|d|d.3).collect::<Vec<_>>(),"floor":self.read_rule("skill","bodyFloor",fixed)?}))
     }
     pub fn anatomy(&self,id:&str,p:&Value,g:&Growth,i:usize,profile:&Value,motion:&Value)->Result<(Value,Table<i64>,Option<i64>),Error>{
         self.body(id,p,g,i,profile,motion).at(format_args!("person.{id}"))

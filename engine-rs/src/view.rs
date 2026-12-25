@@ -25,6 +25,12 @@ pub struct SubjectiveView<'a> {
     pub minute:i64,
 }
 
+impl SubjectiveView<'_>{
+    // 本人觉得出的症状。界面与求医决策随 S7-1b 接上，网页协议暂不带。
+    #[allow(dead_code)]
+    pub(crate) fn symptoms(&self)->&[crate::body::SymptomBand]{self.body.symptoms()}
+}
+
 pub struct Menu {
     pub optional:Table<std::collections::BTreeSet<String>>,
     pub causes:Table<Refusal>,
@@ -134,7 +140,10 @@ impl Game {
         let a=&self.actors()[id];
         let body=if a.settled==self.minute{std::borrow::Cow::Borrowed(&a.body)}else{std::borrow::Cow::Owned(a.body_at(c,self.minute))};
         let (lots,recalled)=self.known_stores(c,id);
-        SubjectiveView{id:id.name(),site:a.site(),motion:a.motion(c,&body),lots,here:self.sources(c,a.location()).collect(),
+        let motion=a.motion(c,&body);
+        // 步速按真实的身体算，交出去的身体只留本人觉得出的。
+        let body=body.subjective().map_or(body,std::borrow::Cow::Owned);
+        SubjectiveView{id:id.name(),site:a.site(),motion,lots,here:self.sources(c,a.location()).collect(),
             known:Vec::new(),recalled,offers:vec![],speed:0,body,minute:self.minute}
     }
 

@@ -49,6 +49,7 @@ impl Actor{
     pub(super) fn keep_foreign_names(&mut self,c:&County){self.known.0.retain(|name|!c.geo.by_name.contains_key(name));}
     pub(super) fn restore_names(&mut self,c:&County){
         self.known.0.extend(self.familiar.iter().filter_map(|s|c.geo.names.get(s.0)).cloned());
+        self.body.restore_marks(&c.statuses);
     }
     pub(super) fn forget_places(&mut self){
         self.known.0.clear();
@@ -60,6 +61,8 @@ impl Actor{
 }
 
 impl Game{
+    // 只供 body/afflict.rs 提交身体状态。
+    pub(crate) fn patient(&mut self,i:Person)->&mut Actor{&mut self.actors[i]}
     pub(super) fn abandon(&mut self,holder:String){self.abandoned.0.insert(holder);}
     pub(super) fn adopt_abandoned(&mut self,more:&mut Sealed<BTreeSet<String>>){self.abandoned.0.append(&mut more.0);}
 }

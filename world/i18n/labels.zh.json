@@ -527,6 +527,21 @@
  "status_asleep": {
   "label": "睡着"
  },
+ "status_cut": {
+  "label": "割伤"
+ },
+ "status_bleeding": {
+  "label": "出血"
+ },
+ "status_bloodloss": {
+  "label": "失血"
+ },
+ "status_wound_rot": {
+  "label": "伤口溃烂"
+ },
+ "status_arousal": {
+  "label": "紧绷"
+ },
  "status_death": {
   "label": "死亡"
  },
