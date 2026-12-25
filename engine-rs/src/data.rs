@@ -244,6 +244,8 @@ pub struct County {
     #[serde(skip)]
     pub seed: i64,
     #[serde(skip)]
+    pub(crate) death: String,
+    #[serde(skip)]
     pub public:Table<std::collections::BTreeSet<String>>,
     #[serde(skip)]
     pub geo:crate::index::Geography,
@@ -267,6 +269,7 @@ impl County {
         county["growth"]["people"].as_array_mut().ok_or("growth profiles")?.extend(visiting);
         let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
+        c.death = crate::day0::rule(&day.rules,"death","terminalStatus")?.as_str().ok_or("missing terminal status")?.into();
         c.weather=crate::environment::Weather::compile(&mut c.environment)?;
         c.exp=crate::numeric::FixedExp::compile(&c.environment["dist"]["expTable"],&c.environment["tables"]["exp"])?;
         // 与 graphOf 一致，地理表里还未落入地点树的端点不能作中转站。

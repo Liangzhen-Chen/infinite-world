@@ -75,6 +75,13 @@ impl County {
         Some((n.rem_euclid(d),d))
     }
 
+    // 气候按所属的镇取。镇外站点沿所在地由近及远，取同一上级之下的镇。
+    pub(crate) fn climate_site(&self, site: &str) -> Option<&str> {
+        let p = self.places.get(site)?;
+        p.town.as_deref().or_else(|| p.chain.iter().find_map(|up| self.places.values()
+            .find(|q| q.town.is_some() && q.chain.contains(up))?.town.as_deref()))
+    }
+
     pub(crate) fn season(&self, site: &str, day: i64) -> Option<(&String,&Value)> {
         let phase = self.phase(site, day)?;
         let scheme = self.places.get(site)?.scheme.as_deref()?;

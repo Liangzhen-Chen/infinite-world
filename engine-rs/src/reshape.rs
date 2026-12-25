@@ -69,7 +69,8 @@ impl Material {
 }
 
 impl Game{
-    pub fn terminate(&mut self,c:&County,id:&str)->Result<(),Refusal>{
+    // 返回死前在途活动已完成部分的结算。
+    pub fn terminate(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
         let r=&c.reshape;
         let rules=&r["records"];
         let cognition=&rules[r["cognition"].as_str().ok_or(UNKNOWN)?];
@@ -88,8 +89,7 @@ impl Game{
         owners.dedup();
         let rec=Reshape{since:self.minute,settled:self.minute,target:[water,grams-water],owners,
             rem:[0;2],floor_rem:[0;2],credit:[0;2],key:format!("{}{}",m["lotPrefix"].as_str().ok_or(UNKNOWN)?,id)};
-        self.mark_lost(c,id,corpse,immortal.then_some(rec),disposition=="clear" || disposition=="hold" && !immortal)?;
-        Ok(())
+        self.mark_lost(c,id,corpse,immortal.then_some(rec),disposition=="clear" || disposition=="hold" && !immortal)
     }
 
     fn raw_material(&self,c:&County,id:&str,r:&Reshape)->Vec<Material>{
