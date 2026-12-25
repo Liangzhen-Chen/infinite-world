@@ -142,6 +142,16 @@ pub(crate) fn legal_shard_partitions(c:&County,k:u32,seed:u64)->ShardMap{
     ShardMap::build(names,groups,anchors,c.shard_map.0.springs.clone()).expect("legal partition")
 }
 
+// 把正式划分的各片并成 k 片，片界只合不拆。
+#[cfg(test)]
+pub(crate) fn merged_shard_partition(c:&County,k:usize)->ShardMap{
+    let names=&c.geo.names;
+    let mut groups=Table::<Vec<String>>::new();
+    for (i,name) in names.iter().enumerate(){groups.entry(format!("merged_{}",c.shard_map.at(Site(i)).0 as usize%k)).or_default().push(name.clone());}
+    let anchors=c.shard_map.0.anchors.iter().map(|(name,site)|(name.clone(),names[site.0].clone())).collect();
+    ShardMap::build(names,groups,anchors,c.shard_map.0.springs.clone()).expect("legal partition")
+}
+
 // 门面内的分片槽，各片的唯一属主，末尾另有一个在途槽。借走期间槽位为空，此时读写该片即是错误。
 pub(crate) struct Shards<T>{
     map:ShardMap,
@@ -194,16 +204,18 @@ impl<T> Shards<T>{
     pub(crate) fn restore(&mut self,s:ShardId,shard:T){
         assert!(self.slots[s.0 as usize].replace(shard).is_none(),"shard already home");
     }
-    // 分出一份只装指定几片的同名容器，其余槽位空着。
-    pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
-        let mut out=Self{map:self.map.clone(),slots:self.slots.iter().map(|_|None).collect(),part:true,scope:None};
+    // 外壳里的空容器，一片也没有。
+    pub(crate) fn hollow(map:ShardMap)->Self{Self{slots:(0..=map.len()).map(|_|None).collect(),map,part:true,scope:None}}
+    // 把指定几片装进外壳的容器，其余槽位空着。容器收回后留着再用，每分钟不必新建。
+    pub(crate) fn lend(&mut self,out:&mut Self,shards:&[ShardId]){
+        if !out.part||!out.map.same(&self.map){*out=Self::hollow(self.map.clone());}
         for &s in shards{out.restore(s,self.take(s));}
-        out
     }
-    pub(crate) fn reclaim(&mut self,mut out:Self){
+    pub(crate) fn reclaim(&mut self,out:&mut Self){
         for (k,shard) in out.slots.iter_mut().enumerate(){
             if let Some(shard)=shard.take(){self.restore(ShardId(k as u32),shard);}
         }
+        out.scope=None;
     }
     pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){self.scope=sites;}
     pub(crate) fn is_confined(&self)->bool{self.scope.is_some()}
@@ -351,8 +363,10 @@ impl SiteRevisions{
 pub(crate) struct IdAuthority{
     // 全县的一本。没列出的地点尚未发过号，局部的一本则无权替它发。
     whole:bool,
-    // 按地点编号排。借出或不归本册的地点为空。
+    // 全县的一本，按地点编号排。借出的地点为空。
     sites:Vec<Option<Issued>>,
+    // 局部的一本，只列归自己发号的地点，按编号升序。
+    slice:Vec<(Site,Issued)>,
 }
 pub(crate) type Issued=[u64;4];
 const LOT:usize=0;
@@ -360,7 +374,7 @@ const OFFER:usize=1;
 const OBLIGATION:usize=2;
 const MSG:usize=3;
 impl Default for IdAuthority{
-    fn default()->Self{Self{whole:true,sites:vec![]}}
+    fn default()->Self{Self{whole:true,sites:vec![],slice:vec![]}}
 }
 impl IdAuthority{
     // 按读入的各地计数续编。同一地点出现两次即是坏档。
@@ -390,29 +404,29 @@ impl IdAuthority{
         }
         Some(())
     }
+    // 全县那本里的一格。
     fn slot(&mut self,site:Site)->&mut Option<Issued>{
-        if self.sites.len()<=site.0{
-            let blank=self.whole.then(Issued::default);
-            self.sites.resize(site.0+1,blank);
-        }
+        if self.sites.len()<=site.0{self.sites.resize(site.0+1,Some(Issued::default()));}
         &mut self.sites[site.0]
     }
     fn get(&self,site:Site)->Option<Issued>{
-        self.sites.get(site.0).copied().unwrap_or_else(||self.whole.then(Issued::default))
+        if self.whole{return self.sites.get(site.0).copied().unwrap_or(Some(Issued::default()));}
+        self.slice.binary_search_by_key(&site,|r|r.0).ok().map(|i|self.slice[i].1)
+    }
+    fn get_mut(&mut self,site:Site)->Option<&mut Issued>{
+        if self.whole{return self.slot(site).as_mut();}
+        self.slice.binary_search_by_key(&site,|r|r.0).ok().map(|i|&mut self.slice[i].1)
     }
 
     // 借出一批地点的发号权与归还。互不相交的几批可以同时借出，同一地点不能借两次。
     pub(crate) fn take_local_slice(&mut self,owned:&[Site])->Self{
-        let mut local=Self{whole:false,sites:vec![]};
-        for &site in owned{*local.slot(site)=Some(self.slot(site).take().expect("numbers on loan"));}
-        local
+        let mut slice:Vec<_>=owned.iter().map(|&site|(site,self.slot(site).take().expect("numbers on loan"))).collect();
+        slice.sort_unstable_by_key(|r|r.0);
+        Self{whole:false,sites:vec![],slice}
     }
     pub(crate) fn merge_local_slice(&mut self,local:Self){
         assert!(!local.whole,"not a local slice");
-        for (i,row) in local.sites.into_iter().enumerate(){
-            let Some(row)=row else{continue};
-            assert!(self.slot(Site(i)).replace(row).is_none(),"numbers already home");
-        }
+        for (site,row) in local.slice{assert!(self.slot(site).replace(row).is_none(),"numbers already home");}
     }
     pub(crate) fn all_home(&self)->bool{self.whole&&self.sites.iter().all(Option::is_some)}
     pub(crate) fn is_fresh(&self)->bool{self.all_home()&&self.rows().next().is_none()}
@@ -423,7 +437,7 @@ impl IdAuthority{
     pub(crate) fn peek_obligation(&self,site:Site)->Option<u64>{self.peek(site,OBLIGATION)}
     fn draw(&mut self,site:Site,book:usize)->Option<u64>{
         let next=self.peek(site,book)?;
-        self.slot(site).as_mut()?[book]=next;
+        self.get_mut(site)?[book]=next;
         Some(next)
     }
     pub(crate) fn offer(&mut self,site:Site)->Option<u64>{self.draw(site,OFFER)}
@@ -437,7 +451,7 @@ impl IdAuthority{
         Some(next)
     }
     pub(crate) fn settle_lots(&mut self,draft:LotDraft){
-        for (site,last) in draft.0{self.slot(site).as_mut().expect("numbers on loan")[LOT]=last;}
+        for (site,last) in draft.0{self.get_mut(site).expect("numbers on loan")[LOT]=last;}
     }
 
     fn site(&self,site:Site,book:usize)->u64{self.get(site).expect("numbers on loan")[book]}

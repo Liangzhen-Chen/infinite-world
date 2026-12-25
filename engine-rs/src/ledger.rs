@@ -151,6 +151,10 @@ pub(crate) struct ShardLedger{
     pending:BTreeSet<Person>,
     // 整户搬动前待知会的户，眼下随记随发。
     pending_remote_broadcasts:Vec<Owner>,
+    // 正在这一片从各户取料做工的人，按户号存。取料只在脚下，不在手的片变了与他无关。
+    watchers:Rows<BTreeSet<Person>>,
+    // 人 → 登记过的各户，收工时据此撤登记。
+    watching:BTreeMap<Person,Vec<String>>,
     site_revs:SiteRevisions,
 }
 const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardLedger>();};
@@ -210,10 +214,6 @@ pub struct Ledger {
     owners:Owners,
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     packed:std::cell::RefCell<crate::index::NameMap<String,Table<Vec<crate::index::Good>>>>,
-    // 正从各户取料做工的人，按户号存。
-    watchers:Rows<BTreeSet<Person>>,
-    // 人 → 登记过的各户，收工时据此撤登记。
-    watching:std::collections::BTreeMap<Person,Vec<String>>,
 }
 impl Serialize for Ledger{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
@@ -381,37 +381,38 @@ impl Ledger {
     pub(crate) fn ids_mut(&mut self)->&mut IdAuthority{&mut self.ids}
     pub(crate) fn is_pristine(&self)->bool{
         self.shards.iter().all(|s|s.rows.iter().next().is_none()&&s.reserves.is_empty()&&s.regrowth.is_empty()&&s.outflow.is_empty()&&s.production.is_empty()
-            &&s.issued.iter().next().is_none()&&s.ground.is_empty()&&s.revision==0&&s.pending.is_empty()&&s.pending_remote_broadcasts.is_empty())
+            &&s.issued.iter().next().is_none()&&s.ground.is_empty()&&s.revision==0&&s.pending.is_empty()&&s.pending_remote_broadcasts.is_empty()
+            &&s.watchers.iter().next().is_none()&&s.watching.is_empty())
             &&self.ids.is_fresh()&&self.units.is_empty()&&self.owners.is_empty()
-            &&self.packed.borrow().is_empty()&&self.watchers.iter().next().is_none()&&self.watching.is_empty()
+            &&self.packed.borrow().is_empty()
     }
 
-    // 借出几片，连同正在这几片做工的人的登记。户主目录与存量目录共看，装载缓存各自重算。
-    pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
-        let mut out=Self{units:self.units.clone(),..Self::default()};
-        let crafting:Vec<_>=self.watching.iter().filter(|(_,owners)|owners.first().is_some_and(|o|shards.contains(&self.base_shard(o)))).map(|(&i,_)|i).collect();
-        let crafting:Vec<_>=crafting.into_iter().map(|i|(i,self.unwatch(i))).collect();
+    // 借出几片。户主目录与存量目录共看，装载缓存各自重算。
+    pub(crate) fn lend(&mut self,out:&mut Self,shards:&[ShardId]){
+        out.units=self.units.clone();
+        out.packed.get_mut().clear();
         let sites:Vec<_>=shards.iter().flat_map(|&s|self.shards.map().sites_in(s)).copied().collect();
         out.ids=self.ids.take_local_slice(&sites);
         out.owners=self.owners.lend();
-        out.shards=self.shards.lend(shards);
-        for (i,owners) in crafting{out.enlist(i,owners);}
-        out
+        self.shards.lend(&mut out.shards,shards);
     }
     pub(crate) fn confine(&mut self,sites:Option<std::sync::Arc<[bool]>>){self.shards.confine(sites);}
     pub(crate) fn drop_base(&mut self){self.owners.drop_base();}
     pub(crate) fn recall(&mut self){self.owners.recall();}
-    pub(crate) fn reclaim(&mut self,mut shell:Self,shards:&[ShardId]){
+    pub(crate) fn reclaim(&mut self,shell:&mut Self,shards:&[ShardId]){
         let (touched,renamed)=self.owners.absorb(shell.owners.changes(),self.shards.map(),shards);
         // 外壳里新开的户在这里可能排在另一号，各片的行跟着改号。
         for shard in shell.shards.iter_mut(){
             shard.rows.renumber(&renamed);
             shard.issued.renumber(&renamed);
+            shard.watchers.renumber(&renamed);
         }
-        for owner in touched{self.packed.get_mut().remove(self.owners.name(owner));}
-        self.shards.reclaim(shell.shards);
-        self.ids.merge_local_slice(shell.ids);
-        for (i,owners) in shell.watching{self.enlist(i,owners);}
+        // 外壳里算好的装载留给原主，这一户若随后又被别的外壳动过，照样作废。
+        let packed=self.packed.get_mut();
+        for owner in touched{packed.remove(self.owners.name(owner));}
+        for (owner,rows) in shell.packed.get_mut().drain(){packed.entry(owner).or_default().extend(rows);}
+        self.shards.reclaim(&mut shell.shards);
+        self.ids.merge_local_slice(std::mem::take(&mut shell.ids));
     }
 
     fn row(&self,name:&str)->Row<'_>{
@@ -527,13 +528,30 @@ impl Ledger {
         }
     }
     // 收掉各片空行。keep 为真时至少留一行，账户本身不因搬空而销户。
+    // 外壳看不到别片的行，只收手上的，这一分钟有没有要求销户或留户先记下，归还后由 close_accounts 定。
     fn tidy(&mut self,owner:Owner,keep:bool){
         let spread=&self.owners.at(owner).spread;
-        let empty:Vec<_>=spread.iter().filter(|&s|self.shards.get(s).is_some_and(|shard|shard.rows[owner].is_empty())).collect();
-        let spare=usize::from(keep&&empty.len()==spread.iter().count());
+        let held:Vec<_>=spread.iter().filter(|&s|self.shards.get(s).is_some()).collect();
+        let empty:Vec<_>=held.iter().copied().filter(|&s|self.shards.at(s).rows[owner].is_empty()).collect();
+        let bare=!empty.is_empty()&&empty.len()==held.len();
+        let spare=usize::from(keep&&bare);
+        if self.shards.is_part(){
+            let account=self.owners.at_mut(owner);
+            account.swept|=!keep;
+            account.kept|=keep&&bare;
+        }
         for &s in empty.iter().skip(spare){
             self.shards.at_mut(s).rows.remove(owner);
             self.owners.at_mut(owner).spread.lower(s);
+        }
+    }
+    // 各只外壳都归还后，逐户定下空账的去留。同一分钟里只要有一处留户就留，与谁先归还、同不同片无关。
+    pub(crate) fn close_accounts(&mut self){
+        for owner in self.owners.take_touched(){
+            let account=self.owners.at_mut(owner);
+            let (swept,kept)=(std::mem::take(&mut account.swept),std::mem::take(&mut account.kept));
+            if kept&&account.spread.is_empty(){let s=self.base(owner);self.open_row(owner,s);}
+            if swept||kept{self.tidy(owner,kept);}
         }
     }
     // 持有人落到新地点。跨片时随身货与已发件号一起带走，放下的货留在原片。账目没有变动，不动修订数。
@@ -562,32 +580,33 @@ impl Ledger {
     // 新登记者一律待核，开工和读档后的首次重核都会查到他。
     pub(crate) fn watch(&mut self,i:Person,accounts:Vec<String>){
         let s=accounts.first().map_or(ShardId(0),|owner|self.base_shard(owner));
-        self.enlist(i,accounts);
-        self.shards.at_mut(s).pending.insert(i);
-    }
-    fn enlist(&mut self,i:Person,accounts:Vec<String>){
         for name in &accounts{
             let owner=self.ensure_owner(name);
-            if let Some(readers)=self.watchers.get_mut(owner){readers.insert(i);}else{self.watchers.insert(owner,BTreeSet::from([i]));}
+            let watchers=&mut self.shards.at_mut(s).watchers;
+            if let Some(readers)=watchers.get_mut(owner){readers.insert(i);}else{watchers.insert(owner,BTreeSet::from([i]));}
         }
-        self.watching.insert(i,accounts);
+        let shard=self.shards.at_mut(s);
+        shard.watching.insert(i,accounts);
+        shard.pending.insert(i);
     }
-    // 返回原先登记的各户。
-    pub(crate) fn unwatch(&mut self,i:Person)->Vec<String>{
-        let accounts=self.watching.remove(&i).unwrap_or_default();
-        for name in &accounts{
-            let owner=self.owner(name).expect("watched account");
-            if let Some(readers)=self.watchers.get_mut(owner){
-                readers.remove(&i);
-                if readers.is_empty(){self.watchers.remove(owner);}
+    pub(crate) fn unwatch(&mut self,i:Person){
+        for shard in self.shards.iter_mut(){
+            let Some(accounts)=shard.watching.remove(&i) else{continue};
+            for name in &accounts{
+                let owner=self.owners.find(name).expect("watched account");
+                if let Some(readers)=shard.watchers.get_mut(owner){
+                    readers.remove(&i);
+                    if readers.is_empty(){shard.watchers.remove(owner);}
+                }
             }
         }
-        accounts
     }
     pub(crate) fn clear_watch(&mut self){
-        self.watchers=Rows::default();
-        self.watching.clear();
-        for shard in self.shards.iter_mut(){shard.pending.clear();}
+        for shard in self.shards.iter_mut(){
+            shard.watchers=Rows::default();
+            shard.watching.clear();
+            shard.pending.clear();
+        }
     }
     pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{
         let mut all=BTreeSet::new();
@@ -596,11 +615,9 @@ impl Ledger {
         }
         all
     }
+    // 已收工的不再放回。
     pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){
-        for i in rest{
-            let s=self.watching.get(&i).and_then(|owners|owners.first()).map_or(ShardId(0),|owner|self.base_shard(owner));
-            self.shards.at_mut(s).pending.insert(i);
-        }
+        for shard in self.shards.iter_mut(){shard.pending.extend(rest.iter().copied().filter(|i|shard.watching.contains_key(i)));}
     }
     // 正反两张登记表都须与按当刻状态重建的结果相同。
     pub(crate) fn watches(&self,expected:std::collections::BTreeMap<Person,Vec<String>>)->bool{
@@ -608,14 +625,18 @@ impl Ledger {
         for (&i,owners) in &expected{
             for owner in owners{readers.entry(owner.clone()).or_default().insert(i);}
         }
-        self.watching==expected&&self.watchers.iter().count()==readers.len()
-            &&readers.iter().all(|(name,row)|self.owner(name).and_then(|owner|self.watchers.get(owner))==Some(row))
+        let watching:BTreeMap<_,_>=self.shards.iter().flat_map(|s|&s.watching).map(|(&i,owners)|(i,owners.clone())).collect();
+        let mut watchers=Table::<BTreeSet<Person>>::new();
+        for (owner,row) in self.shards.iter().flat_map(|s|s.watchers.iter()){watchers.entry(self.owners.name(owner).clone()).or_default().extend(row);}
+        watching==expected&&watchers==readers&&self.shards.iter().map(|s|s.watching.len()).sum::<usize>()==expected.len()
     }
     // 一户有变动：知会正从该户取料的人，涉及的各片修订数递增，装载缓存失效。每个改动货物的写口都走到这里。
     fn stir(&mut self,owner:Owner,at:&[ShardId],packing:bool){
         let base=[self.nearest(owner)];
         let at=if at.is_empty(){&base[..]}else{at};
-        if let Some(readers)=self.watchers.get(owner){self.shards.at_mut(at[0]).pending.extend(readers.iter().copied());}
+        for shard in self.shards.iter_mut(){
+            if let Some(readers)=shard.watchers.get(owner){shard.pending.extend(readers.iter().copied());}
+        }
         for &s in at{self.shards.at_mut(s).revision+=1;}
         if packing{self.packed.get_mut().remove(self.owners.name(owner));}
     }
@@ -694,7 +715,7 @@ impl Ledger {
         }
         let mut units=crate::index::NameMap::default();
         for shard in old.drain(){
-            let ShardLedger{rows,ground:_,reserves,regrowth,outflow,production,issued,revision,pending,pending_remote_broadcasts:_,site_revs:_}=shard;
+            let ShardLedger{rows,ground:_,reserves,regrowth,outflow,production,issued,revision,pending,pending_remote_broadcasts:_,site_revs:_,watchers:_,watching:_}=shard;
             for (owner,row) in rows.drain(){
                 let name=self.owners.name(owner).clone();
                 // 空账户也是账户，在本人所在的片留一行。
@@ -862,18 +883,23 @@ impl Ledger {
         Ok(())
     }
 
-    // 死者随身与留在本簇的货当场归入遗产户。返回他在别处还有货的各簇，每簇报一处地点。
-    pub(crate) fn leave_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str)->Result<Vec<Site>,Refusal>{
+    // 死者随身与留在本簇的货当场归入遗产户。别处的遗物由 estate_sites 查明，另发信去归并。
+    pub(crate) fn leave_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str)->Result<(),Refusal>{
         if self.has_account(corpse){return Err("E-LEDGER-UNBALANCED");}
-        let slot=self.ensure_owner(id);
-        let (map,near)=(self.shards.map(),|p:&str|self.same_cluster(c,p,site));
-        let far=self.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)).filter_map(|(_,l)|l.place.as_ref()).filter(|p|!near(p)).filter_map(|p|map.site(p));
-        // 不在手的片看不清是哪一簇有货，片上各簇都去问一遍。
-        let unseen=self.owners.at(slot).spread.iter().filter(|&s|self.shards.get(s).is_none()&&s!=map.transit()).flat_map(|s|map.sites_in(s)).copied();
-        let mut rest=std::collections::BTreeMap::new();
-        for p in far.chain(unseen){rest.entry(c.clusters.of(p)).and_modify(|q:&mut Site|*q=p.min(*q)).or_insert(p);}
         self.move_estate(c,id,corpse,site);
-        Ok(rest.into_values().collect())
+        Ok(())
+    }
+    // 一人随身与留在此地这一簇的货。只看在手的片，别处的不算。
+    pub(crate) fn estate<'a>(&'a self,c:&'a County,id:&str,site:&'a str)->impl Iterator<Item=(&'a String,&'a Lot)>{
+        self.row(id).iter().filter(move |(_,l)|l.place.as_ref().is_none_or(|p|self.same_cluster(c,p,site)))
+    }
+    // 死者名下还有货的各簇，每簇报一处地点，按簇号升序。须各片都在手。
+    pub(crate) fn estate_sites(&self,c:&County,id:&str)->Vec<Site>{
+        let mut rest=BTreeMap::new();
+        for p in self.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)).filter_map(|(_,l)|self.shards.map().site(l.place.as_ref()?)){
+            rest.entry(c.clusters.of(p)).and_modify(|q:&mut Site|*q=p.min(*q)).or_insert(p);
+        }
+        rest.into_values().collect()
     }
     pub(crate) fn same_cluster(&self,c:&County,a:&str,b:&str)->bool{
         let map=self.shards.map();
@@ -883,8 +909,7 @@ impl Ledger {
     pub(crate) fn move_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str){
         let slot=self.ensure_owner(id);
         self.broadcast(slot);
-        let estate:Vec<_>=self.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)&&l.place.as_ref().is_none_or(|p|self.same_cluster(c,p,site)))
-            .map(|(k,l)|(k.clone(),l.clone())).collect();
+        let estate:Vec<_>=self.estate(c,id,site).filter(|(_,l)|c.items.contains_key(&l.resource)).map(|(k,l)|(k.clone(),l.clone())).collect();
         let heir=self.ensure_owner(corpse);
         let (mut from,mut to)=(vec![],vec![]);
         for (key,mut lot) in estate{

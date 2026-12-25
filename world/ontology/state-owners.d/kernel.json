@@ -1,3 +1,9 @@
 {
- "rustModules": ["engine-rs/src/game.rs", "engine-rs/src/scheduler.rs", "engine-rs/src/session/checkpoint.rs"]
+ "stateKeys": {
+  "mailbox": {"writers": {"": {"create": ["engine-rs/src/game/crossing.rs"], "rewrite": "engine-rs/src/game/crossing.rs", "rewriteRows": "all", "viaRelocate": false}}}
+ },
+ "pathTypes": {
+  "mailbox": "opaque:未送达的跨簇消息，按生效分钟、出发地与当地序号升序；分钟过完入箱，到时零刻取出"
+ },
+ "rustModules": ["engine-rs/src/game.rs", "engine-rs/src/scheduler.rs", "engine-rs/src/session/checkpoint.rs", "engine-rs/src/cluster.rs", "engine-rs/src/game/crossing.rs", "engine-rs/src/shard/shell.rs"]
 }

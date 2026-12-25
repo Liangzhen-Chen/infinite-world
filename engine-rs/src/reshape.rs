@@ -78,7 +78,7 @@ impl Game{
         if rules[r["activity"].as_str().ok_or(UNKNOWN)?]["atTerminate"]!="clear"{return Err(UNKNOWN);}
         let core=&r["core"];
         // 只看死者随身与近旁，别处的货此刻够不着。
-        let immortal=self.ledger().held(id).filter(|(_,l)|l.place.as_ref().is_none_or(|p|self.ledger().same_cluster(c,p,self.actors()[id].site())))
+        let immortal=self.ledger().estate(c,id,self.actors()[id].site())
             .any(|(_,l)|l.resource==core["resource"] && l.purpose==core["purpose"] && l.qty>0);
         let actor=&self.actors()[id];
         let corpse=format!("{}@{}",id,self.minute);
