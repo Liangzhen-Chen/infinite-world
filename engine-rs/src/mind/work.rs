@@ -161,10 +161,16 @@ impl<'a> Belief<'a>{
             .map_or(0,|q|ratio(*q,UNIT,need.reserve).max(0) as i128)
     }
 
+    // 家里撑不撑得住，只看家仓和本人手里的。家人说过随身带着的货没有归仓，不在场的人吃不到，
+    // 也可能早已卖掉。互相指望对方兜里那份，就谁也不往家里送。
+    // 家人正伸手去拿的也算已离仓，免得两人各拿同一份余货，又双双嫌家里不够而放回。
     fn over(&self,i:usize)->i128{
         let margins=self.margins.get_or_init(||vec![std::cell::OnceCell::new();self.daily_values().len()]);
         *margins[i].get_or_init(||{
-            let stock=self.pantry().iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
+            let worth=|rows:&[(Good,i128)]|rows.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
+            let stock=worth(self.pantry())-self.kin().iter().map(|k|worth(&k.carried)).sum::<i128>()
+                -self.picking.iter().filter_map(|(owner,key,q)|self.view.lots.iter()
+                    .find(|(k,l)|l.owner==*owner&&k.as_str()==*key).and_then(|(_,l)|l.good).map(|g|self.piece(g,i)*q)).sum::<i128>();
             self.recall.buffer.map_or(0,|days|stock-ratio(self.daily(i),days,UNIT) as i128)
         })
     }
@@ -372,24 +378,48 @@ impl<'a> Belief<'a>{
         self.products.fuel[g.0]&&self.order_qty(g)==0&&!self.job_uses(g)&&!self.preparing(g)
     }
 
-    pub(super) fn deliver(&self)->Option<Plan>{
+    // 随身的货里该交回家的各批与件数。
+    fn deliveries<'b>(&'b self)->impl Iterator<Item=(&'a String,&'a crate::ledger::Lot,i128)>+use<'a,'b>{
         let v=&self.view;
-        self.residence?;
-        let house=v.body.household.first()?;
-        for (index,(key,l)) in v.lots.iter().enumerate(){
-            if !l.for_home(v.id,&v.body,self.items,self.products)&&!(l.good.is_some_and(|g|self.products.fuel[g.0])&&l.can_put(v.id,self.parameters,self.products)){continue;}
-            if l.good.is_some_and(|g|self.job_uses(g)){continue;}
+        let settled=self.residence.is_some()&&!v.body.household.is_empty();
+        v.lots.iter().enumerate().filter(move |_|settled).filter_map(move |(index,&(key,l))|{
+            if !l.for_home(v.id,&v.body,self.items,self.products)&&!(l.good.is_some_and(|g|self.products.fuel[g.0])&&l.can_put(v.id,self.parameters,self.products)){return None;}
+            if l.good.is_some_and(|g|self.job_uses(g)){return None;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.good==l.good&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
             let qty=if self.fuel_for_home(self.products.id[&l.resource]){l.qty}
                 else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
-            #[cfg(test)]
-            if qty>0{eprintln!("HOME {} at {} {} carried {} household {} spare {} delivery {}",
-                v.id,v.minute,l.resource,l.qty,self.owned(&l.resource),self.surplus(&l.resource),qty);}
-            if qty>0{return Some(Plan::Start(Action::Stow{direction:Direction::Put,owner:l.owner.clone(),
-                key:(*key).clone(),qty:qty as i64,to:Some(house.clone())},self.minutes()));}
-        }
-        None
+            (qty>0).then_some((key,l,qty))
+        })
+    }
+
+    pub(super) fn deliver(&self)->Option<Plan>{
+        let v=&self.view;
+        let (key,l,qty)=self.deliveries().next()?;
+        #[cfg(test)]
+        eprintln!("HOME {} at {} {} carried {} household {} spare {} delivery {}",
+            v.id,v.minute,l.resource,l.qty,self.owned(&l.resource),self.surplus(&l.resource),qty);
+        Some(Plan::Start(Action::Stow{direction:Direction::Put,owner:l.owner.clone(),
+            key:key.clone(),qty:qty as i64,to:v.body.household.first().cloned()},self.minutes()))
+    }
+
+    // 人在外，手里的货值不值得专程送回家。柴没有逐日用量，有就送。
+    // 吃用的货看记得的家仓：不够家人再吃一天，就先送回去再办别的事。
+    // 没有别的事可做时（idle）不必等到告急，但离家后家里吃掉的那点零头不算，免得守着集市的卖家来回空跑。
+    pub(super) fn homebound(&self,idle:bool)->bool{
+        let rows:Vec<_>=self.deliveries().filter_map(|(_,l,qty)|Some((l.good?,l.qty,qty))).collect();
+        if rows.is_empty(){return false;}
+        if rows.iter().any(|&(g,..)|self.fuel_for_home(g)){return true;}
+        let v=&self.view;
+        let day=i128::from(self.day);
+        let seen=v.recalled.iter().find(|(place,_)|Some(*place)==self.residence).map(|&(_,o)|o);
+        let mut home=Vec::new();
+        if let Some(o)=seen{crate::view::SubjectiveView::pantry_left(self.county,v.minute,o,&v.body,self.kin(),|g,q|home.push((g,q)));}
+        let runs_out=|i:usize|home.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>()
+            <i128::from(self.daily(i)-v.body.needs[i].awake);
+        rows.iter().any(|&(g,carried,qty)|self.margin(g).any(|(i,_)|runs_out(i))||
+            idle&&(qty==carried||seen.is_none_or(|o|self.margin(g).all(|(i,p)|
+                p*(qty-1)*day>i128::from(self.daily(i))*i128::from(v.minute-o.minute)))))
     }
 
     // sellTrip 在出发前和到家拿货时都只比较步速。容器余量由实际取用判定。
@@ -419,7 +449,7 @@ impl<'a> Belief<'a>{
         None
     }
 
-    fn go(t:&Trip<'_>)->Plan{
+    pub(super) fn go(t:&Trip<'_>)->Plan{
         Plan::Start(Action::Walk{place:t.place.into(),landing:t.landing.clone()},t.minutes)
     }
     fn carried(&self,name:&str)->i128{

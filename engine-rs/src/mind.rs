@@ -772,14 +772,16 @@ impl Belief<'_>{
             intent.goal=step.goal;
             return Some(step.plan);
         }
+        // 家里等着用的货先送回去，柴、盐和口粮同一条规则。人在集上，正开市或记得有人收、有人卖，
+        // 就先做完眼前的买卖。捡柴、备料要离开集市，仍排在送货后面。
+        let mut homeward=None;
         if !felt&&self.recall.job().is_none(){
-            if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|self.fuel_for_home(g))){
+            if v.site!=self.home&&self.homebound(false){
                 if !self.routes_ready{return None;}
-                if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
-                    return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
-                }
+                homeward=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)).map(Self::go);
+                if homeward.is_some()&&!(at_market&&self.market_active){return homeward;}
             }
-            if let Some(step)=self.replenish(){return Some(step);}
+            if homeward.is_none(){if let Some(step)=self.replenish(){return Some(step);}}
         }
         let (_,close)=self.hours;
         if self.recall.job().is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
@@ -798,13 +800,13 @@ impl Belief<'_>{
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
-                if !waiting&&!serving{
+                if !waiting&&!serving&&homeward.is_none(){
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
                 }
             }
             if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
         }
-        if v.site!=self.home&&self.deliver().is_some(){
+        if v.site!=self.home&&self.homebound(true){
             if !self.routes_ready{return None;}
             if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
                 return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
@@ -816,6 +818,13 @@ impl Belief<'_>{
 }
 
 impl<'a> Belief<'a>{
+    // 与报价页标记挂单人此刻不能交割的写法相同。
+    fn set_aside(&mut self,refused:&[(String,Refusal)]){
+        for o in &mut self.view.offers{
+            if let Some(&(_,why))=refused.iter().find(|(key,_)|key==o.id){(o.reason,o.busy)=(Some(why),true);}
+        }
+    }
+
     fn choose_plan(&mut self,intent:&mut work::Intent,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
         use crate::phases::Phase;
         let (cap,c)=(self.cap,self.county);
@@ -1097,6 +1106,8 @@ impl Decision<'_>{
         drop(memory);
         let mut remember=true;
         let mut sold=None;
+        // 本次盘算里当面谈过、对方或自己接不下的单，连同拒因。
+        let mut refused=Vec::<(String,Refusal)>::new();
         loop{
             use crate::phases::Phase;
             let project=Phase::Projection.start();
@@ -1104,6 +1115,7 @@ impl Decision<'_>{
             #[cfg(test)]
             pending.assert_flushed();
             let mut belief=game.projected(c,id)?;
+            belief.set_aside(&refused);
             drop(project);
             // 订单只重建信念；成交、签约后仍重建核心。覆盖层不会跨决定保留。
             if remember{
@@ -1161,6 +1173,7 @@ impl Decision<'_>{
                     }
                 }
                 belief=game.projected(c,id)?;
+                belief.set_aside(&refused);
             }
             if let Some(close)=game.actors()[id].departure(c){
                 let mut best=None;
@@ -1363,6 +1376,8 @@ impl Decision<'_>{
                     let selling=op=="offer.accept"&&!game.offers()[&s.targets["offer"]].goods().wants_money;
                     match write!(trade(c,id,op,&s)){
                         Ok(_) if op=="offer.accept"=>{
+                            // 钱货一动，先前接不下的也许又接得下。
+                            refused.clear();
                             if selling{
                                 write!(recall_mut(id)).stall.clear();
                                 sold=intent.sold;
@@ -1373,7 +1388,11 @@ impl Decision<'_>{
                             continue;
                         }
                         Ok(_)=>{},
-                        Err(e) if crate::ledger::precondition(e)=>{},
+                        // 谈不成就放下这一单，接着安排吃喝和别的事，不守着它干等。
+                        Err(e) if crate::ledger::precondition(e)=>if let Some(key)=s.targets.get("offer").filter(|k|!refused.iter().any(|(r,_)|r==*k)){
+                            refused.push((key.clone(),e));
+                            continue;
+                        },
                         Err(e)=>return Err(e)
                     }
                     if let Some(by)=game.waiting(&id){write!(hold_listings(c,id,by))?;}
