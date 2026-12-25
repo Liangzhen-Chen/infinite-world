@@ -8,6 +8,22 @@ import { installByteConstants } from '../tools/host/transport/bytes.mjs';
 const repo = new URL('../', import.meta.url);
 const file = path => fileURLToPath(new URL(path, repo));
 
+// 按换行切出完整的行，按到达顺序逐行交出。半行留到下一块；某行处理出错时后面的行不再交出。
+export function frames(take) {
+  let rest = '';
+  return {
+    push(chunk) {
+      rest += chunk;
+      for (let at; (at = rest.indexOf('\n')) !== -1;) {
+        const line = rest.slice(0, at);
+        rest = rest.slice(at + 1);
+        take(line);
+      }
+    },
+    clear() { rest = ''; }
+  };
+}
+
 // 每行一个 JSON-RPC 请求或响应。只有当前请求能写入；进程失效后绝不重放未确认的动作。
 export function connect(saveRoot) {
   const exe = file('engine-rs/target/release/county' + (process.platform === 'win32' ? '.exe' : ''));
@@ -15,17 +31,29 @@ export function connect(saveRoot) {
     windowsHide: true, stdio: ['pipe', 'pipe', 'inherit']
   });
   let serial = 0;
-  let reading = '';
   let closed;
   let active;
   const queue = [];
+  // 帧可能被拆开或几帧粘在一起。只有当前请求能认领一行；多出来的行是协议错，整条连接作废。
+  const lines = frames(line => {
+    if (closed) return;
+    if (!active) throw Error('意外的响应帧');
+    const reply = JSON.parse(line);
+    if (reply?.jsonrpc !== '2.0' || reply.id !== active.id ||
+        Object.hasOwn(reply, 'result') === Object.hasOwn(reply, 'error')) throw Error('响应不匹配');
+    if (reply.error) active.reject(Error(reply.error.message));
+    else if (Object.hasOwn(reply, 'result')) active.resolve(reply.result);
+    else throw Error('无效的错误响应');
+    active = undefined;
+    pump();
+  });
   function stop(error) {
     if (closed) return;
     closed = error;
     active?.reject(error);
     active = undefined;
     for (const task of queue.splice(0)) task.reject(error);
-    reading = '';
+    lines.clear();
     child.stdin.destroy();
     child.stdout.destroy();
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -44,20 +72,7 @@ export function connect(saveRoot) {
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
     if (closed) return;
-    reading += chunk;
-    if (!chunk.includes('\n')) return;
-    try {
-      if (!active || reading.indexOf('\n') !== reading.length - 1) throw Error('意外的响应帧');
-      const reply = JSON.parse(reading);
-      reading = '';
-      if (reply?.jsonrpc !== '2.0' || reply.id !== active.id ||
-          Object.hasOwn(reply, 'result') === Object.hasOwn(reply, 'error')) throw Error('响应不匹配');
-      if (reply.error) active.reject(Error(reply.error.message));
-      else if (Object.hasOwn(reply, 'result')) active.resolve(reply.result);
-      else throw Error('无效的错误响应');
-      active = undefined;
-      pump();
-    } catch (error) { stop(error); }
+    try { lines.push(chunk); } catch (error) { stop(error); }
   });
   return {
     call(method, params) {
@@ -83,6 +98,7 @@ export async function initRust(router, saveRoot, client) {
   let fault = false;
   let recovering = false;
   let pending;
+  // 只在进程已死、或要重开一局时另起子进程。新进程先独立校验，成功后再接管。
   async function recover(route, body, restart) {
     if (recovering) return {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'};
     const next = connect(saveRoot);
@@ -92,8 +108,11 @@ export async function initRust(router, saveRoot, client) {
       await next.call('createSession', creation);
       const {panel,...fresh} = body;
       const result = await next.call(restart?'snapshot':'act', {route,body:restart?fresh:body});
-      // 导入只写目标槽。没有健康会话时，仍须明确读档或建人才能接管。
-      if (route === routes.save_import) return result;
+      // 与 Rust 会话隔离态同一语义：导入落盘成功即接管该盘。新进程没有隔离记录，只能读回刚写成的槽。
+      if (route === routes.save_import && result.result === 'ok') {
+        const loaded = await next.call('act', {route:routes.menu, body:{payload:'act',save:'load',saveSlot:body.slot}});
+        if (loaded.result !== 'ok') return loaded;
+      }
       if (stopped) throw Error('宿主已关闭');
       if (result.result === 'ok') {
         rpc.close();
@@ -101,6 +120,10 @@ export async function initRust(router, saveRoot, client) {
         fault = false;
       }
       return result;
+    } catch (error) {
+      // 恢复失败只作废新进程。原连接（死的或隔离中的）保持原样，绝不连带关闭。
+      console.error('Rust recover',route,error.message);
+      return {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'};
     } finally {
       pending = undefined;
       recovering = false;
@@ -112,6 +135,12 @@ export async function initRust(router, saveRoot, client) {
     installByteConstants(kernelConstants);
     const { requestCap, replyCap } = createRouterCaps(router);
     const contract = () => ({ wire, maxBodyBytes });
+    async function forward(method, route, body) {
+      const result = await rpc.call(method, { route, body });
+      if (result.code === 'E-ENGINE-FAULT' && result.stateSeq === undefined) fault = true;
+      if (result.result === 'ok') fault = false;
+      return result;
+    }
     for (const [route, schema] of [
       [routes.menu, 'wire-up-menu-v1'],
       [routes.save_export, 'wire-up-save-v1'],
@@ -128,19 +157,22 @@ export async function initRust(router, saveRoot, client) {
         // 连接丢失时无法断言时间或成果已经保留。只有引擎明确返回推进停机才附那条提示。
         let result;
         try {
-          const restart = route === routes.menu && method === 'snapshot' && body.panel === 'restart';
           if (recovering) return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
-          if (restart || rpc.closed || fault) {
-            const create = !creation.seats && !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
-            const resume = route === routes.menu && body.payload === 'act' && (body.save === 'load' || create);
-            if (stopped || !(restart || resume || route === routes.save_import)) {
-              return replyCap.postReply(reply, {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
+          const lost = rpc.closed;
+          // 进程健康时不拦任何请求，包括重开：原样交给 Rust，由它按协议拒收，绝不杀掉活引擎。
+          if (lost || fault) {
+            const restart = route === routes.menu && method === 'snapshot' && body.panel === 'restart';
+            const load = route === routes.menu && body.payload === 'act' && body.save === 'load';
+            const create = route === routes.menu && body.payload === 'act' && !creation.seats &&
+              !Object.hasOwn(body,'save') && opening.includes(body.actionId ?? body.act);
+            const restore = load || route === routes.save_import;
+            if (stopped || !(restart || create || restore)) {
+              return replyCap.postReply(reply, {result:'error',code:lost?'E-ENGINE-LOST':'E-ENGINE-FAULT'});
             }
-            result = await recover(route,body,restart);
+            // 进程还活着时，读档与导入由 Rust 会话自己核验并接管，不另起子进程。
+            result = !lost && restore ? await forward(method, route, body) : await recover(route,body,restart);
           } else {
-            result = await rpc.call(method, { route, body });
-            if (result.code === 'E-ENGINE-FAULT' && result.stateSeq === undefined) fault = true;
-            if (result.result === 'ok') fault = false;
+            result = await forward(method, route, body);
           }
         } catch (error) {
           console.error('Rust RPC',method,error.message);

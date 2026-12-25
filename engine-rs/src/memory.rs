@@ -1,5 +1,6 @@
-use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
+use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap,Whom}};
 use serde::Serialize;
+use std::borrow::Cow;
 
 impl crate::view::SubjectiveView<'_>{
     // 求购、留用、碎裂记缺和补足销账都按同一个知情范围清点。
@@ -25,7 +26,7 @@ impl crate::view::SubjectiveView<'_>{
 
     // knownSupplies 先按地点展开 tapsKnown，再用非空 homeKnown 整处覆盖。
     // 有针对某需要的亲身尝试时，调用者仍优先读该条记录。
-    pub(crate) fn home_supply<'a>(&'a self,items:&crate::body::Table<crate::data::Item>,
+    pub(crate) fn home_supply<'a>(&'a self,items:&crate::index::Roster<crate::data::Item>,
         products:&'a crate::index::Products,p:&Parameters,site:Site,need:usize)->(bool,Option<&'a str>){
         let held=self.lots.iter().map(|(_,l)|(l.resource.as_str(),l.good));
         let stored=self.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(p,self.minute))
@@ -117,7 +118,7 @@ impl Actor{
     }
 }
 
-#[derive(Clone,Serialize,serde::Deserialize)]
+#[derive(Clone,PartialEq,Serialize,serde::Deserialize)]
 pub struct Kin{
     pub direct:bool,
     pub carried:Vec<(Good,i128)>,
@@ -126,6 +127,36 @@ pub struct Kin{
     pub stall:Vec<(Good,i64)>,
     pub wants:Vec<(Good,i64)>,
     pub id:Person,pub seen:Trace,pub courses:Vec<Reported>,pub medium:bool,pub species:String,
+}
+impl Kin{
+    // 只留是谁、属何物种、每日耗多少，近况连同听到的时刻一并清空。再做一次结果不变。
+    pub(crate) fn faded(&self)->Self{
+        Self{id:self.id,species:self.species.clone(),
+            courses:self.courses.iter().map(|r|Reported{awake:r.awake,reserve:r.reserve,..Default::default()}).collect(),
+            direct:false,seen:Trace::default(),medium:false,carried:vec![],bids:vec![],asks:vec![],stall:vec![],wants:vec![]}
+    }
+    // 近况过期而尚未清扫的，读起来与清扫后一样。
+    fn recalled(&self,p:&Parameters,now:i64)->Cow<'_,Self>{
+        if self.seen.fresh(p,now){Cow::Borrowed(self)}else{Cow::Owned(self.faded())}
+    }
+}
+// 近况已经过期的家人。按人物编号升序，与 Recall::kin 不重人，只由本模块增减。
+#[derive(Clone,Default,Serialize,serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Relatives(Vec<Kin>);
+impl Relatives{
+    pub(crate) fn rows(&self)->&[Kin]{&self.0}
+    fn is_empty(&self)->bool{self.0.is_empty()}
+    fn keep(&mut self,k:&Kin){
+        match self.0.binary_search_by_key(&k.id,|r|r.id){
+            Ok(i)=>self.0[i]=k.faded(),
+            Err(i)=>self.0.insert(i,k.faded()),
+        }
+    }
+    // 又有了此人的近况。
+    fn release(&mut self,id:Person){
+        if let Ok(i)=self.0.binary_search_by_key(&id,|r|r.id){self.0.remove(i);}
+    }
 }
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Bargain{
@@ -181,6 +212,8 @@ pub struct Recall{
     pub goal:Option<(Site,usize)>,
     pub deals:Vec<Deal>,
     pub kin:Vec<Kin>,
+    #[serde(default,skip_serializing_if="Relatives::is_empty")]
+    pub(crate) relatives:Relatives,
     pub haggle:Vec<Bargain>,
     pub market:Option<Site>,
     pub buffer:Option<i64>,
@@ -225,7 +258,13 @@ impl Actor{
         self.recall.people.retain(|f|f.time.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
         self.recall.stock.retain(|e|e.time.fresh(p,now));
-        self.recall.kin.retain(|e|e.seen.fresh(p,now));
+        // 忘的是近况，不是家里有谁、每天吃多少。
+        let Recall{kin,relatives,..}=&mut self.recall;
+        kin.retain(|e|{
+            let fresh=e.seen.fresh(p,now);
+            if !fresh{relatives.keep(e);}
+            fresh
+        });
         self.recall.deals.retain(|e|e.fresh(p,now));
         self.recall.orders.retain(|(_,_,t)|t.fresh(p,now));
     }
@@ -275,8 +314,10 @@ impl Game{
         }).collect()
     }
 
-    fn heard_kin<'a,'b>(&'a self,c:&'b County,me:Person,present:&'b [Person])->impl Iterator<Item=&'a Kin>+use<'a,'b>{
-        self.actors()[me].recall.kin.iter().filter(move |r|!present.contains(&r.id)&&r.seen.fresh(&c.parameters,self.minute)&&
+    fn heard_kin<'a,'b>(&'a self,c:&'b County,me:Person,present:&'b [Person])->impl Iterator<Item=Cow<'a,Kin>>+use<'a,'b>{
+        let r=&self.actors()[me].recall;
+        r.kin.iter().map(move |k|k.recalled(&c.parameters,self.minute)).chain(r.relatives.rows().iter().map(Cow::Borrowed))
+            .filter(move |r|!present.contains(&r.id)&&
             self.actors()[r.id].shares_household(&self.actors()[me]))
     }
 
@@ -290,24 +331,29 @@ impl Game{
         for peer in present{self.report_stock(c,peer,&mut add);}
     }
 
-    pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<std::borrow::Cow<'a,Kin>>{
-        let me=self.actors().id(id);
+    // 不在眼前的家人按人物编号排，先后与近况何时清扫无关。
+    pub fn household<'a>(&'a self,c:&County,id:impl Whom)->Vec<Cow<'a,Kin>>{
+        let id=id.whom(self.actors());
+        let me=id.i();
         let present=self.housemates(me);
-        let heard=self.heard_kin(c,me,&present);
-        let mut reports=Vec::with_capacity(self.actors()[me].recall.kin.len()+present.len());
-        reports.extend(heard.map(std::borrow::Cow::Borrowed));
-        reports.extend(present.into_iter().map(|peer|std::borrow::Cow::Owned(self.report(c,me,peer))));
+        let r=&self.actors()[me].recall;
+        let mut reports=Vec::with_capacity(r.kin.len()+r.relatives.rows().len()+present.len());
+        reports.extend(self.heard_kin(c,me,&present));
+        reports.sort_unstable_by_key(|k|k.id);
+        reports.extend(present.into_iter().map(|peer|Cow::Owned(self.report(c,me,peer))));
         reports
     }
 
     // 离家后只能凭分开时听到的自述。反复听到原话不延长记忆。
-    pub fn meet(&mut self,c:&County,id:&str){
-        let me=self.actors().id(id);
+    pub fn meet(&mut self,c:&County,id:impl Whom){
+        let id=id.whom(self.actors());
+        let me=id.i();
         for peer in self.housemates(me){
             for (listener,speaker) in [(me,peer),(peer,me)]{
                 let next=self.report(c,listener,speaker);
                 let now=self.minute;
-                let reports=&mut self.recall_at_mut(listener).kin;
+                let Recall{kin:reports,relatives,..}=self.recall_at_mut(listener);
+                relatives.release(speaker);
                 // 按人物编号排列，与存档同序，读档前后读到的次序一致。
                 match reports.binary_search_by_key(&speaker,|r|r.id){
                     Ok(k)=>{
@@ -345,13 +391,14 @@ impl Recall{
 }
 
 impl Game{
-    pub fn public_facts(&mut self,c:&County,id:&str,arrived:bool){
-        let i=self.actors().id(id);
+    pub fn public_facts(&mut self,c:&County,id:impl Whom,arrived:bool){
+        let id=id.whom(self.actors());
+        let i=id.i();
         let site=self.actors()[i].location();
         let now=self.minute;
         self.remember_stock(c,i,site,arrived);
-        let personal=self.seats.contains(id)&&!self.actors()[i].away();
-        if personal{self.observe_people(c,id);}
+        let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
+        if personal{self.observe_people(c,&id);}
         if self.offers().is_empty()&&self.actors()[i].recall.markets.is_empty(){return;}
         let mut prices=std::collections::BTreeMap::new();
         let mut tally=Tally::default();
@@ -431,8 +478,9 @@ impl Game{
                 .map_or(Reported::default(),|i|report.courses[i])).collect();
             changes.push(next);
         }
-        let target=&mut self.recall_at_mut(to).kin;
+        let Recall{kin:target,relatives,..}=self.recall_at_mut(to);
         for next in changes{
+            relatives.release(next.id);
             match target.binary_search_by_key(&next.id,|k|k.id){Ok(i)=>target[i]=next,Err(i)=>target.insert(i,next)}
         }
     }

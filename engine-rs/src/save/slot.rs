@@ -77,8 +77,12 @@ impl<'a> Slot<'a>{
         let previous=match self.manifest(&self.layout.prev_manifest){
             Ok(m)=>Some(m),
             Err(Unreadable::Missing)=>None,
-            // 读不懂上一份时不知道它引用什么，一块也不删。
-            Err(Unreadable::Corrupt)=>return Ok(()),
+            // 现役清单已核验落盘。读不懂的上一份本就读不回来，留着只会让孤儿块永远清不掉：删掉它，只按现役清单清扫。
+            Err(Unreadable::Corrupt)=>{
+                let prev=self.dir.join(&self.layout.prev_manifest);
+                if let Err(e)=fs::remove_file(&prev){eprintln!("SAVE unreadable previous manifest kept: {e}");}
+                None
+            }
         };
         let used:BTreeSet<_>=[Some(current),previous.as_ref()].into_iter().flatten().flat_map(|m|m.blocks.values())
             .map(|b|self.block(&b.raw_sha256)).collect();
@@ -119,4 +123,63 @@ fn sync_dir(path:&Path)->io::Result<()>{
     #[cfg(not(unix))]
     let _=path;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::save::IdentityCodec;
+
+    fn layout()->Layout{
+        let table:serde_json::Value=serde_json::from_slice(&fs::read("../world/rules/tables/save-layout.json").unwrap()).unwrap();
+        let row=table["rows"].as_array().unwrap().iter().find(|r|r["key"]=="files").unwrap();
+        serde_json::from_value(row["value"].clone()).unwrap()
+    }
+    fn package(tag:&str)->Package{
+        let header=ManifestV2{format:"f".into(),slot:0,clock_minute:0,engine_version:"e".into(),engine_rules_digest:"r".into(),
+            data_packs_digest:"w".into(),day0:"d".into(),seed:0,blocks:Default::default(),merkle_root:String::new(),save_digest:String::new()};
+        let raw=[("a",format!("{tag}-a")),("b",format!("{tag}-b"))].map(|(k,v)|(k.to_owned(),v.into_bytes())).into();
+        Package::seal(header,&raw,&IdentityCodec)
+    }
+    fn names(dir:&Path)->BTreeSet<String>{
+        fs::read_dir(dir).unwrap().map(|e|e.unwrap().file_name().into_string().unwrap()).collect()
+    }
+    fn files(slot:&Slot,p:&Package)->BTreeSet<String>{
+        p.manifest.blocks.values().map(|b|format!("{}{}",b.raw_sha256,slot.layout.shard_ext)).collect()
+    }
+
+    #[test]
+    fn unreadable_previous_manifest_does_not_stop_orphan_sweep(){
+        let root=std::env::temp_dir().join(format!("county-slot-sweep-{}",std::process::id()));
+        let _=fs::remove_dir_all(&root);
+        let layout=layout();
+        let slot=Slot::new(&root,&layout,0,1<<20);
+        let [first,second,third,fourth]=["one","two","three","four"].map(package);
+        slot.write(&first,None).unwrap();
+        slot.write(&second,Some(&first.manifest)).unwrap();
+        // 两份清单都可读时，两份引用的块都在。
+        assert_eq!(names(&slot.blocks()),&files(&slot,&first)|&files(&slot,&second));
+        let prev=slot.dir.join(&layout.prev_manifest);
+        fs::write(&prev,b"{bad").unwrap();
+        let orphan=format!("{}{}","f".repeat(64),layout.shard_ext);
+        let scrap=format!("left{}",layout.tmp_suffix);
+        let foreign="notes.txt";
+        for name in [orphan.as_str(),scrap.as_str(),foreign]{fs::write(slot.blocks().join(name),b"x").unwrap();}
+        // 现役清单核不过时不传 old，坏的上一份原样留到清扫。
+        slot.write(&third,None).unwrap();
+        assert!(!prev.exists(),"读不懂的上一份清单须删掉，不能一直挡住清扫");
+        let mut kept=files(&slot,&third);
+        kept.insert(foreign.to_owned());
+        assert_eq!(names(&slot.blocks()),kept,"孤儿块与残留临时文件须清掉，只留现役清单的块和非本槽文件");
+        let back=slot.read(&layout.manifest).ok().unwrap();
+        assert_eq!(back.manifest,third.manifest);
+        assert_eq!(back.blocks,third.blocks);
+        // 之后恢复正常轮换：上一份可读时它引用的块照常保留，并能读回。
+        slot.write(&fourth,Some(&third.manifest)).unwrap();
+        kept.extend(files(&slot,&fourth));
+        assert_eq!(names(&slot.blocks()),kept);
+        assert_eq!(slot.read(&layout.prev_manifest).ok().unwrap().blocks,third.blocks);
+        assert_eq!(slot.read(&layout.manifest).ok().unwrap().blocks,fourth.blocks);
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

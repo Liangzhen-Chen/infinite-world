@@ -1,7 +1,81 @@
 use crate::{body::Table, data::{County,Source},game::Actor};
 use serde::{ser::SerializeMap,Serialize,Serializer};
 use std::ops::{Index,IndexMut};
-use std::{collections::HashMap,sync::Arc};
+use std::{collections::HashMap,hash::{BuildHasherDefault,Hasher},sync::Arc};
+
+// 按名查找专用的散列。键全是本世界自己的名字，碰撞只会让查找变慢，不会改结果。
+// 表只按名取值，要遍历的地方一律先排序，所以换散列不影响任何次序。
+#[derive(Copy,Clone,Default)]
+pub struct NameHasher(u64);
+impl NameHasher{
+    fn mix(&mut self,word:u64){
+        let n=u128::from(self.0^word^0x9e37_79b9_7f4a_7c15)*0xd6e8_feb8_6659_fd93;
+        self.0=n as u64^(n>>64) as u64;
+    }
+}
+impl Hasher for NameHasher{
+    fn write(&mut self,bytes:&[u8]){
+        let mut words=bytes.chunks_exact(8);
+        for word in &mut words{self.mix(u64::from_le_bytes(word.try_into().unwrap()));}
+        let rest=words.remainder();
+        if rest.is_empty(){return;}
+        let mut tail=[0;8];
+        tail[..rest.len()].copy_from_slice(rest);
+        self.mix(u64::from_le_bytes(tail)^(rest.len() as u64)<<56);
+    }
+    // 字符串以一个定值字节收尾，长短已由上面的余数分开。
+    fn write_u8(&mut self,n:u8){self.0=self.0.rotate_left(5)^u64::from(n);}
+    fn finish(&self)->u64{self.0}
+}
+pub type NameMap<K,V>=HashMap<K,V,BuildHasherDefault<NameHasher>>;
+
+// 静态名册。内容按名字升序，读入后不再增删名字，所以取一行只查一次散列表。
+pub struct Roster<T>{
+    rows:Vec<(String,T)>,
+    lookup:NameMap<String,usize>,
+}
+impl<T> Default for Roster<T>{
+    fn default()->Self{Table::new().into()}
+}
+impl<T> From<Table<T>> for Roster<T>{
+    fn from(rows:Table<T>)->Self{
+        let rows:Vec<_>=rows.into_iter().collect();
+        let lookup=rows.iter().enumerate().map(|(i,(name,_))|(name.clone(),i)).collect();
+        Self{rows,lookup}
+    }
+}
+impl<T> Roster<T>{
+    pub fn get_key_value(&self,name:&str)->Option<(&String,&T)>{
+        self.lookup.get(name).map(|&i|{let (name,row)=&self.rows[i];(name,row)})
+    }
+    pub fn get(&self,name:&str)->Option<&T>{self.lookup.get(name).map(|&i|&self.rows[i].1)}
+    pub fn get_mut(&mut self,name:&str)->Option<&mut T>{self.lookup.get(name).map(|&i|&mut self.rows[i].1)}
+    // 编号按名字升序发出的行，直接按编号取。
+    pub(crate) fn at(&self,i:usize)->&T{&self.rows[i].1}
+    pub fn contains_key(&self,name:&str)->bool{self.lookup.contains_key(name)}
+    pub fn iter(&self)->RosterIter<'_,T>{self.rows.iter().map(|(name,row)|(name,row))}
+    pub fn keys(&self)->impl DoubleEndedIterator<Item=&String>+ExactSizeIterator+Clone{self.rows.iter().map(|(name,_)|name)}
+    pub fn values(&self)->impl DoubleEndedIterator<Item=&T>+ExactSizeIterator+Clone{self.rows.iter().map(|(_,row)|row)}
+    pub fn values_mut(&mut self)->impl DoubleEndedIterator<Item=&mut T>{self.rows.iter_mut().map(|(_,row)|row)}
+}
+type RosterIter<'a,T>=std::iter::Map<std::slice::Iter<'a,(String,T)>,fn(&'a (String,T))->(&'a String,&'a T)>;
+impl<'a,T> IntoIterator for &'a Roster<T>{
+    type Item=(&'a String,&'a T);
+    type IntoIter=RosterIter<'a,T>;
+    fn into_iter(self)->Self::IntoIter{self.iter()}
+}
+impl<'a,T> IntoIterator for &'a mut Roster<T>{
+    type Item=(&'a String,&'a mut T);
+    type IntoIter=std::iter::Map<std::slice::IterMut<'a,(String,T)>,fn(&'a mut (String,T))->(&'a String,&'a mut T)>;
+    fn into_iter(self)->Self::IntoIter{self.rows.iter_mut().map(|(name,row)|(name,row))}
+}
+impl<T,Q:AsRef<str>+?Sized> Index<&Q> for Roster<T>{
+    type Output=T;
+    fn index(&self,name:&Q)->&T{self.get(name.as_ref()).expect("no entry found for key")}
+}
+impl<'de,T:serde::Deserialize<'de>> serde::Deserialize<'de> for Roster<T>{
+    fn deserialize<D:serde::Deserializer<'de>>(input:D)->Result<Self,D::Error>{Table::deserialize(input).map(Self::from)}
+}
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Debug,serde::Deserialize)]
 pub struct Person(pub usize);
@@ -23,7 +97,7 @@ pub struct Population{
     // 全引擎唯一的人名表。调度时整份借出，只加一次引用计数。
     names:Arc<Vec<String>>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
-    lookup:HashMap<String,Person>,
+    lookup:NameMap<String,Person>,
     // 读入的编号不是从零起逐一相连。
     misplaced:bool,
 }
@@ -47,13 +121,52 @@ impl Population{
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
 }
+// 已经认定的一个人。编号与名字一起传，后面取本人记录不再按名反查。只由人员表发出。
+#[derive(Copy,Clone)]
+pub struct Who<'a>{i:Person,name:&'a str}
+impl<'a> Who<'a>{
+    // 由已借出的人名表取，不占用人员表。
+    pub(crate) fn of(names:&'a [String],i:Person)->Self{Self{i,name:&names[i.0]}}
+    pub(crate) fn i(self)->Person{self.i}
+    pub(crate) fn name(self)->&'a str{self.name}
+}
+impl std::fmt::Display for Who<'_>{
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.write_str(self.name)}
+}
+impl Serialize for Who<'_>{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.serialize_str(self.name)}
+}
+impl std::ops::Deref for Who<'_>{
+    type Target=str;
+    fn deref(&self)->&str{self.name}
+}
+// 指明一个人的凭据。只有名字时查一次散列表，已经认定的人直接沿用。
+pub trait Whom:Copy{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a;
+    fn whom<'a>(self,people:&Population)->Who<'a> where Self:'a{self.seek(people).expect("unknown actor")}
+}
+impl Whom for Who<'_>{
+    fn seek<'a>(self,_:&Population)->Option<Who<'a>> where Self:'a{Some(self)}
+}
+impl Whom for &str{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{people.locate(self).map(|i|Who{i,name:self})}
+}
+impl Whom for &String{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{self.as_str().seek(people)}
+}
+impl Whom for &&str{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{(*self).seek(people)}
+}
+impl Whom for &&String{
+    fn seek<'a>(self,people:&Population)->Option<Who<'a>> where Self:'a{self.as_str().seek(people)}
+}
 impl Population{
     // 按存下的编号还原。编号有缺口、重复或重名时照样排好，由整盘核验报出。
     pub(crate) fn from_indexed(mut rows:Vec<(Person,String,Actor)>)->Self{
         rows.sort_by_key(|row|row.0);
         let slots=rows.iter().enumerate().all(|(i,row)|row.0.0==i);
         let (names,rows):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
-        let lookup:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
+        let lookup:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
         let misplaced=!slots||lookup.len()!=names.len();
         Self{names:Arc::new(names),rows,lookup,misplaced}
     }
@@ -67,6 +180,13 @@ impl Index<Person> for Population{
 }
 impl IndexMut<Person> for Population{
     fn index_mut(&mut self,i:Person)->&mut Actor{&mut self.rows[i.0]}
+}
+impl Index<Who<'_>> for Population{
+    type Output=Actor;
+    fn index(&self,who:Who<'_>)->&Actor{&self.rows[who.i.0]}
+}
+impl IndexMut<Who<'_>> for Population{
+    fn index_mut(&mut self,who:Who<'_>)->&mut Actor{&mut self.rows[who.i.0]}
 }
 impl Index<&str> for Population{
     type Output=Actor;
@@ -94,17 +214,19 @@ const SLOT:&str="person_slot";
 #[derive(Default)]
 pub struct Geography{
     pub names:Vec<String>,
-    pub by_name:HashMap<String,Site>,
+    pub by_name:NameMap<String,Site>,
     pub adjacent:Vec<Vec<Site>>,
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
     pub town:Vec<Option<Site>>,
     pub equipped:Vec<bool>,
+    // 各地供跨镇路线进出的落脚格。
+    pub gates:Vec<Option<crate::data::Cell>>,
     pub tools:Vec<Vec<String>>,
     pub chain:Vec<Vec<Site>>,
     pub sources:Vec<(Site,Source)>,
     // 存量单元 → 各存量在取用点表中首次出现的一行。多个取用点共用一份存量，只查不遍历。
-    stocks:HashMap<String,Vec<(String,Tap)>>,
+    stocks:NameMap<String,Vec<(String,Tap)>>,
 }
 
 impl Geography{
@@ -118,10 +240,10 @@ impl Geography{
     }
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.places.keys().cloned().collect();
-        let by_name:HashMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
+        let by_name:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
         let mut direct=vec![vec![];names.len()];
         let mut sources=Vec::new();
-        let mut stocks=HashMap::<String,Vec<(String,Tap)>>::new();
+        let mut stocks=NameMap::<String,Vec<(String,Tap)>>::default();
         for (place,rows) in &c.sources{
             let site=by_name[place];
             for row in rows{
@@ -143,9 +265,10 @@ impl Geography{
         }
         let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
+        let gates=c.places.values().map(|p|p.anchor.clone()).collect();
         let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,tools,chain,stocks}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,gates,tools,chain,stocks}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{
@@ -167,7 +290,7 @@ pub struct Good(pub usize);
 pub struct Products{
     pub plain:Vec<bool>,
     pub names:Vec<String>,
-    pub id:HashMap<String,Good>,
+    pub id:NameMap<String,Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
     pub fuel:Vec<bool>,
@@ -182,14 +305,17 @@ pub struct Products{
     pub supply:Table<Vec<(String,Vec<i64>)>>,
     pub nourishing:Table<Vec<bool>>,
     pub vessel:Vec<bool>,
-    pub physical:Table<Good>,
+    pub physical:Roster<Good>,
     pub item:Vec<String>,
+    // 配方按名字升序，各取所需手艺在手艺名单中的位置。
+    pub(crate) skills:usize,
+    pub(crate) recipe_skill:Vec<usize>,
 }
 
 impl Products{
     pub fn compile(c:&County)->Self{
         let names:Vec<_>=c.items.keys().cloned().collect();
-        let id:HashMap<_,_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
+        let id:NameMap<_,_>=names.iter().enumerate().map(|(k,n)|(n.clone(),Good(k))).collect();
         let mut vessel=vec![false;names.len()];
         let mut made=vessel.clone();
         let mut solid=vessel.clone();
@@ -204,7 +330,13 @@ impl Products{
         let fuel=names.iter().map(|name|c.usage.home.fuels.contains_key(name)).collect();
         let tap_good=c.geo.sources.iter().map(|(_,row)|id[&row.product]).collect();
         let item=c.items.values().map(|v|v.item.clone()).collect();
-        let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect();
+        let physical=names.iter().enumerate().map(|(k,n)|(c.items[n].item.clone(),Good(k))).collect::<Table<_>>().into();
+        let mut skills=Vec::new();
+        let recipe_skill=c.recipes.values().map(|r|skills.iter().position(|name|*name==&r.skill).unwrap_or_else(||{
+            skills.push(&r.skill);
+            skills.len()-1
+        })).collect();
+        let skills=skills.len();
         let medium=c.items.values().map(|it|it.medium).collect();
         let mass=c.items.values().map(|it|it.mass).collect();
         let container:Vec<_>=c.items.values().map(|it|!it.fits.is_empty()).collect();
@@ -246,10 +378,41 @@ impl Products{
             supply.insert(species,rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain}
+        Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain,skills,recipe_skill}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])
     }
     pub fn name(&self,g:Good)->&str{&self.names[g.0]}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::day0::Day0;
+    use std::{path::Path,ptr::eq};
+
+    // 热路径按编号取行，不再按名查。编号若与名字错位，会悄悄取到别的货、别处的路口或别门手艺。
+    #[test]
+    fn a_numbered_row_is_the_row_of_that_name(){
+        let c=County::take(&mut Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap()).unwrap();
+        for (name,item) in &c.items{
+            assert!(eq(c.items.at(c.products.id[name].0),item)&&eq(&c.items[name],item),"{name}");
+        }
+        let cell=|at:&Option<crate::data::Cell>|serde_json::to_value(at).unwrap();
+        for (name,place) in &c.places{assert_eq!(cell(&c.geo.gates[c.geo.by_name[name].0]),cell(&place.anchor),"{name}");}
+        let crafts:Vec<_>=c.recipes.values().zip(&c.products.recipe_skill).collect();
+        assert_eq!(crafts.len(),c.recipes.iter().count());
+        for (a,i) in &crafts{
+            assert!(**i<c.products.skills);
+            for (b,k) in &crafts{assert_eq!(a.skill==b.skill,i==k,"{} {}",a.skill,b.skill);}
+        }
+        let mut world=crate::game::Game::new(&c);
+        world.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        for name in c.residents.keys(){
+            let who=name.whom(world.actors());
+            assert_eq!((who.name(),world.actors().name(who.i())),(name.as_str(),name.as_str()));
+        }
+        assert!("nobody".seek(world.actors()).is_none());
+    }
 }
