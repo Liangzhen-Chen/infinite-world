@@ -24,7 +24,7 @@ pub(crate) struct Route{
     demand_loads:Option<i64>,
 }
 impl Route{
-    fn loadout(&self)->Option<Table<i64>>{
+    pub(crate) fn loadout(&self)->Option<Table<i64>>{
         let mut wanted=self.equipment.clone();
         // 按货单带整份货，未指定份数时只带一笔。与开局验仓、负重校验共用清单。
         let loads=self.demand_loads.unwrap_or(1);
