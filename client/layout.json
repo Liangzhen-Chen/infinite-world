@@ -46,7 +46,7 @@
  "blocks": [
   {"block": "uitok_blk_now", "kind": "fields", "rows": [
    {"token": "uitok_fld_day", "path": "now.day", "kind": "day"},
-   {"token": "uitok_fld_minute_of_day", "path": "now.minuteOfDay", "kind": "clock", "per": 60},
+   {"token": "uitok_fld_minute_of_day", "path": "now.minuteOfDay", "kind": "clock"},
    {"token": "uitok_fld_season", "path": "now.season.id", "kind": "code"},
    {"token": "uitok_fld_solar_term", "path": "now.solarTerm", "kind": "code"},
    {"token": "uitok_fld_calendar", "path": "now.calendar.id", "kind": "code"},
@@ -58,6 +58,7 @@
    {"token": "uitok_fld_load", "path": "now.loadRatio", "kind": "percent"},
    {"token": "uitok_fld_speed", "path": "now.speedFactor", "kind": "percent"},
    {"token": "uitok_fld_facility", "path": "scene.facility", "kind": "code"},
+   {"token": "uitok_fld_tools", "path": "scene.tools", "kind": "codeList"},
    {"token": "uitok_fld_market_opens_in", "path": "scene.marketDay.opensIn", "kind": "duration"},
    {"token": "uitok_fld_market_closes_in", "path": "scene.marketDay.closesIn", "kind": "duration"},
    {"token": "uitok_fld_gaps", "path": "now.gaps", "kind": "codeList"}
