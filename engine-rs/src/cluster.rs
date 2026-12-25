@@ -3,7 +3,7 @@
 //! 一簇要改动别簇的人、货、约，只能发消息。消息最早下一分钟零刻送达，同刻各簇的先后因此互不相干。
 use crate::{data::{Cell,County},game::{Agreement,Change,Reward,WalkFraction},index::{Person,Site},shard::{shell::{ExecComponent,ExecComponentId},ShardId,ShardMap}};
 use serde::{de::Error,Deserialize,Deserializer,Serialize,Serializer};
-use std::collections::{BTreeMap,HashMap};
+use std::{collections::{BTreeMap,HashMap},sync::Arc};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
 pub(crate) struct ClusterId(pub u32);
@@ -12,6 +12,8 @@ pub(crate) struct ClusterGraph{
     site_to_cluster:Vec<ClusterId>,
     // 簇号按簇内最小的地点编号排，簇内地点升序。
     cluster_sites:Vec<Vec<Site>>,
+    // 严格隔离时交给外壳的界限，每簇一份，按地点编号排。
+    masks:Vec<Arc<[bool]>>,
 }
 
 // 并查集，根总是组内最小的编号。
@@ -47,18 +49,17 @@ impl ClusterGraph{
                 groups.join(site,home);
             }
         }
-        let mut out=Self{site_to_cluster:vec![ClusterId(0);n],cluster_sites:vec![]};
+        let mut out=Self{site_to_cluster:vec![ClusterId(0);n],cluster_sites:vec![],masks:vec![]};
         for sites in groups.members(){
             let id=ClusterId(out.cluster_sites.len() as u32);
             for &site in &sites{out.site_to_cluster[site]=id;}
             out.cluster_sites.push(sites.into_iter().map(Site).collect());
         }
+        out.masks=(0..out.cluster_sites.len()).map(|k|out.site_to_cluster.iter().map(|x|x.0 as usize==k).collect()).collect();
         out
     }
     pub(crate) fn of(&self,site:Site)->ClusterId{self.site_to_cluster[site.0]}
-    // 严格隔离时交给外壳的界限，按地点编号排。
-    #[cfg(test)]
-    pub(crate) fn mask(&self,id:ClusterId)->std::sync::Arc<[bool]>{self.site_to_cluster.iter().map(|&x|x==id).collect()}
+    pub(crate) fn mask(&self,id:ClusterId)->Arc<[bool]>{self.masks[id.0 as usize].clone()}
 }
 
 // 同片的各簇、同簇的各片都须由同一只外壳推进。返回互不相交的各组片，按组内最小片号排。
@@ -104,15 +105,24 @@ pub(crate) enum CrossClusterMsg{
 
 // 本分钟发出的消息。分钟过完才交进邮箱。
 #[derive(Default)]
-pub(crate) struct ClusterOutbox(Vec<(MsgKey,CrossClusterMsg)>);
+pub(crate) struct ClusterOutbox{
+    mail:Vec<(MsgKey,CrossClusterMsg)>,
+    // 本分钟的死者与其遗产户。遗物散在哪几簇，外壳里看不全，由原主在分钟过完时查明再发信。
+    estates:Vec<(Person,String)>,
+}
 impl ClusterOutbox{
     pub(crate) fn send(&mut self,now:i64,key:MsgKey,msg:CrossClusterMsg){
         assert!(key.effective_minute>now,"cluster message within the same minute {key:?}");
-        self.0.push((key,msg));
+        self.mail.push((key,msg));
     }
-    pub(crate) fn append(&mut self,other:&mut Self){self.0.append(&mut other.0);}
-    pub(crate) fn take(&mut self)->Vec<(MsgKey,CrossClusterMsg)>{std::mem::take(&mut self.0)}
-    pub(crate) fn is_empty(&self)->bool{self.0.is_empty()}
+    pub(crate) fn bequeath(&mut self,who:Person,corpse:String){self.estates.push((who,corpse));}
+    pub(crate) fn append(&mut self,other:&mut Self){
+        self.mail.append(&mut other.mail);
+        self.estates.append(&mut other.estates);
+    }
+    pub(crate) fn take(&mut self)->Vec<(MsgKey,CrossClusterMsg)>{std::mem::take(&mut self.mail)}
+    pub(crate) fn take_estates(&mut self)->Vec<(Person,String)>{std::mem::take(&mut self.estates)}
+    pub(crate) fn is_empty(&self)->bool{self.mail.is_empty()&&self.estates.is_empty()}
 }
 
 // 未送达的消息，按键升序。
@@ -143,3 +153,5 @@ impl<'de> Deserialize<'de> for Mailbox{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod isolation;

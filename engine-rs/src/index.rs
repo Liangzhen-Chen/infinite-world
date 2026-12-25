@@ -143,8 +143,10 @@ impl Population{
         Arc::make_mut(&mut self.seats)[i.0]=Seat{shard,row};
     }
     fn locate(&self,name:&str)->Option<Person>{self.index.lookup.get(name).copied()}
-    pub fn find(&self,id:&str)->Option<&Actor>{self.locate(id).map(|i|&self[i])}
-    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{self.locate(id).map(|i|&mut self[i])}
+    #[track_caller]
+    pub fn find(&self,id:&str)->Option<&Actor>{Some(&self[self.locate(id)?])}
+    #[track_caller]
+    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{let i=self.locate(id)?;Some(&mut self[i])}
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
     pub fn name(&self,id:Person)->&str{&self.names[id.0]}
 }
@@ -164,9 +166,10 @@ impl Population{
         let seat=self.seats[i.0];
         self.shards.get(seat.shard).map(|shard|shard.at(seat.row)).filter(|a|!self.shards.is_confined()||self.shards.covers(a.location()))
     }
-    // 在手的人，按编号升序。
+    // 在手且在当前簇的人，按编号升序。
     pub(crate) fn aboard(&self)->impl Iterator<Item=Person>+use<>{
         let mut all:Vec<_>=if self.shards.is_part(){self.shards.iter().flat_map(ShardActors::people).copied().collect()}else{self.ids().collect()};
+        if self.shards.is_confined(){all.retain(|&i|self.nearby(i).is_some());}
         if self.shards.is_part(){all.sort_unstable();}
         all.into_iter()
     }
@@ -211,8 +214,9 @@ impl Population{
         if known==self.len()&&self.moved_house.is_empty(){return;}
         let mut rows=std::mem::take(&mut self.register);
         let all=Arc::make_mut(&mut rows);
-        for i in std::mem::take(&mut self.moved_house){all[i.0]=Residence::of(&self[i]);}
+        // 新来的人也可能在头一道屏障之前就变了户籍或去世，先添行再改。
         all.extend((known..self.len()).map(|i|Residence::of(&self[Person(i)])));
+        for i in std::mem::take(&mut self.moved_house){all[i.0]=Residence::of(&self[i]);}
         self.register=rows;
     }
     // 两人是否同户。看得见的读本人，看不见的读户籍表。
@@ -225,15 +229,10 @@ impl Population{
     pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
         // 头一只外壳借走之前全员还在手，此刻即分钟屏障。
         if self.all_home(){self.update_register();}
-        Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),register:self.register.clone(),shards:self.shards.lend(shards),
-            shell:true,strict_isolation:strict,..Self::default()}
-    }
-    // 整份名册移进外壳与移出。片都在手，不必另备一份登记表。
-    pub(crate) fn enclose(&mut self,strict:bool){self.shell=true;self.strict_isolation=strict;}
-    pub(crate) fn disclose(&mut self){
-        self.shell=false;
-        self.strict_isolation=false;
-        self.local_shard_moves.clear();
+        let mut near=Shards::hollow(self.shards.map().clone());
+        self.shards.lend(&mut near,shards);
+        Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),register:self.register.clone(),shards:near,
+            shell:true,strict_isolation:strict,local_shard_moves:vec![],moved_house:vec![]}
     }
     // 只有换过人的片需要重新登记行号。
     pub(crate) fn reclaim(&mut self,shell:Self,shards:&[ShardId]){
@@ -248,7 +247,6 @@ impl Population{
         }
     }
     pub(crate) fn all_home(&self)->bool{self.shards.all_home()}
-    #[cfg(test)]
     pub(crate) fn is_strict(&self)->bool{self.strict_isolation}
     pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){self.shards.confine(sites);}
     #[cfg(test)]
@@ -262,6 +260,7 @@ fn denied(name:&str)->Refusal{
 }
 #[cold]
 #[inline(never)]
+#[track_caller]
 fn foreign(why:Refusal,i:Person)->!{panic!("{why} {i:?}")}
 // 已经认定的一个人。编号与名字一起传，后面取本人记录不再按名反查。只由人员表发出。
 #[derive(Copy,Clone)]
@@ -330,27 +329,33 @@ const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Population>();};
 impl Index<Person> for Population{
     type Output=Actor;
     #[inline]
-    fn index(&self,i:Person)->&Actor{self.try_actor(i).unwrap_or_else(|why|foreign(why,i))}
+    #[track_caller]
+    fn index(&self,i:Person)->&Actor{match self.try_actor(i){Ok(a)=>a,Err(why)=>foreign(why,i)}}
 }
 impl IndexMut<Person> for Population{
     #[inline]
-    fn index_mut(&mut self,i:Person)->&mut Actor{self.try_actor_mut(i).unwrap_or_else(|why|foreign(why,i))}
+    #[track_caller]
+    fn index_mut(&mut self,i:Person)->&mut Actor{match self.try_actor_mut(i){Ok(a)=>a,Err(why)=>foreign(why,i)}}
 }
 impl Index<Who<'_>> for Population{
     type Output=Actor;
     #[inline]
+    #[track_caller]
     fn index(&self,who:Who<'_>)->&Actor{&self[who.i]}
 }
 impl IndexMut<Who<'_>> for Population{
     #[inline]
+    #[track_caller]
     fn index_mut(&mut self,who:Who<'_>)->&mut Actor{&mut self[who.i]}
 }
 impl Index<&str> for Population{
     type Output=Actor;
+    #[track_caller]
     fn index(&self,id:&str)->&Actor{&self[self.id(id)]}
 }
 impl Index<&String> for Population{
     type Output=Actor;
+    #[track_caller]
     fn index(&self,id:&String)->&Actor{&self[id.as_str()]}
 }
 // 查档与诊断用的 JSON 以姓名为键，编号另写在各人名下。

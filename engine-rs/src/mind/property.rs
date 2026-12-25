@@ -78,7 +78,7 @@ impl Game{
                 let Some(home)=actor.home.as_deref() else{continue;};
                 let good=c.products.id[name];
                 let mut owners=actor.body.household.clone();
-                for member in self.actors().ids(){
+                for member in self.actors().aboard(){
                     let peer=&self.actors()[member];
                     if self.actors().name(member)==id||peer.shares_household(actor){
                         owners.push(self.actors().name(member).to_string());
@@ -87,7 +87,7 @@ impl Game{
                 let mut held=vec![];
                 let mut count=0;
                 for owner in owners{
-                    for (_,l) in self.ledger().held(&owner).filter(|(_,l)|l.spendable&&l.qty>0&&
+                    for (_,l) in self.ledger().within(&owner,actor.site()).filter(|(_,l)|l.spendable&&l.qty>0&&
                         c.items.get(&l.resource).is_some_and(|item|!item.fits.is_empty())){
                         if l.resource==*name{count+=l.qty;}
                         held.push(json!([owner,l.resource,l.place,l.instance,l.qty,l.wear]));
