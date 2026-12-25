@@ -236,11 +236,12 @@ impl Game{
         Ok(())
     }
 
-    // 只由取走待结算活动的写口调用。按实际睡眠与炉火区间的交集共享余热。
+    // 只由取走待结算活动的写口调用。在低温处入睡都会受寒，睡在自家才能用炉火抵消。
+    // 家中按实际睡眠与炉火区间的交集共享余热。
     pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
         let a=&self.actors()[id];
-        if a.home.as_ref()!=Some(a.site())||a.on_road().is_some()||elapsed<=0{return Ok(());}
-        let Some(town)=c.places[a.site()].town.as_deref() else{return Ok(())};
+        if a.outside()||a.on_road().is_some()||elapsed<=0{return Ok(());}
+        let town=c.climate_site(a.site()).ok_or(UNKNOWN)?;
         let h=&c.usage.home;
         let warmth=c.season(town,start/c.day).map(|(_,s)|&s["warmth"]).filter(|w|w.is_number()).ok_or(UNKNOWN)?;
         let warmth=fixed(warmth,UNIT);
@@ -251,6 +252,11 @@ impl Game{
             &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
         let extra=h.extra(rate,warmth,dressed,elapsed,c.day).ok_or(UNKNOWN)?;
         if extra<=0{return Ok(());}
+        if a.home.as_ref()!=Some(a.site()){
+            self.chill(c,id,index,extra);
+            self.notice(c,id,"notice_cold","",0);
+            return Ok(());
+        }
         let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
         let end=start+elapsed;
         let (from,until)=self.hearth(&owner).unwrap_or((start,start));
@@ -465,4 +471,93 @@ fn heating_is_exact_at_half_units_and_refuses_bad_shares(){
         bad["comfort"]=value;
         assert!(serde_json::from_value::<Household>(bad).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sleeping_without_a_hearth_is_never_warmer_than_a_cold_home(){
+    use crate::{day0::Day0,game::Action};
+    use std::path::Path;
+    #[derive(Clone,Copy,PartialEq,Debug)]
+    enum Bed{Home,Outdoors,Homeless}
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    // 只有玩家的身体会重塑，三种睡处都用同一个玩家开局。
+    let row=&day.initial.opening[0];
+    let (place,lodge)=(row["slots"]["place"][0].as_str().unwrap(),&row["slots"]["lodge"]);
+    let slot=lodge.as_array().unwrap().iter().position(|v|*v==c.homes[place][0]).unwrap();
+    let birth=serde_json::json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":slot,"species":0,"origin":0}});
+    let id=c.avatar.clone();
+    let open=|c:&County|{
+        let mut g=Game::new(c);
+        assert_eq!(g.act(c,&day.initial.opening,&birth)["result"],"ok");
+        g
+    };
+    let a=open(&c);
+    let a=&a.actors()[&id];
+    let home=a.home.clone().unwrap();
+    assert_eq!(a.site(),&home);
+    let holder=a.body.household.first().unwrap_or(&id).clone();
+    let town=c.places[&home].town.clone().unwrap();
+    let (out,cell)=c.places.iter().filter(|(k,p)|**k!=home&&p.structure.is_none()&&p.town.as_ref()==Some(&town))
+        .find_map(|(k,_)|Some((k.clone(),c.walk(&home,a.pos(),k,c.at,a.body.speed).ok()?.1))).unwrap();
+    let ambient=fixed(&c.season(&town,c.at/c.day).unwrap().1["warmth"],UNIT);
+    let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
+    let fuel=src.product.clone();
+    let field=Source::Field(src.unit.clone(),src.stock.clone());
+    let run=|c:&County,bed:Bed,wood:i128|{
+        let mut g=open(c);
+        if wood>0{
+            g.post(c,&[Leg{from:field.clone(),resource:fuel.clone(),qty:wood,to:Some((holder.clone(),Some(home.clone())))}]).unwrap();
+        }
+        match bed{
+            Bed::Home=>{}
+            Bed::Outdoors=>g.land(c,&id,out.clone(),cell.clone(),None),
+            Bed::Homeless=>{
+                g.terminate(c,&id).unwrap();
+                let r=g.actors()[&id].reshape.clone().unwrap();
+                let parts=r.shown(c,&g,&home);
+                let full=std::array::from_fn(|i|parts["parts"][i]["need"].as_str().unwrap().parse().unwrap());
+                g.minute+=1;
+                g.apply_reshape(c,&id,&[],r,full,true,false).unwrap();
+                assert!(g.actors()[&id].home.is_none());
+            }
+        }
+        let end=g.minute+480;
+        g.begin(c,&id,Action::Sleep,end).unwrap();
+        g.advance(c,end,None).unwrap();
+        assert!(!g.actors()[&id].lost);
+        // 饿到头的部分会溢入下一级亏空，沿溢出链合计实际欠下的能量。
+        let needs=&g.actors()[&id].body.needs;
+        let mut link=Some(&c.usage.home.energy_need);
+        let mut debt=0;
+        while let Some(n)=link.and_then(|k|needs.iter().find(|n|n.id==*k)){
+            debt+=i128::from(n.severity)*i128::from(n.reserve)/i128::from(UNIT);
+            link=n.overflow.as_ref();
+        }
+        let cold=g.events.iter().filter(|e|e["code"]=="notice_cold"&&e["actor"]==id).count();
+        let burned=g.metrics.combustion.iter().filter(|x|x.1==holder||x.1==id).map(|x|x.3).sum::<i128>();
+        let orders=g.actors()[&id].recall.wants.iter().filter(|(k,_)|c.products.fuel[k.0]).count();
+        (debt,burned,cold,orders)
+    };
+    let wood=480/c.usage.home.minutes(&c,&fuel).unwrap()+1;
+    let nights=[(Bed::Home,0),(Bed::Home,wood.into()),(Bed::Outdoors,wood.into()),(Bed::Homeless,wood.into())];
+    c.usage.home.comfort=ambient;
+    let mild=nights.map(|(bed,n)|run(&c,bed,n));
+    assert!(mild.iter().all(|r|(r.1,r.2,r.3)==(0,0,0)),"{mild:?}");
+    c.usage.home.comfort=UNIT;
+    let winter=nights.map(|(bed,n)|run(&c,bed,n));
+    println!("COLD-SLEEP mild={mild:?} winter={winter:?}");
+    // 同一张床只改舒适线，差额就是受寒多耗的能量。
+    let [bare,heated,outdoors,homeless]:[i128;4]=std::array::from_fn(|i|winter[i].0-mild[i].0);
+    assert!(bare>0&&heated==0);
+    assert!(outdoors>=bare&&homeless>=bare,"{outdoors} {homeless} {bare}");
+    assert_eq!((winter[0].1,winter[0].2,winter[0].3),(0,1,1));
+    assert!(winter[1].1>0&&winter[1].2==0);
+    // 屋里有柴也不替外宿的人烧，也不替他挂补柴单。
+    for night in &winter[2..]{assert_eq!((night.1,night.2,night.3),(0,1,0));}
+    // 站点不属任何镇时取邻近镇的气候，不能因此免寒。
+    c.places.get_mut(&out).unwrap().town=None;
+    assert_eq!(c.climate_site(&out),Some(town.as_str()));
+    assert_eq!(run(&c,Bed::Outdoors,0),winter[2]);
 }
