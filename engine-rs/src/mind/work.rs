@@ -161,10 +161,13 @@ impl<'a> Belief<'a>{
             .map_or(0,|q|ratio(*q,UNIT,need.reserve).max(0) as i128)
     }
 
+    // 家里撑不撑得住，只看家仓和本人手里的。家人说过随身带着的货没有归仓，不在场的人吃不到，
+    // 也可能早已卖掉。互相指望对方兜里那份，就谁也不往家里送。
     fn over(&self,i:usize)->i128{
         let margins=self.margins.get_or_init(||vec![std::cell::OnceCell::new();self.daily_values().len()]);
         *margins[i].get_or_init(||{
-            let stock=self.pantry().iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
+            let worth=|rows:&[(Good,i128)]|rows.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>();
+            let stock=worth(self.pantry())-self.kin().iter().map(|k|worth(&k.carried)).sum::<i128>();
             self.recall.buffer.map_or(0,|days|stock-ratio(self.daily(i),days,UNIT) as i128)
         })
     }

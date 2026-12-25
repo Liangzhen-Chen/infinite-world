@@ -532,6 +532,38 @@ fn only_what_the_family_will_run_short_of_is_worth_a_trip_home(){
 }
 
 #[test]
+fn what_relatives_carry_does_not_feed_those_at_home(){
+    let mut p=Parting::empty_handed();
+    let s=p.staple();
+    let (me,market,left)=(p.me(),p.market.clone(),p.left);
+    let home=p.c.geo.by_name[p.g.actors()[me].home.as_ref().unwrap()];
+    // 一位家人离别时说自己带着一大批，另一位正缺着。
+    let plenty=p.reserve(&s)*3;
+    let (holder,lacking)=(p.peers[0],p.peers[1]);
+    for k in &mut p.g.recall_at_mut(me).kin{
+        k.medium=false;
+        if k.id==holder{k.carried=vec![(s.good,plenty)];}
+        if k.id==lacking{(k.courses[s.need].severity,k.courses[s.need].felt)=(UNIT,true);}
+    }
+    p.go(&market,&[]);
+    p.edit(|a|a["trials"]=json!([{"seen":Trace{minute:left,repeats:0},"stuck":null,"site":home,"need":s.need,"resource":s.name,"won":1,"lost":0}]));
+    let shops=|p:&Parting|{
+        let g=p.at(p.left+1);
+        let mut b=g.projected(&p.c,&p.id).unwrap();
+        b.household_enabled=true;
+        assert_eq!(b.stock(s.good)>=plenty,true,"全家的货仍照实清点");
+        b.shopping(vec![]).iter().any(|&(n,_)|n==s.need)
+    };
+    assert!(shops(&p));
+    p.give(&s.name,10);
+    assert!(!shops(&p),"自己手里就有，不必再买");
+    let g=p.at(left+1);
+    let b=g.projected(&p.c,&p.id).unwrap();
+    let Some(Plan::Start(Action::Stow{qty,..},_))=b.deliver() else{panic!("nothing sent home")};
+    assert_eq!((qty,b.surplus(&s.name),b.homebound(false)),(10,0,true));
+}
+
+#[test]
 fn a_short_pantry_comes_before_trade_and_a_full_one_does_not(){
     let p=Parting::empty_handed();
     let s=p.staple();

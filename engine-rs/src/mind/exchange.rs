@@ -75,7 +75,10 @@ impl Belief<'_>{
                             |(_,units)|units[g.0]);
                         if unit==0{0}else{ratio(unit,UNIT,course.reserve)}
                     };
-                    if self.pantry().iter().any(|&(g,q)|q>0&&piece(g)>0){continue;}
+                    // 对方吃得到的只有家仓、本人手里和他自己带着的，别的家人兜里的不算。
+                    let others=|g:crate::index::Good|self.kin().iter().filter(|o|o.id!=k.id).flat_map(|o|&o.carried)
+                        .filter(|r|r.0==g).map(|r|r.1).sum::<i128>();
+                    if self.pantry().iter().any(|&(g,q)|q>0&&piece(g)>0&&q>others(g)){continue;}
                     let Some(name)=self.known_item(i) else{continue};
                     let each=piece(self.products.id[name]);
                     let unit=self.nutrition_at(i,name);
