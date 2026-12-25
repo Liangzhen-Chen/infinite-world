@@ -181,6 +181,8 @@ impl Population{
         if let Some(shard)=self.shards.get_mut(seat.shard){return Ok(shard.at_mut(seat.row));}
         Err(denied(&self.names[i.0]))
     }
+    // 已离开原地、尚未落脚。本体在在途槽，地点仍记原处。
+    pub(crate) fn is_afloat(&self,i:Person)->bool{self.shard_of(i)==self.shards.map().transit()}
     // 人跨片落位的唯一入口。先认准去处，再搬人。
     pub(crate) fn move_actor_shard(&mut self,i:Person,from:ShardId,to:ShardId){
         if from==to{return;}
@@ -319,7 +321,7 @@ impl Population{
         self.index.misplaced||self.shards.iter().map(ShardActors::len).sum::<usize>()!=self.len()||
             self.shards.iter().enumerate().any(|(k,s)|s.people().iter().enumerate().any(|(row,&i)|{
                 let here=Seat{shard:ShardId(k as u32),row:row as u32};
-                self.seats[i.0]!=here||self.shards.map().at(s.at(here.row).location())!=here.shard
+                self.seats[i.0]!=here||!self.is_afloat(i)&&self.shards.map().at(s.at(here.row).location())!=here.shard
             }))
     }
 }

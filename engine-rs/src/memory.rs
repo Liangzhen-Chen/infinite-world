@@ -233,6 +233,9 @@ pub struct Recall{
     pub(crate) prices:Vec<Fact<crate::game::PriceKey,crate::game::Seen<(i64,i64)>>>,
     #[serde(default,skip_serializing_if="Table::is_empty")]
     pub(crate) terms:Table<crate::game::Stamp>,
+    // 人在外时凭以行事的约定条款，离开约所在的簇时带上，回去即弃。承约人的一份也是采集凭据。
+    #[serde(default,skip_serializing_if="Table::is_empty")]
+    pub(crate) contracts:Table<crate::game::Agreement>,
     // knowsCoin 只需知道本人名下开过这种账户。零余额仍保留这一事实，不生成空货批。
     pub currencies:std::collections::BTreeSet<Good>,
     pub stock:Vec<Fact<Tap,i128>>,

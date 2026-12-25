@@ -1,6 +1,6 @@
 //! 世界状态与存档块的对应。块名和块内容是格式的一部分，2A 各卡按块接手。
 use super::*;
-use crate::{data::Parameters,index::ActorKey,ledger::{Flows,Lot},save::{Blocks,Decoder,Encoder},shard::{IdAuthority,Issued,ShardMap},trade::Offer};
+use crate::{cluster::{CrossClusterMsg,Mailbox},data::Parameters,index::ActorKey,ledger::{Flows,Lot},save::{Blocks,Decoder,Encoder},shard::{IdAuthority,Issued,ShardMap},trade::Offer};
 use serde::{Deserialize,Serializer};
 use std::collections::VecDeque;
 
@@ -45,6 +45,22 @@ impl Sigma{
             &&self.site_ids.iter().all(|(place,row)|map.site(place).is_some_and(|site|map.at(site)==s)&&*row!=Issued::default())
     }
 }
+// 在途的消息，连同正走在两簇之间的人和他们的随身货。
+#[derive(Serialize)]
+struct MailView<'a>{letters:&'a Mailbox,actors:Roster<'a>,goods:BTreeMap<&'a str,&'a Table<Lot>>,issued:BTreeMap<&'a str,u64>}
+#[derive(Deserialize)]
+#[cfg_attr(test,derive(Serialize))]
+#[serde(deny_unknown_fields)]
+struct Mail{letters:Mailbox,actors:Vec<Row>,goods:Table<Table<Lot>>,issued:Table<u64>}
+impl Mail{
+    // 有信才有这一块。每位在途的人恰有一封到达信，块里只有他们的随身货。
+    fn sound(&self)->bool{
+        let riders:BTreeSet<_>=self.letters.iter().filter_map(|(_,m)|match m{CrossClusterMsg::Arrival{who,..}=>Some(who.0),_=>None}).collect();
+        let names:BTreeSet<_>=self.actors.iter().map(|r|&r.id).collect();
+        !self.letters.is_empty()&&self.actors.iter().all(|r|r.actor_key.names(&r.id))&&self.actors.iter().map(|r|r.person_slot as usize).eq(riders)
+            &&self.goods.keys().chain(self.issued.keys()).all(|owner|names.contains(owner))&&self.goods.values().flat_map(|row|row.values()).all(|l|l.place.is_none())
+    }
+}
 fn sigma(s:ShardId)->String{format!("sigma_{}",s.0)}
 fn shards(c:&County)->impl Iterator<Item=ShardId>+use<>{(0..c.shard_map.len() as u32).map(ShardId)}
 // 并入一片。同一份东西出现在两片即是坏档。
@@ -59,18 +75,20 @@ struct GameView<'a>{
     minute:i64,inputs:&'a VecDeque<Value>,offset:usize,birth:&'a Option<Table<String>>,actors:&'a Population,seats:&'a BTreeSet<String>,
     created:&'a Value,ledger:&'a Ledger,hearths:&'a Table<(i64,i64)>,fields:regrowth::Fields,abandoned:&'a Sealed<BTreeSet<String>>,
     obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>,events:&'a event_log::EventLog,halt:&'a Option<Value>,stopped:bool,
+    #[serde(skip_serializing_if="Mailbox::is_empty")] mail:&'a Mailbox,
 }
 #[derive(Deserialize)]
 struct GameRow{
     minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,actors:Population,seats:BTreeSet<String>,
     created:Value,ledger:Ledger,#[serde(default)] hearths:Table<(i64,i64)>,fields:regrowth::Fields,abandoned:Sealed<BTreeSet<String>>,
     #[serde(default)] obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
+    #[serde(default)] mail:Mailbox,
 }
 impl Serialize for Game{
     fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
-        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,abandoned,obligations,offers,events,halt,stopped,..}=self;
+        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,abandoned,obligations,offers,events,halt,stopped,mail,..}=self;
         GameView{minute:*minute,inputs,offset:*offset,birth,actors,seats,created,ledger,hearths,fields:self.fields(),abandoned,
-            obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),numbers:ledger.ids().deals(),events,halt,stopped:*stopped}.serialize(s)
+            obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),numbers:ledger.ids().deals(),events,halt,stopped:*stopped,mail}.serialize(s)
     }
 }
 impl<'de> Deserialize<'de> for Game{
@@ -82,11 +100,11 @@ impl<'de> Deserialize<'de> for Game{
 impl TryFrom<GameRow> for Game{
     type Error=&'static str;
     fn try_from(row:GameRow)->Result<Self,Self::Error>{
-        let GameRow{minute,inputs,offset,birth,actors,seats,created,mut ledger,hearths,fields,abandoned,obligations,offers,offer_seq,numbers,events,halt,stopped}=row;
+        let GameRow{minute,inputs,offset,birth,actors,seats,created,mut ledger,hearths,fields,abandoned,obligations,offers,offer_seq,numbers,events,halt,stopped,mail}=row;
         let (next,obligations)=obligations.open();
         ledger.ids_mut().resume_deals(numbers).ok_or("duplicate site numbers")?;
         if (offer_seq,next)!=(ledger.ids().total_offer_seq(),ledger.ids().total_obligation_next()){return Err("number totals");}
-        let mut g=Self{minute,inputs,offset,birth,actors,seats,created:created.into(),ledger,hearths,abandoned,obligations,offers,events,halt,stopped,
+        let mut g=Self{minute,inputs,offset,birth,actors,seats,created:created.into(),ledger,hearths,abandoned,obligations,offers,events,halt,stopped,mail,outbox:Default::default(),
             fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,partial:false,folio:Default::default(),cleared:vec![],watch_seat:None,
             travel:Default::default(),weather:Default::default(),scratch:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None};
@@ -123,8 +141,9 @@ impl Game{
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
         let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths:_,fields_day,abandoned,obligations,offers,
-            events,halt,stopped,metrics:_,panicked:_,partial:_,folio:_,cleared:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
+            events,halt,stopped,mail,outbox,metrics:_,panicked:_,partial:_,folio:_,cleared:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
+        assert!(outbox.is_empty(),"unposted cluster messages");
         let mut out=Encoder::default();
         out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,
             flows:&ledger.flows(),fields_day,history:obligations.history()})?;
@@ -139,16 +158,21 @@ impl Game{
                 offers:offers.in_shard(s),agreements:obligations.in_shard(s),hearths:lit.remove(&s).unwrap_or_default(),fields:self.shards.at(s).fields(),
                 site_ids:numbers.remove(&s).unwrap_or_default()})?;
         }
+        if !mail.is_empty(){
+            let book=books.next().unwrap_or_default();
+            out.block(MAILBOX,&MailView{letters:mail,actors:Roster{rows:actors.in_shard(c.shard_map.transit()),people:actors,c,now:*minute},goods:book.goods,issued:book.issued})?;
+        }
         let mut blocks=out.seal();
-        // 遭遇（含秒级游标）、消息箱与文书的位置先占好，由 2A-2、S7 和 S2-3a 填。
+        // 没有在途的消息，这一块就是空的。遭遇（含秒级游标）与文书的位置先占好，由 S7 和 S2-3a 填。
+        if mail.is_empty(){blocks.insert(MAILBOX.into(),vec![]);}
         for name in RESERVED{blocks.insert(name.into(),vec![]);}
         Ok(blocks)
     }
 
     // 只还原权威状态。派生索引和各项核验由读档入口统一做。
     pub(crate) fn from_blocks(c:&County,blocks:&Blocks)->Option<Self>{
-        // core、dict、预留块与每片一块，此外一块不许多，少了哪块下面取用时即拒。
-        if blocks.len()!=2+RESERVED.len()+c.shard_map.len()||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
+        // core、dict、mailbox、预留块与每片一块，此外一块不许多，少了哪块下面取用时即拒。
+        if blocks.len()!=3+RESERVED.len()+c.shard_map.len()||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
         let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,flows,fields_day,history}=from.block("core").ok()?;
@@ -167,12 +191,21 @@ impl Game{
             join(&mut plots,part.fields)?;
             for (place,row) in part.site_ids{issued.push((c.shard_map.site(&place)?,row));}
         }
+        let mut mail=Mailbox::default();
+        if !blocks.get(MAILBOX)?.is_empty(){
+            let part:Mail=from.block(MAILBOX).ok()?;
+            if !part.sound(){return None;}
+            people.extend(part.actors.into_iter().map(|r|(Person(r.person_slot as usize),r.id,r.actor)));
+            for (owner,row) in part.goods{join(goods.entry(owner).or_default(),row)?;}
+            join(&mut numbers,part.issued)?;
+            mail=part.letters;
+        }
         let ids=IdAuthority::resume(issued)?;
         let (offer_seq,next)=(ids.total_offer_seq(),ids.total_obligation_next());
         let mut g:Self=GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,hearths,offer_seq,numbers:vec![],
             actors:Population::from_indexed(people),ledger:Ledger::assemble(goods,numbers,flows,ids),
             obligations:obligation::StoredBook{next,live,history},offers:Offers::from(offers.into_iter().collect::<crate::index::NameMap<_,_>>()),
-            fields:Default::default()}.try_into().ok()?;
+            fields:Default::default(),mail}.try_into().ok()?;
         g.fields_day=fields_day;
         for (unit,state) in plots{g.shards.at_mut(ShardId(0)).plant(unit,state);}
         Some(g)
@@ -194,7 +227,8 @@ impl Game{
         out
     }
 }
-const RESERVED:[&str;3]=["encounter","mailbox","writings"];
+const MAILBOX:&str="mailbox";
+const RESERVED:[&str;2]=["encounter","writings"];
 #[cfg(test)]
 mod sigma_tests;
 

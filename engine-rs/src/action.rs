@@ -378,6 +378,11 @@ impl Game {
                     let cell=c.arrive(&id,&place,self.minute)?;
                     (place,cell)
                 };
+                let i=id.i();
+                if c.clusters.of(c.geo.by_name[&place])!=c.clusters.of(self.actors()[i].location()){
+                    self.detour(c,i,place,landing);
+                    return Ok(if receipt{json!({})}else{facts});
+                }
                 self.land(c,id,place,landing,precise);
             }
             Action::Work{point,stock,method,asked}=>{
@@ -404,7 +409,7 @@ impl Game {
                     self.metrics.used_tools+=1;
                     (0,0)
                 }else{self.write_take(c,&id,leg)?};
-                if let Some(key)=credit{self.record_draw(key,made as i64);}
+                if let Some(key)=credit{self.record_draw(c,&id,key,made as i64);}
                 if receipt{
                     let item=product.unwrap();
                     for (kind,n) in [(Use::Gather,made-ground-spill),(Use::Ground,ground),(Use::Spill,spill)]{

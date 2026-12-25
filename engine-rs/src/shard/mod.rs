@@ -36,6 +36,9 @@ impl ShardActors{
     pub(crate) fn drain(self)->impl Iterator<Item=(Person,Actor)>{self.people.into_iter().zip(self.rows)}
 }
 
+// 在途的人眼下不在任何地点。随身货的归属记作此处，落在各容器末尾的在途槽。
+pub(crate) const AFLOAT:Site=Site(usize::MAX);
+
 // 地点怎样分片。开局编译一次，各门面共用一份。空表只有一片，装下一切。
 #[derive(Clone,Default)]
 pub(crate) struct ShardMap(Arc<Partition>);
@@ -104,8 +107,12 @@ impl ShardMap{
     // 一片所辖的地点，供按片推进时取用。
     pub(crate) fn sites_in(&self,s:ShardId)->&[Site]{&self.0.shard_sites[s.0 as usize]}
     pub(crate) fn same(&self,other:&Self)->bool{Arc::ptr_eq(&self.0,&other.0)}
+    // 在途槽的槽号，紧接在各片之后。它不是一片，不进执行分量，也从不借给局部外壳。
+    pub(crate) fn transit(&self)->ShardId{ShardId(self.len() as u32)}
     // 编号或地名坏了归到首片，由整盘核验报出。
-    pub(crate) fn at(&self,site:Site)->ShardId{self.0.site_to_shard.get(site.0).copied().unwrap_or(ShardId(0))}
+    pub(crate) fn at(&self,site:Site)->ShardId{
+        self.0.site_to_shard.get(site.0).copied().unwrap_or_else(||if site==AFLOAT{self.transit()}else{ShardId(0)})
+    }
     pub(crate) fn site(&self,name:&str)->Option<Site>{self.0.sites.get(name).copied()}
     // 地点或存量单元落在哪处。
     pub(crate) fn spot(&self,name:&str)->Option<Site>{self.site(name).or_else(||self.0.springs.get(name).copied())}
@@ -135,7 +142,7 @@ pub(crate) fn legal_shard_partitions(c:&County,k:u32,seed:u64)->ShardMap{
     ShardMap::build(names,groups,anchors,c.shard_map.0.springs.clone()).expect("legal partition")
 }
 
-// 门面内的分片槽，各片的唯一属主。借走期间槽位为空，此时读写该片即是错误。
+// 门面内的分片槽，各片的唯一属主，末尾另有一个在途槽。借走期间槽位为空，此时读写该片即是错误。
 pub(crate) struct Shards<T>{
     map:ShardMap,
     slots:Vec<Option<T>>,
@@ -149,7 +156,7 @@ impl<T:Default> Default for Shards<T>{
 }
 impl<T:Default> Shards<T>{
     pub(crate) fn open(map:ShardMap)->Self{
-        let slots=(0..map.len()).map(|_|Some(T::default())).collect();
+        let slots=(0..=map.len()).map(|_|Some(T::default())).collect();
         Self{map,slots,part:false,scope:None}
     }
 }
@@ -201,7 +208,7 @@ impl<T> Shards<T>{
     pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){self.scope=sites;}
     pub(crate) fn is_confined(&self)->bool{self.scope.is_some()}
     // 地点在当前簇以内。片在不在手另看槽位。
-    pub(crate) fn covers(&self,site:Site)->bool{self.scope.as_ref().is_none_or(|sites|sites[site.0])}
+    pub(crate) fn covers(&self,site:Site)->bool{self.scope.as_ref().is_none_or(|sites|sites.get(site.0).is_some_and(|&inside|inside))}
     // 写入前逐处核对。没有对应地点的归首片，与 of 同口径。
     pub(crate) fn admit(&self,site:Option<Site>)->Result<(),Refusal>{
         let s=site.map_or(ShardId(0),|site|self.map.at(site));
@@ -421,8 +428,6 @@ impl IdAuthority{
     }
     pub(crate) fn offer(&mut self,site:Site)->Option<u64>{self.draw(site,OFFER)}
     pub(crate) fn obligation(&mut self,site:Site)->Option<u64>{self.draw(site,OBLIGATION)}
-    // 跨簇消息由 2A-2b 接上。
-    #[allow(dead_code)]
     pub(crate) fn msg(&mut self,site:Site)->Option<u64>{self.draw(site,MSG)}
     // 一笔过账先在草稿上取批次号，整笔成立才入册，被拒时不耗号。
     pub(crate) fn draft_lot(&self,site:Site,draft:&mut LotDraft)->Option<u64>{
@@ -439,7 +444,6 @@ impl IdAuthority{
     pub(crate) fn site_ledger_next(&self,site:Site)->u64{self.site(site,LOT)}
     pub(crate) fn site_offer_seq(&self,site:Site)->u64{self.site(site,OFFER)}
     pub(crate) fn site_obligation_next(&self,site:Site)->u64{self.site(site,OBLIGATION)}
-    #[allow(dead_code)]
     pub(crate) fn site_msg_seq(&self,site:Site)->u64{self.site(site,MSG)}
     fn total(&self,book:usize)->u64{self.rows().map(|(_,row)|row[book]).fold(0,u64::saturating_add)}
     pub(crate) fn total_offer_seq(&self)->u64{self.total(OFFER)}
@@ -460,6 +464,8 @@ pub(crate) struct LotDraft(Vec<(Site,u64)>);
 #[derive(Default)]
 pub(crate) struct ShardState{
     due:BTreeMap<i64,Vec<Person>>,
+    // 正往别的簇走的人，按该出件的时刻排，即到点前一分钟。
+    departures:BTreeSet<(i64,Person)>,
     // 日程里最早的时刻，没有日程即空。
     soonest:Option<i64>,
     // 腾空的名单留着，下个时刻接着用，省去反复申请。
@@ -485,6 +491,9 @@ impl ShardState{
         }
     }
     pub(crate) fn soonest(&self)->Option<i64>{self.soonest}
+    pub(crate) fn departures(&self)->&BTreeSet<(i64,Person)>{&self.departures}
+    pub(crate) fn depart_at(&mut self,i:Person,at:i64){self.departures.insert((at,i));}
+    pub(crate) fn forget_departure(&mut self,i:Person,at:i64){self.departures.remove(&(at,i));}
     // 在场名单按人名升序，不按人物编号。
     pub(crate) fn occupants(&self)->&BTreeMap<Site,BTreeSet<String>>{&self.occupants}
     pub(crate) fn enter(&mut self,site:Site,name:&str){
@@ -505,6 +514,7 @@ impl ShardState{
     // 重建人物索引时只清派生的三张表，地块进度是权威状态，原样留下。
     pub(crate) fn clear_people(&mut self){
         self.due.clear();
+        self.departures.clear();
         self.soonest=None;
         self.occupants.clear();
         self.dependent_dirty.clear();
@@ -747,7 +757,7 @@ pub(crate) mod tests{
             let names:BTreeSet<_>=["core","dict","encounter","mailbox","writings"].map(String::from).into_iter()
                 .chain(shards(&c).map(|s|format!("sigma_{}",s.0))).collect();
             assert_eq!(blocks.keys().cloned().collect::<BTreeSet<_>>(),names);
-            assert!(["encounter","mailbox","writings"].iter().all(|name|blocks[*name].is_empty()));
+            assert!(["encounter","writings"].iter().all(|name|blocks[*name].is_empty()));
             for g in [&mut g,&mut loaded]{assert_eq!(g.step(&c,c.day/4)["result"],"ok");}
             assert!(loaded.blocks(&c).unwrap()==g.blocks(&c).unwrap());
             g.verify_invariants(&c).unwrap();
