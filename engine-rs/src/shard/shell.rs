@@ -17,23 +17,36 @@ impl ExecComponent{
 pub(crate) struct LocalGameShell{pub component:ExecComponentId,pub game:Game,owned_shards:Vec<ShardId>,cluster:u32}
 const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<LocalGameShell>();};
 
-pub(crate) fn take_component_shell(parent:&mut Game,comp:&ExecComponent,strict_isolation:bool)->LocalGameShell{
-    assert!(comp.shards.windows(2).all(|w|w[0]<w[1]),"component shards");
-    let mut game=parent.lend(&comp.shards,strict_isolation);
-    if game.is_partial(){game.metrics=switches(&parent.metrics);}
-    LocalGameShell{component:comp.id,game,owned_shards:comp.shards.clone(),cluster:comp.clusters.iter().copied().min().unwrap_or(0)}
+impl LocalGameShell{
+    // 备一个空壳。壳在一次推进里反复用，每分钟只换内容。
+    pub(crate) fn berth(parent:&Game,comp:&ExecComponent,shards:usize)->Self{
+        assert!(comp.shards.windows(2).all(|w|w[0]<w[1]),"component shards");
+        Self{component:comp.id,game:parent.berth(comp.shards.len()==shards),owned_shards:comp.shards.clone(),
+            cluster:comp.clusters.iter().copied().min().unwrap_or(0)}
+    }
+    fn board(&mut self,parent:&mut Game,strict_isolation:bool){
+        parent.lend(&mut self.game,&self.owned_shards,strict_isolation);
+        if self.game.is_partial(){self.game.metrics=switches(&parent.metrics);}
+    }
 }
 
-// 归还的次序不看完工先后：片按分量号归还，事件按 (簇号, 局部次序) 并入后统一裁窗。
-pub(crate) fn return_component_shells(parent:&mut Game,c:&County,mut shells:Vec<LocalGameShell>){
+#[cfg(test)]
+pub(crate) fn take_component_shell(parent:&mut Game,c:&County,comp:&ExecComponent,strict_isolation:bool)->LocalGameShell{
+    let mut shell=LocalGameShell::berth(parent,comp,c.shard_map.len());
+    shell.board(parent,strict_isolation);
+    shell
+}
+
+// 归还的次序不看完工先后：片按分量号归还，事件按 (簇号, 局部次序) 并入后统一裁窗。壳留空待用。
+pub(crate) fn return_component_shells(parent:&mut Game,c:&County,shells:&mut [LocalGameShell]){
     shells.sort_unstable_by_key(|s|s.component);
     let mut logs=vec![];
-    for LocalGameShell{mut game,owned_shards,cluster,..} in shells{
+    for LocalGameShell{game,owned_shards,cluster,..} in shells{
         if game.is_partial(){
-            logs.push((cluster,std::mem::take(&mut game.events)));
+            logs.push((*cluster,std::mem::take(&mut game.events)));
             absorb(&mut parent.metrics,std::mem::take(&mut game.metrics));
         }
-        parent.reclaim(game,&owned_shards);
+        parent.reclaim(game,owned_shards);
     }
     logs.sort_by_key(|row|row.0);
     for (_,mut log) in logs{
@@ -70,24 +83,22 @@ fn absorb(into:&mut Counts,from:Counts){
 }
 
 // 持壳期间出错、提前返回或 panic，离开作用域时都把各片还回去。
-pub(crate) struct ShellReturnGuard<'a>{parent:&'a mut Game,c:&'a County,shell:Option<LocalGameShell>}
+pub(crate) struct ShellReturnGuard<'a>{parent:&'a mut Game,c:&'a County,shell:&'a mut LocalGameShell}
 impl<'a> ShellReturnGuard<'a>{
-    pub(crate) fn take(parent:&'a mut Game,c:&'a County,comp:&ExecComponent,strict_isolation:bool)->Self{
-        let shell=Some(take_component_shell(parent,comp,strict_isolation));
+    pub(crate) fn take(parent:&'a mut Game,c:&'a County,shell:&'a mut LocalGameShell,strict_isolation:bool)->Self{
+        shell.board(parent,strict_isolation);
         Self{parent,c,shell}
     }
 }
 impl std::ops::Deref for ShellReturnGuard<'_>{
     type Target=Game;
-    fn deref(&self)->&Game{&self.shell.as_ref().expect("shell in hand").game}
+    fn deref(&self)->&Game{&self.shell.game}
 }
 impl std::ops::DerefMut for ShellReturnGuard<'_>{
-    fn deref_mut(&mut self)->&mut Game{&mut self.shell.as_mut().expect("shell in hand").game}
+    fn deref_mut(&mut self)->&mut Game{&mut self.shell.game}
 }
 impl Drop for ShellReturnGuard<'_>{
-    fn drop(&mut self){
-        if let Some(shell)=self.shell.take(){return_component_shells(self.parent,self.c,vec![shell]);}
-    }
+    fn drop(&mut self){return_component_shells(self.parent,self.c,std::slice::from_mut(self.shell));}
 }
 
 #[cfg(test)]
@@ -129,12 +140,12 @@ mod tests{
         let split=halves(&c,&g);
         for minute in 0..1440{
             let comps:Vec<_>=if minute%2==0{vec![&whole]}else{split.iter().collect()};
-            let shells:Vec<_>=comps.iter().map(|comp|take_component_shell(&mut g,comp,false)).collect();
+            let mut shells:Vec<_>=comps.iter().map(|comp|take_component_shell(&mut g,&c,comp,false)).collect();
             for (shell,comp) in shells.iter().zip(comps){
                 assert!(Arc::ptr_eq(&shell.game.created,&created)&&shell.game.inputs.is_empty()&&shell.game.seq()==g.seq());
                 assert_eq!(shell.game.is_partial(),comp.shards.len()<c.shard_map.len());
             }
-            return_component_shells(&mut g,&c,shells);
+            return_component_shells(&mut g,&c,&mut shells);
             assert!(home(&c,&g)&&Arc::ptr_eq(&g.created,&created));
             // 复制过人物，地址就会变。
             assert!(addresses(&g)==rows,"minute {minute}");
@@ -157,7 +168,7 @@ mod tests{
                 g.metrics.work+=1;
             }
         };
-        let mut shells:Vec<_>=split.iter().map(|comp|take_component_shell(&mut g,comp,true)).collect();
+        let mut shells:Vec<_>=split.iter().map(|comp|take_component_shell(&mut g,&c,comp,true)).collect();
         assert!(!g.all_home());
         let gate=Barrier::new(2);
         std::thread::scope(|scope|for (k,shell) in shells.iter_mut().enumerate(){
@@ -166,7 +177,7 @@ mod tests{
             scope.spawn(move||{gate.wait();run(&mut shell.game,k);gate.wait();});
         });
         shells.reverse();
-        return_component_shells(&mut g,&c,shells);
+        return_component_shells(&mut g,&c,&mut shells);
         // 单线程对照按簇号升序跑，第二个分量的簇号较小。
         for k in [1,0]{run(&mut serial,k);}
         assert!(home(&c,&g));
@@ -188,7 +199,7 @@ mod tests{
         let (me,peer)=(mine[0],theirs[0]);
         let name=g.actors().name(peer).to_owned();
         let house=g.actors()[me].body.household[0].clone();
-        let mut shell=take_component_shell(&mut g,&near,true);
+        let mut shell=take_component_shell(&mut g,&c,&near,true);
         let local=&mut shell.game;
         assert!(local.actors().try_actor(me).is_ok()&&local.try_shard(near.shards[0]).is_ok()&&local.try_shard_mut(near.shards[0]).is_ok());
         assert!(refused(||local.actors().try_actor(peer).map(|_|())));
@@ -202,7 +213,7 @@ mod tests{
         assert!(local.actors().find(&house).is_none()&&local.actors().find("nobody").is_none());
         // 全县目录不在手上，结算须明确拒绝，不能当成名下没有货。
         assert_eq!(local.settle(&c,local.actors().name(me).to_owned().as_str()).unwrap_err(),CROSS_CLUSTER_VIOLATION);
-        return_component_shells(&mut g,&c,vec![shell]);
+        return_component_shells(&mut g,&c,&mut [shell]);
 
         // 同一片里还有别的簇时，只许动用当前簇地点上的人。
         let sites:BTreeSet<_>=mine.iter().map(|&i|g.actors()[i].location()).collect();
@@ -210,11 +221,11 @@ mod tests{
         let other=mine.iter().copied().find(|&i|g.actors()[i].location()!=here).expect("two sites in one component");
         assert!(sites.len()>1);
         for strict in [true,false]{
-            let mut shell=take_component_shell(&mut g,&near,strict);
+            let mut shell=take_component_shell(&mut g,&c,&near,strict);
             shell.game.activate((0..c.geo.names.len()).map(|k|k==here.0).collect());
             assert!(shell.game.actors().try_actor(me).is_ok());
             assert_eq!(refused(||shell.game.actors().try_actor(other).map(|_|())),strict);
-            return_component_shells(&mut g,&c,vec![shell]);
+            return_component_shells(&mut g,&c,&mut [shell]);
         }
         assert!(home(&c,&g)&&g.actors().try_actor(peer).is_ok());
         g.verify_invariants(&c).unwrap();
@@ -228,12 +239,16 @@ mod tests{
         for comp in [&ExecComponent::whole(c.shard_map.len()),&near]{
             let me=people(&c,&g,comp)[0];
             let settled=g.actors()[me].settled;
+            let mut shell=LocalGameShell::berth(&g,comp,c.shard_map.len());
             catch_unwind(AssertUnwindSafe(||{
-                let mut shell=ShellReturnGuard::take(&mut g,&c,comp,true);
+                let mut shell=ShellReturnGuard::take(&mut g,&c,&mut shell,true);
                 shell.metrics.work+=1;
                 assert_eq!(shell.actors()[me].settled,settled);
                 panic!("injected");
             })).unwrap_err();
+            assert!(home(&c,&g)&&addresses(&g)==rows&&g.blocks(&c).unwrap()==before);
+            // 同一只壳接着用，仍是原样进出。
+            assert_eq!(ShellReturnGuard::take(&mut g,&c,&mut shell,true).actors()[me].settled,settled);
             assert!(home(&c,&g)&&addresses(&g)==rows&&g.blocks(&c).unwrap()==before);
             g.verify_invariants(&c).unwrap();
         }
@@ -258,7 +273,8 @@ mod tests{
         let everyone=|g:&Game|g.actors().ids().filter(|&i|i!=me).map(|i|serde_json::to_string(&g.actors()[i]).unwrap()).collect::<Vec<_>>();
         let others=everyone(&g);
         {
-            let mut shell=ShellReturnGuard::take(&mut g,&c,&whole,true);
+            let mut shell=LocalGameShell::berth(&g,&whole,c.shard_map.len());
+            let mut shell=ShellReturnGuard::take(&mut g,&c,&mut shell,true);
             shell.land(&c,&name,site.clone(),pos,None);
             assert_eq!(shell.actors().moves(),[(me,from,to)]);
             assert!(shell.actors()[me].site()==&site&&shell.actors().find(&name).is_some()&&shell.actors().try_actor(me).is_ok());

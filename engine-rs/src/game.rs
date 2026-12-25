@@ -305,49 +305,62 @@ impl Game {
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
-    // 把几片连同片上的人移进一个局部世界，只由 shard::shell 调用。片都在手时，各门面连同全县目录、
-    // 事件窗与备忘录一并移交，结算与不移交时逐字相同。只有一部分片时，目录留在原处。
-    pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
-        let mut shell=Self{offset:self.seq(),seats:self.seats.clone(),created:self.created.clone(),
-            actors:self.actors.lend(shards,strict),..Self::vacant(self.minute)};
+    // 空的局部世界，只由 shard::shell 备好，可反复装卸。世界不加人时席位与来历表不变，备一次即可。
+    pub(crate) fn berth(&self,whole:bool)->Self{
+        let mut shell=Self{seats:self.seats.clone(),created:self.created.clone(),partial:!whole,..Self::vacant(self.minute)};
+        if !whole{
+            // 空门面自带的首片先撤下，槽里只留借来的。
+            let blank=ShardId(0);
+            shell.ledger.take_shard(blank);shell.offers.take_shard(blank);shell.obligations.take_shard(blank);
+        }
+        shell
+    }
+    // 把几片连同片上的人移进局部世界。片都在手时，各门面连同全县目录、名册、事件窗与备忘录
+    // 一并对调，结算与不移交时逐字相同。只有一部分片时，目录留在原处。
+    pub(crate) fn lend(&mut self,shell:&mut Self,shards:&[ShardId],strict:bool){
+        shell.minute=self.minute;
+        shell.offset=self.seq();
+        if !shell.partial{
+            self.trade_places(shell);
+            shell.actors.enclose(strict);
+            return;
+        }
+        shell.actors=self.actors.lend(shards,strict);
         let map=self.shards.map();
-        if shards.len()==map.len(){self.trade_places(&mut shell);return shell;}
-        shell.partial=true;
         let sites:Vec<_>=shards.iter().flat_map(|&s|map.sites_in(s)).copied().collect();
         *shell.ledger.ids_mut()=self.ledger.ids_mut().take_local_slice(&sites);
         shell.shards=self.shards.lend(shards);
-        // 空门面自带的首片先撤下，槽里只留借来的。
-        let blank=ShardId(0);
-        shell.ledger.take_shard(blank);shell.offers.take_shard(blank);shell.obligations.take_shard(blank);
         for &s in shards{
             shell.ledger.restore_shard(s,self.ledger.take_shard(s));
             shell.offers.restore_shard(s,self.offers.take_shard(s));
             shell.obligations.restore_shard(s,self.obligations.take_shard(s));
         }
-        shell
     }
     // 归还外壳。局部的事件与计数由 shard::shell 先行并回。
-    pub(crate) fn reclaim(&mut self,mut shell:Self,shards:&[ShardId]){
-        if shell.partial{
-            for &s in shards{
-                self.shards.restore(s,shell.shards.take(s));
-                self.ledger.restore_shard(s,shell.ledger.take_shard(s));
-                self.offers.restore_shard(s,shell.offers.take_shard(s));
-                self.obligations.restore_shard(s,shell.obligations.take_shard(s));
-            }
-            self.ledger.ids_mut().merge_local_slice(*shell.ledger.ids());
-            self.panicked|=shell.panicked;
-            self.stopped|=shell.stopped;
-        }else{self.trade_places(&mut shell);}
-        self.actors.reclaim(shell.actors,shards);
+    pub(crate) fn reclaim(&mut self,shell:&mut Self,shards:&[ShardId]){
+        if !shell.partial{
+            shell.actors.disclose();
+            self.trade_places(shell);
+            return;
+        }
+        for &s in shards{
+            self.shards.restore(s,shell.shards.take(s));
+            self.ledger.restore_shard(s,shell.ledger.take_shard(s));
+            self.offers.restore_shard(s,shell.offers.take_shard(s));
+            self.obligations.restore_shard(s,shell.obligations.take_shard(s));
+        }
+        self.ledger.ids_mut().merge_local_slice(*shell.ledger.ids());
+        self.panicked|=shell.panicked;
+        self.stopped|=shell.stopped;
+        self.actors.reclaim(std::mem::take(&mut shell.actors),shards);
     }
     // 新增字段时这里编译不过，逼着决定它随外壳走，还是留在原处。
     fn trade_places(&mut self,other:&mut Self){
-        let Self{minute:_,inputs:_,offset:_,seats:_,created:_,actors:_,partial:_,
-            birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,travel,weather,scratch,
+        let Self{minute:_,inputs:_,offset:_,seats:_,created:_,partial:_,
+            actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,travel,weather,scratch,
             #[cfg(test)] fail_exchange,#[cfg(test)] checkpoint}=self;
         macro_rules! swap{($($field:ident),*)=>{$(std::mem::swap($field,&mut other.$field);)*}}
-        swap!(birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,travel,weather,scratch);
+        swap!(actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,travel,weather,scratch);
         #[cfg(test)]
         swap!(fail_exchange,checkpoint);
     }

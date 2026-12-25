@@ -1,6 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
-use crate::shard::shell::{ExecComponent,ShellReturnGuard};
+use crate::shard::shell::{ExecComponent,LocalGameShell,ShellReturnGuard};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -269,7 +269,8 @@ impl Game{
                 return Ok(());
             }
             // 眼下全县是一个分量。
-            let county=ExecComponent::whole(c.shard_map.len());
+            let shards=c.shard_map.len();
+            let mut county=LocalGameShell::berth(self,&ExecComponent::whole(shards),shards);
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
@@ -285,7 +286,7 @@ impl Game{
                     self.check_dependencies(c,watch,&mut settled)?;
                 }
                 // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
-                let mut shell=ShellReturnGuard::take(self,c,&county,false);
+                let mut shell=ShellReturnGuard::take(self,c,&mut county,false);
                 shell.expire();
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
