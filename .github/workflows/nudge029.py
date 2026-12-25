@@ -10,8 +10,9 @@ sub('''        let start=Instant::now();
 ''','''        if day==11{
             let k=std::env::var("NUDGE").unwrap().parse::<usize>().unwrap();
             if k>0{
-                let (id,key)=c.residents.keys().filter_map(|id|g.ledger().held(id).find(|(_,l)|l.resource==salt&&l.spendable&&l.loose&&l.qty>1)
-                    .map(|(key,_)|(id.clone(),key.clone()))).nth(k*7).unwrap();
+                let id=c.residents.keys().filter_map(|id|g.ledger().held(id).find(|(_,l)|l.resource==salt&&l.spendable&&l.loose&&l.qty>1)
+                    .map(|(key,_)|(id.clone(),key.clone()))).collect::<Vec<_>>();
+                let (id,key)=id[k*7%id.len()].clone();
                 println!("PERTURB {k} {id}");
                 g.post(c,&[crate::ledger::Leg{from:crate::ledger::Source::Lot(id,key),resource:salt.into(),qty:1,to:None}]).unwrap();
             }
