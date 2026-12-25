@@ -199,8 +199,14 @@ impl World<'_>{
             terrain.push(json!({"w":w,"x":rx*side,"y":ry*side,"z":h as f64/self.scale as f64,
                 "owner":owner,"class":class.map(|p|p.0),"wet":wet,"cover":cover,"origin":p[owner]["originSite"]}));
             if let Some(place)=places.get_mut(owner){
-                let z=grid.ground([x,y]);
-                if !footprints.contains_key(&[x,y,z]){
+                // 格心地面被建筑占住时，落到同格内离格心最近、上下都没有建筑的空地。井台与地面是否同层随地形起伏而变。
+                let open=if footprints.contains_key(&[x,y,grid.ground([x,y])]){
+                    (0..side*side).map(|k|[rx*side+k%side,ry*side+k/side])
+                        .filter(|&[a,b]|footprints.range([a,b,i64::MIN]..=[a,b,i64::MAX]).next().is_none())
+                        .min_by_key(|&[a,b]|((a-x).pow(2)+(b-y).pow(2),b,a))
+                }else{Some([x,y])};
+                if let Some([x,y])=open{
+                    let z=grid.ground([x,y]);
                     place["targets"].as_array_mut().unwrap().push(json!([{"w":w,"x":x,"y":y,"z":z,"coarse":true},format!("[{w},{rx},{ry}]")]));
                 }
                 if class.is_some()&&!wet{place["dry"].as_array_mut().unwrap().push(json!([w,rx,ry]));}

@@ -172,6 +172,7 @@ impl Day0 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod seeds;
 
     #[test]
     fn real_genesis() -> Result<(), Error> {

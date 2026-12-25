@@ -94,6 +94,20 @@ impl World<'_>{
             Some(id.as_str())
         }).collect()
     }
+    // 商队按整份行装雇脚夫。席位上的人背不动，就由同一人群里的下一位应募者顶上，体格仍按人群分布抽取。
+    // 一直没有背得动的人时留下首位，由商路校验按原规则拒载。
+    fn recruit(&self,id:&str,seat:&Value,load:i128,growth:&Value,motion:&Value)->Value{
+        const APPLICANTS:usize=256;
+        let sp=text(&seat["species"]);
+        let mut trial:Growth=serde_json::from_value(growth.clone()).unwrap();
+        let moving=int(&motion[sp]["values"][0][0]);
+        let applicant=|n:usize|self.instantiate(&if n==0{id.to_owned()}else{format!("{id}|{n}")},seat,sp);
+        (0..APPLICANTS).map(applicant).find(|p|{
+            trial.people=vec![serde_json::from_value(self.profile(id,p,growth)).unwrap()];
+            let (_,capacity,_)=trial.rates(Some(0),self.at,None,self.scale,|_,_,_,_,_|{}).unwrap();
+            load<=i128::from(mul(capacity,moving))
+        }).unwrap_or_else(||applicant(0))
+    }
     pub fn population(&self,geo:&Geography,c:&Catalog,avatar:&str,species:&BTreeSet<&str>,actions:&Value)->Population{
         let playable=self.playable();
         let origins=self.origins();
@@ -129,9 +143,12 @@ impl World<'_>{
         let routes=list(self.get("economyLedger","externalMarkets"));
         let mut outsiders=Table::new();
         for route in routes{
+            let spec:crate::game::caravan::Route=serde_json::from_value(route.clone()).expect("external market");
+            let load:i128=spec.loadout().expect("cargo quantity").iter()
+                .map(|(name,&n)|i128::from(int(&c.items[name]["mass"]))*i128::from(n)).sum();
             for passenger in list(&route["party"]){
                 let id=text(&passenger["id"]);
-                let p=self.instantiate(id,passenger,text(&passenger["species"]));
+                let p=self.recruit(id,passenger,load,&growth,&motion);
                 assert!(self.table("person").get(id).is_none()&&id!=avatar&&self.adult(&p));
                 assert!(outsiders.insert(id.to_owned(),p).is_none(),"duplicate traveller");
             }
