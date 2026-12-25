@@ -25,6 +25,7 @@ use crate::cluster::{ClusterOutbox,Mailbox};
 use crate::exec::{diag::Trace,Exec,ExecConfig};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
+use crate::tier::{Hardship,HardshipKind,Plan,Tier,Trigger};
 use crate::{body::{afflict::{afflict,StatusDelta}, Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
@@ -139,8 +140,19 @@ pub struct Actor {
     pub(crate) appearance_seed:u64,
     #[serde(default,skip_serializing_if="Option::is_none")]
     pub(crate) calendar:Option<String>,
+    // 逐分钟细算还是照例行计划日结，只由 promote_to_f 与 demote_to_d 切换。一直细算的人四项都不进存档。
+    #[serde(default,skip_serializing_if="Tier::is_f")]
+    tier:Tier,
+    // 最近一次细算到哪一分钟。从未转过例行的人为零。
+    #[serde(default,skip_serializing_if="never")]
+    last_f_minute:i64,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    plan:Option<Plan>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    hardships:Vec<Hardship>,
 }
 fn unset(n:&u64)->bool{*n==0}
+fn never(n:&i64)->bool{*n==0}
 fn emptied()->Value{json!({})}
 
 #[derive(Serialize, Clone,serde::Deserialize)]
@@ -180,6 +192,11 @@ impl Actor{
         if let Action::Walk{place,..}=&x.action {Some((place,x.started,x.due))}else{None}
     }
     pub fn alarm_time(&self)->Option<i64>{self.wake}
+    pub(crate) fn routine(&self)->Option<&Plan>{self.plan.as_ref().filter(|_|self.tier==Tier::D)}
+    #[cfg(test)]
+    pub(crate) fn tier(&self)->(Tier,i64){(self.tier,self.last_f_minute)}
+    #[cfg(test)]
+    pub(crate) fn hardships(&self)->&[Hardship]{&self.hardships}
 
     fn forget(&mut self){
         self.autonomous=None;
@@ -695,7 +712,7 @@ impl Game {
     fn begin_route(&mut self,c:&County,id:impl Whom,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
         let id=id.whom(&self.actors);
         if crate::motion::Phase::Start(&action).refusal(self.actors[id].incapacity(c)).is_some(){return Err("E-ACT-CAPACITY");}
-        if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
+        if self.actors[id].activity.is_some() || end<self.minute || self.actors[id].routine().is_some(){return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||self.actors[id].outside()||matches!(action,Action::Await){return Err(DENIED);}
         self.prepare_stow(c,id,&action)?;
@@ -781,7 +798,8 @@ impl Game {
         self.events.retain(|row|row["ok"]!=true||Stamp::recent(row,&c.parameters,self.minute));
         let names=self.names().clone();
         for i in self.actors.ids(){
-            if self.actors[i].lost{continue;}
+            // 例行层的人转回细算时再清扫，存档照样剔掉过期项。
+            if self.actors[i].lost||self.actors[i].routine().is_some(){continue;}
             self.actors[i].expire_memories(&c.parameters,self.minute);
             if !self.actors[i].recall.wants.is_empty(){
                 self.settle_wants(c,&names[i.0]);
@@ -792,7 +810,7 @@ impl Game {
     // 身体使活动停下时，返回已完成部分的结算与停因，没有停下则为空。
     pub(crate) fn metabolic(&mut self,c:&County,i:Person)->Result<Value,Refusal>{
         let a=&mut self.actors[i];
-        if a.lost || a.outside() || a.settled==self.minute{return Ok(Value::Null);}
+        if a.lost || a.outside() || a.settled==self.minute || a.routine().is_some(){return Ok(Value::Null);}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         let (mut facts,reason)=if a.body.fatal(){(self.terminate(c,&self.names().clone()[i.0])?,c.death.as_str())}
@@ -951,6 +969,59 @@ impl Game {
         #[cfg(test)]
         self.metrics.eaten.push((self.minute,id.name().into(),resource.into(),n));
     }
+    // 例行层用虚拟的时刻补算过去的一段，做完把钟拨回。段内时刻都不晚于此刻。
+    pub(crate) fn at_minute<T>(&mut self,at:i64,f:impl FnOnce(&mut Self)->T)->T{
+        let now=std::mem::replace(&mut self.minute,at);
+        debug_assert!(at<=now,"routine runs in the past");
+        let out=f(self);
+        self.minute=now;
+        out
+    }
+    pub(crate) fn pass_routine(&mut self,c:&County,i:Person,at:i64,sleeping:bool){self.actors[i].project_body(c,at,sleeping,true);}
+    // 例行的一段活与逐分钟细算共用同一个结算口，只是不登记在途活动。
+    pub(crate) fn settle_routine(&mut self,c:&County,i:Person,leg:Activity)->Result<Value,Refusal>{
+        let names=self.names().clone();
+        let interrupted=leg.due>self.minute;
+        self.finish_activity(c,crate::index::Who::of(&names,i),Settlement(leg),interrupted)
+    }
+    // 同一天同一种难处只记一次。
+    pub(crate) fn suffer(&mut self,i:Person,h:Hardship){
+        let rows=&mut self.actors[i].hardships;
+        if !rows.iter().rev().take_while(|r|r.day==h.day).any(|r|r.kind==h.kind){rows.push(h);}
+    }
+    // 转入例行。手头没事、行动自如、计划可执行的人才行，随即试算今天余下的时间，撑不到零点就先约好叫醒的时刻。
+    #[allow(dead_code)] // 由 2A-5b 的降层判据调用。
+    pub(crate) fn demote_to_d(&mut self,c:&County,i:Person,plan:Plan)->Result<(),Refusal>{
+        let a=&self.actors[i];
+        if !a.tier.is_f()||a.activity.is_some()||a.autonomous.is_none()||self.actors.is_afloat(i)||!a.able(c)
+            ||plan.verify(c).is_err()||plan.compiled_day()>self.minute/c.day||plan.market_runner().is_some_and(|who|who.0>=self.actors.len())
+            ||c.clusters.of(plan.stays()[0].site)!=c.clusters.of(a.location){return Err(DENIED);}
+        self.cancel_wake(i);
+        let now=self.minute;
+        let a=&mut self.actors[i];
+        a.project_body(c,now,false,true);
+        a.tier=Tier::D;
+        a.last_f_minute=now;
+        a.plan=Some(plan);
+        self.foresee(c,&self.routine_house(i))
+    }
+    // 转回细算。先把上次日结到此刻的部分补上，再当场醒来自己拿主意。
+    pub(crate) fn promote_to_f(&mut self,c:&County,i:Person,trigger:Trigger)->Result<(),Refusal>{
+        if self.actors[i].routine().is_none(){return Ok(());}
+        let short=self.catch_up_routine(c,&[i])?;
+        let trigger=if short.iter().any(|x|x.hardship.is_some()){Trigger::Shortfall}else if short.is_empty(){trigger}else{Trigger::Incident};
+        self.metrics.trigger_counts[trigger as usize]+=1;
+        let now=self.minute;
+        let a=&mut self.actors[i];
+        a.tier=Tier::F;
+        a.plan=None;
+        a.last_f_minute=now;
+        a.expire_memories(&c.parameters,now);
+        let names=self.names().clone();
+        if self.actors[i].body.fatal(){self.terminate(c,&names[i.0])?;}
+        else{self.wake(&names[i.0],now);}
+        Ok(())
+    }
     pub(crate) fn record_practice(&mut self,id:&str,name:String,record:crate::practice::Record){
         let maker=self.actors.get_mut(id).unwrap();
         maker.body.skills.insert(name,record);
@@ -974,6 +1045,8 @@ impl Game {
         a.reshape=reshape;
         a.walk_fraction=None;
         a.lost=true;
+        a.tier=Tier::F;
+        a.plan=None;
         a.anchor=None;
         a.body.meals.clear();
         a.body.leave_households();
