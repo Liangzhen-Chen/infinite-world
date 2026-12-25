@@ -1072,8 +1072,11 @@ impl Game{
         let crafts=commerce&&!belief.craft().is_empty();
         // 路上吃喝不了。以眼下的脚力，活着走不到的地方不算去处。
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
+        // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
         // 熟了、正该往家收的本聚落主粮，与补柴一样只在本聚落取用。
         let store:Vec<&str>=belief.store_goods().into_iter().map(|(g,_)|c.products.name(g)).collect();
+        let here_town=c.geo.town[a.location().0];
+        let public_here=here_town.filter(|&t|Some(t)!=belief.town).and_then(|t|c.geo.adjacent[t.0].get(1..));
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
             let shop_site=delivery==Some(Some(site))||commerce&&(Some(site)==belief.recall.market||
@@ -1081,7 +1084,8 @@ impl Game{
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
-            let common=familiar.peek()==Some(&site);
+            let common=familiar.peek()==Some(&site)||public_here.is_some_and(|public|c.geo.town[site.0]==here_town
+                &&taps.iter().any(|&tap|c.geo.source(tap).1.facility)&&public.contains(&site));
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
             while tried.peek().is_some_and(|p|*p<site){tried.next();}
