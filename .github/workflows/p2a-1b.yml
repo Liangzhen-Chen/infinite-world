@@ -1,0 +1,151 @@
+name: 2A-1b 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/2a-1b-1']
+permissions:
+  contents: read
+env:
+  A_SHA: 19846bc32a6dece7960d48ed3d7d188f878781a9
+  B_SHA: 106fa30d6cfef88b8e9f13300c7a9304439761bf
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        side: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: s}
+      - name: 构建，两个种子各创世一次
+        run: |
+          set -euo pipefail
+          git -C s rev-parse HEAD
+          mkdir -p out/bin out/day0-0 out/day0-7
+          cd s/engine-rs
+          cargo build --release --locked 2>&1 | tail -1
+          cp target/release/county ../../out/bin/
+          target/release/county --day0 ../world ../../out/day0-0
+          python3 ../../h/.github/p2a1s/seed.py 7
+          target/release/county --grid ../world --write
+          target/release/county --day0 ../world ../../out/day0-7
+          cp -r ../world ../../out/world-7
+          sha256sum ../../out/bin/county ../../out/day0-*/state.json
+      - uses: actions/upload-artifact@v4
+        with: {name: 'side-${{ matrix.side }}', path: out/, retention-days: 3}
+
+  windows:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+        days: [10, 30, 45, 90, 140]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/download-artifact@v4
+        with: {path: art}
+      - name: 同机两侧同窗对照
+        run: |
+          set -euo pipefail
+          mkdir proof
+          bash h/.github/p2a1s/place.sh ${{ matrix.seed }}
+          cmp a/engine-rs/target/day0/state.json b/engine-rs/target/day0/state.json
+          pids=()
+          for s in a b; do (cd $s/engine-rs; COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days ${{ matrix.days }}) > proof/$s.log 2>&1 & pids+=($!); done
+          for p in "${pids[@]}"; do wait $p || { tail -n 12 proof/*.log; exit 1; }; done
+          lscpu | grep 'Model name'
+          python3 h/.github/p2a1s/report.py windows ${{ matrix.seed }} ${{ matrix.days }}
+
+  save:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+        side: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: s}
+      - name: 第 45、140 日 v2 整包摘要
+        run: |
+          set -euo pipefail
+          cd s/engine-rs
+          cargo build --release --locked 2>&1 | tail -1
+          if [ "${{ matrix.seed }}" != 0 ]; then python3 ../../h/.github/p2a1s/seed.py ${{ matrix.seed }}; target/release/county --grid ../world --write; fi
+          target/release/county --day0 ../world target/day0
+          cargo test --release --locked --lib real_county_140_days -- --nocapture > save.log 2>&1 || { tail -30 save.log; exit 1; }
+          grep -E 'test result: ok. 1 passed' save.log
+          grep -oE 'SAVE day=(45|140) .*' save.log | sed 's/^/seed=${{ matrix.seed }} ${{ matrix.side }} /'
+
+  speed:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        take: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/download-artifact@v4
+        with: {path: art}
+      - name: 同机轮换计时
+        run: |
+          set -euo pipefail
+          mkdir proof
+          bash h/.github/p2a1s/place.sh 0
+          i=0
+          for order in 'a b' 'b a' 'a b' 'b a'; do
+            i=$((i+1))
+            for s in $order; do (cd $s/engine-rs; node offline/cloud.mjs --days ${{ matrix.take > 4 && 140 || 90 }}) > proof/$s$i.log 2>&1 || { tail -n 12 proof/$s$i.log; exit 1; }; done
+          done
+          lscpu | grep 'Model name'
+          python3 h/.github/p2a1s/report.py speed
+
+  mutants:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        defect: [none, housing, overlay, return, order, strict, partial]
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - name: 移交写错必须变红
+        run: |
+          set -euo pipefail
+          cd b/engine-rs
+          cargo build --release --locked 2>&1 | tail -1
+          target/release/county --day0 ../world target/day0
+          if [ ${{ matrix.defect }} = none ]; then cargo test --release --locked --lib shard:: 2>&1 | tee m.log; grep 'test result: ok. 13 passed' m.log; exit; fi
+          t=$(python3 ../../h/.github/p2a1s/mutate.py ${{ matrix.defect }})
+          git diff --stat; git diff --quiet && exit 1
+          cargo test --release --locked --lib --no-run
+          if cargo test --release --locked --lib $t > m.log 2>&1; then cat m.log; exit 1; fi
+          grep -A3 "panicked at" m.log; grep "$t .* FAILED" m.log
