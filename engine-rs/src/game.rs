@@ -495,8 +495,8 @@ impl Game {
         if self.actors()[id].activity().is_none(){return Ok(None);}
         let revision=self.ledger.revision();
         let receipt=match crate::scheduler::guarded(||{
-            self.metabolic(c,id.i())?;
-            self.interrupt(c,id)
+            let halted=self.metabolic(c,id.i())?;
+            if halted.is_null(){self.interrupt(c,id)}else{Ok(halted)}
         }){
             Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
             Ok(_)=>None,
@@ -619,17 +619,21 @@ impl Game {
         }
     }
 
-    pub(crate) fn metabolic(&mut self,c:&County,i:Person)->Result<(),Refusal>{
+    // 身体使活动停下时，返回已完成部分的结算与停因，没有停下则为空。
+    pub(crate) fn metabolic(&mut self,c:&County,i:Person)->Result<Value,Refusal>{
         let a=&mut self.actors[i];
-        if a.lost || a.outside() || a.settled==self.minute{return Ok(());}
+        if a.lost || a.outside() || a.settled==self.minute{return Ok(Value::Null);}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
-        if a.body.fatal(){self.terminate(c,&self.names().clone()[i.0])?;}
-        else if a.activity.as_ref().is_some_and(|x|crate::motion::Phase::Running(&x.action).refusal(a.incapacity(c)).is_some()){
-            self.interrupt(c,&self.names().clone()[i.0])?;
+        let (mut facts,reason)=if a.body.fatal(){(self.terminate(c,&self.names().clone()[i.0])?,c.death.as_str())}
+        else if let Some(reason)=a.activity.as_ref().and_then(|x|crate::motion::Phase::Running(&x.action).refusal(a.incapacity(c))){
+            let facts=self.interrupt(c,&self.names().clone()[i.0])?;
             if self.actors[i].autonomous.is_some(){self.wake(&self.names().clone()[i.0],self.minute);}
-        }
-        Ok(())
+            (facts,reason)
+        }else{return Ok(Value::Null);};
+        if facts.is_null(){facts=json!({});}
+        facts["reason"]=json!(reason);
+        Ok(facts)
     }
 
     pub(crate) fn land(&mut self,c:&County,id:impl Whom,place:String,landing:Cell,precise:Option<WalkFraction>){
@@ -768,9 +772,9 @@ impl Game {
         maker.body.skills.insert(name,record);
     }
 
-    pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<(),Refusal>{
+    pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<Value,Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
-        self.interrupt(c,id)?;
+        let facts=self.interrupt(c,id)?;
         if self.metrics.flow&&!self.actors[id].visiting(){self.trace_estate(c,id);}
         self.terminate_agreements(c,id)?;
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
@@ -789,7 +793,7 @@ impl Game {
         a.home=None;
         if clear{a.forget();self.clear_audience(id);}
         self.withdraw(id);
-        Ok(())
+        Ok(facts)
     }
 
     fn clear_audience(&mut self,id:&str){

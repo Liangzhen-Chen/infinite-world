@@ -386,8 +386,13 @@ impl Game {
                 let leg=self.work_yield(c,id,&point,&stock,&method,due-started,Some(done))?;
                 let made=leg.qty;
                 let product=receipt.then(||leg.resource.clone());
-                if let Some(key)=&obligation{
-                    self.check_commission(c,key,&id,&point,&stock,made)?;
+                // 委托只决定这批采集记不记入约定份额。约已失效时，本人仍可采的照常归本人，
+                // 无权采的留在原处。
+                let commissioned=obligation.is_some();
+                let credit=obligation.filter(|key|self.commission_covers(c,key,&id,&point,&stock,made).is_ok());
+                if commissioned&&credit.is_none(){
+                    let row=c.sources[&point].iter().find(|s|s.stock==stock).ok_or(UNKNOWN)?;
+                    if !row.owners.is_empty()&&!row.owners.iter().any(|o|self.may_take(id,o)){return Err("why_not_yours");}
                 }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
                 let tool=self.ledger().held(&id).find(|(_,l)|l.place.is_none()&&l.instance.is_some()&&l.spendable&&
@@ -399,7 +404,7 @@ impl Game {
                     self.metrics.used_tools+=1;
                     (0,0)
                 }else{self.write_take(c,&id,leg)?};
-                if let Some(key)=obligation{self.record_draw(key,made as i64);}
+                if let Some(key)=credit{self.record_draw(key,made as i64);}
                 if receipt{
                     let item=product.unwrap();
                     for (kind,n) in [(Use::Gather,made-ground-spill),(Use::Ground,ground),(Use::Spill,spill)]{
