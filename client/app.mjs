@@ -83,7 +83,7 @@ export async function mount(caps) {
     e.textContent = String(n);
     return e;
   };
-  /** 数值的显示文字：整数四舍五入、百分比、时刻（每 per 个一进位，两位补零）；data-value 总是原数。 @type {Record<string, (n: number, row: any) => string>} */
+  /** 数值的显示文字：整数四舍五入、百分比、时刻（两位补零）；data-value 总是原数。 @type {Record<string, (n: number, row: any) => string>} */
   const format = {
     int: (n) => String(Math.round(n)),
     percent: (n) => [String(Math.round(n * 100)), '%'].join(''),

@@ -228,8 +228,10 @@ impl Game {
                 }
                 let goods:Vec<_>=ground.iter().map(|((r,m),q)|json!({"resource":r,"mine":m,"qty":q.to_string()})).collect();
                 let sources:Vec<_>=v.here.iter().map(LocalStock::shown).collect();
+                // 与居民决策读同一份场所工具，只取脚下这一处。
+                let tools:std::collections::BTreeSet<_>=c.geo.tools[a.location().0].iter().collect();
                 out["spatial"]=self.spatial(c,&v);
-                out["scene"]=json!({"people":people,"goods":goods,"sources":sources,"facility":p.facility,"marketDay":c.market(self.minute)});
+                out["scene"]=json!({"people":people,"goods":goods,"sources":sources,"facility":p.facility,"tools":tools,"marketDay":c.market(self.minute)});
             }
             if travelling && !a.lost {
                 out["spatial"]=self.spatial(c,&v);
