@@ -55,6 +55,18 @@ fn face_to_face_counter_and_settlement(){
         json!({"qty":1,"wantQty":2,"minutes":c.parameters.expiry}));
     g.trade(&c,&a,"offer.post",&post).unwrap();
     let root=g.quotes(&b,g.actors()[&b].site()).iter().find(|o|!o.mine&&o.give==x).unwrap().id.to_owned();
+    // 场景里每人的挂单 = 本地报价中挂单人是他的那些，按报价次序。期望值照这条定义直接从挂单簿数。
+    let scene=g.snapshot_as(&c,&opening,&json!({}),Some(&b));
+    let v=g.perceive(&c,&b);
+    let people=scene["scene"]["people"].as_array().unwrap();
+    assert!(people.iter().any(|p|p["id"]==a.as_str()));
+    for p in people{
+        let who=p["id"].as_str().unwrap();
+        let direct:Vec<_>=v.offers.iter().filter(|q|q.place==v.site&&g.offers().get(q.id).is_some_and(|o|o.maker==who))
+            .map(|q|q.id.to_owned()).collect();
+        assert_eq!(p["listings"],json!(direct),"{who}");
+    }
+    assert!(people.iter().any(|p|p["id"]==a.as_str()&&p["listings"].as_array().unwrap().contains(&json!(root))));
     let counter=choose(&c,&g,&opening,&b,"offer.counter",&[("offer",&root),("goods",&y)],json!({"qty":1,"wantQty":2}));
     g.trade(&c,&b,"offer.counter",&counter).unwrap();
     assert_eq!(g.trade(&c,&b,"offer.counter",&counter),Err(DENIED));

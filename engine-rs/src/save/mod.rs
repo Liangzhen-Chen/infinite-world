@@ -20,7 +20,55 @@ const MAGIC:&[u8;4]=b"IND2";
 // 规范编码一变就换号，旧档随 engineRulesDigest 一起拒读。
 const CANONICAL:u32=4;
 
-pub(crate) fn engine_rules_digest()->String{digest(format!("{}/canonical-{CANONICAL}",env!("CARGO_PKG_VERSION")))}
+// 内核与规则层的源码摘要（卷二十七 R27-4.3）。只改规则不改版本号时，旧档也随之拒读。
+// 不用构建脚本：故障演练只复制源码目录与清单文件。会话层不在其中，演练副本改它不动摘要。
+const RULE_SOURCES:&[(&str,&[u8])]=&[
+    ("save/canonical.rs",include_bytes!("canonical.rs")),
+    ("save/lot_codec.rs",include_bytes!("lot_codec.rs")),
+    ("save/manifest.rs",include_bytes!("manifest.rs")),
+    ("action.rs",include_bytes!("../action.rs")),
+    ("body.rs",include_bytes!("../body.rs")),
+    ("wear.rs",include_bytes!("../wear.rs")),
+    ("growth.rs",include_bytes!("../growth.rs")),
+    ("practice.rs",include_bytes!("../practice.rs")),
+    ("travel.rs",include_bytes!("../travel.rs")),
+    ("environment.rs",include_bytes!("../environment.rs")),
+    ("motion.rs",include_bytes!("../motion.rs")),
+    ("trade.rs",include_bytes!("../trade.rs")),
+    ("ledger.rs",include_bytes!("../ledger.rs")),
+    ("reshape.rs",include_bytes!("../reshape.rs")),
+    ("memory.rs",include_bytes!("../memory.rs")),
+    ("mind.rs",include_bytes!("../mind.rs")),
+    ("scheduler.rs",include_bytes!("../scheduler.rs")),
+    ("game/obligation.rs",include_bytes!("../game/obligation.rs")),
+    ("game/caravan.rs",include_bytes!("../game/caravan.rs")),
+];
+
+pub(crate) fn engine_rules_digest()->String{
+    static DIGEST:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+    DIGEST.get_or_init(||rules_digest_from(env!("CARGO_PKG_VERSION"),CANONICAL,RULE_SOURCES)).clone()
+}
+
+// 换行统一成 LF，Windows 与 Linux 检出算出同一摘要。每段带名字与长度，拼接边界不会混淆。
+fn rules_digest_from(version:&str,canonical:u32,sources:&[(&str,&[u8])])->String{
+    use sha2::{Digest,Sha256};
+    let mut hasher=Sha256::new();
+    hasher.update(format!("{version}/canonical-{canonical}"));
+    for (label,bytes) in sources{
+        let mut text=Vec::with_capacity(bytes.len());
+        let mut rest=bytes.iter().peekable();
+        while let Some(&b)=rest.next(){
+            if b==b'\r'&&rest.peek()==Some(&&b'\n'){continue;}
+            text.push(b);
+        }
+        hasher.update([0]);
+        hasher.update(label.as_bytes());
+        hasher.update([0]);
+        hasher.update((text.len() as u64).to_le_bytes());
+        hasher.update(&text);
+    }
+    format!("{:x}",hasher.finalize())
+}
 
 // 清单与各块编码后的字节。线上单文件包和槽目录是它的两种摆法。
 pub(crate) struct Package{pub manifest:ManifestV2,pub blocks:Blocks}

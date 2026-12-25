@@ -3,9 +3,18 @@
 use crate::{capability::LocalActorView,data::{Cell,County,Place},game::Game,index::Site,
     ledger::{Refusal,DENIED},view::SubjectiveView};
 use serde_json::{json,Value};
-use std::{cmp::Reverse,collections::{BinaryHeap,BTreeSet,HashMap}};
+use std::{cmp::Reverse,collections::{BinaryHeap,BTreeMap,BTreeSet,HashMap}};
 
 type Point=[i64;2];
+
+// (报价所在地, 报价号, 仍有效挂单的挂单人)。只收本地的，按挂单人归拢，各自保持原次序。
+fn listings_by_maker<'m,'q>(site:&str,quotes:impl Iterator<Item=(&'q str,&'q str,Option<&'m str>)>)->BTreeMap<&'m str,Vec<&'q str>>{
+    let mut by:BTreeMap<&str,Vec<&str>>=BTreeMap::new();
+    for (place,id,maker) in quotes{
+        if let Some(maker)=maker.filter(|_|place==site){by.entry(maker).or_default().push(id);}
+    }
+    by
+}
 
 #[cfg(test)]
 thread_local!{static EXPANDED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
@@ -254,9 +263,13 @@ impl Game {
         facts.insert("busyCanStop".into(),json!(person==observer&&a.on_road().is_some()&&a.able(c)));
     }
 
-    pub(crate) fn visible_person(&self,other:&LocalActorView<'_>,v:&SubjectiveView<'_>)->Value{
-        let listings:Vec<_>=v.offers.iter().filter(|q|q.place==v.site &&
-            self.offers().get(q.id).is_some_and(|o|o.maker==other.id())).map(|q|q.id).collect();
+    // 脚下可见的挂单按挂单人归拢，只扫一遍；各人取自己那一份，次序同可见报价。
+    pub(crate) fn listings_here<'s,'v>(&'s self,v:&SubjectiveView<'v>)->BTreeMap<&'s str,Vec<&'v str>>{
+        listings_by_maker(v.site,v.offers.iter().map(|q|(q.place,q.id,self.offers().get(q.id).map(|o|o.maker.as_str()))))
+    }
+
+    pub(crate) fn visible_person(&self,other:&LocalActorView<'_>,listings:&BTreeMap<&str,Vec<&str>>)->Value{
+        let listings=listings.get(other.id()).map_or(&[][..],Vec::as_slice);
         json!({"id":other.id(),"kind":"person","template":null,"pos":other.pos(),"activity":other.activity(),"listings":listings})
     }
 
@@ -342,5 +355,27 @@ impl Game {
         let urgent:Vec<_>=v.body.needs.iter().filter(|n|n.feel.is_some_and(|x|n.severity>=x)).map(|n|&n.id).collect();
         json!({"urgent":urgent,"scene":local,"settlement":settlement,"county":{"from":town,"towns":settlements,"roads":roads,"travel":journey,"tiles":country},
             "side":n,"day":c.day,"speed":v.speed as f64/c.parameters.metre as f64,"currencies":currencies})
+    }
+}
+
+#[cfg(test)]
+mod listing_tests{
+    use super::listings_by_maker;
+
+    // 同地多人、多挂单，夹着异地挂单与已失效报价：各人只得本地自己的，次序同报价次序。
+    #[test]
+    fn each_person_gets_only_their_own_local_listings_in_quote_order(){
+        let quotes=[("s","q1",Some("a")),("t","q2",Some("a")),("s","q3",Some("b")),("s","q4",None),
+            ("s","q5",Some("a")),("t","q6",Some("c")),("s","q7",Some("b")),("s","q8",Some("a"))];
+        let by=listings_by_maker("s",quotes.iter().copied());
+        // 期望值按原来的定义逐人重扫一遍得出。
+        for who in ["a","b","c","d"]{
+            let direct:Vec<_>=quotes.iter().filter(|(p,_,m)|*p=="s"&&*m==Some(who)).map(|(_,q,_)|*q).collect();
+            assert_eq!(by.get(who).cloned().unwrap_or_default(),direct,"{who}");
+        }
+        assert_eq!(by["a"],["q1","q5","q8"]);
+        assert_eq!(by["b"],["q3","q7"]);
+        assert!(!by.contains_key("c"));
+        assert_eq!(by.len(),2);
     }
 }

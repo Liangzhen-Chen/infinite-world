@@ -220,8 +220,9 @@ impl Game {
             if !a.lost && !travelling {
                 out["here"]=json!({"place":v.site,"chain":p.chain});
                 out["now"]=c.now_in(Some(&self.weather),v.site,a.pos(),calendar,self.minute,v.motion.load(&c.parameters.speed,c.scale,self.ledger().mass(c,id)));
+                let listings=self.listings_here(&v);
                 let people:Vec<_>=self.visible_projections(v.id,v.site)
-                    .map(|other|self.visible_person(&other,&v)).collect();
+                    .map(|other|self.visible_person(&other,&listings)).collect();
                 let mut ground=std::collections::BTreeMap::new();
                 for (_,lot) in self.ledger().ground_at(v.site).filter(|(_,l)|c.items.contains_key(&l.resource)) {
                     *ground.entry((&lot.resource,lot.owner==id)).or_insert(0i128)+=lot.qty;
