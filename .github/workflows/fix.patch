@@ -1,8 +1,8 @@
 diff --git a/engine-rs/src/body.rs b/engine-rs/src/body.rs
-index e76203e2f..f49e17b81 100644
+index e76203e2f..69e9f3fcf 100644
 --- a/engine-rs/src/body.rs
 +++ b/engine-rs/src/body.rs
-@@ -193,32 +193,41 @@ impl Body {
+@@ -193,32 +193,33 @@ impl Body {
  
      // 一个需要达到上限以后才会驱动下一级，闹钟也要算上这段时间。
      pub fn alarm(&self, day: i64, asleep: bool, include_feeling: bool) -> Option<i64> {
@@ -20,14 +20,6 @@ index e76203e2f..f49e17b81 100644
 +    // 从此刻起不吃不喝，一直醒着或一直睡着，还能活多久。
 +    pub(crate) fn lifetime(&self,day:i64,asleep:bool)->Option<i64>{
 +        self.next_mark(day,asleep,true,|n,v|n.lethal.filter(|&m|m>v))
-+    }
-+
-+    // 再醒 awake 分钟才睡，要睡多久才歇得过来。
-+    pub(crate) fn rest_after(&self,awake:i64,day:i64)->i64{
-+        self.needs.iter().filter(|n|n.asleep<0).map(|n|{
-+            let grown=i128::from(n.awake.max(0))*i128::from(awake)/i128::from(day);
-+            until((i128::from(n.severity)+grown).min(UNIT.into()) as i64,-n.asleep,day)
-+        }).max().unwrap_or(0)
 +    }
 +
 +    // follow 时，本条没有要等的线就沿溢出链往下级看。只认本条的感知点与登记档的是自主 nextWake。
@@ -55,7 +47,7 @@ index e76203e2f..f49e17b81 100644
                  lead += until(UNIT - n.severity, rate, day);
                  rate = ratio(ratio(rate, n.reserve, UNIT), UNIT, next.reserve);
 diff --git a/engine-rs/src/mind.rs b/engine-rs/src/mind.rs
-index eb0eb2367..5592dd768 100644
+index eb0eb2367..092371afe 100644
 --- a/engine-rs/src/mind.rs
 +++ b/engine-rs/src/mind.rs
 @@ -1,6 +1,7 @@
@@ -66,7 +58,16 @@ index eb0eb2367..5592dd768 100644
  mod vessel;
  mod belief_023;
  #[cfg(test)]
-@@ -628,10 +629,10 @@ impl Belief<'_>{
+@@ -173,6 +174,8 @@ impl Drop for Decision<'_>{
+ mod overlay_tests;
+ #[cfg(test)]
+ mod tool_load_tests;
++#[cfg(test)]
++mod rest_tests;
+ 
+ // 候选只在本次感知中借用取用点和方法。选中开工或导出对照时才构造自有的动作。
+ #[derive(Clone,Copy,serde::Serialize)]
+@@ -628,10 +631,10 @@ impl Belief<'_>{
                  from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
          }}
          if intake_only{return best;}
@@ -79,19 +80,15 @@ index eb0eb2367..5592dd768 100644
              }
          }
          best
-@@ -768,6 +769,11 @@ impl Belief<'_>{
+@@ -768,6 +771,7 @@ impl Belief<'_>{
          if let Some(step)=choice{
              if matches!(step.plan,Plan::Start(Action::Sleep,_)){
                  if let Some(tidy)=self.unload(intent){return Some(tidy);}
-+                if let Some(blaze)=self.hearthside(){
-+                    if !self.routes_ready{return None;}
-+                    if let Some(home)=self.turn_in(blaze){return Some(home);}
-+                }
 +                return Some(self.doze(step.plan));
              }
              intent.goal=step.goal;
              return Some(step.plan);
-@@ -999,6 +1005,8 @@ impl Game{
+@@ -999,6 +1003,8 @@ impl Game{
          let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
          let edible=c.products.nourishing.get(&v.body.species);
          let mut trips=Vec::with_capacity(v.known.len());
@@ -100,7 +97,7 @@ index eb0eb2367..5592dd768 100644
          for &site in &v.known{
              let taps=&c.geo.direct[site.0];
              let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
-@@ -1051,7 +1059,7 @@ impl Game{
+@@ -1051,7 +1057,7 @@ impl Game{
                     !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
                     !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
              }
@@ -111,49 +108,14 @@ index eb0eb2367..5592dd768 100644
                  trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.geo.tools[site.0]});
 diff --git a/engine-rs/src/mind/rest.rs b/engine-rs/src/mind/rest.rs
 new file mode 100644
-index 000000000..b9cd61c6d
+index 000000000..650183a0f
 --- /dev/null
 +++ b/engine-rs/src/mind/rest.rs
-@@ -0,0 +1,49 @@
-+//! 困了在哪睡、睡多久。只看本人眼下的冷暖、穿着和记得的自家柴火，受寒与烧柴都用结算的同一套算法。
+@@ -0,0 +1,14 @@
++//! 缺着东西睡下时，睡多久。
 +use super::*;
 +
 +impl Belief<'_>{
-+    // 人在冷处而记得家里有柴，就值得想想要不要回去睡。返回那些柴还能烧多久。
-+    pub(super) fn hearthside(&self)->Option<i64>{
-+        let v=&self.view;
-+        let home=self.residence.filter(|&h|h!=v.site)?;
-+        if self.chill(v.site,self.day)<=0{return None;}
-+        let (_,seen)=v.recalled.iter().find(|(place,_)|*place==home)?;
-+        let wood=seen.household.iter().filter_map(|&(g,q)|
-+            Some(q*i128::from(self.usage.home.minutes(self.county,self.products.name(g))?))).sum::<i128>();
-+        // 离家后家人照常烧，按一直烧着扣，宁可少指望。
-+        i64::try_from(wood-i128::from(v.minute-seen.minute)).ok().filter(|&left|left>0)
-+    }
-+
-+    // 就地睡要多耗受寒的能量，回家睡要多醒着走一程。两边都算到歇足为止，回家更省才走。
-+    // 路上有任何一项身体警戒线会到，就不为省这点能量去走。
-+    pub(super) fn turn_in(&self,blaze:i64)->Option<Plan>{
-+        let v=&self.view;
-+        let home=self.trips.iter().find(|t|Some(t.place)==self.residence)?;
-+        let walk=home.minutes;
-+        if self.next_need().into_iter().chain(v.body.alarm(self.day,false,false)).any(|t|t<=walk){return None;}
-+        let n=v.body.needs.iter().find(|n|n.id==self.usage.home.energy_need)?;
-+        let spent=|rate:i64,minutes:i64|i128::from(rate)*i128::from(minutes)/i128::from(self.day);
-+        let (now,later)=(v.body.rest_after(0,self.day),v.body.rest_after(walk,self.day));
-+        let here=spent(n.asleep,now)+self.chill(v.site,now);
-+        let there=spent(n.awake,walk)+spent(n.asleep,later)+self.chill(home.place,(later-blaze).max(0));
-+        (there<here).then(||Self::go(home))
-+    }
-+
-+    fn chill(&self,site:&str,minutes:i64)->i128{
-+        let v=&self.view;
-+        let Some(warmth)=self.county.warmth(site,v.minute/self.day) else{return 0};
-+        let Some(n)=v.body.needs.iter().find(|n|n.id==self.usage.home.energy_need) else{return 0};
-+        let dressed=v.lots.iter().any(|(_,l)|l.place.is_none()&&l.owner==v.id&&self.county.dresses(l));
-+        self.usage.home.extra(n.asleep,warmth,dressed,minutes,self.day).unwrap_or(0).into()
-+    }
-+
 +    // 缺着东西睡下，剩下的警戒线只有致死线时，照原定时长会一觉睡死。
 +    // 这时只睡到肚子又收得下、或下一次该留意身体的时候。
 +    pub(super) fn doze(&self,plan:Plan)->Plan{
@@ -163,6 +125,202 @@ index 000000000..b9cd61c6d
 +            plan=>plan,
 +        }
 +    }
++}
+diff --git a/engine-rs/src/mind/rest_tests.rs b/engine-rs/src/mind/rest_tests.rs
+new file mode 100644
+index 000000000..bea8baeb5
+--- /dev/null
++++ b/engine-rs/src/mind/rest_tests.rs
+@@ -0,0 +1,190 @@
++use super::*;
++use crate::{body::Body,day0::Day0};
++use std::path::Path;
++
++fn county()->County{
++    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
++    let mut c=County::take(&mut day).unwrap();
++    // 各例只留要考的那几项亏空。
++    for r in c.residents.values_mut(){for n in &mut r.body.needs{n.severity=0;}}
++    c
++}
++// 只有当事人占席位，其余居民照常自主过活。
++fn open(c:&County,id:&str)->Game{
++    let mut g=Game::new(c);
++    g.resident_start(c,std::collections::BTreeSet::from([id.to_owned()])).unwrap();
++    g
++}
++fn level(c:&mut County,id:&str,need:usize,severity:i64){
++    c.residents.get_mut(id).unwrap().body.needs[need].severity=severity;
++}
++fn put(c:&County,g:&mut Game,id:&str,place:&str)->i64{
++    let a=&g.actors()[id];
++    let (dt,landing)=c.walk(a.site(),a.pos(),place,g.minute,a.body.speed).unwrap();
++    g.land(c,id,place.into(),landing,None);
++    dt
++}
++fn act(c:&County,g:&mut Game,id:&str,a:Action,dt:i64){
++    let end=g.minute+dt;
++    g.begin(c,id,a,end).unwrap();
++    g.advance(c,end,Some(id)).unwrap();
++}
++// 照真实的醒来、盘算、做事一路过下去。
++fn live(c:&County,g:&mut Game,id:&str,days:i64){
++    let end=g.minute+days*c.day;
++    while g.minute<end&&!g.actors()[id].lost{
++        if !g.actors()[id].busy(){g.decide(c,id).unwrap();}
++        let a=&g.actors()[id];
++        let next=a.activity().as_ref().map(|x|x.due).or(a.alarm_time()).unwrap_or(end).clamp(g.minute+1,end);
++        g.advance(c,next,Some(id)).unwrap();
++    }
++}
++fn twin(c:&County,g:&Game)->Game{
++    let mut out:Game=serde_json::from_value(serde_json::to_value(g).unwrap()).unwrap();
++    out.restore_indexes(c).unwrap();
++    out
++}
++fn after(b:&Body,minutes:i64,day:i64,asleep:bool)->Body{
++    let mut b=b.clone();
++    b.settle(minutes,day,asleep);
++    b
++}
++fn tired(b:&Body)->usize{b.needs.iter().position(|n|n.asleep<0).unwrap()}
++// 镇上能当场喝的水井，以及它解的那种需要。
++fn wells(c:&County,species:&str)->Vec<(String,String,usize)>{
++    let r=c.residents.values().find(|r|r.body.species==species).unwrap();
++    c.sources.iter().filter_map(|(place,rows)|{
++        let row=rows.iter().find(|s|s.facility&&c.products.needs_vessel(&s.product))?;
++        let need=r.body.needs.iter().position(|n|c.items[&row.product].supply[species].get(&n.id).is_some_and(|&q|q>0))?;
++        Some((place.clone(),row.product.clone(),need))
++    }).collect()
++}
++
++// 饿久了背力减弱的人攒了几只空坛罐，来到井边。全装满会超过两倍背力，一步也挪不动。
++fn carrier()->(County,Game,String,String,usize){
++    let mut c=county();
++    for r in c.residents.values_mut(){
++        for n in r.body.needs.iter_mut().filter(|n|n.lethal.is_some()&&n.awake==0){n.severity=n.marks[0];}
++    }
++    let g=open(&c,c.residents.keys().next().unwrap());
++    let id=c.residents.keys().filter(|id|c.residents[*id].home.is_some()&&g.actors()[*id].able(&c))
++        .min_by_key(|id|g.projected(&c,id).unwrap().view.motion.capacity).unwrap().clone();
++    let town=&c.places[c.residents[&id].home.as_ref().unwrap()].town;
++    let (place,product,need)=wells(&c,&c.residents[&id].body.species).into_iter().find(|(p,..)|c.places[p].town==*town).unwrap();
++    let feel=c.residents[&id].body.needs[need].feel.unwrap();
++    level(&mut c,&id,need,feel);
++    let mut g=open(&c,&id);
++    let (limit,mut mass)={let b=g.projected(&c,&id).unwrap();(2*i128::from(b.view.motion.capacity),b.carried_mass())};
++    // 坛罐取自县里各家真有的空器皿，整件过到本人手上。
++    let pots=c.residents.keys().flat_map(|h|g.ledger().held(h).map(move |(k,l)|(h,k,l))).filter(|(h,k,l)|l.place.is_some()&&l.spendable&&
++        vessel::holds(&c.items[&l.resource],&product)>0&&g.ledger().contents(&c,h,k,1).unwrap().is_empty())
++        .map(|(h,k,l)|(h.clone(),k.clone(),l.resource.clone())).collect::<Vec<_>>();
++    for (owner,key,resource) in pots{
++        if mass>limit{break;}
++        mass+=i128::from(c.items[&resource].mass)+vessel::holds(&c.items[&resource],&product)*i128::from(c.items[&product].mass);
++        g.post(&c,&[crate::ledger::Leg{from:Source::Lot(owner,key),resource,qty:1,to:Some((id.clone(),None))}]).unwrap();
++    }
++    assert!(mass>limit);
++    put(&c,&mut g,&id,&place);
++    (c,g,id,product,need)
++}
++
++#[test]
++fn water_drawn_stays_within_what_the_carrier_can_walk_with(){
++    let (c,mut g,id,product,_)=carrier();
++    let (action,time)={
++        let b=g.projected(&c,&id).unwrap();
++        let pace=|q:i64|i128::from(b.view.motion.speed(&c.parameters.speed,c.scale,
++            b.carried_mass()+i128::from(q)*i128::from(c.items[&product].mass)));
++        let full=b.harvest().unwrap().iter().find(|r|r.2==product).unwrap().3;
++        assert_eq!(pace(full),0,"the filled pots must pin the carrier down");
++        let (draw,time,_,qty)=b.draws().unwrap().find(|r|r.2==product).unwrap();
++        assert_eq!(draw.asked,qty);
++        assert!(qty>0&&pace(qty)>0);
++        // 走同一段路，单位时间送到的水不会比别的装法少。步速按定点取整，容千分之一。
++        for q in (0..=full).step_by(7){assert!(i128::from(q)*pace(q)*999<=i128::from(qty)*pace(qty)*1000,"{q} beats {qty}");}
++        (Action::from(draw),time)
++    };
++    act(&c,&mut g,&id,action,time);
++    let b=g.projected(&c,&id).unwrap();
++    assert!(b.view.motion.speed(&c.parameters.speed,c.scale,g.ledger().mass(&c,&id))>0);
++    drop(b);
++    live(&c,&mut g,&id,8);
++    assert!(!g.actors()[&id].lost,"died beside the well");
++    g.verify_invariants(&c).unwrap();
++}
++
++#[test]
++fn nobody_sets_out_on_a_road_they_cannot_survive(){
++    let (c,mut g,id,product,_)=carrier();
++    // 真的装到只剩一点点步速，再看哪里还算去处。
++    let (action,time)={
++        let b=g.projected(&c,&id).unwrap();
++        let &(mut draw,_,_,full)=b.harvest().unwrap().iter().find(|r|r.2==product).unwrap();
++        let mass=i128::from(c.items[&product].mass);
++        draw.asked=(1..=full).rev().find(|&q|b.view.motion.speed(&c.parameters.speed,c.scale,b.carried_mass()+i128::from(q)*mass)>0).unwrap();
++        let rate=c.parameters.methods[draw.method].rate;
++        (Action::from(draw),ceiling(i128::from(draw.asked)*mass,rate))
++    };
++    act(&c,&mut g,&id,action,time);
++    let mut b=g.projected(&c,&id).unwrap();
++    g.routes(&c,&id,&mut b);
++    let home=b.residence.unwrap();
++    let a=&g.actors()[&id];
++    let (far,_)=c.walk(a.site(),a.pos(),home,g.minute,b.view.speed).unwrap();
++    assert!(after(&b.view.body,far,c.day,false).fatal(),"home must be out of reach at this pace: {far}");
++    assert!(b.trips.iter().all(|t|!after(&b.view.body,t.minutes,c.day,false).fatal()));
++    assert!(b.trips.iter().all(|t|t.place!=home));
++    drop(b);
++    live(&c,&mut g,&id,8);
++    assert!(!g.actors()[&id].lost,"walked to death with water in hand");
++    g.verify_invariants(&c).unwrap();
++}
++
++#[test]
++fn a_full_stomach_does_not_sleep_through_lethal_thirst(){
++    let mut c=county();
++    let id=c.residents.keys().next().unwrap().clone();
++    let (place,product,need)=wells(&c,&c.residents[&id].body.species).into_iter()
++        .find(|(p,..)|c.places[p].town==c.places[c.residents[&id].home.as_ref().unwrap()].town).unwrap();
++    let body=&c.residents[&id].body;
++    let (rest,end)=(tired(body),body.needs[need].lethal.unwrap());
++    let worst=body.needs[need].marks.iter().copied().filter(|&m|m<end).next_back().unwrap();
++    let empty=body.needs.iter().position(|n|n.overflow.is_some()).unwrap();
++    // 人又困又饿又渴。身体剩下的警戒线只有渴死那一条。
++    level(&mut c,&id,rest,UNIT);
++    level(&mut c,&id,empty,UNIT);
++    level(&mut c,&id,need,worst+(end-worst)*9/10);
++    let mut g=open(&c,&id);
++    put(&c,&mut g,&id,&place);
++    // 先一口气喝满肚子。还缺着水，可胃里暂时装不下了。
++    let (from,qty,time)={
++        let b=g.projected(&c,&id).unwrap();
++        let s=b.view.here.iter().find(|s|s.row.facility&&s.row.product==product).unwrap();
++        let (qty,time,_)=b.portion(need,&c.items[&product],s.available).unwrap();
++        (Source::Field(s.row.unit.clone(),s.row.stock.clone()),qty,time)
++    };
++    act(&c,&mut g,&id,Action::Ingest{from,resource:product.clone(),qty},time);
++    let (whole,plan)={
++        let mut b=g.projected(&c,&id).unwrap();
++        assert!(b.portion(need,&c.items[&product],1).is_none(),"no room for another drop");
++        let whole=b.view.body.sleep(c.day).unwrap();
++        // 他不知道哪里有吃的，眼下能做的只有睡。
++        g.routes(&c,&id,&mut b);
++        b.trips.set(vec![]);
++        b.view.lots.clear();
++        (whole,b.choose_plan(&mut work::Intent::default(),None).unwrap().unwrap())
++    };
++    // 照原定时长一觉睡下去真的会死。
++    let mut out=twin(&c,&g);
++    let end=out.minute+whole;
++    out.begin(&c,&id,Action::Sleep,end).unwrap();
++    out.advance(&c,end+1,Some(&id)).unwrap();
++    assert!(out.actors()[&id].lost,"an unbroken sleep must be lethal here");
++    let Plan::Start(rest@Action::Sleep,dt)=plan else{panic!("still a sleep")};
++    assert!(0<dt&&dt<whole);
++    act(&c,&mut g,&id,rest,dt);
++    live(&c,&mut g,&id,3);
++    assert!(!g.actors()[&id].lost,"slept to death beside the well");
++    g.verify_invariants(&c).unwrap();
 +}
 diff --git a/engine-rs/src/mind/vessel.rs b/engine-rs/src/mind/vessel.rs
 index 26191980f..e86aa7150 100644
@@ -251,55 +409,16 @@ index 26191980f..e86aa7150 100644
              }
              let near=|t:&Trip<'_>|(t.minutes<trip||self.local_town.is_some()&&t.town==self.local_town)&&
                  (t.common||self.memories.iter().any(|m|m.site==t.site&&v.body.needs[m.need].id==n.id&&m.seen.fresh(self.parameters,v.minute)));
-diff --git a/engine-rs/src/wear.rs b/engine-rs/src/wear.rs
-index 2db7c161b..f096a1004 100644
---- a/engine-rs/src/wear.rs
-+++ b/engine-rs/src/wear.rs
-@@ -241,15 +241,12 @@ impl Game{
-     pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
-         let a=&self.actors()[id];
-         if a.outside()||a.on_road().is_some()||elapsed<=0{return Ok(());}
--        let town=c.climate_site(a.site()).ok_or(UNKNOWN)?;
-         let h=&c.usage.home;
--        let warmth=c.season(town,start/c.day).map(|(_,s)|&s["warmth"]).filter(|w|w.is_number()).ok_or(UNKNOWN)?;
--        let warmth=fixed(warmth,UNIT);
-+        let warmth=c.warmth(a.site(),start/c.day).ok_or(UNKNOWN)?;
-         if warmth>=h.comfort{return Ok(());}
-         let Some(index)=a.body.needs.iter().position(|n|n.id==h.energy_need) else{return Ok(())};
-         let rate=a.body.needs[index].asleep;
--        let dressed=self.ledger().carried(id).any(|l|l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)
--            &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
-+        let dressed=self.ledger().carried(id).any(|l|c.dresses(l));
-         let extra=h.extra(rate,warmth,dressed,elapsed,c.day).ok_or(UNKNOWN)?;
-         if extra<=0{return Ok(());}
-         if a.home.as_ref()!=Some(a.site()){
-@@ -308,16 +305,27 @@ impl Game{
-         Ok(())
-     }
- }
-+// 受寒结算与居民挑睡处共用的两项只读查询。
-+impl County{
-+    pub(crate) fn warmth(&self,site:&str,day:i64)->Option<i64>{
-+        let (_,season)=self.season(self.climate_site(site)?,day)?;
-+        Some(&season["warmth"]).filter(|w|w.is_number()).map(|w|fixed(w,UNIT))
-+    }
-+    // 随身那件是不是正穿着的衣裳。
-+    pub(crate) fn dresses(&self,l:&crate::ledger::Lot)->bool{
-+        l.holding.is_some()&&l.holding.as_deref()==self.wearable(l)&&self.usage.rules.get(&l.resource).is_some_and(|r|r.days)
-+    }
-+}
- impl Household{
-     pub(crate) fn max_burn(&self,c:&County)->i64{
-         self.fuels.keys().filter_map(|name|self.minutes(c,name)).max().unwrap_or_default()
-     }
--    fn minutes(&self,c:&County,name:&str)->Option<i64>{
-+    pub(crate) fn minutes(&self,c:&County,name:&str)->Option<i64>{
-         let time=self.energy(c,name)?*i128::from(self.efficiency)*i128::from(c.day)/(i128::from(self.heat_kj)*i128::from(UNIT));
-         i64::try_from(time).ok().filter(|t|*t>0)
-     }
-     // 睡眠额外耗能与低于舒适线的幅度成正比，衣物按比例减免。末位四舍五入。
--    fn extra(&self,rate:i64,warmth:i64,dressed:bool,elapsed:i64,day:i64)->Option<i64>{
-+    pub(crate) fn extra(&self,rate:i64,warmth:i64,dressed:bool,elapsed:i64,day:i64)->Option<i64>{
-         let lack=(self.comfort-warmth).clamp(0,self.comfort);
-         let bare=if dressed{UNIT-self.clothing}else{UNIT};
-         let num=[self.cold_fraction,lack,bare,elapsed].iter().try_fold(i128::from(rate),|n,&k|n.checked_mul(k.into()))?;
+diff --git a/world/i18n/labels.zh.json b/world/i18n/labels.zh.json
+index ef3df1f1c..81a06fed2 100644
+--- a/world/i18n/labels.zh.json
++++ b/world/i18n/labels.zh.json
+@@ -712,7 +712,7 @@
+   "label": "加工生火，用去"
+  },
+  "notice_cold": {
+-  "label": "家里火力不足，受寒更容易饿。备柴放在住处可取暖。"
++  "label": "睡处太冷，受寒更容易饿。自家住处备着柴，在家睡就能生火取暖。"
+  },
+  "notice_broken": {
+   "label": "用坏了，需要换新"
