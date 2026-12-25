@@ -55,7 +55,7 @@ impl ClusterGraph{
     }
     pub(crate) fn of(&self,site:Site)->ClusterId{self.site_to_cluster[site.0]}
     // 严格隔离时交给外壳的界限，按地点编号排。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn mask(&self,id:ClusterId)->std::sync::Arc<[bool]>{self.site_to_cluster.iter().map(|&x|x==id).collect()}
 }
 
