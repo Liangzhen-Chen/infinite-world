@@ -1,6 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
-use crate::shard::shell::{crew,Step};
+use crate::{shard::shell::{crew,Step},tier::Trigger};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -93,6 +93,12 @@ impl Game{
     }
 
     fn individual(&mut self,c:&County,i:Person,watch:Option<&str>,phase:&str)->Result<Value,Refusal>{
+        // 照例行过日子的人被叫醒，先把今天补算到此刻，再像别人一样拿主意。
+        if self.actors()[i].routine().is_some(){
+            let due=self.actors()[i].alarm_time().is_some_and(|t|t<=self.minute);
+            self.promote_to_f(c,i,if due{Trigger::Due}else{Trigger::Directed})?;
+            if self.actors()[i].lost{return Ok(Value::Null);}
+        }
         let halted=self.checkup(c,i,watch)?;
         let names=self.names().clone();
         let id=Who::of(&names,i);
@@ -244,6 +250,11 @@ impl Game{
             let mut version=self.ledger().revision_total();
             for i in self.actors().aboard(){
                 self.mark(||Step::Tick(i));
+                let a=&self.actors()[i];
+                let (routine,here)=(a.routine().is_some(),!a.lost&&!a.outside());
+                if at%c.day==0&&here{*if routine{&mut self.metrics.d_actor_days}else{&mut self.metrics.f_actor_days}+=1;}
+                // 照例行过日子的人已在日界结清，不再逐拍推进。
+                if routine{continue;}
                 if at%tick==0{
                     let halted=self.checkup(c,i,watch)?;
                     if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
@@ -333,6 +344,7 @@ impl Game{
                 tick_in_progress=false;
                 if at%c.day==0{
                     self.grow_fields(c)?;
+                    self.routine_day(c)?;
                     self.daily_memory(c);
                     self.domestic(c)?;
                     self.crossings(c)?;

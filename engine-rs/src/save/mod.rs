@@ -40,6 +40,8 @@ const RULE_SOURCES:&[(&str,&[u8])]=&[
     ("memory.rs",include_bytes!("../memory.rs")),
     ("mind.rs",include_bytes!("../mind.rs")),
     ("scheduler.rs",include_bytes!("../scheduler.rs")),
+    ("tier.rs",include_bytes!("../tier.rs")),
+    ("routine.rs",include_bytes!("../routine.rs")),
     ("game/obligation.rs",include_bytes!("../game/obligation.rs")),
     ("game/caravan.rs",include_bytes!("../game/caravan.rs")),
 ];

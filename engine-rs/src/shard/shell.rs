@@ -174,7 +174,7 @@ fn switches(m:&Counts)->Counts{
 // 计数相加，最近完成取最晚的一条。挂单峰值要看全县，外壳里数的不算，归还后另记。新增字段时这里编译不过，逼着决定怎样并。
 fn absorb(into:&mut Counts,from:Counts){
     macro_rules! merge{(sum[$($sum:ident),*] list[$($list:ident),*] test_list[$($test:ident),*])=>{
-        let Counts{$($sum,)* $($list,)* last_completed,peak_open:_,flow:_,focus:_,
+        let Counts{$($sum,)* $($list,)* last_completed,trigger_counts,peak_open:_,flow:_,focus:_,
             $(#[cfg(test)] $test,)* #[cfg(test)] market_deals,#[cfg(test)] losses}=from;
         $(into.$sum+=$sum;)*
         $(if let (Some(all),Some(rows))=(&mut into.$list,$list){all.extend(rows);})*
@@ -184,11 +184,13 @@ fn absorb(into:&mut Counts,from:Counts){
             into.market_deals+=market_deals;
             for (name,n) in losses{*into.losses.entry(name).or_default()+=n;}
         }
+        for (all,n) in into.trigger_counts.iter_mut().zip(trigger_counts){*all+=n;}
         into.last_completed=into.last_completed.max(last_completed);
     }}
     merge!(sum[work,worn,broken,spilled,take_vessel,take_solid,take_posted,craft_posted,fires,repairs,dressed,used_tools,craft_interrupted,
             craft_rechecks,craft,post,counter,accept,expired,renew,away,cancelled,decisions,at_market,with_orders,with_job,woke_early,alarm,heard,
-            due,idle,walk,sleep,stow,event_count,stow_settled,stow_refused,pick_declined,ingest,ingest_stock,local_rows,county_rows,routes]
+            due,idle,walk,sleep,stow,event_count,stow_settled,stow_refused,pick_declined,ingest,ingest_stock,local_rows,county_rows,routes,
+            f_actor_days,d_actor_days,s_slot_days,expanded_households,routine_leg_failures,standing_auth_execs]
         list[storage,trace]
         test_list[combustion,moves,at_stall,lost_pieces,transformed,sales,eaten]);
 }
