@@ -1,6 +1,6 @@
 use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{IdAuthority,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread}};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap,BTreeSet};
 use std::borrow::Cow;
 
 pub type Refusal = &'static str;
@@ -91,9 +91,6 @@ impl<'a> IntoIterator for Reserves<'a>{
 impl std::ops::Index<&str> for Reserves<'_>{
     type Output=Table<i128>;
     fn index(&self,unit:&str)->&Table<i128>{self.0.stocks(unit).expect("known unit")}
-}
-impl Serialize for Reserves<'_>{
-    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_map(Reserves(self.0))}
 }
 pub(crate) struct Issued<'a>(&'a Ledger);
 impl<'a> Issued<'a>{
@@ -228,25 +225,59 @@ pub struct Ledger {
 impl Serialize for Ledger{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
         #[derive(Serialize)]
-        struct View<'a>{goods:Goods<'a>,reserves:Reserves<'a>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:u64,issued:Issued<'a>}
+        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:u64,issued:Issued<'a>}
+        let Flows{reserves,regrowth,outflow,production}=self.flows();
+        View{goods:Goods(self),reserves,regrowth,outflow,production,next:self.ids.issued()[0],issued:Issued(self)}.serialize(s)
+    }
+}
+// 不按片写进存档的账：各处存量、累计流入与全县流水合计。
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Flows{reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>}
+// 一片写进存档的账：各户的批次与已发件号，都按户名升序。
+#[derive(Default)]
+pub(crate) struct Slice<'a>{pub goods:BTreeMap<&'a str,&'a Table<Lot>>,pub issued:BTreeMap<&'a str,u64>}
+impl Ledger{
+    pub(crate) fn flows(&self)->Flows{
         let mut regrowth=Table::<Table<i128>>::new();
         for shard in self.shards.iter(){
             for (source,rows) in &shard.regrowth{regrowth.entry(source.clone()).or_default().extend(rows.iter().map(|(unit,n)|(unit.clone(),*n)));}
         }
-        View{goods:Goods(self),reserves:Reserves(self),regrowth,outflow:self.sum(|s|&s.outflow),production:self.sum(|s|&s.production),
-            next:self.ids.issued()[0],issued:Issued(self)}.serialize(s)
+        Flows{reserves:self.reserves().into_iter().map(|(unit,row)|(unit.clone(),row.clone())).collect(),regrowth,
+            outflow:self.sum(|s|&s.outflow),production:self.sum(|s|&s.production)}
+    }
+    // 货在哪片就写在哪片。搬空的户也是账户，空行停在哪片要看搬动先后，一律写在持有人所在的片。
+    pub(crate) fn slices(&self)->Vec<Slice<'_>>{
+        let mut out:Vec<_>=self.shards.iter().map(|_|Slice::default()).collect();
+        for (k,shard) in self.shards.iter().enumerate(){
+            for (owner,row) in shard.rows.iter(){
+                let name=self.owners.names[owner.0 as usize].as_str();
+                let mut at=k;
+                if row.is_empty(){
+                    if self.held(name).next().is_some(){continue;}
+                    at=self.base(owner).0 as usize;
+                }
+                out[at].goods.insert(name,row);
+            }
+            for (owner,&n) in shard.issued.iter(){out[k].issued.insert(&self.owners.names[owner.0 as usize],n);}
+        }
+        out
+    }
+    // 读入时还不知道怎样分片，先全部装在一片，restore_indexes 再按地点归片。
+    pub(crate) fn assemble(goods:Table<Table<Lot>>,issued:Table<u64>,flows:Flows,next:u64)->Self{
+        let Flows{reserves,regrowth,outflow,production}=flows;
+        let mut book=Self{ids:IdAuthority::resume(next,0,0),..Default::default()};
+        let shard=ShardLedger{reserves:reserves.into_iter().collect(),regrowth,outflow,production,..Default::default()};
+        book.load(goods,issued,shard);
+        book
     }
 }
-// 读入时还不知道怎样分片，先全部装在一片，restore_indexes 再按地点归片。
 impl<'de> Deserialize<'de> for Ledger{
     fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
         #[derive(Deserialize)]
         struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:u64,issued:Table<u64>}
         let Stored{goods,reserves,regrowth,outflow,production,next,issued}=Stored::deserialize(d)?;
-        let mut book=Self{ids:IdAuthority::resume(next,0,0),..Default::default()};
-        let shard=ShardLedger{reserves:reserves.into_iter().collect(),regrowth,outflow,production,..Default::default()};
-        book.load(goods,issued,shard);
-        Ok(book)
+        Ok(Self::assemble(goods,issued,Flows{reserves,regrowth,outflow,production},next))
     }
 }
 

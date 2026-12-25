@@ -1,6 +1,6 @@
 //! 世界状态与存档块的对应。块名和块内容是格式的一部分，2A 各卡按块接手。
 use super::*;
-use crate::{data::Parameters,index::ActorKey,save::{Blocks,Decoder,Encoder}};
+use crate::{data::Parameters,index::ActorKey,ledger::{Flows,Lot},save::{Blocks,Decoder,Encoder},shard::ShardMap,trade::Offer};
 use serde::{Deserialize,Serializer};
 use std::collections::VecDeque;
 
@@ -9,19 +9,45 @@ macro_rules! block{($view:ident,$row:ident{$($field:ident:$kind:ty),*$(,)?})=>{
     #[derive(Serialize)]
     struct $view<'a>{$($field:&'a $kind),*}
     #[derive(Deserialize)]
+    #[cfg_attr(test,derive(Serialize))]
     #[serde(deny_unknown_fields)]
     struct $row{$($field:$kind),*}
 }}
 block!{CoreView,Core{
     minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,seats:BTreeSet<String>,created:Value,
     abandoned:Sealed<BTreeSet<String>>,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
+    // 全县共用的编号、账目合计、地块日序与已关闭的约，眼下不归任何一片。
+    issued:[u64;3],flows:Flows,fields_day:i64,history:obligation::History,
 }}
-block!{GroundView,Ground{fields:regrowth::Fields,hearths:Table<(i64,i64)>}}
+// 一片的全部业务状态。块名是 sigma_ 接片号。
 #[derive(Serialize)]
-struct DealsView<'a>{obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64}
+struct SigmaView<'a>{
+    actors:Roster<'a>,goods:BTreeMap<&'a str,&'a Table<Lot>>,issued:BTreeMap<&'a str,u64>,offers:BTreeMap<&'a String,&'a Offer>,
+    agreements:&'a Table<obligation::Agreement>,hearths:BTreeMap<&'a String,(i64,i64)>,fields:&'a Table<regrowth::Progress>,
+}
 #[derive(Deserialize)]
+#[cfg_attr(test,derive(Serialize))]
 #[serde(deny_unknown_fields)]
-struct Deals{obligations:obligation::StoredBook,offers:Offers,offer_seq:u64}
+struct Sigma{
+    actors:Vec<Row>,goods:Table<Table<Lot>>,issued:Table<u64>,offers:Table<Offer>,
+    agreements:Table<obligation::Agreement>,hearths:Table<(i64,i64)>,fields:Table<regrowth::Progress>,
+}
+impl Sigma{
+    // 写明地点的都须在本片。随身货、件号与灶火跟人走，写错片时重新写出的字节对不上，由读档入口拒绝。
+    fn local(&self,map:&ShardMap,s:ShardId)->bool{
+        let here=|place:&String|map.of(place)==s;
+        self.actors.iter().all(|r|r.actor_key.names(&r.id)&&here(&r.actor.site))
+            &&self.goods.values().flat_map(|row|row.values()).filter_map(|l|l.place.as_ref()).all(here)
+            &&self.offers.values().all(|o|here(&o.place))&&self.agreements.values().all(|r|here(&r.place))&&self.fields.keys().all(here)
+    }
+}
+fn sigma(s:ShardId)->String{format!("sigma_{}",s.0)}
+fn shards(c:&County)->impl Iterator<Item=ShardId>+use<>{(0..c.shard_map.len() as u32).map(ShardId)}
+// 并入一片。同一份东西出现在两片即是坏档。
+fn join<T>(all:&mut Table<T>,rows:Table<T>)->Option<()>{
+    for (key,row) in rows{if all.insert(key,row).is_some(){return None;}}
+    Some(())
+}
 
 // 查档与诊断用的 JSON 整份写出，字段与次序固定，看不出分片。
 #[derive(Serialize)]
@@ -66,12 +92,12 @@ impl From<GameRow> for Game{
 #[serde(deny_unknown_fields)]
 struct Row{person_slot:u32,actor_key:ActorKey,id:String,actor:Actor}
 
-struct Roster<'a>{people:&'a Population,c:&'a County,now:i64}
+struct Roster<'a>{rows:Vec<(Person,&'a Actor)>,people:&'a Population,c:&'a County,now:i64}
 impl Serialize for Roster<'_>{
     fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
-        s.collect_seq(self.people.ids().map(|i|{
+        s.collect_seq(self.rows.iter().map(|&(i,a)|{
             let id=self.people.name(i);
-            Row{person_slot:i.0 as u32,actor_key:ActorKey::of(id),id:id.into(),actor:self.people[i].stored(self.c,&self.c.parameters,self.now)}
+            Row{person_slot:i.0 as u32,actor_key:ActorKey::of(id),id:id.into(),actor:a.stored(self.c,&self.c.parameters,self.now)}
         }))
     }
 }
@@ -88,49 +114,86 @@ impl Actor{
 impl Game{
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
-        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields_day:_,abandoned,obligations,offers,
+        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths:_,fields_day,abandoned,obligations,offers,
             events,halt,stopped,metrics:_,panicked:_,partial:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
         let mut out=Encoder::default();
-        out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped})?;
-        out.block("actors",&Roster{people:actors,c,now:*minute})?;
-        out.block("ledger",ledger)?;
-        out.block("agreements_offers",&DealsView{obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq()})?;
-        out.block("fields_hearths",&GroundView{fields:&self.fields(),hearths})?;
+        out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,
+            issued:&ledger.ids().issued(),flows:&ledger.flows(),fields_day,history:obligations.history()})?;
+        let mut lit=self.hearths_by_shard();
+        // 开局前的空账本还没有分片，各片照写空账。
+        let mut books=ledger.slices().into_iter();
+        for s in shards(c){
+            let book=books.next().unwrap_or_default();
+            out.block(sigma(s),&SigmaView{actors:Roster{rows:actors.in_shard(s),people:actors,c,now:*minute},goods:book.goods,issued:book.issued,
+                offers:offers.in_shard(s),agreements:obligations.in_shard(s),hearths:lit.remove(&s).unwrap_or_default(),fields:self.shards.at(s).fields()})?;
+        }
         let mut blocks=out.seal();
-        // 遭遇（含秒级游标）与消息箱的位置先占好，由 2A-2 和 S7 填。
+        // 遭遇（含秒级游标）、消息箱与文书的位置先占好，由 2A-2、S7 和 S2-3a 填。
         for name in RESERVED{blocks.insert(name.into(),vec![]);}
         Ok(blocks)
     }
 
     // 只还原权威状态。派生索引和各项核验由读档入口统一做。
-    pub(crate) fn from_blocks(_:&County,blocks:&Blocks)->Option<Self>{
-        if blocks.len()!=BLOCKS||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
+    pub(crate) fn from_blocks(c:&County,blocks:&Blocks)->Option<Self>{
+        // core、dict、预留块与每片一块，此外一块不许多，少了哪块下面取用时即拒。
+        if blocks.len()!=2+RESERVED.len()+c.shard_map.len()||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
-        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped}=from.block("core").ok()?;
-        let Deals{obligations,offers,offer_seq}=from.block("agreements_offers").ok()?;
-        let Ground{fields,hearths}=from.block("fields_hearths").ok()?;
-        let rows=from.block::<Vec<Row>>("actors").ok()?.into_iter().map(|r|
-            r.actor_key.names(&r.id).then_some((Person(r.person_slot as usize),r.id,r.actor))).collect::<Option<Vec<_>>>()?;
-        Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,fields,hearths,
-            actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?}.into())
+        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,issued:[ledger_next,offer_seq,next],flows,fields_day,history}=from.block("core").ok()?;
+        let (mut people,mut goods,mut numbers,mut offers)=(vec![],Table::<Table<Lot>>::new(),Table::new(),Table::new());
+        let (mut live,mut hearths,mut plots)=(Table::new(),Table::new(),Table::new());
+        for s in shards(c){
+            let part:Sigma=from.block(&sigma(s)).ok()?;
+            if !part.local(&c.shard_map,s){return None;}
+            people.extend(part.actors.into_iter().map(|r|(Person(r.person_slot as usize),r.id,r.actor)));
+            for (owner,row) in part.goods{join(goods.entry(owner).or_default(),row)?;}
+            join(&mut numbers,part.issued)?;
+            join(&mut offers,part.offers)?;
+            join(&mut live,part.agreements)?;
+            join(&mut hearths,part.hearths)?;
+            join(&mut plots,part.fields)?;
+        }
+        let mut g:Self=GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,hearths,offer_seq,
+            actors:Population::from_indexed(people),ledger:Ledger::assemble(goods,numbers,flows,ledger_next),
+            obligations:obligation::StoredBook{next,live,history},offers:Offers::from(offers.into_iter().collect::<crate::index::NameMap<_,_>>()),
+            fields:Default::default()}.into();
+        g.fields_day=fields_day;
+        for (unit,state) in plots{g.shards.at_mut(ShardId(0)).plant(unit,state);}
+        Some(g)
+    }
+
+    // 灶火按户名记，没有户的按本人记。这一户编号最小的成员住在哪里，灶就在哪里，无家的看他所在地点。
+    fn hearths_by_shard(&self)->BTreeMap<ShardId,BTreeMap<&String,(i64,i64)>>{
+        let map=self.shards.map();
+        let mut homes=BTreeMap::new();
+        for i in self.actors.ids(){
+            let a=&self.actors[i];
+            homes.entry(a.origin_houses.first().unwrap_or(&self.names()[i.0])).or_insert_with(||map.of(a.home.as_ref().unwrap_or(&a.site)));
+        }
+        let mut out=BTreeMap::<_,BTreeMap<_,_>>::new();
+        for (house,&span) in &self.hearths{
+            // 没有主人的灶归到首片，由整盘核验报出。
+            out.entry(homes.get(house).copied().unwrap_or(ShardId(0))).or_default().insert(house,span);
+        }
+        out
     }
 }
-const RESERVED:[&str;2]=["encounter","mailbox"];
-const BLOCKS:usize=8;
+const RESERVED:[&str;3]=["encounter","mailbox","writings"];
+#[cfg(test)]
+mod sigma_tests;
 
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn world()->(County,Game){
+    pub(super) fn world()->(County,Game){
         let mut d=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
         let c=County::take(&mut d).unwrap();
         let mut g=Game::new(&c);
         g.resident_start(&c,[c.residents.keys().next().unwrap().clone()].into()).unwrap();
         (c,g)
     }
-    fn copy(c:&County,g:&Game)->Game{
+    pub(super) fn copy(c:&County,g:&Game)->Game{
         let mut g:Game=serde_json::from_value(json!(g)).unwrap();
         g.restore_indexes(c).unwrap();
         g

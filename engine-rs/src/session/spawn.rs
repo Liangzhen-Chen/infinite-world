@@ -270,7 +270,13 @@ fn person_slot_preserved_across_v2_save_load(){
     let dict=save::Decoder::dictionary(&raw).unwrap();
     #[derive(serde::Deserialize)]
     struct Row{person_slot:usize,actor_key:String,id:String}
-    let rows:Vec<Row>=save::Decoder::new(&raw,&dict).block("actors").unwrap();
+    // 只取人物行，别的字段略过。
+    #[derive(serde::Deserialize)]
+    struct Part{actors:Vec<Row>}
+    let mut rows:Vec<Row>=(0..s.data.shard_map.len()).flat_map(|k|
+        save::Decoder::new(&raw,&dict).block::<Part>(&format!("sigma_{k}")).unwrap().actors).collect();
+    assert_eq!(rows.len(),names.len());
+    rows.sort_by_key(|r|r.person_slot);
     assert!(rows.iter().map(|r|(r.person_slot,&r.id)).eq(names.iter().enumerate()));
     assert!(rows.iter().all(|r|r.actor_key==r.id));
 }

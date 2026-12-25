@@ -96,11 +96,15 @@ impl ShardOffers{
 // 读入时还不知道怎样分片，先全部装在一片，restore 再归片并重建索引。
 impl<'de> serde::Deserialize<'de> for Offers{
     fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
-        let rows=crate::index::NameMap::<String,Offer>::deserialize(d)?;
+        crate::index::NameMap::<String,Offer>::deserialize(d).map(Self::from)
+    }
+}
+impl From<crate::index::NameMap<String,Offer>> for Offers{
+    fn from(rows:crate::index::NameMap<String,Offer>)->Self{
         let mut out=Self::default();
         out.at=rows.keys().map(|k|(k.clone(),ShardId(0))).collect();
         out.book.shards.at_mut(ShardId(0)).rows=rows;
-        Ok(out)
+        out
     }
 }
 
@@ -293,6 +297,8 @@ impl Offers{
         Ok(())
     }
 
+    // 一片的挂单，按单号升序。
+    pub(crate) fn in_shard(&self,s:ShardId)->BTreeMap<&String,&Offer>{self.book.shards.at(s).rows.iter().collect()}
     pub fn len(&self)->usize{self.at.len()}
     pub fn is_empty(&self)->bool{self.at.is_empty()}
     pub fn get(&self,k:&str)->Option<&Offer>{self.book.shards.at(*self.at.get(k)?).rows.get(k)}

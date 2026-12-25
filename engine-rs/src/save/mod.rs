@@ -18,7 +18,7 @@ pub(crate) type Blocks=BTreeMap<String,Vec<u8>>;
 
 const MAGIC:&[u8;4]=b"IND2";
 // 规范编码一变就换号，旧档随 engineRulesDigest 一起拒读。
-const CANONICAL:u32=1;
+const CANONICAL:u32=2;
 
 pub(crate) fn engine_rules_digest()->String{digest(format!("{}/canonical-{CANONICAL}",env!("CARGO_PKG_VERSION")))}
 
@@ -79,6 +79,33 @@ impl Package{
         (self.blocks.len()==raw.len()&&manifest::merkle_root(&self.manifest.blocks)==self.manifest.merkle_root
             &&manifest::save_digest(&raw)==self.manifest.save_digest).then_some(raw)
     }
+}
+
+// 换布局、换划分与存读之间的公共对照。全部业务状态按全县规范次序逐项相同，不看片号与片内行序，
+// 另核人口、在手货物、各物总账、事件数与决策数。计数不进存档，两边须同是连续推进的，或同是刚读入的。
+#[cfg(test)]
+pub(crate) fn assert_f0_state_and_behavior_equivalent(a:&crate::game::Game,b:&crate::game::Game,c:&crate::data::County){
+    use serde_json::{json,Value};
+    fn first(at:String,a:&Value,b:&Value)->Option<String>{
+        if a==b{return None;}
+        match (a,b){
+            (Value::Object(x),Value::Object(y))=>x.keys().chain(y.keys()).find_map(|k|first(format!("{at}/{k}"),&a[k],&b[k])).or(Some(at)),
+            (Value::Array(x),Value::Array(y)) if x.len()==y.len()=>x.iter().zip(y).enumerate().find_map(|(i,(x,y))|first(format!("{at}/{i}"),x,y)),
+            _=>Some(at),
+        }
+    }
+    let read=|g:&crate::game::Game|{
+        let mut view=g.f0_view(c);
+        let mut stock=std::collections::BTreeMap::<_,i128>::new();
+        for l in g.ledger().lots(){*stock.entry(&l.resource).or_default()+=l.qty;}
+        view["living"]=json!(g.actors().ids().filter(|&i|!g.actors()[i].lost).count());
+        view["stock"]=json!(stock);
+        view["totals"]=json!(g.ledger().opening_totals(c));
+        view["event_count"]=json!(g.metrics.event_count);
+        view["decisions"]=json!(g.metrics.decisions);
+        view
+    };
+    if let Some(at)=first(String::new(),&read(a),&read(b)){panic!("F0 {}",&at[1..]);}
 }
 
 const DIGITS:&[u8;64]=b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
