@@ -374,14 +374,15 @@ impl Parting{
         self.g=serde_json::from_value(v).unwrap();
         self.g.restore_indexes(&self.c).unwrap();
     }
-    fn give(&mut self,name:&str,qty:i128){
+    fn give(&mut self,name:&str,qty:i128){self.send(name,qty,(self.id.clone(),None));}
+    fn send(&mut self,name:&str,qty:i128,to:(String,Option<String>)){
         use crate::ledger::Leg;
         let mut left=qty;
         let legs:Vec<_>=self.g.ledger().goods().into_iter().flat_map(|(owner,row)|row.iter().map(move |(k,l)|(owner,k,l)))
             .filter(|(_,_,l)|l.resource==name&&l.loose&&l.spendable&&l.place.is_some()).map_while(|(owner,k,l)|{
                 let take=left.min(l.qty);
                 left-=take;
-                (take>0).then(||Leg{from:Source::Lot((*owner).clone(),(*k).clone()),resource:name.to_owned(),qty:take,to:Some((self.id.clone(),None))})
+                (take>0).then(||Leg{from:Source::Lot((*owner).clone(),(*k).clone()),resource:name.to_owned(),qty:take,to:Some(to.clone())})
             }).collect();
         assert_eq!(left,0,"{name}");
         self.g.post(&self.c,&legs).unwrap();
@@ -622,4 +623,39 @@ fn a_short_pantry_comes_before_trade_and_a_full_one_does_not(){
     p.edit(|a|a["recall"]["markets"]=json!([]));
     let (plan,intent)=p.choice(now);
     assert!(p.heads_home(&plan)&&intent.stall.is_empty());
+}
+
+// 两人同时在家，都看得见同一份余货。一人伸手去拿，另一人就不再当它是余货，拿走以后两边都站得住。
+#[test]
+fn relatives_at_home_never_claim_the_same_spare_goods_twice(){
+    use crate::ledger::Leg;
+    let mut p=Parting::empty_handed();
+    let s=p.staple();
+    let a=&p.g.actors()[&p.id];
+    let (house,home)=(a.body.household.first().unwrap().clone(),a.site().clone());
+    let peer=p.g.actors().name(p.peers[0]).to_owned();
+    let qty=p.reserve(&s)*2;
+    assert!(p.pool(&s.name)>=qty);
+    p.send(&s.name,qty,(house.clone(),Some(home)));
+    let spare=|g:&Game,id:&str|{
+        let mut b=g.projected(&p.c,id).unwrap();
+        b.household_enabled=true;
+        assert!(b.stock(s.good)>b.surplus(&s.name));
+        b.surplus(&s.name)
+    };
+    let before=p.at(p.left);
+    let (mine,theirs)=(spare(&before,&p.id),spare(&before,&peer));
+    assert!(mine>0&&theirs>0);
+    let (key,_)=before.ledger().held(&house).find(|(_,l)|l.resource==s.name&&l.place.is_some()&&l.qty>=theirs).expect("家仓里成批的货");
+    let pick=Action::Stow{direction:crate::data::Direction::Pick,owner:house.clone(),key:key.clone(),qty:theirs as i64,to:None};
+    let mut v=serde_json::to_value(&before).unwrap();
+    v["actors"][&peer]["activity"]=json!({"started":p.left,"due":p.left+p.c.parameters.stow_minutes,"action":pick});
+    let mut during:Game=serde_json::from_value(v).unwrap();
+    during.restore_indexes(&p.c).unwrap();
+    let mut after=p.at(p.left);
+    after.post(&p.c,&[Leg{from:Source::Lot(house,key.clone()),resource:s.name.clone(),qty:theirs,to:Some((peer.clone(),None))}]).unwrap();
+    let rest=(mine-theirs).max(0);
+    assert_eq!((spare(&during,&p.id),spare(&after,&p.id)),(rest,rest));
+    // 拿在自己手里的仍是余货，不会一转身又放回去。
+    assert_eq!(spare(&after,&peer),theirs);
 }
