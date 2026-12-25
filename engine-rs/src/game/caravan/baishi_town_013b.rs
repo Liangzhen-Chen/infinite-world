@@ -227,6 +227,7 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
             assert_eq!(g.ledger().opening_totals(&c).unwrap(),total);
             // 下一分钟执行发布者入口，入口内仍照常处理其他居民的真实买单。
             g.minute=now+1;
+            g.deliver_mail(&c,None,&mut None).unwrap();g.embark(&c);g.post_mail(&c);
             g.cancel_wake(g.actors.id(&seller));
         }
         assert!(bought[i]>=2,"test buyer must buy multiple loads of {good}");
