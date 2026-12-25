@@ -1,6 +1,6 @@
 //! 逐簇严格隔离与划片无关的验收。期望值一律由另一种划分、另一种先后或全县一处推出，不取现有输出。
 use super::*;
-use crate::{game::Game,index::Person,ledger::{Leg,Source},save::assert_f0_state_and_behavior_equivalent as same,
+use crate::{game::{Action,Game},index::Person,ledger::{Leg,Source},save::assert_f0_state_and_behavior_equivalent as same,
     shard::{legal_shard_partitions,merged_shard_partition,shell::{return_component_shells,take_component_shell,LocalGameShell},tests::world,ShardMap,CROSS_CLUSTER_VIOLATION},view::Selection};
 use std::panic::{catch_unwind,AssertUnwindSafe};
 
@@ -30,6 +30,29 @@ fn taps(c:&County)->Vec<(ClusterId,&crate::data::Source)>{
 }
 fn stash(s:&crate::data::Source,owner:&str,place:&str,qty:i64)->Leg{
     Leg{from:Source::Field(s.unit.clone(),s.stock.clone()),resource:s.product.clone(),qty:qty.into(),to:Some((owner.to_owned(),Some(place.to_owned())))}
+}
+// 拿随身的钱换一件货的单。
+fn bid(c:&County,g:&Game,id:&str,minutes:i64)->Option<Selection>{
+    let (key,have)=g.ledger().held(id).find(|(k,l)|c.items[&l.resource].medium&&g.can_pay(c,id,k,l)).map(|(k,l)|(k.clone(),l.resource.clone()))?;
+    let want=c.items.iter().find(|(k,it)|it.trade&&!it.medium&&**k!=have)?.0.clone();
+    let mut offer=Selection{lot:Some((id.to_owned(),key)),..Default::default()};
+    offer.targets.insert("want".into(),want);
+    offer.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),minutes)]);
+    Some(offer)
+}
+// 同处一地、互不同户的两人，前一位手头有钱。另有一处远在别的片。
+fn pair(c:&County,g:&Game)->([String;2],Person){
+    let ids:Vec<_>=g.actors().ids().filter(|&i|g.actors()[i].able(c)).collect();
+    let (a,b)=ids.iter().find_map(|&a|{
+        bid(c,g,g.actors().name(a),1)?;
+        ids.iter().find(|&&b|a!=b&&g.actors()[a].location()==g.actors()[b].location()&&!g.actors()[a].shares_household(&g.actors()[b])).map(|&b|(a,b))
+    }).expect("two neighbours under one roof");
+    let far=*ids.iter().find(|&&i|g.actors().shard_of(i)!=g.actors().shard_of(a)).unwrap();
+    ([a,b].map(|i|g.actors().name(i).to_owned()),far)
+}
+fn send_away(c:&County,g:&mut Game,id:&str,beside:Person){
+    let (place,pos)=(g.actors()[beside].site().clone(),g.actors()[beside].pos().clone());
+    g.land(c,id,place,pos,None);
 }
 fn load(s:&crate::data::Source,owner:&str,qty:i64)->Leg{stash(s,owner,&s.unit,qty)}
 
@@ -348,12 +371,8 @@ fn listings_and_agreements_lapse_on_time_where_nobody_stirs(){
     let span=c.parameters.expiry;
     let id=c.residents.keys().find(|id|{
         if !g.actors()[id.as_str()].able(&c){return false;}
-        let Some((key,have))=g.ledger().held(id).find(|(k,l)|c.items[&l.resource].medium&&g.can_pay(&c,id.as_str(),k,l)).map(|(k,l)|(k.clone(),l.resource.clone())) else{return false};
+        let Some(offer)=bid(&c,&g,id,span) else{return false};
         let Some((point,goods))=g.commission_sources(&c,&g.perceive(&c,id)).into_iter().next() else{return false};
-        let want=c.items.iter().find(|(k,it)|it.trade&&!it.medium&&**k!=have).unwrap().0.clone();
-        let mut offer=Selection{lot:Some((id.to_string(),key)),..Default::default()};
-        offer.targets.insert("want".into(),want);
-        offer.numbers.extend([("qty".into(),1),("wantQty".into(),1),("minutes".into(),span)]);
         let mut deal=Selection::default();
         deal.targets.extend([("source".into(),point),("want".into(),goods[0].clone())]);
         deal.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),span+1),("duration".into(),c.day)]);
@@ -419,4 +438,62 @@ fn a_forgotten_witness_leaves_every_event_window(){
         return_component_shells(&mut g,&c,&mut shells);
         assert_eq!((seen(&g,&me),seen(&g,&other)),if round==0{(1,1)}else{(0,2)});
     }
+}
+
+// 收货人做完手头的事，会看看承约人是否已等在这里。承约人还在远处，就当没来，既不去读他，也不叫醒他。
+#[test]
+fn finishing_a_task_ignores_a_worker_who_is_still_far_away(){
+    let run=|shell:bool|{
+        let (c,mut g)=world(0,0);
+        let parts=compute_exec_components(&c.clusters,&c.shard_map);
+        let ([maker,worker],far)=pair(&c,&g);
+        // 不指明产地的约没有采集一步，接下就只等交货。
+        let mut deal=Selection::default();
+        deal.targets.insert("want".into(),c.items.iter().find(|(_,it)|it.trade&&!it.medium).unwrap().0.clone());
+        deal.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+        let key=g.mutate_obligation(&c,&maker,"obligation.post",&deal).unwrap()["id"].as_str().unwrap().to_owned();
+        let mut accept=Selection::default();
+        accept.targets.insert("id".into(),key.clone());
+        g.mutate_obligation(&c,&worker,"obligation.accept",&accept).unwrap();
+        send_away(&c,&mut g,&worker,far);
+        let before=serde_json::to_value(&g.actors()[worker.as_str()]).unwrap();
+        let end=g.minute+1;
+        g.begin(&c,maker.as_str(),Action::Wait,end).unwrap();
+        g.minute=end;
+        if shell{
+            let home=c.clusters.of(g.actors()[maker.as_str()].location());
+            let mut shells=board(&c,&mut g,&parts);
+            let shell=&mut shells[part_of(&c,&parts,home)];
+            enter(&c,shell,home);
+            shell.game.settle(&c,maker.as_str()).unwrap();
+            return_component_shells(&mut g,&c,&mut shells);
+        }else{g.settle(&c,maker.as_str()).unwrap();}
+        assert!(g.actors()[maker.as_str()].activity().is_none());
+        assert!(g.personal_agreements(&maker).any(|r|r.id==key&&r.status=="active"));
+        assert_eq!(serde_json::to_value(&g.actors()[worker.as_str()]).unwrap(),before);
+        g.verify_invariants(&c).unwrap();
+        g.blocks(&c).unwrap()
+    };
+    assert!(run(true)==run(false));
+}
+
+// 挂单人已去了远处，单还留在原地。应单的人得到的回话与全县一处时一样。
+#[test]
+fn answering_a_listing_whose_maker_left_reports_them_away(){
+    let (c,mut g)=world(0,0);
+    let parts=compute_exec_components(&c.clusters,&c.shard_map);
+    let ([maker,viewer],far)=pair(&c,&g);
+    let offer=bid(&c,&g,&maker,c.parameters.expiry).unwrap();
+    g.trade(&c,&maker,"offer.post",&offer).unwrap();
+    let mut accept=Selection::default();
+    accept.targets.insert("offer".into(),g.offers().keys().next().unwrap().clone());
+    send_away(&c,&mut g,&maker,far);
+    let whole=g.trade(&c,&viewer,"offer.accept",&accept).unwrap_err();
+    let home=c.clusters.of(g.actors()[viewer.as_str()].location());
+    let mut shells=board(&c,&mut g,&parts);
+    let shell=&mut shells[part_of(&c,&parts,home)];
+    enter(&c,shell,home);
+    let local=shell.game.trade(&c,&viewer,"offer.accept",&accept).unwrap_err();
+    return_component_shells(&mut g,&c,&mut shells);
+    assert_eq!((whole,local),("why_maker_away","why_maker_away"));
 }

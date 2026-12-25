@@ -407,7 +407,10 @@ impl Ledger {
             shard.issued.renumber(&renamed);
             shard.watchers.renumber(&renamed);
         }
-        for owner in touched{self.packed.get_mut().remove(self.owners.name(owner));}
+        // 外壳里算好的装载留给原主，这一户若随后又被别的外壳动过，照样作废。
+        let packed=self.packed.get_mut();
+        for owner in touched{packed.remove(self.owners.name(owner));}
+        for (owner,rows) in shell.packed.get_mut().drain(){packed.entry(owner).or_default().extend(rows);}
         self.shards.reclaim(&mut shell.shards);
         self.ids.merge_local_slice(std::mem::take(&mut shell.ids));
     }

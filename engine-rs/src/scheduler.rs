@@ -138,7 +138,7 @@ impl Game{
         }
     }
 
-    fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Fault>{
+    fn round(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         let now=self.minute;
         let names=self.names().clone();
         let sort=crate::phases::Phase::Order.start();
@@ -160,12 +160,12 @@ impl Game{
         };
         let mut order=sort_order(order);
         drop(sort);
-        let mut faults=Vec::new();
+        let mut faults:Vec<(String,Step,Refusal)>=Vec::new();
         let mut ended=vec![false;order.len()];
         let mut handing=false;
         for phase in ["settle","decide"]{
             // 恰在截止分钟做完的先交工，再关闭到期的约。随后决策的人看到的是关闭后的约和退回的报酬。
-            if phase=="decide"{self.expire_agreements(c).map_err(|cause|Fault{step:self.step_now(),cause})?;}
+            if phase=="decide"{self.expire_agreements(c)?;}
             for (k,&(tie,i)) in order.iter().enumerate(){
                 self.mark(||if phase=="settle"{Step::Settle(tie)}else{Step::Decide(tie)});
                 let id=&names[i.0];
@@ -176,7 +176,7 @@ impl Game{
                     ended[k]=true;
                 }else if a.activity().is_some() || a.lost || a.autonomous.is_none()
                     || !(ended[k]||hearing.contains(&i)||a.alarm_time().is_some_and(|w|w<=now))
-                    || faults.iter().any(|(who,_)|who==id){continue;}
+                    || faults.iter().any(|(who,..)|who==id){continue;}
                 if phase=="decide"{
                     if ended[k]{self.metrics.due+=1;}
                     else if a.alarm_time().is_some_and(|w|w<=now){self.metrics.alarm+=1;}
@@ -187,11 +187,10 @@ impl Game{
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
                         self.event(c,id,phase,cause);
-                        let fault=Fault{step:self.step_now(),cause};
-                        if cause=="Panic"{return Err(fault);}
+                        if cause=="Panic"{return Err(cause);}
                         // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
-                        self.release(c,id,watch,settled).map_err(|cause|Fault{step:self.step_now(),cause})?;
-                        faults.push((id.clone(),fault));
+                        self.release(c,id,watch,settled)?;
+                        faults.push((id.clone(),self.step_now(),cause));
                     }
                     _=>{
                         if let Err(reason)=out{
@@ -203,7 +202,7 @@ impl Game{
                         if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
-                if self.ledger().revision_vector()!=version{self.check_dependencies(c,watch,settled).map_err(|cause|Fault{step:self.step_now(),cause})?;}
+                if self.ledger().revision_vector()!=version{self.check_dependencies(c,watch,settled)?;}
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
@@ -217,14 +216,17 @@ impl Game{
             }
         }
         // 仅撤掉故障者当前唤醒。保留自主起点，之后仍能由交易、消息或复生唤醒，不安排定时重试。
-        for (id,_) in &faults {self.cancel_wake(self.actors().id(id));}
-        faults.into_iter().next().map_or(Ok(()),|(_,fault)|Err(fault))
+        for (id,..) in &faults {self.cancel_wake(self.actors().id(id));}
+        // 报最早的一处，步骤也停回那一处。
+        let Some((_,step,cause))=faults.into_iter().next() else{return Ok(())};
+        self.mark(||step);
+        Err(cause)
     }
 
     // 外壳里的一分钟：先撤过期的单，再逐人过节拍，最后同刻结算与决策。只推进在手且在当前簇的人。
     pub(crate) fn pass_minute(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Fault>{
         self.tick(c,watch,settled,tick_in_progress).map_err(|cause|Fault{step:self.step_now(),cause})?;
-        let done=self.round(c,watch,settled);
+        let done=self.round(c,watch,settled).map_err(|cause|Fault{step:self.step_now(),cause});
         // 有人结算出错，同刻该动身的人照样动身。
         self.mark(||Step::Embark);
         if done.as_ref().err().is_none_or(|fault|fault.cause!="Panic"){self.embark(c);}

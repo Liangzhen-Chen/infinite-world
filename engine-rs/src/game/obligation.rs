@@ -721,6 +721,8 @@ impl Game{
         if self.obligations.is_empty(){return;}
         let waiting:Vec<_>=self.obligations.receiving(id).filter_map(|r|{
             let who=r.counterparty.as_deref()?;
+            // 还在别处的人没有等在这里。
+            self.actors.nearby(self.actors.id(who))?;
             self.delivery_ready(c,who,r).is_ok().then(||who.to_owned())
         }).collect();
         for peer in waiting{self.wake(&peer,self.minute+1);}

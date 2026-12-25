@@ -738,8 +738,8 @@ impl Game {
     }
     fn face_to_face(&self,c:Option<&County>,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors()[id];
-        let other=&self.actors()[peer];
         if id==peer{return Err("why_not_same_place");}
+        let Some(other)=self.actors().nearby(peer) else{return Err("why_maker_away")};
         if !other.visible_at(me.site()){return Err("why_maker_away");}
         if me.busy(){return Err("E-ACT-BUSY");}
         if other.busy(){return Err("why_maker_busy");}
