@@ -1,6 +1,6 @@
 //! 逻辑分片。一片由若干地点组成，片内状态由各门面按片号分槽持有，同一份东西只在一片。
 //! 眼下仍由单线程推进，怎么划分都不改变结算与存档。
-use crate::{body::Table,data::County,game::{regrowth::Progress,Actor},index::{Good,NameMap,Person,Site}};
+use crate::{body::Table,data::County,game::{regrowth::Progress,Actor},index::{Good,NameMap,Person,Site},ledger::Refusal};
 use std::{collections::{BTreeMap,BTreeSet},iter::Peekable,sync::Arc};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
@@ -48,6 +48,8 @@ struct Partition{
     // 地名，以及县外货仓与聚落户头这些不是地点的户名所挂靠的地点。只查不遍历。
     sites:NameMap<String,Site>,
     anchors:NameMap<String,Site>,
+    // 有存量却没有自己地点的水源，随头一处够得着它的地点归片。
+    springs:NameMap<String,Site>,
 }
 impl ShardMap{
     // 分片表写明时照表装载。没有表就同镇归一片，不属于任何镇的地点各自成片。片号按片名升序。
@@ -68,9 +70,13 @@ impl ShardMap{
                 groups
             }
         };
-        Self::build(&c.geo.names,groups,anchors)
+        let mut springs=NameMap::default();
+        for site in (0..c.geo.names.len()).map(Site){
+            for unit in c.geo.reach(site).map(|s|&s.unit).filter(|&unit|!c.geo.by_name.contains_key(unit)){springs.entry(unit.clone()).or_insert(site);}
+        }
+        Self::build(&c.geo.names,groups,anchors,springs)
     }
-    fn build(names:&[String],groups:Table<Vec<String>>,anchors:Vec<(String,String)>)->Result<Self,String>{
+    fn build(names:&[String],groups:Table<Vec<String>>,anchors:Vec<(String,String)>,springs:NameMap<String,Site>)->Result<Self,String>{
         let sites:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Site(i))).collect();
         let mut owner=vec![None;names.len()];
         let (mut shard_sites,mut shard_names)=(vec![],vec![]);
@@ -92,7 +98,7 @@ impl ShardMap{
             let &site=sites.get(&place).ok_or_else(||format!("unknown anchor {name}"))?;
             Ok((name,site))
         }).collect::<Result<_,String>>()?;
-        Ok(Self(Arc::new(Partition{site_to_shard,shard_sites,shard_names,site_names:names.to_vec(),sites,anchors})))
+        Ok(Self(Arc::new(Partition{site_to_shard,shard_sites,shard_names,site_names:names.to_vec(),sites,anchors,springs})))
     }
     pub(crate) fn len(&self)->usize{self.0.shard_names.len().max(1)}
     // 一片所辖的地点，供按片推进时取用。
@@ -101,7 +107,9 @@ impl ShardMap{
     // 编号或地名坏了归到首片，由整盘核验报出。
     pub(crate) fn at(&self,site:Site)->ShardId{self.0.site_to_shard.get(site.0).copied().unwrap_or(ShardId(0))}
     pub(crate) fn site(&self,name:&str)->Option<Site>{self.0.sites.get(name).copied()}
-    pub(crate) fn of(&self,name:&str)->ShardId{self.site(name).map_or(ShardId(0),|site|self.at(site))}
+    // 地点或存量单元落在哪处。
+    pub(crate) fn spot(&self,name:&str)->Option<Site>{self.site(name).or_else(||self.0.springs.get(name).copied())}
+    pub(crate) fn of(&self,name:&str)->ShardId{self.spot(name).map_or(ShardId(0),|site|self.at(site))}
     pub(crate) fn name(&self,site:Site)->&String{&self.0.site_names[site.0]}
     pub(crate) fn anchor(&self,name:&str)->Option<Site>{self.0.anchors.get(name).copied()}
 }
@@ -124,50 +132,111 @@ pub(crate) fn legal_shard_partitions(c:&County,k:u32,seed:u64)->ShardMap{
     }
     let groups=groups.into_iter().map(|places|(places.iter().min().unwrap().clone(),places)).collect();
     let anchors=c.shard_map.0.anchors.iter().map(|(name,site)|(name.clone(),names[site.0].clone())).collect();
-    ShardMap::build(names,groups,anchors).expect("legal partition")
+    ShardMap::build(names,groups,anchors,c.shard_map.0.springs.clone()).expect("legal partition")
 }
 
 // 门面内的分片槽，各片的唯一属主。借走期间槽位为空，此时读写该片即是错误。
-pub(crate) struct Shards<T>{map:ShardMap,slots:Vec<Option<T>>}
+pub(crate) struct Shards<T>{
+    map:ShardMap,
+    slots:Vec<Option<T>>,
+    // 外壳里的一份，只装借来的几片。逐片遍历跳过空槽，点名要不在手的片即是越界。
+    part:bool,
+    // 严格隔离时，手里的片也只许动用当前簇的地点。
+    scope:Option<Arc<[bool]>>,
+}
 impl<T:Default> Default for Shards<T>{
     fn default()->Self{Self::open(ShardMap::default())}
 }
 impl<T:Default> Shards<T>{
     pub(crate) fn open(map:ShardMap)->Self{
         let slots=(0..map.len()).map(|_|Some(T::default())).collect();
-        Self{map,slots}
+        Self{map,slots,part:false,scope:None}
     }
 }
 impl<T> Shards<T>{
     pub(crate) fn map(&self)->&ShardMap{&self.map}
-    pub(crate) fn at(&self,s:ShardId)->&T{self.slots[s.0 as usize].as_ref().expect("shard on loan")}
-    pub(crate) fn at_mut(&mut self,s:ShardId)->&mut T{self.slots[s.0 as usize].as_mut().expect("shard on loan")}
-    pub(crate) fn iter(&self)->impl Iterator<Item=&T>{self.slots.iter().map(|s|s.as_ref().expect("shard on loan"))}
-    pub(crate) fn iter_mut(&mut self)->impl Iterator<Item=&mut T>{self.slots.iter_mut().map(|s|s.as_mut().expect("shard on loan"))}
+    #[inline]
+    pub(crate) fn at(&self,s:ShardId)->&T{
+        match &self.slots[s.0 as usize]{Some(shard)=>shard,None=>absent(self.part,s)}
+    }
+    #[inline]
+    pub(crate) fn at_mut(&mut self,s:ShardId)->&mut T{self.with_map(s).1}
+    pub(crate) fn iter(&self)->impl Iterator<Item=&T>{
+        self.slots.iter().filter_map(|s|{assert!(self.part||s.is_some(),"shard on loan");s.as_ref()})
+    }
+    pub(crate) fn iter_mut(&mut self)->impl Iterator<Item=&mut T>{
+        let part=self.part;
+        self.slots.iter_mut().filter_map(move |s|{assert!(part||s.is_some(),"shard on loan");s.as_mut()})
+    }
     pub(crate) fn drain(self)->impl Iterator<Item=T>{self.slots.into_iter().map(|s|s.expect("shard on loan"))}
-    pub(crate) fn with_map(&mut self,s:ShardId)->(&ShardMap,&mut T){(&self.map,self.slots[s.0 as usize].as_mut().expect("shard on loan"))}
+    #[inline]
+    pub(crate) fn with_map(&mut self,s:ShardId)->(&ShardMap,&mut T){
+        match &mut self.slots[s.0 as usize]{Some(shard)=>(&self.map,shard),None=>absent(self.part,s)}
+    }
     // 借走或不存在的片返回空，由调用方拒绝。
     pub(crate) fn get(&self,s:ShardId)->Option<&T>{self.slots.get(s.0 as usize)?.as_ref()}
     pub(crate) fn get_mut(&mut self,s:ShardId)->Option<&mut T>{self.slots.get_mut(s.0 as usize)?.as_mut()}
-    pub(crate) fn all_home(&self)->bool{self.slots.iter().all(Option::is_some)}
+    pub(crate) fn all_home(&self)->bool{!self.part&&self.slots.iter().all(Option::is_some)}
+    pub(crate) fn is_part(&self)->bool{self.part}
+    // 在手的片号，升序。
+    pub(crate) fn held(&self)->impl Iterator<Item=ShardId>+use<'_,T>{
+        self.slots.iter().enumerate().filter(|r|r.1.is_some()).map(|(k,_)|ShardId(k as u32))
+    }
     // 整片取走与放回，供按片推进时移交所有权。
     pub(crate) fn take(&mut self,s:ShardId)->T{self.slots[s.0 as usize].take().expect("shard on loan")}
-    // 空门面还不知道怎样分片，放进哪一号就补到哪一号，补出的槽都空着。
     pub(crate) fn restore(&mut self,s:ShardId,shard:T){
-        let k=s.0 as usize;
-        if self.slots.len()<=k{self.slots.resize_with(k+1,||None);}
-        assert!(self.slots[k].replace(shard).is_none(),"shard already home");
+        assert!(self.slots[s.0 as usize].replace(shard).is_none(),"shard already home");
     }
     // 分出一份只装指定几片的同名容器，其余槽位空着。
     pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
-        let mut out=Self{map:self.map.clone(),slots:self.slots.iter().map(|_|None).collect()};
+        let mut out=Self{map:self.map.clone(),slots:self.slots.iter().map(|_|None).collect(),part:true,scope:None};
         for &s in shards{out.restore(s,self.take(s));}
         out
+    }
+    pub(crate) fn reclaim(&mut self,mut out:Self){
+        for (k,shard) in out.slots.iter_mut().enumerate(){
+            if let Some(shard)=shard.take(){self.restore(ShardId(k as u32),shard);}
+        }
+    }
+    pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){self.scope=sites;}
+    pub(crate) fn is_confined(&self)->bool{self.scope.is_some()}
+    // 地点在当前簇以内。片在不在手另看槽位。
+    pub(crate) fn covers(&self,site:Site)->bool{self.scope.as_ref().is_none_or(|sites|sites[site.0])}
+    // 写入前逐处核对。没有对应地点的归首片，与 of 同口径。
+    pub(crate) fn admit(&self,site:Option<Site>)->Result<(),Refusal>{
+        let s=site.map_or(ShardId(0),|site|self.map.at(site));
+        let ok=self.get(s).is_some()&&site.is_none_or(|site|self.covers(site));
+        debug_assert!(ok,"{CROSS_CLUSTER_VIOLATION} {site:?}");
+        if ok{Ok(())}else{Err(CROSS_CLUSTER_VIOLATION)}
+    }
+    // 按地点取片。簇外的地点与不在手的片一样，读了就停下。
+    pub(crate) fn here(&self,place:&str)->&T{
+        let site=self.map.spot(place);
+        assert!(site.is_none_or(|site|self.covers(site)),"{CROSS_CLUSTER_VIOLATION} {place}");
+        self.at(site.map_or(ShardId(0),|site|self.map.at(site)))
+    }
+}
+#[cold]
+#[inline(never)]
+fn absent(part:bool,s:ShardId)->!{panic!("{} {s:?}",if part{CROSS_CLUSTER_VIOLATION}else{"shard on loan"})}
+
+// 借出期间共看的底本。原主把可写的一份收在这里，外壳的改动各自另记，全部松手后原主取回再补入。
+pub(crate) struct Loan<T>(Option<Arc<T>>);
+impl<T> Default for Loan<T>{fn default()->Self{Self(None)}}
+impl<T> Loan<T>{
+    #[inline]
+    pub(crate) fn get(&self)->Option<&T>{self.0.as_deref()}
+    pub(crate) fn lend(&mut self,own:impl FnOnce()->T)->Self{
+        Self(Some(self.0.get_or_insert_with(||Arc::new(own())).clone()))
+    }
+    pub(crate) fn drop_copy(&mut self){self.0=None;}
+    pub(crate) fn recall(&mut self)->Option<T>{
+        Some(Arc::try_unwrap(self.0.take()?).unwrap_or_else(|_|panic!("directory on loan")))
     }
 }
 
 // 一户或一人的行分别落在哪几片，各有几行。按片号升序，绝大多数只有一片，首片就地存放，取用不必再跳一次。
-#[derive(Default,PartialEq)]
+#[derive(Clone,Default,PartialEq)]
 pub(crate) struct Spread{first:Option<(ShardId,usize)>,rest:Vec<(ShardId,usize)>}
 impl Spread{
     pub(crate) const EMPTY:Self=Self{first:None,rest:vec![]};
@@ -190,6 +259,7 @@ impl Spread{
             if self.rest[i].1==0{self.rest.remove(i);}
         }
     }
+    pub(crate) fn has(&self,s:ShardId)->bool{self.iter().any(|x|x==s)}
     pub(crate) fn is_empty(&self)->bool{self.first.is_none()}
     pub(crate) fn split(&self)->(Option<ShardId>,&[(ShardId,usize)]){(self.first.map(|r|r.0),&self.rest)}
     pub(crate) fn iter(&self)->impl Iterator<Item=ShardId>+use<'_>{self.first.iter().chain(&self.rest).map(|r|r.0)}
@@ -447,13 +517,13 @@ impl ShardState{
 const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardState>();assert_sync::<ShardActors>();};
 
 #[cfg(test)]
-mod tests{
+pub(crate) mod tests{
     use super::*;
     use crate::{day0::Day0,game::{Action,Game},ledger::{Leg,Source},view::Selection};
     use std::path::Path;
 
     // k 为零用正式划分，否则随机分成 k 片。
-    pub(super) fn world(k:u32,seed:u64)->(County,Game){
+    pub(crate) fn world(k:u32,seed:u64)->(County,Game){
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let mut c=County::take(&mut day).unwrap();
         if k>0{c.shard_map=legal_shard_partitions(&c,k,seed);}

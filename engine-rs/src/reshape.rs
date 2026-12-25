@@ -17,8 +17,8 @@ impl Reshape {
     pub(crate) fn key(&self)->&str{&self.key}
     pub fn short(&self,i:usize,have:i64)->bool{have<self.target[i]}
     fn have(&self,c:&County,g:&Game)->[i64;2]{
-        resources(c).map(|r|g.ledger().held(c.reshape["root"].as_str().unwrap())
-          .find(|(_,l)|l.key==self.key && l.resource==r).map_or(0,|(_,l)|l.qty as i64))
+        let (root,purpose)=(c.reshape["root"].as_str().unwrap(),c.reshape["matter"]["purpose"].as_str().unwrap());
+        resources(c).map(|r|g.ledger().lot(root,&format!("{purpose}/{r}/{}",self.key)).map_or(0,|l|l.qty as i64))
     }
     pub fn shown(&self,c:&County,g:&Game,place:&str)->Value{
         let have=self.have(c,g);
@@ -104,7 +104,7 @@ impl Game{
             rows.push(Material{leg:Leg{from,resource:resource.into(),qty,to:None},grams,water:grams*wet as i128});
         };
         for owner in &r.owners {
-            for (k,l) in self.ledger().held(owner).filter(|(_,l)|l.spendable&&l.place.as_ref()==Some(a.site())){
+            for (k,l) in self.ledger().within(owner,a.site()).filter(|(_,l)|l.spendable&&l.place.is_some()){
                 collect(Source::Lot(owner.clone(),k.clone()),&l.resource,l.qty,false);
             }
         }

@@ -222,6 +222,8 @@ pub struct County {
     // 地点怎样归片。编译一次，只读共用。
     #[serde(skip)]
     pub(crate) shard_map: crate::shard::ShardMap,
+    #[serde(skip)]
+    pub(crate) clusters: crate::cluster::ClusterGraph,
     pub inventory: Vec<Lot>,
     pub abandoned: std::collections::BTreeSet<String>,
     pub items: crate::index::Roster<Item>,
@@ -333,6 +335,7 @@ impl County {
             }
         }
         c.geo=crate::index::Geography::compile(&c);
+        c.clusters=crate::cluster::ClusterGraph::compile(&c);
         c.shard_map=crate::shard::ShardMap::compile(&c,day.rules.get("shards"),borders)?;
         c.products=crate::index::Products::compile(&c);
         if c.sources.values().flatten().any(|s|!c.products.id.contains_key(&s.product)){

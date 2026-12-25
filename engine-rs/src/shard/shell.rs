@@ -8,7 +8,15 @@ pub(crate) struct ExecComponentId(pub u32);
 // 互不相交的一组片，以及落在这些片上的耦合簇。片号升序不重。
 pub(crate) struct ExecComponent{pub id:ExecComponentId,pub shards:Vec<ShardId>,pub clusters:Vec<u32>}
 impl ExecComponent{
-    // 全县并作一个分量、一个簇。
+    // 几个分量并作一个推进。
+    pub(crate) fn join(parts:Vec<Self>)->Self{
+        let mut out=Self{id:ExecComponentId(0),shards:vec![],clusters:vec![]};
+        for part in parts{out.shards.extend(part.shards);out.clusters.extend(part.clusters);}
+        out.shards.sort_unstable();
+        out.clusters.sort_unstable();
+        out
+    }
+    #[cfg(test)]
     pub(crate) fn whole(shards:usize)->Self{
         Self{id:ExecComponentId(0),shards:(0..shards as u32).map(ShardId).collect(),clusters:vec![0]}
     }
@@ -40,19 +48,23 @@ pub(crate) fn take_component_shell(parent:&mut Game,c:&County,comp:&ExecComponen
 // 归还的次序不看完工先后：片按分量号归还，事件按 (簇号, 局部次序) 并入后统一裁窗。壳留空待用。
 pub(crate) fn return_component_shells(parent:&mut Game,c:&County,shells:&mut [LocalGameShell]){
     shells.sort_unstable_by_key(|s|s.component);
+    for shell in shells.iter_mut(){shell.game.drop_base();}
+    parent.recall();
     let mut logs=vec![];
+    let mut agreed=false;
     for LocalGameShell{game,owned_shards,cluster,..} in shells{
         if game.is_partial(){
             logs.push((*cluster,std::mem::take(&mut game.events)));
             absorb(&mut parent.metrics,std::mem::take(&mut game.metrics));
         }
-        parent.reclaim(game,owned_shards);
+        agreed|=parent.reclaim(game,owned_shards);
     }
     logs.sort_by_key(|row|row.0);
     for (_,mut log) in logs{
         for row in std::mem::take(&mut *log){parent.events.log(row,c.day as usize);}
     }
     assert!(parent.all_home(),"shard still on loan");
+    if agreed{parent.trim_agreements(c);}
 }
 
 // 诊断开关随外壳走，计数从零记起。
@@ -104,7 +116,7 @@ impl Drop for ShellReturnGuard<'_>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::{index::{Person,Population},ledger::Refusal,shard::{tests::world,CROSS_CLUSTER_VIOLATION}};
+    use crate::{game::Action,index::{Person,Population},ledger::{Leg,Refusal,Source},shard::{tests::world,CROSS_CLUSTER_VIOLATION}};
     use serde_json::json;
     use std::{collections::BTreeSet,panic::{catch_unwind,AssertUnwindSafe},sync::{Arc,Barrier}};
 
@@ -201,7 +213,7 @@ mod tests{
         let [near,far]=halves(&c,&g);
         let (mine,theirs)=(people(&c,&g,&near),people(&c,&g,&far));
         let (me,peer)=(mine[0],theirs[0]);
-        let name=g.actors().name(peer).to_owned();
+        let (name,mine_name)=(g.actors().name(peer).to_owned(),g.actors().name(me).to_owned());
         let house=g.actors()[me].body.household[0].clone();
         let mut shell=take_component_shell(&mut g,&c,&near,true);
         let local=&mut shell.game;
@@ -215,8 +227,19 @@ mod tests{
         }
         // 户号本来就不是人，照常查无此人。
         assert!(local.actors().find(&house).is_none()&&local.actors().find("nobody").is_none());
-        // 全县目录不在手上，结算须明确拒绝，不能当成名下没有货。
-        assert_eq!(local.settle(&c,local.actors().name(me).to_owned().as_str()).unwrap_err(),CROSS_CLUSTER_VIOLATION);
+        // 本分量内照常开工、结算、过账，伸手到分量外的一律拒绝。
+        let place=|comp:&ExecComponent|c.sources.values().flatten().find(|s|comp.shards.contains(&c.shard_map.of(&s.unit))&&s.qty.parse::<i128>().is_ok_and(|n|n>1)).unwrap();
+        let take=|from:&crate::data::Source,at:&str|Leg{from:Source::Field(from.unit.clone(),from.stock.clone()),resource:from.product.clone(),qty:1,to:Some((house.clone(),Some(at.to_owned())))};
+        let (here,away)=(place(&near),place(&far));
+        let end=local.minute+1;
+        local.begin(&c,mine_name.as_str(),Action::Wait,end).unwrap();
+        local.minute=end;
+        local.settle(&c,mine_name.as_str()).unwrap();
+        assert!(local.actors()[me].activity().is_none());
+        local.post(&c,&[take(here,&here.unit)]).unwrap();
+        for leg in [take(away,&here.unit),take(here,&away.unit)]{assert!(refused(||local.post(&c,&[leg])));}
+        // 时钟由原主推进，外壳只跟着走。
+        g.minute=end;
         return_component_shells(&mut g,&c,&mut [shell]);
 
         // 同一片里还有别的簇时，只许动用当前簇地点上的人。

@@ -111,9 +111,18 @@ pub struct Population{
     // 外壳里的跨片落位，依次为谁、从哪片、到哪片。归还时据此改原表。
     local_shard_moves:Vec<(Person,ShardId,ShardId)>,
     shell:bool,
-    // 开启后，片内也只许动用当前簇所辖地点上的人。
+    // 开启后，片内也只许动用当前簇所辖地点上的人与物。
     strict_isolation:bool,
-    active_cluster_sites:Option<Arc<[bool]>>,
+    // 只读户籍表，按人物编号排。各外壳共看，只在全员在手的分钟屏障上更新，看不见的人一律以它为准。
+    register:Arc<Vec<Residence>>,
+    // 户籍有变、表上还没更新的人。
+    moved_house:Vec<Person>,
+}
+// 一人眼下属于哪些户，是否已故。
+#[derive(Clone)]
+struct Residence{houses:Vec<String>,lost:bool}
+impl Residence{
+    fn of(a:&Actor)->Self{Self{houses:a.body.household.clone(),lost:a.lost}}
 }
 // 还没有人的空位。哪一片都对不上，误取即拒。
 const NOWHERE:Seat=Seat{shard:ShardId(u32::MAX),row:0};
@@ -149,19 +158,25 @@ impl Population{
         rows.sort_unstable_by_key(|r|r.0);
         rows
     }
-    fn active(&self,a:&Actor)->bool{self.active_cluster_sites.as_ref().is_none_or(|sites|sites[a.location().0])}
+    // 在手且在当前簇的人。不在的必在别处，由调用方按看不见处理，不算越界。
+    #[inline]
+    pub(crate) fn nearby(&self,i:Person)->Option<&Actor>{
+        let seat=self.seats[i.0];
+        self.shards.get(seat.shard).map(|shard|shard.at(seat.row)).filter(|a|!self.shards.is_confined()||self.shards.covers(a.location()))
+    }
+    // 在手的人，按编号升序。
+    pub(crate) fn aboard(&self)->impl Iterator<Item=Person>+use<>{
+        let mut all:Vec<_>=if self.shards.is_part(){self.shards.iter().flat_map(ShardActors::people).copied().collect()}else{self.ids().collect()};
+        if self.shards.is_part(){all.sort_unstable();}
+        all.into_iter()
+    }
     #[inline]
     pub(crate) fn try_actor(&self,i:Person)->Result<&Actor,Refusal>{
-        let seat=self.seats[i.0];
-        if let Some(shard)=self.shards.get(seat.shard){
-            let a=shard.at(seat.row);
-            if !self.strict_isolation||self.active(a){return Ok(a);}
-        }
-        Err(denied(self.name(i)))
+        self.nearby(i).ok_or_else(||denied(self.name(i)))
     }
     #[inline]
     pub(crate) fn try_actor_mut(&mut self,i:Person)->Result<&mut Actor,Refusal>{
-        if self.strict_isolation{self.try_actor(i)?;}
+        if self.shards.is_confined(){self.try_actor(i)?;}
         let seat=self.seats[i.0];
         if let Some(shard)=self.shards.get_mut(seat.shard){return Ok(shard.at_mut(seat.row));}
         Err(denied(&self.names[i.0]))
@@ -187,8 +202,28 @@ impl Population{
             seats[i.0]=Seat{shard,row:self.shards.at_mut(shard).push(i,actor)};
         }
     }
+    // 户籍或生死有变。还没有外壳看过户籍表时不必记。
+    pub(crate) fn note_house(&mut self,i:Person){if !self.register.is_empty(){self.moved_house.push(i);}}
+    fn update_register(&mut self){
+        let known=self.register.len();
+        if known==self.len()&&self.moved_house.is_empty(){return;}
+        let mut rows=std::mem::take(&mut self.register);
+        let all=Arc::make_mut(&mut rows);
+        for i in std::mem::take(&mut self.moved_house){all[i.0]=Residence::of(&self[i]);}
+        all.extend((known..self.len()).map(|i|Residence::of(&self[Person(i)])));
+        self.register=rows;
+    }
+    // 两人是否同户。看得见的读本人，看不见的读户籍表。
+    pub(crate) fn share_house(&self,a:Person,b:Person)->bool{
+        let houses=|i:Person|self.nearby(i).map_or_else(||self.register[i.0].houses.as_slice(),|a|a.body.household.as_slice());
+        houses(a).iter().any(|h|houses(b).contains(h))
+    }
+    pub(crate) fn is_lost(&self,i:Person)->bool{self.nearby(i).map_or_else(||self.register[i.0].lost,|a|a.lost)}
+
     pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
-        Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),shards:self.shards.lend(shards),
+        // 头一只外壳借走之前全员还在手，此刻即分钟屏障。
+        if self.all_home(){self.update_register();}
+        Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),register:self.register.clone(),shards:self.shards.lend(shards),
             shell:true,strict_isolation:strict,..Self::default()}
     }
     // 整份名册移进外壳与移出。片都在手，不必另备一份登记表。
@@ -196,14 +231,14 @@ impl Population{
     pub(crate) fn disclose(&mut self){
         self.shell=false;
         self.strict_isolation=false;
-        self.active_cluster_sites=None;
         self.local_shard_moves.clear();
     }
     // 只有换过人的片需要重新登记行号。
     pub(crate) fn reclaim(&mut self,shell:Self,shards:&[ShardId]){
-        let Self{seats,shards:mut held,local_shard_moves,..}=shell;
+        let Self{seats,shards:mut held,local_shard_moves,moved_house,..}=shell;
         drop(seats);
         for &s in shards{self.shards.restore(s,held.take(s));}
+        self.moved_house.extend(moved_house);
         if local_shard_moves.is_empty(){return;}
         let seats=Arc::make_mut(&mut self.seats);
         for shard in local_shard_moves.iter().flat_map(|m|[m.1,m.2]).collect::<std::collections::BTreeSet<_>>(){
@@ -211,9 +246,9 @@ impl Population{
         }
     }
     pub(crate) fn all_home(&self)->bool{self.shards.all_home()}
-    // 换到同一外壳里的下一簇。
     #[cfg(test)]
-    pub(crate) fn activate(&mut self,sites:Arc<[bool]>){self.active_cluster_sites=Some(sites);}
+    pub(crate) fn is_strict(&self)->bool{self.strict_isolation}
+    pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){self.shards.confine(sites);}
     #[cfg(test)]
     pub(crate) fn moves(&self)->&[(Person,ShardId,ShardId)]{&self.local_shard_moves}
 }
@@ -354,6 +389,10 @@ impl Geography{
     pub fn source(&self,id:Tap)->(&str,&Source){
         let (site,s)=&self.sources[id.0];
         (self.name(*site),s)
+    }
+    // 在某地伸手可及或亲见的各份存量。
+    pub(crate) fn reach(&self,site:Site)->impl Iterator<Item=&Source>{
+        self.nearby[site.0].iter().chain(&self.direct[site.0]).map(|&tap|self.source(tap).1)
     }
     pub fn stock_source(&self,unit:&str,stock:&str)->Option<&Source>{
         self.stocks.get(unit)?.iter().find(|(k,_)|k==stock).map(|&(_,tap)|self.source(tap).1)

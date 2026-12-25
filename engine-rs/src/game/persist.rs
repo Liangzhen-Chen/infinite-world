@@ -87,7 +87,7 @@ impl TryFrom<GameRow> for Game{
         ledger.ids_mut().resume_deals(numbers).ok_or("duplicate site numbers")?;
         if (offer_seq,next)!=(ledger.ids().total_offer_seq(),ledger.ids().total_obligation_next()){return Err("number totals");}
         let mut g=Self{minute,inputs,offset,birth,actors,seats,created:created.into(),ledger,hearths,abandoned,obligations,offers,events,halt,stopped,
-            fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,partial:false,watch_seat:None,
+            fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,partial:false,folio:Default::default(),cleared:vec![],watch_seat:None,
             travel:Default::default(),weather:Default::default(),scratch:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None};
         g.plant_fields(fields);
@@ -123,7 +123,7 @@ impl Game{
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
         let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths:_,fields_day,abandoned,obligations,offers,
-            events,halt,stopped,metrics:_,panicked:_,partial:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
+            events,halt,stopped,metrics:_,panicked:_,partial:_,folio:_,cleared:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
         let mut out=Encoder::default();
         out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,

@@ -292,8 +292,8 @@ impl Game{
                     let (a,t)=trip(&r.place)?;
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
-                let worker=&self.actors()[r.counterparty.as_deref()?];
-                let met=worker.site()==&r.place&&!worker.away();
+                let worker=self.actors().id(r.counterparty.as_deref()?);
+                let met=self.actors().nearby(worker).is_some_and(|a|a.site()==&r.place&&!a.away());
                 if !met{
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                 }
@@ -315,7 +315,7 @@ impl Game{
         let mut departures=Vec::new();
         for (seq,r) in b.agreements.iter().copied().filter(|r|r.status=="open"&&r.issuer!=id.name()).enumerate(){
             // 户内划拨酬金不能补家户缺口。只约束居民择单，不改变公开约定的可见范围。
-            if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
+            if self.actors().share_house(id.i(),self.actors().id(&r.issuer)){continue;}
             let Some(o)=b.terms(c,r,seq) else{continue};
             let dt=if let Some(point)=&r.deliver.source{
                 // 分成没有托管，出工前要在现场见到接货人。公开告示仍按原规则展示和受理。

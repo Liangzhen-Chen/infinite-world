@@ -1,6 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
-use crate::shard::shell::{ExecComponent,LocalGameShell,ShellReturnGuard};
+use crate::{cluster::compute_exec_components,shard::shell::{ExecComponent,LocalGameShell,ShellReturnGuard}};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -87,7 +87,6 @@ impl Game{
     }
 
     fn individual(&mut self,c:&County,i:Person,watch:Option<&str>,phase:&str)->Result<Value,Refusal>{
-        self.entire()?;
         let halted=self.checkup(c,i,watch)?;
         let names=self.names().clone();
         let id=Who::of(&names,i);
@@ -176,7 +175,7 @@ impl Game{
                     else if a.alarm_time().is_some_and(|w|w<=now){self.metrics.alarm+=1;}
                     else{self.metrics.heard+=1;}
                 }
-                let version=self.ledger().revision();
+                let version=self.ledger().revision_vector();
                 let out=guarded(||self.individual(c,i,watch,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
@@ -196,7 +195,7 @@ impl Game{
                         if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
-                if self.ledger().revision()!=version{self.check_dependencies(c,watch,settled)?;}
+                if self.ledger().revision_vector()!=version{self.check_dependencies(c,watch,settled)?;}
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
@@ -214,6 +213,32 @@ impl Game{
         for (id,_) in &faults {self.cancel_wake(self.actors().id(id));}
         if let Some((_,cause))=faults.first(){return Err(*cause);}
         Ok(())
+    }
+
+    // 外壳里的一分钟：先撤过期的单，再逐人过节拍，最后同刻结算与决策。只推进在手的人。
+    pub(crate) fn pass_minute(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Refusal>{
+        let (at,tick)=(self.minute,c.parameters.tick);
+        let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
+        self.expire();
+        if at%tick==0 || at%growth==0{
+            let _span=crate::phases::Phase::Tick.start();
+            // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
+            *tick_in_progress=true;
+            let mut version=self.ledger().revision_vector();
+            for i in self.actors().aboard(){
+                if at%tick==0{
+                    let halted=self.checkup(c,i,watch)?;
+                    if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
+                }
+                if at%growth==0 && self.actors()[i].reshape.is_some(){let names=self.names().clone();self.reshape_tick(c,&names[i.0])?;}
+                if self.ledger().revision_vector()!=version{
+                    self.check_dependencies(c,watch,settled)?;
+                    version=self.ledger().revision_vector();
+                }
+            }
+            *tick_in_progress=false;
+        }
+        self.round(c,watch,settled)
     }
 
     pub fn advance(&mut self,c:&County,end:i64,watch:Option<&str>)->Result<Value,Refusal>{
@@ -270,9 +295,9 @@ impl Game{
                 if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
                 return Ok(());
             }
-            // 眼下全县是一个分量。
-            let shards=c.shard_map.len();
-            let mut county=LocalGameShell::berth(self,&ExecComponent::whole(shards),shards);
+            // 各分量眼下并作一个推进，同刻的先后与分片无关。
+            let county=ExecComponent::join(compute_exec_components(&c.clusters,&c.shard_map));
+            let mut county=LocalGameShell::berth(self,&county,c.shard_map.len());
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
@@ -289,23 +314,7 @@ impl Game{
                 }
                 // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
                 let mut shell=ShellReturnGuard::take(self,c,&mut county,false);
-                shell.expire();
-                if at%tick==0 || at%growth==0{
-                    let _span=crate::phases::Phase::Tick.start();
-                    // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
-                    tick_in_progress=true;
-                    for i in shell.actors().ids(){
-                        let version=shell.ledger().revision();
-                        if at%tick==0{
-                            let halted=shell.checkup(c,i,watch)?;
-                            if !halted.is_null()&&watch==Some(shell.actors().name(i)){settled.get_or_insert(Ok(halted));}
-                        }
-                        if at%growth==0 && shell.actors()[i].reshape.is_some(){let names=shell.names().clone();shell.reshape_tick(c,&names[i.0])?;}
-                        if shell.ledger().revision()!=version{shell.check_dependencies(c,watch,&mut settled)?;}
-                    }
-                    tick_in_progress=false;
-                }
-                shell.round(c,watch,&mut settled)?;
+                shell.pass_minute(c,watch,&mut settled,&mut tick_in_progress)?;
                 drop(shell);
                 let peer=if teammate_alarm==Some(at){
                     teammate.map(|i|self.actors().name(i).to_owned())

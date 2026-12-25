@@ -307,7 +307,7 @@ impl Game{
     fn report_stock(&self,c:&County,speaker:Person,mut add:impl FnMut(Good,i128))->bool{
         let b=&self.actors()[speaker];
         let mut medium=false;
-        for (_,l) in self.ledger().held(self.actors().name(speaker)).filter(|(_,l)|l.spendable&&l.place.as_ref().is_none_or(|p|p==b.site())){
+        for (_,l) in self.ledger().within(self.actors().name(speaker),b.site()).filter(|(_,l)|l.spendable){
             if let Some(g)=l.good{
                 medium|=l.place.is_none()&&l.qty>0&&c.products.medium[g.0];
                 add(g,l.qty);
@@ -350,7 +350,7 @@ impl Game{
         let r=&self.actors()[me].recall;
         r.kin.iter().map(move |k|k.recalled(&c.parameters,self.minute)).chain(r.relatives.rows().iter().map(Cow::Borrowed))
             .filter(move |r|!present.contains(&r.id)&&
-            self.actors()[r.id].shares_household(&self.actors()[me]))
+            self.actors().share_house(r.id,me))
     }
 
     // 销缺只用清单。与当面和离家报告共享同一来源，不重算家人的身体、出价与求购。
