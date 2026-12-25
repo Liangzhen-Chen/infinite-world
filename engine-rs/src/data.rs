@@ -219,6 +219,9 @@ pub struct County {
     pub residents: Table<Resident>,
     pub(crate) visitors: Table<Resident>,
     pub(crate) routes: Vec<crate::game::caravan::Route>,
+    // 地点怎样归片。编译一次，只读共用。
+    #[serde(skip)]
+    pub(crate) shard_map: crate::shard::ShardMap,
     pub inventory: Vec<Lot>,
     pub abandoned: std::collections::BTreeSet<String>,
     pub items: crate::index::Roster<Item>,
@@ -267,6 +270,9 @@ impl County {
         let visiting:Vec<_>=county["visitors"].as_object_mut().ok_or("visitor templates")?.values_mut()
             .map(|t|t["profile"].take()).collect();
         county["growth"]["people"].as_array_mut().ok_or("growth profiles")?.extend(visiting);
+        // 县外货仓不是地点，也没有对应人物，归到进县关口那一片。
+        let borders:Vec<_>=county["routes"].as_array().into_iter().flatten()
+            .filter_map(|r|Some((r["node"].as_str()?.to_owned(),r["gate"].as_str()?.to_owned()))).collect();
         let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
         c.death = crate::day0::rule(&day.rules,"death","terminalStatus")?.as_str().ok_or("missing terminal status")?.into();
@@ -326,6 +332,7 @@ impl County {
             }
         }
         c.geo=crate::index::Geography::compile(&c);
+        c.shard_map=crate::shard::ShardMap::compile(&c,day.rules.get("shards"),borders)?;
         c.products=crate::index::Products::compile(&c);
         if c.sources.values().flatten().any(|s|!c.products.id.contains_key(&s.product)){
             return Err("missing source product index".into());

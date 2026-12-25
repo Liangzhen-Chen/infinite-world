@@ -71,7 +71,7 @@ fn shared_store_change_requeues_the_home_maker(){
     g.check_dependencies(&c,None,&mut None).unwrap();
     assert!(g.actors[i].activity.is_none()&&g.actors[j].activity.is_some());
     assert_eq!(g.metrics.craft_interrupted,1);
-    assert_eq!(g.dependent,BTreeSet::from([j]));
+    assert_eq!(g.dependent(),BTreeSet::from([&j]));
     g.verify_invariants(&c).unwrap();
 }
 
@@ -128,7 +128,7 @@ fn resumed_days_match_the_uninterrupted_world(){
     let c=county();
     let mut g=started(&c);
     // 停在有人做工的时刻，读档必须从登记与待核集都重建的状态续跑。
-    while g.dependent.is_empty(){assert_eq!(g.step(&c,c.parameters.turn)["result"],"ok");}
+    while g.dependent().is_empty(){assert_eq!(g.step(&c,c.parameters.turn)["result"],"ok");}
     let mut copy=restored(&c,&g);
     for _ in 0..3{
         for world in [&mut g,&mut copy]{assert_eq!(world.step(&c,c.day)["result"],"ok");}
@@ -156,7 +156,7 @@ fn failed_recheck_leaves_the_rest_pending(){
     assert!(g.actors[j].activity.is_some());
     c.parameters.outfit["purpose"]=purpose;
     g.check_dependencies(&c,None,&mut None).unwrap();
-    assert!(g.actors[j].activity.is_none()&&g.dependent.is_empty());
+    assert!(g.actors[j].activity.is_none()&&g.dependent().is_empty());
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn install_registers_makers_in_the_new_ledger(){
     let actors:Table<Actor>=serde_json::from_value(json!(g.actors)).unwrap();
     let mut next=Game::new(&c);
     next.install(&c,actors,Ledger::open(&c,&[]).unwrap(),g.seats.clone(),Value::Null).unwrap();
-    assert_eq!(next.dependent,BTreeSet::from([i]));
+    assert_eq!(next.dependent(),BTreeSet::from([&i]));
     next.verify_invariants(&c).unwrap();
 }
 

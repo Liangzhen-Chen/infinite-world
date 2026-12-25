@@ -98,7 +98,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
     for d in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
-            for r in g.obligations.live.values(){
+            for r in g.obligations.live(){
                 if let Some(worker)=r.counterparty.as_deref(){
                     if g.actors()[worker].activity().as_ref().is_some_and(|a|a.started==g.minute&&matches!(a.action,Action::Walk{..})){
                         // 取货及交割两段，另容许途中往返三次取得给养。
@@ -113,7 +113,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
                 }
             }
         }
-        for r in g.obligations.live.values().chain(&g.obligations.history){rows.insert(r.id.clone(),r.clone());}
+        for r in g.obligations.live().chain(&g.obligations.history){rows.insert(r.id.clone(),r.clone());}
         if d<=45{
             let cash=|owner:&str|g.ledger().held(owner).any(|(_,l)|l.qty>0&&c.items.get(&l.resource).is_some_and(|i|i.medium));
             for id in c.residents.keys(){
@@ -181,7 +181,7 @@ fn actual_recalled_sources_and_completed_deliveries(){
     println!("CARAVAN-HIRE fulfilled={hired} inKind={freight} peakWalks={}",journeys.values().max().unwrap());
     assert!(freight>0&&freight<hired);
     assert!(hired>0);
-    assert_eq!(rows.len() as u64,g.obligations.next);
+    assert_eq!(rows.len() as u64,g.obligation_next());
     assert!(outside.fulfilled>0);
     println!("COLLECTED {}",json!({"closed":closed,"overdue":overdue,"drankReturnedFulfilled":drank}));
     // 分母只含采满且已履约或逾期的跨户约。未到期的在途货不能稀释逾期率。
