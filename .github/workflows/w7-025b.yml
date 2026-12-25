@@ -5,28 +5,32 @@ on:
 permissions:
   contents: read
 env:
+  A_SHA: f20c9777732690c452c33d64cf739c5d19f4f3ec
   B_SHA: c482d2d7c587c566483cac037cadaa106a608ac2
 defaults:
   run:
     shell: bash
 jobs:
-  long:
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        seed: [0, 7]
+        side: [a, b]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
       - uses: actions/checkout@v4
-        with: {ref: "${{ env.B_SHA }}", path: w}
-      - name: 本单终版二百天真实日程
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: w}
+      - name: 种子 0 前二十二天全流水
         run: |
           set -euo pipefail
-          cat h/.github/w7-025b/evidence.rs >> w/engine-rs/src/session/health.rs
+          cat h/.github/w7-025b/probe.rs >> w/engine-rs/src/session/health.rs
           cd w/engine-rs
           cargo build --release --locked 2>&1 | tail -1
-          python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
-          cargo test --release --locked evidence_025b -- --show-output | grep -E '^EV|^SAVE|panicked|day |test |error'
+          target/release/county --day0 ../world target/day0
+          cargo test --release --locked --lib probe_025b -- --nocapture > ../../${{ matrix.side }}.log 2>&1 || { tail -30 ../../${{ matrix.side }}.log; exit 1; }
+          ls -la ../../${{ matrix.side }}.log
+      - uses: actions/upload-artifact@v4
+        with: {name: "probe-${{ matrix.side }}", path: "${{ matrix.side }}.log", retention-days: 3}
