@@ -22,6 +22,7 @@ pub(crate) use obligation::ShardObligations;
 use crate::index::{Person,Population,Site,Whom};
 use crate::shard::{shell::{Diary,Returns,Step},Loan,ShardId,ShardState,Shards,AFLOAT,CROSS_CLUSTER_VIOLATION};
 use crate::cluster::{ClusterOutbox,Mailbox};
+use crate::exec::{diag::Trace,Exec,ExecConfig};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
@@ -297,6 +298,8 @@ pub struct Game {
     pub(crate) travel:crate::travel::TravelMemo,
     pub(crate) weather:crate::environment::WeatherMemo,
     pub(crate) scratch:crate::trade::WorkerScratch,
+    // 用几个线程推进，与诊断记录。不进存档，换了世界要带过去。
+    exec:Exec,
 }
 // 整个世界可以移交给另一个线程，但不能共享，行程等备忘录只供一个线程用。
 const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<Game>();};
@@ -310,27 +313,26 @@ impl Game {
     fn vacant(minute:i64)->Self{
         Self {minute, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Default::default(), seats:BTreeSet::new(), created:Default::default(),
             abandoned:Sealed::new(BTreeSet::new()),ledger:Ledger::default(),hearths:Table::new(),fields_day:0, obligations:Default::default(), offers:Default::default(), events:Default::default(), halt:None,
-            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,diary:None,folio:Default::default(),mail:Default::default(),outbox:Default::default(),
+            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),exec:Default::default(),stopped:false,watch_seat:None,panicked:false,diary:None,folio:Default::default(),mail:Default::default(),outbox:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
-    // 空的局部世界，只由 shard::shell 备好，可反复装卸。世界不加人时席位与来历表不变，备一次即可。
+    // 空的局部世界，只由 shard::shell 备好，可反复装卸。世界不加人时席位、来历表与玩家的出身都不变，备一次即可。
     pub(crate) fn berth(&self)->Self{
-        Self{seats:self.seats.clone(),created:self.created.clone(),diary:Some(Diary::default()),..Self::vacant(self.minute)}
+        Self{actors:self.actors.berth(),seats:self.seats.clone(),created:self.created.clone(),birth:self.birth.clone(),diary:Some(Diary::default()),..Self::vacant(self.minute)}
     }
     // 把几片连同片上的人移进局部世界。全县目录作底本共看，改动记在外壳里，归还时并回。
     pub(crate) fn lend(&mut self,shell:&mut Self,shards:&[ShardId],strict:bool){
         shell.minute=self.minute;
         shell.offset=self.seq();
         shell.stopped=false;
-        shell.actors=self.actors.lend(shards,strict);
+        self.actors.dispatch(&mut shell.actors,shards,strict);
         self.shards.lend(&mut shell.shards,shards);
         self.ledger.lend(&mut shell.ledger,shards);
         self.offers.lend(&mut shell.offers,shards);
         self.obligations.lend(&mut shell.obligations,shards);
         let folio=(&mut self.hearths,&mut self.abandoned);
         shell.folio=self.folio.lend(||(std::mem::take(folio.0),std::mem::replace(folio.1,Sealed::new(BTreeSet::new()))));
-        shell.birth.clone_from(&self.birth);
         shell.fields_day=self.fields_day;
     }
     // 归还分两步：各外壳先松开共看的底本，原主取回，再逐只并入。
@@ -361,7 +363,7 @@ impl Game {
         for id in cleared{self.clear_audience(&id);}
         self.panicked|=shell.panicked;
         self.stopped|=shell.stopped;
-        self.actors.reclaim(std::mem::take(&mut shell.actors),shards);
+        self.actors.recover(&mut shell.actors);
     }
     // 各只外壳都已归还，收拾两边都动过的账，再按步骤补记这一分钟的关约与事件。
     pub(crate) fn conclude(&mut self,c:&County,mut due:Returns){
@@ -381,12 +383,12 @@ impl Game {
     pub(crate) fn step_now(&self)->Step{self.diary.as_ref().map_or(Step::Open,|d|d.step.clone())}
     pub(crate) fn diary_mut(&mut self)->&mut Diary{self.diary.as_mut().expect("shell")}
     // 这一分钟有事的各处：到点的人，该出件的人，到期的单与约，该听见的话。节拍那一分钟凡有人处都有事。
-    pub(crate) fn astir(&self,beat:bool)->BTreeSet<Site>{
+    pub(crate) fn astir(&self,beat:bool)->impl Iterator<Item=Site>+use<'_>{
         let now=self.minute;
-        let leaving=self.shards.iter().flat_map(|s|s.departures().range((now,Person(0))..(now+1,Person(0)))).map(|r|r.1);
-        let everyone=self.actors.ids().filter(|&i|beat&&!self.actors.is_afloat(i));
+        let leaving=self.shards.iter().flat_map(move |s|s.departures().range((now,Person(0))..(now+1,Person(0)))).map(|r|r.1);
+        let everyone=beat.then(||self.actors.ids().filter(|&i|!self.actors.is_afloat(i))).into_iter().flatten();
         self.due_until(now).chain(leaving).chain(everyone).map(|i|self.actors[i].location)
-            .chain(self.offers.astir(now)).chain(self.obligations.astir(now)).collect()
+            .chain(self.offers.astir(now)).chain(self.obligations.astir(now))
     }
     // 人、账、单、约同守一条界。
     pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){
@@ -412,6 +414,17 @@ impl Game {
         debug_assert!(found.is_some(),"{CROSS_CLUSTER_VIOLATION} {s:?}");
         found.ok_or(CROSS_CLUSTER_VIOLATION)
     }
+
+    pub(crate) fn exec_config(&self)->ExecConfig{self.exec.config()}
+    pub(crate) fn set_exec_config(&mut self,config:ExecConfig){self.exec=Exec::new(config);}
+    pub(crate) fn trace_mut(&mut self)->&mut Option<Box<Trace>>{&mut self.exec.trace}
+    // 开始推进，与每分钟收信之前。诊断没开就什么也不做。
+    pub(crate) fn trace_open(&mut self){if let Some(trace)=&mut self.exec.trace{trace.open(self.ledger.pending());}}
+    pub(crate) fn trace_mail(&mut self){
+        if let Some(trace)=&mut self.exec.trace{trace.deliver(self.mail.iter().map(|r|r.0).take_while(|key|key.effective_minute<=self.minute));}
+    }
+    // 在手各片里在场的人数，用来估各只外壳的活有多重。
+    pub(crate) fn headcount(&self)->usize{self.shards.iter().flat_map(|s|s.occupants().values()).map(BTreeSet::len).sum()}
 
     pub fn seq(&self)->usize { self.offset+self.inputs.len() }
 
@@ -646,7 +659,7 @@ impl Game {
     pub(crate) fn release(&mut self,c:&County,id:impl Whom,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
         let id=id.whom(&self.actors);
         if self.actors()[id].activity().is_none()||self.committed(c,id.i()){return Ok(None);}
-        let revision=self.ledger.revision_vector();
+        let revision=self.ledger.revision_total();
         let receipt=match crate::scheduler::guarded(||{
             let halted=self.metabolic(c,id.i())?;
             if halted.is_null(){self.interrupt(c,id)}else{Ok(halted)}
@@ -661,7 +674,7 @@ impl Game {
             }
         };
         // 停表和故障释放都可能结算已完成的份额。返回前处理完共享原料的连锁中断。
-        if self.ledger.revision_vector()!=revision{
+        if self.ledger.revision_total()!=revision{
             crate::scheduler::guarded(||self.check_dependencies(c,watch,settled))?;
         }
         Ok(receipt)
@@ -1140,6 +1153,7 @@ impl Game {
                 next.inputs=std::mem::take(&mut self.inputs);
                 next.events=std::mem::take(&mut self.events);
                 next.offset=self.offset;
+                next.exec=std::mem::take(&mut self.exec);
                 *self=next;
                 return Ok(facts);
             };
