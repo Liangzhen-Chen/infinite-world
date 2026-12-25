@@ -241,15 +241,12 @@ impl Game{
     pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
         let a=&self.actors()[id];
         if a.outside()||a.on_road().is_some()||elapsed<=0{return Ok(());}
-        let town=c.climate_site(a.site()).ok_or(UNKNOWN)?;
         let h=&c.usage.home;
-        let warmth=c.season(town,start/c.day).map(|(_,s)|&s["warmth"]).filter(|w|w.is_number()).ok_or(UNKNOWN)?;
-        let warmth=fixed(warmth,UNIT);
+        let warmth=c.warmth(a.site(),start/c.day).ok_or(UNKNOWN)?;
         if warmth>=h.comfort{return Ok(());}
         let Some(index)=a.body.needs.iter().position(|n|n.id==h.energy_need) else{return Ok(())};
         let rate=a.body.needs[index].asleep;
-        let dressed=self.ledger().carried(id).any(|l|l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)
-            &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
+        let dressed=self.ledger().carried(id).any(|l|c.dresses(l));
         let extra=h.extra(rate,warmth,dressed,elapsed,c.day).ok_or(UNKNOWN)?;
         if extra<=0{return Ok(());}
         if a.home.as_ref()!=Some(a.site()){
@@ -308,16 +305,27 @@ impl Game{
         Ok(())
     }
 }
+// 受寒结算与居民挑睡处共用的两项只读查询。
+impl County{
+    pub(crate) fn warmth(&self,site:&str,day:i64)->Option<i64>{
+        let (_,season)=self.season(self.climate_site(site)?,day)?;
+        Some(&season["warmth"]).filter(|w|w.is_number()).map(|w|fixed(w,UNIT))
+    }
+    // 随身那件是不是正穿着的衣裳。
+    pub(crate) fn dresses(&self,l:&crate::ledger::Lot)->bool{
+        l.holding.is_some()&&l.holding.as_deref()==self.wearable(l)&&self.usage.rules.get(&l.resource).is_some_and(|r|r.days)
+    }
+}
 impl Household{
     pub(crate) fn max_burn(&self,c:&County)->i64{
         self.fuels.keys().filter_map(|name|self.minutes(c,name)).max().unwrap_or_default()
     }
-    fn minutes(&self,c:&County,name:&str)->Option<i64>{
+    pub(crate) fn minutes(&self,c:&County,name:&str)->Option<i64>{
         let time=self.energy(c,name)?*i128::from(self.efficiency)*i128::from(c.day)/(i128::from(self.heat_kj)*i128::from(UNIT));
         i64::try_from(time).ok().filter(|t|*t>0)
     }
     // 睡眠额外耗能与低于舒适线的幅度成正比，衣物按比例减免。末位四舍五入。
-    fn extra(&self,rate:i64,warmth:i64,dressed:bool,elapsed:i64,day:i64)->Option<i64>{
+    pub(crate) fn extra(&self,rate:i64,warmth:i64,dressed:bool,elapsed:i64,day:i64)->Option<i64>{
         let lack=(self.comfort-warmth).clamp(0,self.comfort);
         let bare=if dressed{UNIT-self.clothing}else{UNIT};
         let num=[self.cold_fraction,lack,bare,elapsed].iter().try_fold(i128::from(rate),|n,&k|n.checked_mul(k.into()))?;

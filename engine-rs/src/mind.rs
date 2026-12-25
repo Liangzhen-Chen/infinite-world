@@ -1,6 +1,7 @@
 mod exchange;
 mod work;
 mod agreements;
+mod rest;
 mod vessel;
 mod belief_023;
 #[cfg(test)]
@@ -173,6 +174,8 @@ impl Drop for Decision<'_>{
 mod overlay_tests;
 #[cfg(test)]
 mod tool_load_tests;
+#[cfg(test)]
+mod rest_tests;
 
 // 候选只在本次感知中借用取用点和方法。选中开工或导出对照时才构造自有的动作。
 #[derive(Clone,Copy,serde::Serialize)]
@@ -628,10 +631,10 @@ impl Belief<'_>{
                 from:Source::Field(s.row.unit.clone(),s.row.stock.clone()),resource:s.row.product.clone(),qty});
         }}
         if intake_only{return best;}
-        for (action,time,product,qty) in match self.harvest(){Ok(rows)=>rows,Err(_)=>return None}{
+        for (action,time,product,qty) in match self.draws(){Ok(rows)=>rows,Err(_)=>return None}{
             let unit=self.nutrition_at(idx,product);
             if unit>0{
-                Choice::local(&mut best,*time,ratio(unit,UNIT,n.reserve)*qty,left,||(*action).into());
+                Choice::local(&mut best,time,ratio(unit,UNIT,n.reserve)*qty,left,||action.into());
             }
         }
         best
@@ -768,6 +771,11 @@ impl Belief<'_>{
         if let Some(step)=choice{
             if matches!(step.plan,Plan::Start(Action::Sleep,_)){
                 if let Some(tidy)=self.unload(intent){return Some(tidy);}
+                if let Some(blaze)=self.hearthside(){
+                    if !self.routes_ready{return None;}
+                    if let Some(home)=self.turn_in(blaze){return Some(home);}
+                }
+                return Some(self.doze(step.plan));
             }
             intent.goal=step.goal;
             return Some(step.plan);
@@ -999,6 +1007,8 @@ impl Game{
         let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
         let edible=c.products.nourishing.get(&v.body.species);
         let mut trips=Vec::with_capacity(v.known.len());
+        // 路上吃喝不了。以眼下的脚力，活着走不到的地方不算去处。
+        let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
             let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
@@ -1051,7 +1061,7 @@ impl Game{
                    !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
                    !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
             }
-            if let Ok((time,landing))=journey(site){
+            if let Some((time,landing))=journey(site).ok().filter(|(time,_)|*time<life){
                 let town=c.geo.town[site.0];
                 let hidden=!taps.is_empty()&&products.is_empty();
                 trips.push(Trip{site,place,minutes:time.max(1),landing,products,common,hidden,town,tools:&c.geo.tools[site.0]});
