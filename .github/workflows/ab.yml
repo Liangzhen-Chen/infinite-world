@@ -8,14 +8,14 @@ defaults:
   run:
     shell: bash
 jobs:
-  deaths:
+  ablation:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         # base 基线；full 本单；nocold 本单去掉外宿受寒；coldonly 只改外宿受寒；tiny 本单但外宿只多耗 1 个最小单位
-        side: [base, full, tiny]
+        side: [base, full, nocold, coldonly, tiny]
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, path: repo}
@@ -41,22 +41,17 @@ jobs:
           git diff --stat $F -- engine-rs/src; git diff --stat $B -- engine-rs/src
           cd engine-rs
           cargo build --release --locked
-      - uses: actions/setup-node@v4
-        with: {node-version: '24'}
-      - name: 十个种子各跑 140 天，记死亡与死因
+          cargo test --release --locked --lib --no-run 2>&1 | tee ../../build.log
+      - name: 十个种子各跑一遍真实县体检
         run: |
           set -euo pipefail
+          bin=$PWD/repo/engine-rs/$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' build.log)
+          test -x "$bin"
+          county=$PWD/repo/engine-rs/target/release/county
           mkdir -p proof runs
-          python3 - <<'P'
-          p='repo/engine-rs/offline/cloud.mjs'; s=open(p,encoding='utf8').read()
-          a='  const causes={};\n'; assert s.count(a)==1
-          s=s.replace(a,a+"  for(const d of deaths)if(d.cause.some(x=>x!=='status_starving'))log({odd:day,...d,needs:state.actors[d.id].body.needs,house:c.residents[d.id].body.household});\n")
-          a='  const live=residents.filter(([,a])=>!a.lost);\n'; assert s.count(a)==1
-          s=s.replace(a,a+"  log({visitorsAtDay:day,known:Object.values(state.actors).filter(a=>a.visit).length,lost:Object.values(state.actors).filter(a=>a.visit&&a.lost).length});\n")
-          open(p,'w',encoding='utf8').write(s)
-          P
           for s in 0 1 2 3 4 5 6 7 8 9; do
-            mkdir runs/$s; cp -r repo/. runs/$s/ 
+            mkdir -p runs/$s/engine-rs/target; cp -r repo/world runs/$s/world
+            cp repo/engine-rs/Cargo.toml runs/$s/engine-rs/; cp -r repo/engine-rs/src runs/$s/engine-rs/src
             python3 - $s <<'P'
           import re,sys
           p=f'runs/{sys.argv[1]}/world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
@@ -64,9 +59,11 @@ jobs:
           open(p,'w',encoding='utf8').write(s)
           P
           done
-          seq 0 9 | xargs -P 4 -I{} bash -c 'cd runs/{}/engine-rs && target/release/county --day0 ../world target/day0 >/dev/null && COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days 140 > ../../../proof/{}.log 2>&1 || true'
-          for s in $(seq 0 9); do echo "SEED $s"; grep -E '^\{"(odd|visitorsAtDay|census|days)"' proof/$s.log | cut -c1-1500; tail -1 proof/$s.log | cut -c1-300; done > proof/report.txt
-          test "$(grep -c '"days":140' proof/report.txt)" = 10
+          export bin county
+          seq 0 9 | xargs -P 4 -I{} bash -c 'cd runs/{}/engine-rs && "$county" --day0 ../world target/day0 >/dev/null && { "$bin" --nocapture --exact session::health::real_county_140_days > ../../../proof/{}.log 2>&1 || true; }'
+          for s in $(seq 0 9); do echo "SEED $s"; grep -E '^(WEEKLY_NUTRITION|HEALTH day=(45|90|140)|NUTRITION |test result|nutrition week|assertion|thread .*panicked)' proof/$s.log | cut -c1-190; done | tee proof/report.txt
+          grep -q 'WEEKLY_NUTRITION week=6' proof/report.txt
+      - run: for f in proof/[0-9].log; do grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT|SETTLE|PARTIAL) ' $f > $f.s || true; mv $f.s $f; done
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "deaths-${{ matrix.side }}", path: proof/report.txt}
+        with: {name: "abl-${{ matrix.side }}", path: proof/}
