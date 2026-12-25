@@ -349,14 +349,15 @@
     "sleep": {"type": "struct", "required": ["status"], "fields": {"status": {"type": "ref", "kind": "status"}}},
     "tickMinutes": {"type": "integer", "unit": "minute"},
     "fatSatietyPerKg": {"type": "number", "unit": "dimensionless", "precision": 4},
+    "painBands": {"type": "struct", "required": ["floors", "symptom"], "fields": {"symptom": {"type": "string"}, "floors": {"type": "list", "of": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}}}},
     "statusDeathCause": {"type": "ref", "vocab": "verb"},
     "statusVerbs": {"type": "struct", "required": ["onset", "removed", "stage"], "fields": {"onset": {"type": "ref", "vocab": "verb"}, "stage": {"type": "ref", "vocab": "verb"}, "removed": {"type": "ref", "vocab": "verb"}}},
     "ingest": {"type": "struct", "required": ["capabilities", "eventVerb", "reason", "sink"], "fields": {"capabilities": {"type": "set", "of": {"type": "ref", "vocab": "capability"}}, "sink": {"type": "ref", "vocab": "sink"}, "reason": {"type": "ref", "vocab": "verb"}, "eventVerb": {"type": "ref", "vocab": "verb"}}}
    },
-   "domain": {"response": {}, "sleep": {}, "tickMinutes": [1, null], "fatSatietyPerKg": [0, null], "statusDeathCause": {}, "statusVerbs": {}, "ingest": {}},
+   "domain": {"response": {}, "sleep": {}, "tickMinutes": [1, null], "fatSatietyPerKg": [0, null], "painBands": {}, "statusDeathCause": {}, "statusVerbs": {}, "ingest": {}},
    "volume": "卷二十一 §2.5 :172–:195 rules.health（S2-N1 只登本卡读的四键：tickMinutes 整拍分钟数 ≥1、fatSatietyPerKg 每千克脂肪折合的饱腹人日当量、statusDeathCause 状态致死的死因动词（三键卷二十一 §2.5 原有）；statusVerbs 实例出现、换档、移除三个动词代号（卷二十一 :262、:1375，代码不写动词字面量，本卡新增）；其余键随各自读者卡加，不预登）；单位：fatSatietyPerKg 卷文只写数值，以人日当量计，登 dimensionless",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"response": false, "sleep": false, "tickMinutes": false, "fatSatietyPerKg": false, "statusDeathCause": false, "statusVerbs": false, "ingest": false}
+   "packOverridable": {"response": false, "sleep": false, "tickMinutes": false, "fatSatietyPerKg": false, "painBands": false, "statusDeathCause": false, "statusVerbs": false, "ingest": false}
   },
   {
    "code": "attr",
@@ -413,6 +414,18 @@
   },
 {"code": "reshape", "file": "tables/reshape.json", "structure": "keys", "type": {"core": {"type": "struct", "required": ["resource", "count", "purpose", "source", "reason"], "fields": {"resource": {"type": "ref", "vocab": "resource"}, "count": {"type": "integer", "unit": "count", "domain": [1, null]}, "purpose": {"type": "ref", "vocab": "purpose"}, "source": {"type": "ref", "vocab": "src"}, "reason": {"type": "ref", "vocab": "verb"}}}, "matter": {"type": "struct", "required": ["water", "tissue", "purpose", "lotPrefix", "reason", "gramsPerKg"], "fields": {"water": {"type": "ref", "vocab": "resource"}, "tissue": {"type": "ref", "vocab": "resource"}, "purpose": {"type": "ref", "vocab": "purpose"}, "lotPrefix": {"type": "string"}, "reason": {"type": "ref", "vocab": "verb"}, "gramsPerKg": {"type": "integer", "unit": "count", "domain": [1, null]}}}, "flows": {"type": "struct", "required": ["stockSink", "stockSource", "ambientSource", "assembleSink"], "fields": {"stockSink": {"type": "ref", "vocab": "sink"}, "stockSource": {"type": "ref", "vocab": "src"}, "ambientSource": {"type": "ref", "vocab": "src"}, "assembleSink": {"type": "ref", "vocab": "sink"}}}, "waterFraction": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "stockGramsPerDay": {"type": "struct", "required": ["water", "dry"], "fields": {"water": {"type": "integer", "unit": "count", "domain": [1, null]}, "dry": {"type": "integer", "unit": "count", "domain": [1, null]}}}, "ambientGramsPerDay": {"type": "struct", "required": ["water", "dry"], "fields": {"water": {"type": "integer", "unit": "count", "domain": [1, null]}, "dry": {"type": "integer", "unit": "count", "domain": [1, null]}}}, "tickMinutes": {"type": "integer", "unit": "minute", "domain": [1, null]}}, "domain": {"core": {}, "matter": {}, "flows": {}, "waterFraction": {}, "stockGramsPerDay": {}, "ambientGramsPerDay": {}, "tickMinutes": {}}, "volume": "总纲 §7.8.2 守恒慢重塑；李白 12-02 裁定 slow-reshape Q1–Q7", "multiSourceMerge": "own_key_only", "packOverridable": {"core": false, "matter": false, "flows": false, "waterFraction": false, "stockGramsPerDay": false, "ambientGramsPerDay": false, "tickMinutes": false}},
   {
+   "code": "constitution",
+   "file": "tables/constitution.json",
+   "structure": "keys",
+   "type": {
+    "kinds": {"type": "map", "key": {"type": "string"}, "value": {"type": "struct", "required": ["modifiers"], "fields": {"modifiers": {"type": "list", "of": {"type": "struct", "required": ["stage", "target", "value"], "fields": {"target": {"type": "string"}, "stage": {"type": "enum", "vocab": "stage"}, "value": {"type": "number", "unit": "dimensionless", "precision": 4}}}}}}}
+   },
+   "domain": {"kinds": {}},
+   "volume": "04 号设计 B8（异体键 Body.constitution 与其永久修正）；总纲 §4.3.1；李白 A-145、A-147。唯一加载器 engine-rs/src/day0/compile.rs，后续卡只增行或列",
+   "multiSourceMerge": "own_key_only",
+   "packOverridable": {"kinds": false}
+  },
+  {
    "code": "death",
    "file": "tables/death.json",
    "structure": "keys",
@@ -422,12 +435,13 @@
     "corpseClass": {"type": "ref", "vocab": "component"},
     "destroyCause": {"type": "ref", "vocab": "verb"},
     "corpseMaterialGroup": {"type": "ref", "vocab": "matgroup"},
+    "bloodLoss": {"type": "struct", "required": ["incapacitatingAbove", "lethal"], "fields": {"incapacitatingAbove": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}, "lethal": {"type": "number", "unit": "fraction", "domain": [0, 1], "precision": 4}}},
     "unbuilt": {"type": "set", "of": {"type": "string"}}
    },
-   "domain": {"terminalStatus": {}, "lostPartsExcluded": {}, "corpseClass": {}, "destroyCause": {}, "corpseMaterialGroup": {}, "unbuilt": {}},
-   "volume": "卷四 §2.5 :318（rules.death：terminalStatus、vitalLossCause、lostPartsExcluded、corpseClass）、§4.8；terminalStatus 指状态表一行（李白 11-19 22:0x ④：与卷六 S6-2 不冲突，状态行代号不计实例名）；vitalLossCause 的读者是 §4.2 B-8 致命部位反应规则（块 6 不建）登 unbuilt；corpsePurpose（卷文没给的尸体账户用途，读者 death.mjs）登 unbuilt；读者 旧引擎模块 death.mjs（6-6）；S2-0b 加 destroyCause（卷二十五:579，裁定 R4）、corpseMaterialGroup（卷三乙:931、:2134，裁定 G2）",
+   "domain": {"terminalStatus": {}, "lostPartsExcluded": {}, "corpseClass": {}, "destroyCause": {}, "corpseMaterialGroup": {}, "bloodLoss": {}, "unbuilt": {}},
+   "volume": "卷四 §2.5 :318（rules.death：terminalStatus、vitalLossCause、lostPartsExcluded、corpseClass）、§4.8；terminalStatus 指状态表一行（李白 11-19 22:0x ④：与卷六 S6-2 不冲突，状态行代号不计实例名）；vitalLossCause 的读者是 §4.2 B-8 致命部位反应规则（块 6 不建）登 unbuilt；corpsePurpose（卷文没给的尸体账户用途，读者 death.mjs）登 unbuilt；读者 旧引擎模块 death.mjs（6-6）；S2-0b 加 destroyCause（卷二十五:579，裁定 R4）、corpseMaterialGroup（卷三乙:931、:2134，裁定 G2）；bloodLoss 为失血的失能线与致死线（S7-1a，李白 A-147，读者 engine-rs/src/day0/compile.rs）",
    "multiSourceMerge": "own_key_only",
-   "packOverridable": {"terminalStatus": false, "lostPartsExcluded": false, "corpseClass": false, "destroyCause": false, "corpseMaterialGroup": false, "unbuilt": false}
+   "packOverridable": {"terminalStatus": false, "lostPartsExcluded": false, "corpseClass": false, "destroyCause": false, "corpseMaterialGroup": false, "bloodLoss": false, "unbuilt": false}
   },
   {
    "code": "person",

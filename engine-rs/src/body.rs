@@ -1,3 +1,12 @@
+mod status;
+#[cfg(test)]
+mod tests;
+pub(crate) mod afflict;
+pub(crate) use status::{ArousalPerceptionMod,ConstitutionKey,SymptomBand};
+pub use status::Statuses;
+#[doc(hidden)]
+pub use afflict::Probe;
+use status::{Marks,StatusRow};
 use crate::game::Sealed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -105,6 +114,18 @@ pub struct Body {
     pub(crate) opening_factors: Table<Option<i64>>,
     #[serde(default)]
     pub meals: Vec<Meal>,
+    // 只放动态行，按（种类、部位、起始、序号）排，归零即删。写入只在本文件的 settle_statuses 与 body/afflict.rs。
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    statuses: Vec<StatusRow>,
+    // 异体种类，出生写一次，全引擎只存这一处。
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) constitution: Option<ConstitutionKey>,
+    // 能力读数的修订号，动态行增减或换档时递增。
+    #[serde(skip)]
+    pub(crate) ability_rev: u64,
+    // 由动态行算出的读数。没有动态行时为空，读档后由 restore_marks 重建。
+    #[serde(skip)]
+    marks: Option<Box<Marks>>,
 }
 
 fn until(gap: i64, rate: i64, day: i64) -> i64 {
@@ -166,8 +187,70 @@ impl Body {
         settle_needs(&mut self.needs,elapsed,day,sleeping);
     }
 
+    // 没有动态行也不是异体的身体，能力查询与视图走原路。
+    pub(crate) fn is_plain(&self)->bool{self.statuses.is_empty()&&self.constitution.is_none()}
+
+    // 动态行从上次结算推进到此刻。速率是每分钟的整数，怎样切分都一样，不需要锚点。
+    pub(crate) fn settle_statuses(&mut self,defs:&Statuses,elapsed:i64){
+        if self.statuses.is_empty()||elapsed<=0{return;}
+        let Some(marks)=&mut self.marks else{panic!("status marks not restored")};
+        if marks.fatal{return;}
+        if marks.next.is_none_or(|n|elapsed<n){
+            marks.elapse(elapsed);
+            for r in &mut self.statuses{r.severity=r.severity.saturating_add(r.rate.saturating_mul(elapsed)).clamp(0,UNIT);}
+            return;
+        }
+        let plan=defs.plan(&self.species);
+        let mut live=defs.live(&self.statuses);
+        defs.advance(plan,&mut live,elapsed);
+        self.write_back(&live);
+        self.ability_rev=self.ability_rev.wrapping_add(1);
+        self.restore_marks(defs);
+    }
+    fn write_back(&mut self,live:&[status::Live]){
+        let mut rows=live.iter();
+        self.statuses.retain_mut(|r|{
+            let now=rows.next().expect("live row");
+            (r.severity,r.rate,r.stage)=(now.severity,now.rate,now.stage as u8);
+            !now.gone
+        });
+    }
+    pub(crate) fn restore_marks(&mut self,defs:&Statuses){self.marks=self.foresee(defs);}
+    fn foresee(&self,defs:&Statuses)->Option<Box<Marks>>{
+        (!self.statuses.is_empty()).then(||Box::new(defs.foresee(defs.plan(&self.species),&defs.live(&self.statuses))))
+    }
+    // 动态行与异体键自洽。存在身上的读数须与重算一致。
+    pub(crate) fn verify_statuses(&self,defs:&Statuses,now:i64)->Result<(),&'static str>{
+        if self.constitution.as_ref().is_some_and(|k|!defs.constitutions.contains_key(&k.0)){return Err("unknown constitution");}
+        if self.statuses.is_empty(){return if self.marks.is_none(){Ok(())}else{Err("stale status marks")};}
+        let plan=defs.plans.get(&self.species).ok_or("statuses without a body plan")?;
+        if self.statuses.windows(2).any(|w|w[0].order()>=w[1].order()){return Err("status order");}
+        for (i,r) in self.statuses.iter().enumerate(){
+            let def=defs.defs.get(&r.def.0).ok_or("unknown status")?;
+            if def.on_part!=r.part.is_some()||r.part.is_some_and(|p|usize::from(p.0)>=plan.len()){return Err("status part");}
+            if r.onset>now{return Err("status onset");}
+            if !(0..=def.lethal.unwrap_or(UNIT)).contains(&r.severity)||r.severity==0&&r.rate<=0||usize::from(r.stage)!=def.stage(r.severity){return Err("status severity");}
+            if def.singleton&&self.statuses[..i].last().is_some_and(|p|p.def==r.def){return Err("repeated singleton status");}
+            if self.statuses[..i].iter().any(|p|p.seq==r.seq){return Err("status serial");}
+        }
+        if self.marks!=self.foresee(defs){return Err("stale status marks");}
+        Ok(())
+    }
+    // 本人对自己身体的认识。动态行、异体键与由它们推出的时刻都去掉，只留觉得出的症状。没有可去的则为空。
+    pub(crate) fn subjective(&self)->Option<Self>{
+        if self.is_plain(){return None;}
+        let mut seen=self.clone();
+        seen.statuses.clear();
+        seen.constitution=None;
+        seen.ability_rev=0;
+        seen.marks=self.marks.as_ref().filter(|m|!m.symptoms.is_empty())
+            .map(|m|Box::new(Marks{symptoms:m.symptoms.clone(),..Marks::default()}));
+        Some(seen)
+    }
+    pub(crate) fn symptoms(&self)->&[SymptomBand]{self.marks.as_ref().map_or(&[],|m|&m.symptoms)}
+
     pub fn fatal(&self) -> bool {
-        self.needs.iter().any(|n| n.lethal.is_some_and(|m| n.severity >= m))
+        self.needs.iter().any(|n| n.lethal.is_some_and(|m| n.severity >= m))||self.marks.as_ref().is_some_and(|m|m.fatal)
     }
 
     pub fn consume(&mut self, at: i64, qty: i64, supply: &Table<i64>, item: &crate::data::Item, emptying: &Emptying) {
@@ -193,22 +276,23 @@ impl Body {
 
     // 一个需要达到上限以后才会驱动下一级，闹钟也要算上这段时间。
     pub fn alarm(&self, day: i64, asleep: bool, include_feeling: bool) -> Option<i64> {
-        self.next_mark(day,asleep,!include_feeling,|n,v|n.marks.iter().copied().chain(n.feel.filter(|_|include_feeling)).filter(|&m|m>v).min())
+        self.next_mark(day,asleep,!include_feeling,|m|m.alarm,|n,v|n.marks.iter().copied().chain(n.feel.filter(|_|include_feeling)).filter(|&m|m>v).min())
     }
 
     // 共用时钟时，日常作业只因队友进入危险档而停手。沿溢出链继续看守下游的致死线。
     pub(crate) fn crisis(&self,day:i64,asleep:bool)->Option<i64>{
-        self.next_mark(day,asleep,true,|n,v|n.revive.into_iter().chain(n.lethal).filter(|&m|m>v).min())
+        self.next_mark(day,asleep,true,|m|m.crisis,|n,v|n.revive.into_iter().chain(n.lethal).filter(|&m|m>v).min())
     }
 
     // 从此刻起不吃不喝，一直醒着或一直睡着，还能活多久。
     pub(crate) fn lifetime(&self,day:i64,asleep:bool)->Option<i64>{
-        self.next_mark(day,asleep,true,|n,v|n.lethal.filter(|&m|m>v))
+        self.next_mark(day,asleep,true,|m|m.lethal,|n,v|n.lethal.filter(|&m|m>v))
     }
 
     // follow 时，本条没有要等的线就沿溢出链往下级看。只认本条的感知点与登记档的是自主 nextWake。
-    fn next_mark(&self,day:i64,asleep:bool,follow:bool,mark:impl Fn(&Need,i64)->Option<i64>)->Option<i64>{
-        let mut alarm = None;
+    // 动态行的下一处由 own 从已算好的读数里取。
+    fn next_mark(&self,day:i64,asleep:bool,follow:bool,own:fn(&Marks)->Option<i64>,mark:impl Fn(&Need,i64)->Option<i64>)->Option<i64>{
+        let mut alarm = self.marks.as_deref().and_then(own);
         for start in &self.needs {
             let mut n = start;
             let mut rate = if asleep { n.asleep } else { n.awake };

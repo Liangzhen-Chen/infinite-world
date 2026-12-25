@@ -3002,6 +3002,11 @@
     "sfam_need": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "卷二十一 §4.4 身体需要的亏空行（饥、饿、渴、困）所属族；R21-4.2 亏空行按『被身体需要条目指为 status』认，不按族认，本族只供谓词读三个布尔字段（R21-1.9），三者皆假"},
     "sfam_dead": {"terminal": true, "incapacitating": false, "suppressesAwake": false, "basis": "卷二 §1.11 :352 首批赋值 sfam_dead{terminal}，其余二字段 false"},
     "sfam_sleep": {"terminal": false, "incapacitating": false, "suppressesAwake": true, "basis": "卷二 §1.11 :352 首批赋值 sfam_sleep{suppressesAwake}，其余二字段 false"},
+    "sfam_injury": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "伤口行所属族，三个布尔字段皆假：是否失能按行内 course.incapacitatingStage 逐档判，不按族判（李白 A-147，S7-1a）"},
+    "sfam_bleeding": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "出血行所属族，三个布尔字段皆假：是否失能按行内 course.incapacitatingStage 逐档判，不按族判（李白 A-147，S7-1a）"},
+    "sfam_bloodloss": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "失血量行所属族，三个布尔字段皆假：是否失能按行内 course.incapacitatingStage 逐档判，不按族判（李白 A-147，S7-1a）"},
+    "sfam_infection": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "感染行所属族，三个布尔字段皆假：是否失能按行内 course.incapacitatingStage 逐档判，不按族判（李白 A-147，S7-1a）"},
+    "sfam_arousal": {"terminal": false, "incapacitating": false, "suppressesAwake": false, "basis": "应激行所属族，三个布尔字段皆假：是否失能按行内 course.incapacitatingStage 逐档判，不按族判（李白 A-147，S7-1a）"},
     "sfam_unconscious": {"terminal": false, "incapacitating": true, "suppressesAwake": true, "basis": "卷二 §1.11 :352 首批赋值 sfam_unconscious{incapacitating, suppressesAwake}，terminal false"}
    },
    "prefix": "sfam_"

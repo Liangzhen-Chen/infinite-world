@@ -206,6 +206,7 @@ impl Market{
 #[derive(Deserialize)]
 pub struct County {
     pub growth:crate::growth::Growth,
+    pub statuses:crate::body::Statuses,
     pub regrowth:crate::game::regrowth::Rules,
     pub learning:crate::practice::Learning,
     pub at: i64,
@@ -328,6 +329,7 @@ impl County {
             }
         }
         c.verify_recipe_mass()?;
+        if !c.statuses.sound(){return Err("invalid status definitions".into());}
         if c.usage.aged.values().any(|&(n,d)|n<=0||n>c.scale||d<0||d>c.at/c.day){return Err("invalid initial durability".into());}
         for place in c.places.values(){
             if let Some(town)=&place.town{
@@ -387,6 +389,7 @@ impl County {
                 return Err("incomplete skill definitions or body factors".into());
             }
             body.verify_form()?;
+            body.verify_statuses(&c.statuses,c.at)?;
             if !p.motion.get(&body.species).is_some_and(|profile|profile.matches(body,c.scale)){return Err("invalid body".into());}
         }
         Ok(c)
