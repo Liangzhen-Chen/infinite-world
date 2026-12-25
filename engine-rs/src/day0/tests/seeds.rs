@@ -104,15 +104,15 @@ fn only_overburdened_porters_are_replaced(){
         let mut day=copy.day(seed);
         let (_,rules)=load_rules(&copy.0).unwrap();
         let w=world::World::read(&copy.0,&rules).unwrap();
-        let growth=w.growth();
+        let growth=w.growth().unwrap();
         let c=County::take(&mut day).unwrap();
-        for seat in w.get("economyLedger","externalMarkets").as_array().unwrap().iter().flat_map(|r|r["party"].as_array().unwrap()){
+        for seat in w.get("economyLedger","externalMarkets").unwrap().as_array().unwrap().iter().flat_map(|r|r["party"].as_array().unwrap()){
             let id=seat["id"].as_str().unwrap();
             let species=seat["species"].as_str().unwrap();
-            let first=w.instantiate(id,seat,species);
+            let first=w.instantiate(id,seat,species).unwrap();
             for key in ["sex","species","startAgeYears"]{assert_eq!(first[key],seat[key]);}
             let mut trial:crate::growth::Growth=serde_json::from_value(growth.clone()).unwrap();
-            trial.people=vec![serde_json::from_value(w.profile(id,&first,&growth)).unwrap()];
+            trial.people=vec![serde_json::from_value(w.profile(id,&first,&growth).unwrap()).unwrap()];
             let (mass,capacity,_)=trial.rates(Some(0),c.at,None,c.scale,|_,_,_,_,_|{}).unwrap();
             let t=&c.visitors[id];
             if i128::from(capacity)>=pack(&c,t.route.unwrap()){

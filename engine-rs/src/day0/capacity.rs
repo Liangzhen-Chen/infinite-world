@@ -42,7 +42,7 @@ fn awake_boundaries_and_suppression(){
     for key in [&walk,&work]{
         let row=menu.rows.iter().find(|r|r["act"]==*key).expect("real candidate");
         let mut pick=Selection::default();
-        for (slot,values) in obj(&row["slots"]){pick.targets.insert(slot.clone(),text(&values[0]).into());}
+        for (slot,values) in obj(&row["slots"]).unwrap(){pick.targets.insert(slot.clone(),text(&values[0]).unwrap().into());}
         if key==&work{
             let point=g.actors()[id].site();
             let (src,method,minutes)=c.sources[point].iter().find_map(|s|c.parameters.methods.keys().find_map(|m|
@@ -53,16 +53,16 @@ fn awake_boundaries_and_suppression(){
         let (action,dt)=g.prepare(&c,id,c.primitive(key).unwrap(),&pick).unwrap();
         jobs.push((key,pick,action,dt));
     }
-    let cap=obj(w.vocab("capability")).iter().find(|(_,v)|v["dimKey"]=="consciousness").unwrap().0.clone();
-    let plan=text(&w.table("species")[&species]["bodyPlan"]).to_owned();
-    let original=fixed(w.get("capacity","awakeMin"));
+    let cap=obj(w.vocab("capability").unwrap()).unwrap().iter().find(|(_,v)|v["dimKey"]=="consciousness").unwrap().0.clone();
+    let plan=text(&w.table("species").unwrap()[&species]["bodyPlan"]).unwrap().to_owned();
+    let original=fixed(w.get("capacity","awakeMin").unwrap()).unwrap();
     let mut rules=day.rules.clone();
     for min in [original,original+c.scale/10]{
         let row=rules.get_mut("capacity").unwrap()["rows"].as_array_mut().unwrap().iter_mut().find(|r|r["key"]=="awakeMin").unwrap();
         row["value"]=json!(min as f64/c.scale as f64);
         let mut w=World::read(root,&rules).unwrap();
-        let growth=w.growth();
-        let profile=|w:&World|serde_json::from_value(w.motion(&species,&growth)).unwrap();
+        let growth=w.growth().unwrap();
+        let profile=|w:&World|serde_json::from_value(w.motion(&species,&growth).unwrap()).unwrap();
         for (delta,allowed) in [(-1,false),(0,true),(1,true)]{
             let parts=w.dims.get_mut("body_plan").unwrap()["rows"][&plan]["parts"].as_array_mut().unwrap();
             let part=parts.iter_mut().find(|p|p["contributes"][&cap].is_number()).unwrap();
@@ -93,9 +93,9 @@ fn awake_boundaries_and_suppression(){
             println!("AWAKE boundary={} min={min} allowed={allowed}",min+delta);
         }
     }
-    let profile=|w:&World|serde_json::from_value(w.motion(&species,&w.growth())).unwrap();
-    let status=text(&w.get("health","sleep")["status"]);
-    let family=text(&w.table("status")[status]["family"]).to_owned();
+    let profile=|w:&World|serde_json::from_value(w.motion(&species,&w.growth().unwrap()).unwrap()).unwrap();
+    let status=text(&w.get("health","sleep").unwrap()["status"]).unwrap();
+    let family=text(&w.table("status").unwrap()[status]["family"]).unwrap().to_owned();
     g.begin(&c,id,Action::Sleep,g.minute+c.parameters.tick).unwrap();
     assert!(!g.actors()[id].able(&c));
     assert_eq!(g.actors()[id].incapacity(&c),Some("why_asleep"));
@@ -145,9 +145,9 @@ fn suppressed_need_blocks_even_a_resident_with_a_valid_plan(){
         let actor=&ai.actors()[&id];
         let species=actor.body.species.clone();
         let Some((_,n))=actor.body.needs.iter().enumerate().find(|(i,n)|actor.anchor.as_ref().map_or(n.severity,|(_,v)|v[*i])>0) else{continue};
-        let family=text(&w.table("status")[&n.status]["family"]).to_owned();
+        let family=text(&w.table("status").unwrap()[&n.status]["family"]).unwrap().to_owned();
         w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family]["suppressesAwake"]=json!(true);
-        c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth())).unwrap());
+        c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth().unwrap()).unwrap()).unwrap());
         assert_eq!(actor.incapacity(&c),Some("why_unconscious"));
         ai.decide(&c,&id).unwrap();
         assert!(ai.actors()[&id].activity().is_none());
@@ -168,12 +168,12 @@ fn exhausted_player_can_sleep_but_waiting_does_not_repay_debt(){
     // 原始规则的清醒线低于单纯困倦的最低意识。用真实身体的清醒读数作试验线，仅变更副本。
     let mut rules=day.rules.clone();
     let w=World::read(root,&rules).unwrap();
-    let profile=w.motion(&sp,&w.growth());
+    let profile=w.motion(&sp,&w.growth().unwrap()).unwrap();
     let awake=profile["values"][0][profile["consciousness"].as_u64().unwrap() as usize].as_i64().unwrap();
     rules.get_mut("capacity").unwrap()["rows"].as_array_mut().unwrap().iter_mut()
         .find(|r|r["key"]=="awakeMin").unwrap()["value"]=json!(awake as f64/c.scale as f64);
     let w=World::read(root,&rules).unwrap();
-    c.parameters.motion.insert(sp,serde_json::from_value(w.motion(&g.actors()[id].body.species,&w.growth())).unwrap());
+    c.parameters.motion.insert(sp,serde_json::from_value(w.motion(&g.actors()[id].body.species,&w.growth().unwrap()).unwrap()).unwrap());
     assert!(g.actors()[id].able(&c));
     let opening=&day.initial.opening;
     let name=|op:&str|c.actions.keys().find(|a|c.primitive(a).unwrap()["op"]==op).unwrap().clone();
@@ -231,9 +231,9 @@ fn a_body_that_fails_mid_craft_reports_finished_batches_and_the_cause(){
             need.lethal=Some(crate::body::ratio(span,need.awake,crate::body::UNIT)-1);
         }
         else{
-            let family=text(&w.table("status")[&need.status]["family"]).to_owned();
+            let family=text(&w.table("status").unwrap()[&need.status]["family"]).unwrap().to_owned();
             w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family]["suppressesAwake"]=json!(true);
-            c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth())).unwrap());
+            c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth().unwrap()).unwrap()).unwrap());
         }
         let mut g=Game::new(&c);
         g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
