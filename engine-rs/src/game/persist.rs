@@ -106,7 +106,7 @@ impl TryFrom<GameRow> for Game{
         if (offer_seq,next)!=(ledger.ids().total_offer_seq(),ledger.ids().total_obligation_next()){return Err("number totals");}
         let mut g=Self{minute,inputs,offset,birth,actors,seats,created:created.into(),ledger,hearths,abandoned,obligations,offers,events,halt,stopped,mail,outbox:Default::default(),
             fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,diary:None,folio:Default::default(),watch_seat:None,
-            travel:Default::default(),weather:Default::default(),scratch:Default::default(),
+            travel:Default::default(),weather:Default::default(),scratch:Default::default(),exec:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None};
         g.plant_fields(fields);
         Ok(g)
@@ -141,7 +141,7 @@ impl Game{
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
         let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths:_,fields_day,abandoned,obligations,offers,
-            events,halt,stopped,mail,outbox,metrics:_,panicked:_,diary:_,folio:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
+            events,halt,stopped,mail,outbox,metrics:_,panicked:_,diary:_,folio:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,exec:_,
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
         assert!(outbox.is_empty(),"unposted cluster messages");
         let mut out=Encoder::default();

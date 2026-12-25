@@ -615,6 +615,8 @@ impl Ledger {
         }
         all
     }
+    // 只看不取。诊断用。
+    pub(crate) fn pending(&self)->BTreeSet<Person>{self.shards.iter().flat_map(|s|&s.pending).copied().collect()}
     // 已收工的不再放回。
     pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){
         for shard in self.shards.iter_mut(){shard.pending.extend(rest.iter().copied().filter(|i|shard.watching.contains_key(i)));}

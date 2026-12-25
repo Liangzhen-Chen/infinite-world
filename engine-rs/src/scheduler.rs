@@ -1,6 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
-use crate::shard::shell::{Crew,Step};
+use crate::shard::shell::{crew,Step};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -268,7 +268,9 @@ impl Game{
         let mut settled=None;
         let mut tick_in_progress=false;
         self.post_mail(c);
-        let result=guarded(||{
+        self.trace_open();
+        // 工作线程至多活到这次推进结束。
+        let result=guarded(||std::thread::scope(|scope|{
             let tick=c.parameters.tick;
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
             let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
@@ -315,7 +317,7 @@ impl Game{
                 return Ok(());
             }
             // 每个分量一只外壳，簇与簇互不相见，同刻的先后与分片无关。
-            let mut crew=Crew::berth(self,c);
+            let mut crew=crew(self,c,watch,scope);
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
@@ -326,6 +328,7 @@ impl Game{
                 self.minute=at;
                 // 信已取出，送到一半出错就不可提交。
                 tick_in_progress=true;
+                self.trace_mail();
                 self.deliver_mail(c,watch,&mut settled)?;
                 tick_in_progress=false;
                 if at%c.day==0{
@@ -336,7 +339,8 @@ impl Game{
                     self.check_dependencies(c,watch,&mut settled)?;
                 }
                 // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
-                crew.pass_minute(self,c,at%tick==0||at%growth==0,watch,&mut settled,&mut tick_in_progress).map_err(|fault|fault.cause)?;
+                crew.pass_minute(self,c,at%tick==0||at%growth==0,&mut settled).map_err(|trouble|{tick_in_progress|=trouble.fatal;trouble.fault.cause})?;
+                self.trace_minute(c);
                 let peer=if teammate_alarm==Some(at){
                     teammate.map(|i|self.actors().name(i).to_owned())
                 }else if shared{
@@ -364,7 +368,7 @@ impl Game{
                 }
             }
             Ok(())
-        });
+        }));
         if !matches!(result,Err("Panic")){self.post_mail(c);}
         if let Err(cause)=result{
             self.panicked|=tick_in_progress||cause=="Panic";

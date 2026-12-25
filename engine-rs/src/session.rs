@@ -1,4 +1,4 @@
-use crate::{data::County, day0::{Day0, digest, rule}, game::Game, save::{self,IdentityCodec,Layout,ManifestV2,Package,SaveCodec,Slot,Unreadable}, wire::{rejected, valid}};
+use crate::{data::County, day0::{Day0, digest, rule}, exec::ExecConfig, game::Game, save::{self,IdentityCodec,Layout,ManifestV2,Package,SaveCodec,Slot,Unreadable}, wire::{rejected, valid}};
 use serde_json::{json, Value};
 #[cfg(test)]
 mod digestion;
@@ -60,7 +60,15 @@ impl Session {
         let limit = rule(&d.rules, "host", "saveImportMaxBytes")?.as_u64().ok_or(SIZE)?;
         if slots <= 0 || limit == 0 { return Err("invalid host limits".into()); }
         let layout=serde_json::from_value(rule(&d.rules,"saveLayout","files")?.clone())?;
-        Ok(Self {game: Game::new(&data), d, data, root, layout, slots, limit,verified:Default::default(),fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+        let mut game=Game::new(&data);
+        game.set_exec_config(ExecConfig::from_env());
+        Ok(Self {game, d, data, root, layout, slots, limit,verified:Default::default(),fault:None,controls:Default::default(),metrics:std::env::var_os("COUNTY_METRICS").is_some()})
+    }
+
+    // 换上另一个世界，线程与诊断设置照旧。
+    fn adopt(&mut self,mut game:Game){
+        game.set_exec_config(self.game.exec_config());
+        self.game=game;
     }
 
     // 仅本地宿主可指定席位。网页 wire-v1 请求不能自选主体。
@@ -106,7 +114,7 @@ impl Session {
             _=>{
                 // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
                 self.fault.get_or_insert(boundary);
-                self.game=Game::new(&self.data);
+                self.adopt(Game::new(&self.data));
                 eprintln!("session stopped after {method} fault, last trusted boundary {:?}",self.fault);
                 failed()
             }
@@ -306,7 +314,7 @@ impl Session {
                 let minute=source.minute;
                 // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
                 if self.fault.is_some(){
-                    if let Some(restored)=loaded{self.game=restored;}
+                    if let Some(restored)=loaded{self.adopt(restored);}
                 }
                 minute
             }
@@ -320,7 +328,7 @@ impl Session {
                 };
                 if !previous{self.verified.insert(slot,(digest(package.bytes()),restored.minute));}
                 if op == "save_export" { return Ok(json!({"bytes":save::to_base64(&package.bytes())})); }
-                self.game = restored;
+                self.adopt(restored);
                 self.game.minute
             }
             _ => return Err(FORMAT),
@@ -351,3 +359,5 @@ mod save_v2;
 mod second_push_013b;
 #[cfg(test)]
 mod spawn;
+#[cfg(test)]
+mod threads;

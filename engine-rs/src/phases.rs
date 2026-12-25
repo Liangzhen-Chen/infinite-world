@@ -10,7 +10,17 @@ const PARTS:[Phase;22]=[Tick,Order,Settlement,Projection,Agreements,LocalChoice,
 
 thread_local!{
     static ON:std::cell::Cell<bool>=const {std::cell::Cell::new(cfg!(test))};
-    static TOTALS:RefCell<[(u64,Duration);PARTS.len()]>=RefCell::new(Default::default());
+    static TOTALS:RefCell<Totals>=RefCell::new(Default::default());
+}
+
+// 各阶段的次数与耗时。
+pub type Totals=[(u64,Duration);PARTS.len()];
+// 工作线程各记各的，收工时取走，并进主线程那一份。
+pub fn is_on()->bool{ON.get()}
+pub fn set_on(on:bool){ON.set(on);}
+pub fn drain_local()->Totals{TOTALS.take()}
+pub fn merge_totals(more:&Totals){
+    TOTALS.with_borrow_mut(|rows|for ((n,t),(m,u)) in rows.iter_mut().zip(more){*n+=m;*t+=*u;});
 }
 
 pub struct Span(Phase,Instant);

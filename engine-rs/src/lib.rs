@@ -25,6 +25,7 @@ mod reshape;
 mod scheduler;
 mod shard;
 mod cluster;
+mod exec;
 mod mind;
 mod index;
 mod memory;

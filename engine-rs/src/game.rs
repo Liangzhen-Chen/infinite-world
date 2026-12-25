@@ -22,6 +22,7 @@ pub(crate) use obligation::ShardObligations;
 use crate::index::{Person,Population,Site,Whom};
 use crate::shard::{shell::{Diary,Returns,Step},Loan,ShardId,ShardState,Shards,AFLOAT,CROSS_CLUSTER_VIOLATION};
 use crate::cluster::{ClusterOutbox,Mailbox};
+use crate::exec::{diag::Trace,Exec,ExecConfig};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
@@ -297,6 +298,8 @@ pub struct Game {
     pub(crate) travel:crate::travel::TravelMemo,
     pub(crate) weather:crate::environment::WeatherMemo,
     pub(crate) scratch:crate::trade::WorkerScratch,
+    // 用几个线程推进，与诊断记录。不进存档，换了世界要带过去。
+    exec:Exec,
 }
 // 整个世界可以移交给另一个线程，但不能共享，行程等备忘录只供一个线程用。
 const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<Game>();};
@@ -310,7 +313,7 @@ impl Game {
     fn vacant(minute:i64)->Self{
         Self {minute, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Default::default(), seats:BTreeSet::new(), created:Default::default(),
             abandoned:Sealed::new(BTreeSet::new()),ledger:Ledger::default(),hearths:Table::new(),fields_day:0, obligations:Default::default(), offers:Default::default(), events:Default::default(), halt:None,
-            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,diary:None,folio:Default::default(),mail:Default::default(),outbox:Default::default(),
+            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),exec:Default::default(),stopped:false,watch_seat:None,panicked:false,diary:None,folio:Default::default(),mail:Default::default(),outbox:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -412,6 +415,17 @@ impl Game {
         debug_assert!(found.is_some(),"{CROSS_CLUSTER_VIOLATION} {s:?}");
         found.ok_or(CROSS_CLUSTER_VIOLATION)
     }
+
+    pub(crate) fn exec_config(&self)->ExecConfig{self.exec.config()}
+    pub(crate) fn set_exec_config(&mut self,config:ExecConfig){self.exec=Exec::new(config);}
+    pub(crate) fn trace_mut(&mut self)->&mut Option<Box<Trace>>{&mut self.exec.trace}
+    // 开始推进，与每分钟收信之前。诊断没开就什么也不做。
+    pub(crate) fn trace_open(&mut self){if let Some(trace)=&mut self.exec.trace{trace.open(self.ledger.pending());}}
+    pub(crate) fn trace_mail(&mut self){
+        if let Some(trace)=&mut self.exec.trace{trace.deliver(self.mail.iter().map(|r|r.0).take_while(|key|key.effective_minute<=self.minute));}
+    }
+    // 在手各片里在场的人数，用来估各只外壳的活有多重。
+    pub(crate) fn headcount(&self)->usize{self.shards.iter().flat_map(|s|s.occupants().values()).map(BTreeSet::len).sum()}
 
     pub fn seq(&self)->usize { self.offset+self.inputs.len() }
 
@@ -1140,6 +1154,7 @@ impl Game {
                 next.inputs=std::mem::take(&mut self.inputs);
                 next.events=std::mem::take(&mut self.events);
                 next.offset=self.offset;
+                next.exec=std::mem::take(&mut self.exec);
                 *self=next;
                 return Ok(facts);
             };
