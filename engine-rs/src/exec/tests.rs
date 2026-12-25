@@ -281,6 +281,41 @@ fn the_watched_answer_travels_with_its_shell(){
 }
 
 #[test]
+fn an_earlier_answer_outlives_a_beat_that_strikes_the_watched_person(){
+    let (mut c,g)=world(0,0);
+    let id=g.actors().name(idle_people(&c,&g).values().last().unwrap()[0].0).to_owned();
+    let need=c.residents.get_mut(&id).unwrap().body.needs.iter_mut().find(|n|n.lethal.is_some()).unwrap();
+    need.severity=need.lethal.unwrap();
+    for n in [1,4]{
+        for earlier in [false,true]{
+            let mut g=start(&c,n);
+            let at=g.minute+c.parameters.tick-g.minute%c.parameters.tick;
+            let mut answer=earlier.then(||Err(Rejection("earlier",Value::Null)));
+            std::thread::scope(|scope|{
+                let mut crew=crew(&g,&c,Some(&id),scope);
+                g.minute=at;
+                crew.pass_minute(&mut g,&c,true,&mut answer).unwrap();
+            });
+            assert!(g.actors()[&id].lost&&g.stopped);
+            match answer.unwrap(){
+                Ok(facts)=>assert!(!earlier&&facts["reason"]==c.death.as_str(),"{facts}"),
+                Err(Rejection(code,_))=>assert!(earlier&&code=="earlier"),
+            }
+        }
+    }
+}
+
+// 节拍那一分钟，凡有人在的簇都要走到。平常的分钟只叫有事的。
+#[test]
+fn every_inhabited_cluster_is_astir_on_a_beat(){
+    let (c,g)=world(0,0);
+    let astir=|beat|g.astir(beat).map(|site|c.clusters.of(site).0).collect::<BTreeSet<_>>();
+    let inhabited:BTreeSet<_>=g.actors().ids().map(|i|c.clusters.of(g.actors()[i].location()).0).collect();
+    assert_eq!(astir(true),inhabited);
+    assert!(astir(false).len()<inhabited.len());
+}
+
+#[test]
 fn pool_drop_and_phases_merge_cleanly(){
     // 四件活非得同在四个线程手里才放行，等不齐就报错，不死等。
     let meet=|met:&AtomicUsize,all:usize|{

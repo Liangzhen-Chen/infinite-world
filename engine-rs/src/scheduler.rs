@@ -182,7 +182,7 @@ impl Game{
                     else if a.alarm_time().is_some_and(|w|w<=now){self.metrics.alarm+=1;}
                     else{self.metrics.heard+=1;}
                 }
-                let version=self.ledger().revision_vector();
+                let version=self.ledger().revision_total();
                 let out=guarded(||self.individual(c,i,watch,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
@@ -202,7 +202,7 @@ impl Game{
                         if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
-                if self.ledger().revision_vector()!=version{self.check_dependencies(c,watch,settled)?;}
+                if self.ledger().revision_total()!=version{self.check_dependencies(c,watch,settled)?;}
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
@@ -241,7 +241,7 @@ impl Game{
             let _span=crate::phases::Phase::Tick.start();
             // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
             *tick_in_progress=true;
-            let mut version=self.ledger().revision_vector();
+            let mut version=self.ledger().revision_total();
             for i in self.actors().aboard(){
                 self.mark(||Step::Tick(i));
                 if at%tick==0{
@@ -249,9 +249,9 @@ impl Game{
                     if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
                 }
                 if at%growth==0 && self.actors()[i].reshape.is_some(){let names=self.names().clone();self.reshape_tick(c,&names[i.0])?;}
-                if self.ledger().revision_vector()!=version{
+                if self.ledger().revision_total()!=version{
                     self.check_dependencies(c,watch,settled)?;
-                    version=self.ledger().revision_vector();
+                    version=self.ledger().revision_total();
                 }
             }
             *tick_in_progress=false;

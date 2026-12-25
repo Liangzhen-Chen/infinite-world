@@ -3,7 +3,7 @@
 use super::ShardId;
 use crate::{cluster::{compute_exec_components,ClusterId},data::County,game::{Agreement,Game},index::Person,metrics::Counts,exec::pool::ClusterPool,scheduler::{guarded,Fault,Outcome}};
 use serde_json::Value;
-use std::{cmp::Reverse,collections::BTreeSet,thread::Scope};
+use std::{cmp::Reverse,thread::Scope};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
 pub(crate) struct ExecComponentId(pub u32);
@@ -46,10 +46,10 @@ pub(crate) struct Trouble{pub fatal:bool,pub cluster:u32,pub fault:Fault}
 impl AsRef<Step> for Fault{fn as_ref(&self)->&Step{&self.step}}
 impl AsRef<Step> for Trouble{fn as_ref(&self)->&Step{&self.fault.step}}
 
-// busy 是这一分钟有事的簇，空着就不必借片。load 估这一分钟的活有多重。
+// busy 是这一分钟有事的簇，空着就不必借片。
 // settled 与 troubles 是这只外壳这一分钟的结果，各壳各记，到齐后归并。
 pub(crate) struct LocalGameShell{pub component:ExecComponentId,pub game:Game,owned_shards:Vec<ShardId>,cluster:u32,clusters:Vec<u32>,busy:Vec<u32>,away:bool,
-    load:usize,settled:Option<Outcome>,troubles:Vec<Trouble>}
+    settled:Option<Outcome>,troubles:Vec<Trouble>}
 const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<LocalGameShell>();};
 
 impl LocalGameShell{
@@ -58,13 +58,12 @@ impl LocalGameShell{
         assert!(comp.shards.windows(2).all(|w|w[0]<w[1])&&comp.shards.last().is_none_or(|s|(s.0 as usize)<shards),"component shards");
         Self{component:comp.id,game:parent.berth(),owned_shards:comp.shards.clone(),
             cluster:comp.clusters.iter().copied().min().unwrap_or(0),clusters:comp.clusters.clone(),busy:vec![],away:false,
-            load:0,settled:None,troubles:vec![]}
+            settled:None,troubles:vec![]}
     }
     fn board(&mut self,parent:&mut Game,strict_isolation:bool){
         parent.lend(&mut self.game,&self.owned_shards,strict_isolation);
         self.game.metrics=switches(&parent.metrics);
         self.game.diary_mut().cluster=self.cluster;
-        self.load=self.game.headcount();
         self.away=true;
     }
     // 有事的各簇按簇号依次走完这一分钟。每次只看得见、动得了当前这一簇。
@@ -101,25 +100,27 @@ fn worst(mut troubles:Vec<Trouble>)->Result<(),Trouble>{
 }
 
 // 全县的外壳，每个分量一只，一次推进里反复用。
-pub(crate) struct Crew<'scope,'env,F>{shells:Vec<LocalGameShell>,pool:ClusterPool<'scope,'env,LocalGameShell,F>,watch:Option<&'env str>}
+// stirring 按簇号记这一分钟谁有事，只作暂存。
+pub(crate) struct Crew<'scope,'env,F>{shells:Vec<LocalGameShell>,stirring:Vec<bool>,pool:ClusterPool<'scope,'env,LocalGameShell,F>,watch:Option<&'env str>}
 pub(crate) fn crew<'scope,'env>(parent:&Game,c:&'env County,watch:Option<&'env str>,scope:&'scope Scope<'scope,'env>)->Crew<'scope,'env,impl Fn(&mut LocalGameShell)+Clone+Send+'scope>{
     Crew{shells:compute_exec_components(&c.clusters,&c.shard_map).iter().map(|comp|LocalGameShell::berth(parent,comp,c.shard_map.len())).collect(),
-        pool:ClusterPool::new(scope,parent.exec_config().threads,move |shell:&mut LocalGameShell|shell.pass_minute(c,watch)),watch}
+        stirring:vec![false;c.clusters.len()],pool:ClusterPool::new(scope,parent.exec_config().threads,move |shell:&mut LocalGameShell|shell.pass_minute(c,watch)),watch}
 }
 impl<'scope,F:Fn(&mut LocalGameShell)+Clone+Send+'scope> Crew<'scope,'_,F>{
     // 一个分钟屏障：借出有事的分量，各走各的，再一并收回。没事的分量原样留在原主手里。
     pub(crate) fn pass_minute(&mut self,parent:&mut Game,c:&County,beat:bool,settled:&mut Option<Outcome>)->Result<(),Trouble>{
-        let astir:BTreeSet<u32>=parent.astir(beat).into_iter().map(|site|c.clusters.of(site).0).collect();
+        self.stirring.fill(false);
+        for site in parent.astir(beat){self.stirring[c.clusters.of(site).0 as usize]=true;}
         // 受控席位的结果只会由他所在的外壳改写。收信时已经有的，随他带进去。
         let host=self.watch.map(|id|parent.actors().shard_of(parent.actors().id(id)));
         for shell in &mut self.shells{
             shell.busy.clear();
-            shell.busy.extend(shell.clusters.iter().filter(|&k|astir.contains(k)));
+            shell.busy.extend(shell.clusters.iter().filter(|&&k|self.stirring[k as usize]));
             if !shell.busy.is_empty()&&host.is_some_and(|s|shell.owned_shards.contains(&s)){shell.settled=settled.take();}
         }
         let out=Muster::call(parent,c,&mut self.shells,|shell|!shell.busy.is_empty());
-        // 重的先做，平手按分量号。先后只影响快慢。
-        self.pool.run(out.shells,|shell|shell.away,|shell|(Reverse(shell.load),shell.component));
+        // 在场的人多的先做，平手按分量号。先后只影响快慢。
+        self.pool.run(out.shells,|shell|shell.away,|shell|(Reverse(shell.game.headcount()),shell.component));
         let mut troubles=vec![];
         for shell in out.shells.iter_mut().filter(|shell|shell.away){
             if let Some(got)=shell.settled.take(){*settled=Some(got);}

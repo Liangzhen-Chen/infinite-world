@@ -23,6 +23,14 @@ fn every_replaced_world_keeps_its_thread_count(){
     assert_eq!(made["result"],"ok","{made}");
     assert!(!s.game.actors().is_empty());
     assert_eq!(s.game.exec_config(),want);
+    // 外壳里照样查得到玩家的开局模板。
+    let me=s.game.seats.first().unwrap().clone();
+    let home=s.game.actors().shard_of(s.game.actors().id(&me));
+    let parts=crate::cluster::compute_exec_components(&s.data.clusters,&s.data.shard_map);
+    let part=parts.iter().find(|p|p.shards.contains(&home)).unwrap();
+    let mut shell=[crate::shard::shell::take_component_shell(&mut s.game,&s.data,part,true)];
+    assert!(shell[0].game.opening_body(&s.data,&me).is_some());
+    crate::shard::shell::return_component_shells(&mut s.game,&s.data,&mut shell);
     let storage=|op:&str|json!({"route":"menu","body":{"payload":"act","save":op,"saveSlot":0}});
     assert_eq!(s.dispatch("act",storage("save")).unwrap()["result"],"ok");
     let bytes=s.encode(&s.game,0).unwrap();

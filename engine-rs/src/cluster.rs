@@ -58,6 +58,7 @@ impl ClusterGraph{
         out.masks=(0..out.cluster_sites.len()).map(|k|out.site_to_cluster.iter().map(|x|x.0 as usize==k).collect()).collect();
         out
     }
+    pub(crate) fn len(&self)->usize{self.cluster_sites.len()}
     pub(crate) fn of(&self,site:Site)->ClusterId{self.site_to_cluster[site.0]}
     pub(crate) fn mask(&self,id:ClusterId)->Arc<[bool]>{self.masks[id.0 as usize].clone()}
 }

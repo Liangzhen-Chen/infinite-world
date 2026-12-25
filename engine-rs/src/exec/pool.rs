@@ -44,7 +44,7 @@ impl<'scope,'env,T:Send+'scope,F:Fn(&mut T)+Clone+Send+'scope> ClusterPool<'scop
         }
         while self.hands.len()+1<self.threads.min(busy){self.hire();}
         let mut todo:Vec<_>=items.extract_if(..,|x|wanted(x)).collect();
-        todo.sort_unstable_by_key(|x|std::cmp::Reverse(rank(x)));
+        todo.sort_by_cached_key(|x|std::cmp::Reverse(rank(x)));
         let mut board=self.shared.lock();
         board.todo=todo;
         board.out=busy;
