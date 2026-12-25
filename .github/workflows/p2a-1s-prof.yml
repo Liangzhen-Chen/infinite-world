@@ -1,0 +1,50 @@
+name: 2A-1 热点 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/2a-1-shards-prof']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      A_SHA: bcd10fda9300ad3e62707625d6d3438f5aeccda8
+      B_SHA: 5bb6b6443eb52bad8f7909aac059fa7698011a48
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: o}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 同机三侧，基线、本卡、本卡只分一片，各采样两遍
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" llvm libc6-dbg >/dev/null 2>&1 || sudo apt-get install -y -qq linux-tools-azure llvm libc6-dbg >/dev/null
+          PERF=$(command -v perf || true); "$PERF" --version || PERF=$(ls /usr/lib/linux-tools/*/perf | tail -1)
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 kernel.perf_event_mlock_kb=65536
+          sed -i 's/groups.entry(p.town.as_ref().unwrap_or(name).clone())/groups.entry("all".to_owned())/' o/engine-rs/src/shard/mod.rs
+          git -C o diff --stat
+          mkdir proof; lscpu > proof/cpu.txt; grep 'Model name' proof/cpu.txt
+          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only RUSTFLAGS='-C force-frame-pointers=yes'
+          for s in a b o; do (cd $s/engine-rs; cargo build --release --locked --target x86_64-unknown-linux-gnu 2>&1 | tail -1
+            mkdir -p target/release; cp target/x86_64-unknown-linux-gnu/release/county target/release/county
+            target/release/county --day0 ../world target/day0) & done; wait
+          for r in 1 2; do for s in a b o; do
+            (cd $s/engine-rs; "$PERF" record -q -e cpu-clock -F 1999 --call-graph fp -o ../../$s$r.data -- setarch -R node offline/cloud.mjs --days 90 > ../../proof/$s$r.log 2>&1)
+          done; done
+          for s in a b o; do for r in 1 2; do "$PERF" script -i $s$r.data --comm county --no-inline -F comm,ip,sym,dso 2>/dev/null; done > $s.txt
+            mkdir proof/profile-$s; python3 h/.github/p2a1s/fold.py $s.txt $s/engine-rs/target/release/county proof/profile-$s/folded.txt & done; wait
+          for s in a b o; do awk -F'\t' -v s=$s '{n+=$1} END{print "SAMPLES",s,n}' proof/profile-$s/folded.txt; done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: 'profile3', path: proof/}
