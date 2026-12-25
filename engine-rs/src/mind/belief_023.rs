@@ -3,23 +3,25 @@ use super::*;
 use crate::phases::Phase;
 
 impl<'a> Belief<'a>{
-    pub(super) fn kin(&self)->&Vec<std::borrow::Cow<'a,crate::memory::Kin>>{&self.household().0}
-    pub(super) fn pantry(&self)->&Vec<(crate::index::Good,i128)>{&self.household().1}
-    fn household(&self)->&(Vec<std::borrow::Cow<'a,crate::memory::Kin>>,Vec<(crate::index::Good,i128)>){
-        self.household.get_or_init(||{
+    pub(super) fn kin(&self)->&Vec<std::borrow::Cow<'a,crate::memory::Kin>>{
+        self.kin.get_or_init(||{
             let _span=Phase::Household.start();
             #[cfg(test)]
             self.builds.built(0);
-            let mut pantry=Vec::new();
-            let kin=if self.household_enabled{
-                let kin=self.cap.household_kin(self.county);
-                pantry.reserve(self.view.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
-                    self.view.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
-                self.view.inventory(self.county,&kin,|g,q|pantry.push((g,q)));
-                crate::memory::merge(&mut pantry);
-                kin
-            }else{vec![]};
-            (kin,pantry)
+            if self.household_enabled{self.cap.household_kin(self.county)}else{vec![]}
+        })
+    }
+    // 只问家人近况的地方不必清点存货。
+    pub(super) fn pantry(&self)->&Vec<(crate::index::Good,i128)>{
+        self.pantry.get_or_init(||{
+            if !self.household_enabled{return vec![];}
+            let kin=self.kin();
+            let _span=Phase::Household.start();
+            let mut pantry=Vec::with_capacity(self.view.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
+                self.view.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
+            self.view.inventory(self.county,kin,|g,q|pantry.push((g,q)));
+            crate::memory::merge(&mut pantry);
+            pantry
         })
     }
     pub(super) fn daily_values(&self)->&Vec<i64>{
