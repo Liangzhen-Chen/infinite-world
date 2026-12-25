@@ -134,11 +134,17 @@ fn a_far_well_is_left_only_once_thirst_is_quenched(){
     // 已过第一档，一肚子水压不回感觉线以下。带着渴意走回去，到场又得折返。
     let mut case=collected(0,30_000_000,true);
     let id=case.worker.clone();
+    // 集上就近认得公井。远井取本人村里熟悉的那口：人在本村时认不到集上的公井。
     let (well,landing,back)=case.see(&id,|b|{
-        let Some(Step::Seek(Action::Walk{place,landing},..))=case.g.agreement_step(&case.c,id.as_str(),b) else{panic!("no known well")};
+        let Some(Step::Seek(Action::Walk{..},..))=case.g.agreement_step(&case.c,id.as_str(),b) else{panic!("no known well")};
+        let need=b.view.body.needs.iter().position(|n|n.id=="bneed_water").unwrap();
+        let far=b.trips.iter().filter(|t|!t.hidden&&t.common&&t.town==b.town&&t.town!=case.c.geo.town[b.location.0]
+            &&b.known_at(t,need).is_some()).max_by_key(|t|t.minutes).expect("a familiar well at home");
+        let (place,landing)=(far.place.to_owned(),far.landing.clone());
         let back=case.c.walk(&place,&landing,&case.place,case.g.minute,b.view.speed).unwrap().0;
         (place,landing,back)
     });
+    assert!(back>=30,"far well {back}");
     case.g.land(&case.c,&id,well,landing,None);
     let (began,mut drinks)=(case.g.minute,0);
     loop{
