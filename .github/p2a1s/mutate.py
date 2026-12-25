@@ -9,7 +9,7 @@ M={
  # 换行的人没有改登记
  'row':(I,'if let Some(other)=shifted{seats[other.0]=left;}','let _=shifted;',V),
  # 守卫不归还
- 'return':(S,'if let Some(shell)=self.shell.take(){return_component_shells','if let Some(shell)=self.shell.take().filter(|_|!std::thread::panicking()){return_component_shells','panic_unwind_restores_all_taken_shards_and_actors'),
+ 'return':(S,'fn drop(&mut self){return_component_shells(self.parent,','fn drop(&mut self){if std::thread::panicking(){return;}return_component_shells(self.parent,','panic_unwind_restores_all_taken_shards_and_actors'),
  # 事件按归还先后并入
  'order':(S,'    logs.sort_by_key(|row|row.0);\n','','disjoint_components_run_mut_game_in_thread_scope_zero_unsafe'),
  # 不看当前簇

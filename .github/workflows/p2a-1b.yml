@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   A_SHA: 19846bc32a6dece7960d48ed3d7d188f878781a9
-  B_SHA: 93814296a112a371ec4398dbd367045f66aaf669
+  B_SHA: 55e542d7644e82885bf9d5d74c59122272987163
 defaults:
   run:
     shell: bash
@@ -149,7 +149,7 @@ jobs:
           export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
           for s in a b; do (cd $s/engine-rs; cargo build --release --locked 2>&1 | tail -1; target/release/county --day0 ../world target/day0) & done; wait
           for s in a b; do (cd $s/engine-rs; "$PERF" record -q -e cpu-clock -F 1999 -o ../../$s.data -- setarch -R node offline/cloud.mjs --days 90 > ../../proof/$s.log 2>&1); done
-          for s in a b; do "$PERF" script -i $s.data --comm county --no-inline -F sym 2>/dev/null | sed 's/+0x.*//' | sort | uniq -c | sort -rn > proof/$s.sym; done
+          for s in a b; do "$PERF" script -i $s.data --comm county --no-inline -F ip,sym 2>/dev/null | sed -E 's/^ *[0-9a-f]+ +//; s/\+0x.*//' | sort | uniq -c | sort -rn > proof/$s.sym; done
           python3 h/.github/p2a1s/hot.py proof/a.sym proof/b.sym
           for s in a b; do echo "LINES $s"; "$PERF" script -i $s.data --comm county -F ip,srcline 2>/dev/null | grep -oE '[a-z_/]+\.rs:[0-9]+' | sort | uniq -c | sort -rn | head -60; done
 
