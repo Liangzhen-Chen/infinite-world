@@ -16,4 +16,5 @@ else:
             self.notice(c,id,"notice_cold","",0);
             return Ok(());''')
 if side=='thirst': edit('src/mind.rs','if let Some(blaze)=self.hearthside(){','if let Some(blaze)=self.hearthside().filter(|_|false){')
-if side=='full': edit('src/mind/rest.rs','(there<here).then(||Self::go(home))','(there<here).then(||{println!("HOMEWARD {} {} {walk} {here} {there}",v.minute,v.id);Self::go(home)})')
+if side=='round': edit('src/mind/rest.rs','let there=spent(n.awake,walk)','let there=spent(n.awake,2*walk)')
+if side in('full','round'): edit('src/mind/rest.rs','(there<here).then(||Self::go(home))','(there<here).then(||{println!("HOMEWARD {} {} {walk} {here} {there}",v.minute,v.id);Self::go(home)})')

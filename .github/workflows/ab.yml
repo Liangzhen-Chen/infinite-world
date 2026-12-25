@@ -12,9 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [base, nocold, thirst, full]
-        seed: [0, 7]
-        runs: ['0 1 2 3 4 5 6 7 8 9 10 11']
+        side: [base, nocold, thirst, full, round]
+        seeds: ['1 2 3 4 5', '6 8 9 10 11']
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -23,29 +22,33 @@ jobs:
           set -euo pipefail
           cp -r .github/workflows ../tools029
           git checkout -q --detach f2b1b5967
-          case ${{ matrix.side }} in thirst|full) git apply ../tools029/fix.patch;; esac
-          python3 - ${{ matrix.seed }} <<'E'
-          import re,sys
-          p='world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
-          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
-          open(p,'w',encoding='utf8').write(s)
-          E
+          case ${{ matrix.side }} in thirst|full|round) git apply ../tools029/fix.patch;; esac
           cd engine-rs
           python3 ../../tools029/nudge029.py; python3 ../../tools029/probe029c.py; python3 ../../tools029/side029.py ${{ matrix.side }}
           cargo build --release --locked & cargo test --release --locked --lib --no-run --target-dir target-test > ../build.log 2>&1 || { cat ../build.log; exit 1; }
           wait
-          target/release/county --day0 ../world target/day0 >/dev/null
+          cd ..
+          for seed in ${{ matrix.seeds }}; do
+            mkdir -p ../w/$seed/engine-rs/target; cp -r world ../w/$seed/
+            python3 - $seed ../w/$seed/world/rules/tables/worldgen.json <<'E'
+          import re,sys
+          p=sys.argv[2]; s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          E
+            (cd ../w/$seed/engine-rs && "$GITHUB_WORKSPACE/engine-rs/target/release/county" --day0 ../world target/day0 >/dev/null)
+          done
       - name: 各局 140 天
         run: |
           set -euo pipefail
-          mkdir proof; cd engine-rs
-          bin=$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' ../build.log); test -x "$bin"; export bin
-          echo ${{ matrix.runs }} | tr ' ' '\n' | xargs -P 4 -I{} bash -c 'NUDGE={} "$bin" --nocapture --exact session::health::real_county_140_days > ../proof/{}.log 2>/dev/null || true'
-          cd ../proof
-          for k in ${{ matrix.runs }}; do echo "RUN $k"; grep -aE '^(PERTURB|OVER|EARLY|DEATH|HEALTH|WEEKLY|NUTRITION|ECONOMY|WAREHOUSE|SAVE|test result)' $k.log | cut -c1-420; done > report.txt
-          for k in ${{ matrix.runs }}; do echo "RUN $k"; grep -aE "^(OUTCOLD|HOMEWARD)" $k.log || true; done | gzip > cold.txt.gz
-          for k in ${{ matrix.runs }}; do echo "RUN $k"; grep -aE '^(DEATH|TRACE)' $k.log | grep -v 'starving' || true; done > trace.txt
-          rm -f *.log; gzip trace.txt; ls -l
+          mkdir proof
+          bin="$PWD/engine-rs/$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' build.log)"; test -x "$bin"; export bin P="$PWD/proof"
+          for seed in ${{ matrix.seeds }}; do for k in 0 1; do echo "$seed $k"; done; done |
+            xargs -P 4 -L1 bash -c 'cd ../w/$0/engine-rs; NUDGE=$1 "$bin" --nocapture --exact session::health::real_county_140_days > "$P/$0-$1.log" 2>"$P/$0-$1.err" || true'
+          cd proof
+          for seed in ${{ matrix.seeds }}; do for k in 0 1; do echo "RUN $((seed*100+k))"; tail -3 $seed-$k.err | cut -c1-300; grep -aE '^(PERTURB|OVER|EARLY|DEATH|HEALTH|WEEKLY|NUTRITION|SAVE|test result)' $seed-$k.log | cut -c1-420; echo "COUNT $(grep -ac ^OUTCOLD $seed-$k.log) $(grep -ac ^HOMEWARD $seed-$k.log)"; done; done > report.txt
+          for seed in ${{ matrix.seeds }}; do for k in 0 1; do echo "RUN $((seed*100+k))"; grep -aE '^(DEATH|TRACE)' $seed-$k.log | grep -v starving || true; done; done | gzip > trace.txt.gz
+          rm -f *.log *.err; ls -l
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "trace-${{ matrix.side }}-${{ matrix.seed }}", path: proof/}
+        with: {name: "${{ matrix.side }}-${{ strategy.job-index }}", path: proof/}
