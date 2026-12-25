@@ -15,7 +15,7 @@ struct Partition{
     shard_sites:Vec<Vec<Site>>,
     shard_names:Vec<String>,
     site_names:Vec<String>,
-    // 地名，以及县外货仓等不是地点的户名所挂靠的地点。只查不遍历。
+    // 地名，以及县外货仓与聚落户头这些不是地点的户名所挂靠的地点。只查不遍历。
     sites:NameMap<String,Site>,
     anchors:NameMap<String,Site>,
 }
@@ -374,8 +374,8 @@ mod tests{
             if let Some(town)=&p.town{assert_eq!(c.shard_map.of(name),c.shard_map.of(town),"{name}");}
         }
         for (k,seed) in [(1,0),(3,1),(7,2),(u32::MAX,3)]{whole(&legal_shard_partitions(&c,k,seed));}
-        // 每条商路的县外货仓都挂在一处真实地点上，货仓本身不是地点。
-        assert_eq!(c.shard_map.0.anchors.len(),c.routes.len());
+        // 每条商路的县外货仓与聚落户头都挂在一处真实地点上，本身不是地点。
+        assert_eq!(c.shard_map.0.anchors.len(),2*c.routes.len());
         assert!(c.shard_map.0.anchors.iter().all(|(node,&gate)|c.shard_map.site(node).is_none()&&gate.0<c.geo.names.len()));
 
         // 分片表写漏、写重、写错地名都在装载时报出。

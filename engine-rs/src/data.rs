@@ -270,9 +270,10 @@ impl County {
         let visiting:Vec<_>=county["visitors"].as_object_mut().ok_or("visitor templates")?.values_mut()
             .map(|t|t["profile"].take()).collect();
         county["growth"]["people"].as_array_mut().ok_or("growth profiles")?.extend(visiting);
-        // 县外货仓不是地点，也没有对应人物，归到进县关口那一片。
+        // 县外货仓与聚落户头不是地点，也没有对应人物，归到进县关口那一片。
         let borders:Vec<_>=county["routes"].as_array().into_iter().flatten()
-            .filter_map(|r|Some((r["node"].as_str()?.to_owned(),r["gate"].as_str()?.to_owned()))).collect();
+            .flat_map(|r|[&r["node"],&r["settlement"]["household"]].map(|name|Some((name.as_str()?.to_owned(),r["gate"].as_str()?.to_owned()))))
+            .flatten().collect();
         let mut c: Self = serde_json::from_value(county)?;
         c.seed = day.manifest.seed;
         c.death = crate::day0::rule(&day.rules,"death","terminalStatus")?.as_str().ok_or("missing terminal status")?.into();
