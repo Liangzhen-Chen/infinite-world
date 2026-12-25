@@ -15,8 +15,8 @@ function reportError(e) {
 /** @typedef {Readonly<object>} ReplyHandle 每请求一个、一次一用的不透明句柄（卷二 :993） */
 /** @typedef {{result: string} & Record<string, unknown>} ReplyResult 只含代号、数值与实体 id（schema:reply-result-v1） */
 /** @typedef {(raw: unknown, reply: ReplyHandle) => unknown} EntryHandler 入口处理函数：收请求体原文（unknown）与句柄 */
-/** @typedef {{body?: unknown, setEncoding: (enc: string) => void, on: (event: string, fn: (chunk?: unknown) => void) => void, pause: () => void}} HostRequest 宿主请求（只用到的部分） */
-/** @typedef {{set: (name: string, value: string) => HostResponse, send: (body: string | Uint8Array) => void}} HostResponse 宿主响应（只用到的部分） */
+/** @typedef {{body?: unknown, setEncoding: (enc: string) => void, on: (event: string, fn: (chunk?: unknown) => void) => void, pause: () => void, complete?: boolean, destroyed?: boolean}} HostRequest 宿主请求（只用到的部分；complete/destroyed 可缺） */
+/** @typedef {{set: (name: string, value: string) => HostResponse, send: (body: string | Uint8Array) => void, on?: (event: string, fn: () => void) => unknown, writableEnded?: boolean, destroyed?: boolean}} HostResponse 宿主响应（只用到的部分；on/writableEnded/destroyed 可缺，缺时不识别断连） */
 /** @typedef {{post: (path: string, fn: (req: HostRequest, res: HostResponse) => void) => void}} HostRouter 宿主路由（只用到的部分） */
 /** @typedef {{discriminator?: string, variants?: Record<string, Record<string, unknown>>} & Record<string, unknown>} WireSchema */
 /** @typedef {{enums: Record<string, string[]>, exportFormat: string, schemas: Record<string, WireSchema>}} WireDoc world/schema/wire-v1.json */
@@ -129,6 +129,7 @@ function narrow(wire, name, raw) {
  * 该请求有合同时，按 reply-result-v1 核要发出的那份 JSON，不合 E-WIRE-ENVELOPE，此时句柄未用掉，坏内容不发出（run 的 catch 回 error + E-WIRE-ENVELOPE）。
  * 每个句柄恰用一次，二次即 E-WIRE-REPLY；入口处理完仍未回应，本层报 E-WIRE-REPLY 并补回一条 error（卷二 :1017）。
  * 读体阶段超限（E-SAVE-IMPORT-SIZE）回 rejected + 该码，不调处理函数；并停读请求流、响应带 Connection: close，发完回应即关连接（不再收客户端还在发的数据）。
+ * 客户端在回应写完前断开（res 先于写完 close）：这条请求作废，读体中即弃，排队中则轮到时不调处理函数，不回包也不记错；处理函数已在跑的照常跑完。
  * @param {HostRouter} router 宿主（SillyTavern）交入的 express Router
  */
 export function createRouterCaps(router) {
@@ -185,15 +186,29 @@ export function createRouterCaps(router) {
     /** @type {{res: HostResponse, contract: WireContract | null}} */
     const entry = { res, contract: null };
     pending.set(reply, entry);
+    // 客户端在回应写完之前断开（刷新、弱网）：响应先于写完就 close。读完请求体后 req 自己也会 close，那不是断连，所以只听 res。
+    // 断开后这条请求作废：读体阶段即弃，排队轮到时不进入口，不向引擎提交任何动作，也不回包、不记错。
+    // 前面的中间件若是异步的，进到这里时连接可能已断：先看一次 destroyed。
+    let gone = res.destroyed === true && res.writableEnded !== true;
+    /** @type {Promise<void>} */
+    const lost = new Promise((resolve) => {
+      res.on?.('close', () => { if (res.writableEnded !== true) { gone = true; resolve(); } });
+    });
+    const drop = () => { pending.delete(reply); };
     try {
+      if (gone) { drop(); return; }
       // 读体前取的合同只管读体上限；读体要等网络，其间读档或导入可能换了一局，所以读完体后重取，回包与入口处理都按换局后的这一局。
       const early = contractOf === undefined ? null : contractOf();
       entry.contract = early;
       /** @type {string} */
       let raw;
       try {
-        raw = await readBody(req, early === null ? undefined : early.maxBodyBytes);
+        const body = await Promise.race([readBody(req, early === null ? undefined : early.maxBodyBytes), lost.then(() => null)]);
+        if (gone || body === null) { drop(); return; }
+        raw = body;
       } catch (e) {
+        // 读体中途断开：req 报 aborted 错，可能先于 res 的 close 到达，所以也看 req 自己是否未读完就已销毁。
+        if (gone || (req.destroyed === true && req.complete === false)) { drop(); return; }
         if (!(e instanceof WireError) || e.code !== SIZE_CODE) throw e;
         // 读体阶段超限：流已停读；响应带 Connection: close，发完即关连接，不等客户端发完。
         res.set('Connection', 'close');
@@ -202,6 +217,7 @@ export function createRouterCaps(router) {
       }
       // 合同在轮到自己时才重取：排队期间前一个请求可能换了一局。
       await inTurn(async () => {
+        if (gone) { drop(); return; }
         entry.contract = contractOf === undefined ? null : contractOf();
         await handler(raw, reply);
       });
