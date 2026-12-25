@@ -1,0 +1,34 @@
+name: 028-34 追踪（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/028-34-1']
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 .github/workflows/patch028a.py .
+          python3 .github/workflows/patchtrace.py
+          python3 - 20 <<'PY'
+          import re,sys
+          p='world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          PY
+          cd engine-rs; mkdir ../proof
+          cargo test --release --locked --lib --no-run 2>&1 | tee target.log | grep -E '^error' -A9 || true
+          t="$(sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' target.log)"
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0 || { target/release/county --grid ../world --write; target/release/county --day0 ../world target/day0; }
+          export V28=decay_home_wait_pocket
+          $t --nocapture --exact session::health::real_county_140_days > ../proof/first.log 2>&1 || true
+          grep -a '^P028LOST' ../proof/first.log; id=$(grep -a '^P028LOST' ../proof/first.log | head -1 | cut -d' ' -f3)
+          W28=$id $t --nocapture --exact session::health::real_county_140_days > ../proof/second.log 2>&1 || true
+          grep -a '^P028ACT' ../proof/second.log > ../proof/act.log || true; wc -l ../proof/act.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: trace, path: proof/}
