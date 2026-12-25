@@ -473,8 +473,11 @@ impl<'a> Belief<'a>{
 
     // 本聚落有亲眼见过、白取的成熟主粮，家里的存量还撑不到它下一季再熟时，先收进家仓。
     // 一季按历法的一年算，与地块生长同一份年长。返回还缺的件数。
+    // 赶集的那一天（开着市，或一天内开市）照常把余粮带去卖，收粮让给其余日子。
     pub(super) fn storing(&self,g:Good)->Option<i128>{
         let days=self.recall.buffer?;
+        let (next,close)=self.hours;
+        if self.recall.market.is_some()&&(close.is_some()||next-self.view.minute<self.day){return None;}
         if !self.products.solid[g.0]||!self.items.at(g.0).trade||self.residence.is_none(){return None;}
         let year=&self.parameters.year;
         let period=i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1);
