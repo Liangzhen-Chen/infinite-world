@@ -18,7 +18,7 @@ pub(crate) type Blocks=BTreeMap<String,Vec<u8>>;
 
 const MAGIC:&[u8;4]=b"IND2";
 // 规范编码一变就换号，旧档随 engineRulesDigest 一起拒读。
-const CANONICAL:u32=2;
+const CANONICAL:u32=3;
 
 pub(crate) fn engine_rules_digest()->String{digest(format!("{}/canonical-{CANONICAL}",env!("CARGO_PKG_VERSION")))}
 

@@ -1,5 +1,5 @@
 //! 取用时只磨损装入量增加的容器。使用前已盛的量和新增量按逐件物、散货顺序落入连续区间。
-use crate::{body::{Table,UNIT},data::County,environment::fixed,game::Game,ledger::{Ledger,Leg,Source,Refusal,UNKNOWN}};
+use crate::{body::{Table,UNIT},data::County,environment::fixed,game::Game,index::Site,ledger::{Ledger,Leg,Source,Refusal,UNKNOWN},shard::{number_of,numbered}};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -14,11 +14,16 @@ pub struct Usage{
 }
 
 impl Usage{
-    pub(crate) fn crafted(&self,resource:&str,serial:u64)->Option<(String,String)>{
+    // 批次键由件号加前缀而成，两者都带制造地点。
+    pub(crate) fn crafted_at(&self,resource:&str,site:Site,serial:u64)->Option<(String,String)>{
         let rule=self.rules.get(resource)?;
         // 采收拆件和创世件以数字结尾，制造件使用独立后缀，共用账本序号。
-        let instance=format!("{}craft_{serial}_piece",rule.infix);
+        let instance=format!("{}{}_piece",rule.infix,numbered("craft",site,serial));
         Some((format!("{}{instance}",self.prefix),instance))
+    }
+    // 制造件的地点与序号。别的来历的件没有。
+    pub(crate) fn crafted_number(&self,resource:&str,instance:&str)->Option<(Site,u64)>{
+        number_of("craft",instance.strip_prefix(self.rules.get(resource)?.infix.as_str())?.strip_suffix("_piece")?)
     }
 }
 

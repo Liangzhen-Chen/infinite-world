@@ -107,7 +107,8 @@ fn visible_streams_preserve_replies_busy_own_and_equal_price_fraction(){
         s.numbers.extend([("qty".into(),qty),("wantQty".into(),want_qty),("minutes".into(),c.parameters.expiry)]);
         if let Some(root)=root{s.targets.insert("offer".into(),root.into());}
         g.trade(&c,id,if root.is_some(){"offer.counter"}else{"offer.post"},&s).unwrap();
-        format!("offer_{}",g.offer_seq())
+        let site=g.actors()[id].location();
+        crate::shard::numbered("offer",site,g.site_offer_seq(site))
     };
     for i in 1..=10{
         let (q,w)=if i==2{(1,1)}else if i==10{(2,2)}else{(1,2)};

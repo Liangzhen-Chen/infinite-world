@@ -120,12 +120,13 @@ fn first_market_cash_history_has_both_sides_and_no_barter_prices(){
     let start=c.parameters.market.hours(g.minute,c.day).0;
     let close=c.parameters.market.hours(start,c.day).1.unwrap();
     g.advance(&c,start,None).unwrap();
-    let mut last=0;
+    let mut seen=std::collections::BTreeSet::new();
     while g.minute<close{
-        let mut offers:Vec<_>=g.offers().values().filter(|o|o.seq>last).collect();
+        // 各地自编序号，不能拿一个序号当全县的游标。
+        let mut offers:Vec<_>=g.offers().values().filter(|o|!seen.contains(&o.id)).collect();
         offers.sort_by_key(|o|o.seq);
         for o in offers{
-            last=o.seq;
+            seen.insert(o.id.clone());
             assert_ne!(o.give,o.want);
             assert!(o.qty>0&&o.want_qty>0);
             println!("MARKET-OFFER {}",json!([g.minute,o.seq,o.maker,o.party,o.give,o.qty,o.want,o.want_qty,o.expires]));

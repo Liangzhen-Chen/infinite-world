@@ -1,7 +1,7 @@
 use crate::{data::County, game::Game, ledger::{Leg,Source,Refusal,DENIED,INVALID}, view::Selection};
 use serde::Serialize;
 use crate::index::{Person,Population,Good,Whom};
-use crate::shard::{IdAuthority,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
+use crate::shard::{numbered,IdAuthority,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
 use std::collections::{BTreeMap,BTreeSet};
 use std::{cell::OnceCell,rc::Rc};
 
@@ -203,11 +203,11 @@ impl Offers{
         o.expires=expiry;
     }
 
-    pub(crate) fn restore(&mut self,c:&County,people:&Population,names:&[String],seq:u64,now:i64)->Result<(),Refusal>{
+    pub(crate) fn restore(&mut self,c:&County,people:&Population,names:&[String],ids:&IdAuthority,now:i64)->Result<(),Refusal>{
         let old=std::mem::replace(self,Self::open(c.shard_map.clone()));
         let mut rows:Vec<_>=old.book.shards.drain().flat_map(|s|s.rows).collect();
         for (id,o) in &mut rows{
-            if id!=&o.id||o.seq>seq||o.seq==0||*id!=format!("offer_{}",o.seq)||!o.valid_numbers()||o.give==o.want||!c.items.contains_key(&o.give)
+            if id!=&o.id||!o.issued_by(c,ids)||!o.valid_numbers()||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||people.find(&o.maker).is_none()
                 ||o.party.as_ref().is_some_and(|x|people.find(x).is_none())
                 ||o.words.len()>names.len()||o.words.iter().enumerate().any(|(i,w)|
@@ -223,7 +223,7 @@ impl Offers{
     }
 
     // 按权威行核对每个键，再反查总数和空桶。这里不调用 add，避免共同漏记同一种索引。
-    pub(crate) fn verify(&self,c:&County,people:&Population,seq:u64,now:i64)->Result<(),String>{
+    pub(crate) fn verify(&self,c:&County,people:&Population,ids:&IdAuthority,now:i64)->Result<(),String>{
         fn has<K:Ord>(map:&BTreeMap<K,BTreeSet<String>>,k:&K,id:&str)->bool{
             map.get(k).is_some_and(|set|set.contains(id))
         }
@@ -240,7 +240,7 @@ impl Offers{
             if self.at.get(id)!=Some(&home)||!shards.at(home).rows.contains_key(id){return Err(format!("offer shard {id}"));}
             let b=&shards.at(home).book;
             track(&mut spread,people,o,|row:&mut Spread|row.raise(home));
-            if o.id!=*id||o.seq==0||o.seq>seq||*id!=format!("offer_{}",o.seq)||o.expires<=now||!o.valid_numbers()
+            if o.id!=*id||!o.issued_by(c,ids)||o.expires<=now||!o.valid_numbers()
                 ||!c.items.contains_key(&o.give)||!c.items.contains_key(&o.want)
                 ||o.pair!=Some(GoodsPair::new(c,&o.give,&o.want)){
                 return Err(format!("invalid offer {id}"));
@@ -608,6 +608,11 @@ impl QuotePayment<'_>{
     }
 }
 impl Offer{
+    // 单号由挂出地点与当地序号拼成，序号不超过当地已发的数。
+    fn issued_by(&self,c:&County,ids:&IdAuthority)->bool{
+        c.geo.by_name.get(&self.place).is_some_and(|&site|
+            self.id==numbered("offer",site,self.seq)&&(1..=ids.site_offer_seq(site)).contains(&self.seq))
+    }
     fn valid_numbers(&self)->bool{
         self.expires<=MAX_SAFE && std::iter::once((self.qty,self.want_qty)).chain(self.replied)
             .chain(self.previous).chain(self.words.iter().map(|w|(w.qty,w.want)))
@@ -1128,7 +1133,7 @@ impl Game {
                     for who in [id.name(),o.maker.as_str()] {
                         let recall=self.recall_mut(who);
                         recall.haggle.clear();
-                        if recall.job.is_some_and(|j|j.seq==o.seq){recall.job=None;}
+                        if recall.job.is_some_and(|j|j.site==c.geo.by_name[&o.place]&&j.seq==o.seq){recall.job=None;}
                         let payment=c.items[&o.give].medium;
                         if payment!=c.items[&o.want].medium{
                             let (item,pieces,currency,amount)=if payment{(&o.want,o.want_qty,&o.give,o.qty)}else{(&o.give,o.qty,&o.want,o.want_qty)};
@@ -1167,9 +1172,9 @@ impl Game {
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
         let give=lot.resource.clone();
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(&id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
-        let mut ids=*self.ledger().ids();
-        let seq=ids.offer(c.geo.by_name[&site]).ok_or(INVALID)?;
-        let tag=format!("offer_{seq}");
+        let here=c.geo.by_name[&site];
+        let seq=self.ledger().ids().peek_offer(here).ok_or(INVALID)?;
+        let tag=numbered("offer",here,seq);
         let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(id.i()),
             words:Vec::new(),seq,id:tag,place:site.clone(),maker:id.name().into(),from:key.to_owned(),give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
@@ -1281,7 +1286,8 @@ mod price_ordered_021{
         s.numbers.extend([("qty".into(),qty),("wantQty".into(),want_qty),("minutes".into(),c.parameters.expiry)]);
         if let Some(root)=root{s.targets.insert("offer".into(),root.into());}
         g.trade(c,id,if root.is_some(){"offer.counter"}else{"offer.post"},&s).unwrap();
-        format!("offer_{}",g.offer_seq())
+        let site=g.actors()[id].location();
+        crate::shard::numbered("offer",site,g.site_offer_seq(site))
     }
 
     fn fixture()->(County,Game,Vec<String>,String){
@@ -1318,7 +1324,7 @@ mod price_ordered_021{
         let mut offers:Offers=serde_json::from_slice(&serde_json::to_vec(g.offers()).unwrap()).unwrap();
         assert!(offers.book.pairs().is_empty());
         let names:Vec<_>=g.actors().ids().map(|i|g.actors().name(i).to_owned()).collect();
-        offers.restore(c,g.actors(),&names,g.offer_seq(),g.minute).unwrap();
+        offers.restore(c,g.actors(),&names,g.ledger().ids(),g.minute).unwrap();
         offers
     }
 
@@ -1350,7 +1356,7 @@ mod price_ordered_021{
         for id in &expected{
             offers.remove(g.actors(),id,true);
             assert!(!offers.book.pair_offers(&site,pair.give,pair.want).contains(id));
-            offers.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap();
+            offers.verify(&c,g.actors(),g.ledger().ids(),g.minute).unwrap();
         }
         assert!(!offers.book.pairs().get(site.as_str()).is_some_and(|pairs|pairs.contains_key(&key)),"last removal clears bucket");
         let remaining=offers.len() as u64;
@@ -1399,7 +1405,7 @@ mod price_ordered_021{
         let mut offers=restored(&c,&g);
         let place=c.places.keys().find(|p|!offers.book.pairs().contains_key(p.as_str())).unwrap();
         assert!(offers.book.pairs_at(place).insert(place.clone(),BTreeMap::new()).is_none());
-        assert_eq!(offers.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),"empty place pair index");
+        assert_eq!(offers.verify(&c,g.actors(),g.ledger().ids(),g.minute).unwrap_err(),"empty place pair index");
     }
 
     #[test]
@@ -1410,15 +1416,15 @@ mod price_ordered_021{
         let mut extra=restored(&c,&g);
         extra.remove(g.actors(),&ids[0],true);
         extra.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().push(ids[0].clone());
-        assert_eq!(extra.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("extra pair index entry {}",ids[0]));
+        assert_eq!(extra.verify(&c,g.actors(),g.ledger().ids(),g.minute).unwrap_err(),format!("extra pair index entry {}",ids[0]));
         let mut reversed=restored(&c,&g);
         reversed.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().swap(0,1);
-        assert_eq!(reversed.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("pair index order {}",ids[1]));
+        assert_eq!(reversed.verify(&c,g.actors(),g.ledger().ids(),g.minute).unwrap_err(),format!("pair index order {}",ids[1]));
         let mut leaked=restored(&c,&g);
         leaked.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().push(private.clone());
-        assert_eq!(leaked.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("private pair index entry {private}"));
+        assert_eq!(leaked.verify(&c,g.actors(),g.ledger().ids(),g.minute).unwrap_err(),format!("private pair index entry {private}"));
         let mut missing=restored(&c,&g);
         missing.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().retain(|id|id!=&ids[0]);
-        assert_eq!(missing.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("pair index missing {}",ids[0]));
+        assert_eq!(missing.verify(&c,g.actors(),g.ledger().ids(),g.minute).unwrap_err(),format!("pair index missing {}",ids[0]));
     }
 }

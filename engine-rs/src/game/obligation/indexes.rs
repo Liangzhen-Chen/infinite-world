@@ -18,6 +18,9 @@ fn compare(g:&Game,c:&County){
     }
 }
 
+// 约号由发约地点与当地序号拼成，发约人始终在同一处。
+fn tag(g:&Game,issuer:&str,n:u64)->String{format!("a_{}_{n}",g.actors()[issuer].location().0)}
+
 struct Scene{c:County,g:Game,issuer:String,workers:[String;2],point:String,good:String,step:i64}
 
 // 约号与到期先后相反：第 i 份在 (8-i) 步到期。四步等于一个历史窗口，后几步必然裁剪。
@@ -40,12 +43,12 @@ fn scene()->Scene{
         let mut offer=Selection::default();
         offer.targets.extend([("source".into(),point.clone()),("want".into(),good.clone())]);
         offer.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),(8-i)*step),("duration".into(),3*step)]);
-        assert_eq!(g.mutate_obligation(&c,&issuer,"obligation.post",&offer).unwrap()["id"],format!("obligation_{}",i+1));
+        assert_eq!(g.mutate_obligation(&c,&issuer,"obligation.post",&offer).unwrap()["id"],tag(&g,&issuer,i as u64+1));
     }
     let (site,pos)=(g.actors()[&issuer].site().clone(),g.actors()[&issuer].pos().clone());
-    for (worker,key) in workers.iter().zip(["obligation_2","obligation_3"]){
+    for (worker,key) in workers.iter().zip([2,3].map(|n|tag(&g,&issuer,n))){
         g.land(&c,worker,site.clone(),pos.clone(),None);
-        g.mutate_obligation(&c,worker,"obligation.accept",&choose(key)).unwrap();
+        g.mutate_obligation(&c,worker,"obligation.accept",&choose(&key)).unwrap();
         compare(&g,&c);
     }
     g.terminate_agreements(&c,&workers[1]).unwrap();
@@ -65,31 +68,33 @@ fn reload(g:&Game,c:&County)->Game{
 
 #[test]
 fn due_history_and_party_indexes_survive_trim_and_reload(){
-    let Scene{c,mut g,workers,step,..}=scene();
+    let Scene{c,mut g,issuer,workers,step,..}=scene();
+    let no=[0,1,2,3,4,5,6,7,8,9].map(|n|tag(&g,&issuer,n));
+    let numbers=|list:&[usize]|list.iter().map(|&n|no[n].clone()).collect::<Vec<_>>();
     let start=g.minute;
     let history=|g:&Game|ids(g.obligations.history.iter());
-    assert_eq!(history(&g),["obligation_3"]);
+    assert_eq!(history(&g),numbers(&[3]));
     // 一次越过第 1 至 3 步：8、7、6 过期，2 违约。关闭仍按约号，不按到期先后。
     g.minute=start+3*step;
     g.expire_agreements(&c).unwrap();
     compare(&g,&c);
-    assert_eq!(history(&g),["obligation_3","obligation_2","obligation_6","obligation_7","obligation_8"]);
+    assert_eq!(history(&g),numbers(&[3,2,6,7,8]));
     assert_eq!(g.next_agreement(),Some(start+4*step));
     // 历史里的约仍说明原因；从未有过的约号只回一般拒因。
     let refuse=|g:&mut Game,key:&str|g.mutate_obligation(&c,&workers[0],"obligation.accept",&choose(key)).unwrap_err();
     g.minute=start;
-    assert_eq!(refuse(&mut g,"obligation_8"),"why_accept_expired");
-    assert_eq!(refuse(&mut g,"obligation_2"),"why_delivery_expired");
-    assert_eq!(refuse(&mut g,"obligation_3"),REFUSED);
-    assert_eq!(refuse(&mut g,"obligation_9"),REFUSED);
+    assert_eq!(refuse(&mut g,&no[8]),"why_accept_expired");
+    assert_eq!(refuse(&mut g,&no[2]),"why_delivery_expired");
+    assert_eq!(refuse(&mut g,&no[3]),REFUSED);
+    assert_eq!(refuse(&mut g,&no[9]),REFUSED);
     // 连续运行与途中存读档，每一步都须逐字节相同。
     let mut loaded=reload(&g,&c);
-    for (at,first) in [(4,"obligation_3"),(5,"obligation_2"),(7,"obligation_2"),(8,"obligation_5")]{
+    for (at,first) in [(4,3),(5,2),(7,2),(8,5)]{
         for g in [&mut g,&mut loaded]{
             g.minute=start+at*step;
             g.expire_agreements(&c).unwrap();
             compare(g,&c);
-            assert_eq!(history(g)[0],first,"step {at}");
+            assert_eq!(history(g)[0],no[first],"step {at}");
         }
         assert!(serde_json::to_vec(&g).unwrap()==serde_json::to_vec(&loaded).unwrap(),"step {at}");
         loaded=reload(&loaded,&c);
@@ -97,7 +102,7 @@ fn due_history_and_party_indexes_survive_trim_and_reload(){
     }
     assert!(g.obligations.is_empty()&&g.next_agreement().is_none());
     g.minute=start;
-    assert_eq!(refuse(&mut g,"obligation_8"),REFUSED,"trimmed agreement stayed reachable");
+    assert_eq!(refuse(&mut g,&no[8]),REFUSED,"trimmed agreement stayed reachable");
 }
 
 #[test]
@@ -124,7 +129,7 @@ fn unfilled_lookup_stops_at_the_requested_time(){
 
 #[test]
 fn loading_rejects_history_that_breaks_index_order(){
-    let Scene{c,mut g,step,..}=scene();
+    let Scene{c,mut g,issuer,step,..}=scene();
     g.minute+=step;
     g.expire_agreements(&c).unwrap();
     compare(&g,&c);
@@ -141,7 +146,7 @@ fn loading_rejects_history_that_breaks_index_order(){
     assert!(rows[0].closed_at_minute<rows[1].closed_at_minute);
     check(rows.clone()).unwrap();
     let mut twice=rows.clone();twice[1].id.clone_from(&rows[0].id);
-    let mut open=rows.clone();open[1].id="obligation_1".into();
+    let mut open=rows.clone();open[1].id=tag(&g,&issuer,1);
     for bad in [vec![rows[1].clone(),rows[0].clone()],twice,open]{
         assert!(check(bad).unwrap_err().contains("disordered closed agreement"));
     }
@@ -154,7 +159,7 @@ fn agreement_lookup_growth(){
     use std::{hint::black_box,time::Instant};
     let mut day=crate::day0::Day0::load(std::path::Path::new("../world"),std::path::Path::new("target/day0")).unwrap();
     let c=County::take(&mut day).unwrap();
-    let row=|n:usize,live:bool|Agreement{id:format!("obligation_{n}"),issuer:format!("p{}",n/4),counterparty:Some(format!("q{}",n/4)),
+    let row=|n:usize,live:bool|Agreement{id:format!("a_0_{n}"),issuer:format!("p{}",n/4),counterparty:Some(format!("q{}",n/4)),
         place:"market".into(),deliver:Delivery{resource:"food".into(),qty:2,source:None,receiver:format!("p{}",n/4)},
         reward:Reward{resource:"coin".into(),qty:1,account:None,purpose:None},remaining:0,created_at_minute:0,
         expires_at_minute:n as i64+1,duration:1,deadline_minute:Some(n as i64+1),status:if live{"active"}else{"fulfilled"}.into(),

@@ -349,7 +349,7 @@ impl Game {
             self.offers.restore_shard(s,shell.offers.take_shard(s));
             self.obligations.restore_shard(s,shell.obligations.take_shard(s));
         }
-        self.ledger.ids_mut().merge_local_slice(*shell.ledger.ids());
+        self.ledger.ids_mut().merge_local_slice(std::mem::take(shell.ledger.ids_mut()));
         self.panicked|=shell.panicked;
         self.stopped|=shell.stopped;
         self.actors.reclaim(std::mem::take(&mut shell.actors),shards);
@@ -365,7 +365,7 @@ impl Game {
         swap!(fail_exchange,checkpoint);
     }
     pub(crate) fn is_partial(&self)->bool{self.partial}
-    pub(crate) fn all_home(&self)->bool{self.shards.all_home()&&self.actors.all_home()}
+    pub(crate) fn all_home(&self)->bool{self.shards.all_home()&&self.actors.all_home()&&self.ledger.ids().all_home()}
     // 结算、成交和丧葬都要查全县目录。目录不在手上时查什么都是空，必须当场拒绝。
     pub(crate) fn entire(&self)->Result<(),Refusal>{if self.partial{Err(CROSS_CLUSTER_VIOLATION)}else{Ok(())}}
     // 不归自己管的片一律拒绝。
@@ -530,10 +530,12 @@ impl Game {
         self.restore_agreements(c);
         self.index_actors(c);
         self.scratch.clear();
-        self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq(),self.minute)
+        self.offers.restore(c,&self.actors,self.actors.names(),self.ledger.ids(),self.minute)
     }
-    pub fn offer_seq(&self)->u64{self.ledger.ids().issued()[1]}
-    fn obligation_next(&self)->u64{self.ledger.ids().issued()[2]}
+    // 全县合计。逐单核对须用本地的数。
+    pub fn offer_seq(&self)->u64{self.ledger.ids().total_offer_seq()}
+    pub(crate) fn site_offer_seq(&self,site:crate::index::Site)->u64{self.ledger.ids().site_offer_seq(site)}
+    fn obligation_next(&self)->u64{self.ledger.ids().total_obligation_next()}
 
     pub(crate) fn choice_metrics(&mut self,id:impl Whom)->(&Actor,&mut crate::metrics::Counts){
         let id=id.whom(&self.actors);

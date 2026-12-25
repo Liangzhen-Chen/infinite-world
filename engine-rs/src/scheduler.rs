@@ -124,9 +124,11 @@ impl Game{
             result
         }else{
             self.cancel_wake(i);
-            let seq=self.offer_seq();
+            // 挂单只在决策时所在地发生，决策本身不搬人。
+            let site=self.actors()[i].location();
+            let seq=self.site_offer_seq(site);
             self.decide(c,id)?;
-            self.count_choice(c,id,seq);
+            self.count_choice(c,id,site,seq);
             Ok(Value::Null)
         }
     }
