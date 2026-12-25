@@ -128,3 +128,38 @@ fn waiting_for_the_other_party_lasts_until_thirst_reaches_its_first_stage(){
     let late=collected(0,first,true);
     assert!(matches!(late.step(&late.worker),Some(Step::Seek(Action::Walk{..},..))));
 }
+
+#[test]
+fn a_far_well_is_left_only_once_thirst_is_quenched(){
+    // 已过第一档，一肚子水压不回感觉线以下。带着渴意走回去，到场又得折返。
+    let mut case=collected(0,30_000_000,true);
+    let id=case.worker.clone();
+    let (well,landing,back)=case.see(&id,|b|{
+        let Some(Step::Seek(Action::Walk{place,landing},..))=case.g.agreement_step(&case.c,id.as_str(),b) else{panic!("no known well")};
+        let back=case.c.walk(&place,&landing,&case.place,case.g.minute,b.view.speed).unwrap().0;
+        (place,landing,back)
+    });
+    case.g.land(&case.c,&id,well,landing,None);
+    let (began,mut drinks)=(case.g.minute,0);
+    loop{
+        assert!(case.g.minute-began<case.c.day);
+        let until=match case.step(&id){
+            Some(Step::Meet(until))=>until,
+            Some(Step::Go(action@Action::Ingest{..},dt))=>{
+                drinks+=1;
+                let end=case.g.minute+dt;
+                case.g.begin(&case.c,&id,action,end).unwrap();
+                end
+            }
+            Some(Step::Go(Action::Walk{place,..},_))=>{assert_eq!(place,case.place);break;}
+            _=>panic!("neither drank, rested nor returned"),
+        };
+        assert!(until>case.g.minute);
+        case.g.advance(&case.c,until,None).unwrap();
+    }
+    let n=case.water(&id);
+    println!("QUENCH drinks={drinks} minutes={} back={back} severity={} feel={:?}",case.g.minute-began,n.severity,n.feel);
+    assert!(drinks>1&&n.severity<n.feel.unwrap());
+    // 一趟歇完，比再跑一个来回省时。
+    assert!(case.g.minute-began<2*back);
+}

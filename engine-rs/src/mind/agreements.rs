@@ -51,6 +51,26 @@ impl Belief<'_>{
             .find(|&dt|self.affords(dt.max((dt+road+1)/2))).map_or(usual,|dt|now+dt)
     }
 
+    // 远道来到补给点，喝饱一肚子却仍觉得渴，就歇到胃里腾得出解渴的量再喝一次。
+    // 只在比回场后再跑一趟省时、且来得及返场时才歇，不带着渴意空跑。
+    fn refill(&self,c:&County,pos:&Cell,place:&str,due:i64)->Option<Step>{
+        let v=&self.view;
+        let now=v.minute;
+        let wait=v.body.needs.iter().filter(|n|n.lethal.is_some()&&n.feel.is_some_and(|f|n.severity>=f)).filter_map(|n|{
+            let item=v.here.iter().filter(|s|s.row.facility&&s.available>0).map(|s|&self.items[&s.row.product])
+                .find(|it|it.supply[&v.body.species].get(&n.id).is_some_and(|&q|q>0))?;
+            let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
+            if piece<=0{return None;}
+            let qty=ceiling(i128::from(n.severity-n.feel?+1),piece);
+            let room=(qty*item.volumes.values().sum::<i64>()).min(v.body.stomach);
+            let back=self.return_time(c,v.site,pos,place,0,0)?;
+            let drink=ceiling(i128::from(qty)*i128::from(item.mass),self.parameters.pace[item.volumes.keys().next()?]);
+            let last=(2*back).min(due-now-back-drink);
+            (1..last).find(|&t|v.body.room(now+t,&self.parameters.emptying)>=room)
+        }).min()?;
+        self.affords(wait).then_some(Step::Meet(now+wait))
+    }
+
     // 去交割地途中或等人期间，只绕行本人已知、能直接摄入且来得及回场的补给点。
     fn meeting_break(&self,c:&County,place:&str,due:i64)->Option<Step>{
         let v=&self.view;
@@ -228,6 +248,7 @@ impl Game{
                 let due=r.deadline_minute?;
                 if let Some(meal)=b.meal_before_return(Some((key,r.transfer_qty()))){return Some(meal);}
                 if v.site!=r.place{
+                    if let Some(step)=b.refill(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     let (a,t)=trip(&r.place)?;
                     return (v.minute+t<due).then_some(Step::Go(a,t));
@@ -267,6 +288,7 @@ impl Game{
                     return (ready+back.max(1)<due).then_some(Step::Go(a,t));
                 }
                 if v.site!=r.place{
+                    if let Some(step)=b.refill(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     let (a,t)=trip(&r.place)?;
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
