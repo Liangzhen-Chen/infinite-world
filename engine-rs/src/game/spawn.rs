@@ -13,6 +13,7 @@ impl Actor{
             observations:vec![],trials:vec![],family:vec![],origin_houses:vec![],
             autonomous:None,wake:None,settled:c.at,anchor:None,activity:None,walk_fraction:None,lost:false,reshape:None,
             appearance_seed:0,calendar:None,
+            tier:Default::default(),last_f_minute:0,plan:None,hardships:vec![],
         })
     }
     pub(super) fn from_entry(c:&County,r:&crate::data::Resident)->Result<Self,Refusal>{

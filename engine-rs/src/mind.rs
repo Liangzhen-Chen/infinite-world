@@ -47,7 +47,8 @@ pub(crate) struct Belief<'a>{
     supply_contract:bool,
     focus:bool,
     flow:bool,
-    household:std::cell::OnceCell<(Vec<std::borrow::Cow<'a,crate::memory::Kin>>,Vec<(crate::index::Good,i128)>)>,
+    kin:std::cell::OnceCell<Vec<std::borrow::Cow<'a,crate::memory::Kin>>>,
+    pantry:std::cell::OnceCell<Vec<(crate::index::Good,i128)>>,
     // 只在同一份感知里复用每项需要的日用量和储备差。重做感知时全部丢弃。
     daily:std::cell::OnceCell<Vec<i64>>,
     next_need:std::cell::OnceCell<Option<i64>>,
@@ -231,7 +232,8 @@ mod goods{
 
     #[derive(Default)]
     pub(super) struct GoodsIndex{
-        lots:OnceCell<Vec<Lots>>,
+        // 只列手边或记得的货种，按编号升序。没列的就是没有。
+        lots:OnceCell<Vec<(Good,Lots)>>,
         offers:OnceCell<Vec<Offers>>,
         here:OnceCell<Vec<bool>>,
         #[cfg(test)]
@@ -256,13 +258,10 @@ mod goods{
                 #[cfg(test)]
                 {self.builds.set(self.builds.get()+1);assert_eq!(self.builds.get(),1);}
                 let mut rows=vec![false;b.products.names.len()];
-                for (i,slot) in rows.iter_mut().enumerate(){*slot=b.here_has(Good(i));}
-                for t in self.rows.iter().filter(|t|t.town==b.town){
-                    for name in t.products.iter(){rows[b.products.id[*name].0]=true;}
-                }
-                for (i,slot) in rows.iter_mut().enumerate(){
-                    *slot&=b.town.is_some()&&(b.products.solid[i]||b.products.vessel[i]);
-                }
+                if b.town.is_none(){return rows;}
+                let mut found=|Good(i):Good|rows[i]=b.products.solid[i]||b.products.vessel[i];
+                for s in b.view.here.iter().filter(|s|s.available>0){found(b.products.tap_good[s.tap.0]);}
+                for name in self.rows.iter().filter(|t|t.town==b.town).flat_map(|t|t.products.iter()){found(b.products.id[*name]);}
                 rows
             })[g.0];
             // 退场条件：同机 A/B 定案后可删除测试对拍副本和计数。生产编译不含二者。
@@ -293,15 +292,20 @@ mod goods{
             let result=self.lots.get_or_init(||{
                 #[cfg(test)]
                 {self.builds[0].set(self.builds[0].get()+1);assert_eq!(self.builds[0].get(),1);}
-                let mut rows=vec![Lots::default();b.products.names.len()];
+                fn at(rows:&mut Vec<(Good,Lots)>,g:Good)->&mut Lots{
+                    let i=rows.binary_search_by_key(&g,|r|r.0).unwrap_or_else(|i|{rows.insert(i,(g,Lots::default()));i});
+                    &mut rows[i].1
+                }
+                let mut rows=Vec::with_capacity(b.view.lots.len());
                 for (key,l) in &b.view.lots{
                     if let Some(g)=l.good{
-                        rows[g.0].has=true;
-                        rows[g.0].stored|=l.place.is_some();
+                        let row=at(&mut rows,g);
+                        row.has=true;
+                        row.stored|=l.place.is_some();
                     }
                     // 数量谓词原来按 resource 比较，存在谓词原来按 good 比较。
                     let Some(&g)=b.products.id.get(&l.resource) else{continue};
-                    let row=&mut rows[g.0];
+                    let row=at(&mut rows,g);
                     if l.place.is_none(){
                         row.carried+=l.qty;
                         row.largest=Some(row.largest.map_or(l.qty,|n|n.max(l.qty)));
@@ -310,10 +314,11 @@ mod goods{
                     if l.owner==b.view.id{row.wallet+=l.qty;}
                 }
                 for l in b.view.recalled.iter().flat_map(|(_,o)|&o.stored).filter(|l|l.spendable){
-                    if let Some(g)=b.products.id.get(&l.resource){rows[g.0].wallet+=l.balance;}
+                    if let Some(&g)=b.products.id.get(&l.resource){at(&mut rows,g).wallet+=l.balance;}
                 }
                 rows
-            })[g.0];
+            });
+            let result=result.binary_search_by_key(&g,|r|r.0).map_or_else(|_|Lots::default(),|i|result[i].1);
             #[cfg(test)]
             {
                 let v=&b.view;
@@ -1018,7 +1023,7 @@ impl Game{
         Ok(Belief{cap,county:c,household_enabled,packing_enabled,skills_enabled,orders,mass:carried,load,
             #[cfg(test)]
             builds:lazy_belief_023::Builds::new(),
-            household:Default::default(),unavailable:Default::default(),agreements,offer_book:LocalOfferBook::seen_by(self.book(),&v),view:v,supply_contract:supply,
+            kin:Default::default(),pantry:Default::default(),unavailable:Default::default(),agreements,offer_book:LocalOfferBook::seen_by(self.book(),&v),view:v,supply_contract:supply,
             daily:Default::default(),next_need:Default::default(),margins:Default::default(),prices:Default::default(),
             filled:Default::default(),local_town,products:&c.products,usage:&c.usage,nutrition,payer,
             sale_limit:Default::default(),goods:Default::default(),
@@ -1038,7 +1043,7 @@ impl Game{
         self.bearings(c,&mut belief.view);
         let v=&belief.view;
         let delivery=belief.agreements.iter().find(|r|r.deliver.source.is_none()&&r.counterparty.as_deref()==Some(&id))
-            .map(|r|r.place.as_str());
+            .map(|r|c.geo.by_name.get(&r.place).copied());
         let commerce=delivery.is_some()||belief.supply_contract||
             belief.market_active||!belief.craft().is_empty()||!v.offers.is_empty()||belief.recall.job().is_some()||belief.order_active;
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
@@ -1057,27 +1062,35 @@ impl Game{
         let mut familiar=a.familiar.iter().copied().peekable();
         let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
         let edible=c.products.nourishing.get(&v.body.species);
-        let mut trips=Vec::with_capacity(v.known.len());
+        // 多数已知地点不会成行，按常见的去处数预留。
+        let mut trips=Vec::with_capacity(v.known.len().div_ceil(4));
+        // 去过且还记得的地点，与已知地点同为升序。
+        let mut tried:Vec<_>=a.trials.iter().filter(|t|t.seen.fresh(&c.parameters,v.minute)).map(|t|t.site).collect();
+        tried.sort_unstable();
+        let mut tried=tried.into_iter().peekable();
+        let job=belief.recall.job().map(|j|j.site);
+        let crafts=commerce&&!belief.craft().is_empty();
         // 路上吃喝不了。以眼下的脚力，活着走不到的地方不算去处。
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 熟了、正该往家收的本聚落主粮，与补柴一样只在本聚落取用。
         let store:Vec<&str>=belief.store_goods().into_iter().map(|(g,_)|c.products.name(g)).collect();
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
-            let shop_site=delivery==Some(c.geo.name(site))||commerce&&(Some(site)==belief.recall.market||
-                belief.recall.job().is_some_and(|j|j.site==site)||!belief.craft().is_empty()&&c.geo.equipped[site.0]);
+            let shop_site=delivery==Some(Some(site))||commerce&&(Some(site)==belief.recall.market||
+                Some(site)==job||crafts&&c.geo.equipped[site.0]);
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
             let common=familiar.peek()==Some(&site);
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
+            while tried.peek().is_some_and(|p|*p<site){tried.next();}
+            let visited=tried.peek()==Some(&site);
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，
             // 这时不会为自己算去井的路，但仍然知道能免费取水。
             let mut products=Supplies::List(Vec::new());
             let mut feeds=false;
-            let remembered=common||!taps.is_empty()&&(memory.is_some()||
-                a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute)));
+            let remembered=common||!taps.is_empty()&&(memory.is_some()||visited);
             for &tap in taps{
                 let here=v.here.iter().find(|x|x.tap==tap);
                 let row=c.geo.source(tap).1;
@@ -1102,8 +1115,7 @@ impl Game{
             let place=c.geo.name(site);
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
             // 外地的非食用原料不能在本地备货。只影响此处择路，已知取用点仍按原逻辑计入。
-            if !feeds&&!shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()
-                &&!a.trials.iter().any(|t|t.site==site&&t.seen.fresh(&c.parameters,v.minute)){continue;}
+            if !feeds&&!shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()&&!visited{continue;}
             // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
             let local_supply=c.geo.town[site.0]==belief.town&&products.iter().any(|name|store.contains(name)||
                 !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
@@ -1111,7 +1123,7 @@ impl Game{
                 if !any_felt{continue;}
                 let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
                 if !products.iter().any(|r|useful(r))&&
-                   !a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute))&&
+                   !(visited&&a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute)))&&
                    !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
             }
             if let Some((time,landing))=journey(site).ok().filter(|(time,_)|*time<life){

@@ -27,12 +27,16 @@ impl crate::view::SubjectiveView<'_>{
     // 离家后家人照常吃用。记得的家仓按上次亲见至今的时长扣掉他们的日耗，扣完为止，只扣吃完的整件。
     // 一件货能补几种需要时，按剩得最多的那种算。补不了任何需要的货原样记着。
     pub(crate) fn pantry_left(c:&County,now:i64,o:&crate::game::Observation,body:&Body,kin:&[Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
+        if o.household.is_empty(){return;}
         let mut rows=o.household.clone();
         merge(&mut rows);
         let table=c.products.supply.get(&body.species).map_or(&[][..],Vec::as_slice);
         let used:Vec<_>=body.needs.iter().enumerate().filter_map(|(i,n)|{
+            let (_,units)=table.iter().find(|(id,_)|*id==n.id)?;
+            // 家仓里没有补得了这一项的货，就不必合计家人的日耗。
+            if !rows.iter().any(|(g,_)|units[g.0]>0){return None;}
             let daily=kin.iter().map(|k|i128::from(k.courses[i].daily())).sum::<i128>();
-            let (_,units)=table.iter().find(|(id,_)|daily>0&&*id==n.id)?;
+            if daily<=0{return None;}
             let held=rows.iter().map(|&(g,q)|i128::from(units[g.0])*q).sum::<i128>();
             Some((units,held,held.min(daily*i128::from(now-o.minute)/i128::from(c.day))))
         }).collect();
