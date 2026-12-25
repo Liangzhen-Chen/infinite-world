@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         seed: [0, 7]
+        arm: [base, wait]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
@@ -24,6 +25,8 @@ jobs:
           set -euo pipefail
           cd w/engine-rs
           python3 ../../h/.github/w9-1791/trace.py
+          python3 ../../h/.github/w9-1791/none.py
+          if [ ${{ matrix.arm }} = wait ]; then python3 ../../h/.github/w9-1791/wait.py; fi
           python3 ../../h/.github/w9-1791/nudge.py
           cargo build --release --locked 2>&1 | tail -1
           bin=$(cargo test --release --locked --lib --no-run 2>&1 | tee /dev/stderr | grep -oE 'target/release[^)]*' | tail -1)
@@ -32,4 +35,4 @@ jobs:
           seq 0 3 | xargs -P 4 -I{} sh -c "EV_LODGE={} $bin residents_vary_payment_and_deadlines --nocapture > ../../proof/{}.log 2>&1 || true"
           for k in 0 1 2 3; do grep -E '^(PERTURB|TALLY|CASE [a-z_0-9]+ (breached|fulfilled))|^test result|panicked' ../../proof/$k.log | cut -c1-200; done
       - uses: actions/upload-artifact@v4
-        with: {name: "trace-${{ matrix.seed }}", path: proof/}
+        with: {name: "${{ matrix.arm }}-${{ matrix.seed }}", path: proof/}
