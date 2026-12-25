@@ -119,10 +119,11 @@ console.log('ACTIVITY',JSON.stringify({lastCompleted:last?.last,
   lastDecisionWindow:lastChoice&&[lastChoice.from,lastChoice.to],lastCount:lastChoice?.counts.decisions}));
 
 // 单县常规推进上限与十万人规划的人日预算分别列出，剖析不计入墙钟样本。
-// 亮圳2026-12-22 22:12技术自裁：阶段性异机标定。orders从311增至1605，约+26–37%开销；
-// 旧机慢1.40倍，仅EPYC 7763维持0.42秒，不得再调高。Item #234 K6全机型回0.30秒内退场。
+// A-133（承亮圳12-22 22:12与12-25 A-130）阶段性异机标定：EPYC 7763维持0.42秒；8573C/8370C/9V74
+// 近60轮在origin/master与零漂移PR上实测0.301–0.336秒误红，取0.38秒；其余机型0.30秒。
+// 退场：Phase 2A-3多线程落地后统一重标。
 const cpu=cpus()[0]?.model??'';
-const ceiling=/EPYC 7763/i.test(cpu)?0.42:0.30;
+const ceiling=/EPYC 7763/i.test(cpu)?0.42:/8573C|8370C|9V74/i.test(cpu)?0.38:0.30;
 for(const {days} of [short,pure,longRun]){
   for(let i=0;i+30<=days.length;i+=30){
     const full=days.slice(i,i+30);
