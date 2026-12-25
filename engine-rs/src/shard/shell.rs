@@ -254,19 +254,22 @@ mod tests{
         let (site,pos)=(g.actors()[peer].site().clone(),g.actors()[peer].pos().clone());
         let name=g.actors().name(me).to_owned();
         let whole=ExecComponent::whole(c.shard_map.len());
+        // 搬人会让同片别人换行，每个编号取到的仍须是原来那个人。
+        let everyone=|g:&Game|g.actors().ids().filter(|&i|i!=me).map(|i|serde_json::to_string(&g.actors()[i]).unwrap()).collect::<Vec<_>>();
+        let others=everyone(&g);
         {
             let mut shell=ShellReturnGuard::take(&mut g,&c,&whole,true);
             shell.land(&c,&name,site.clone(),pos,None);
-            // 共用名册还没改，查人先看局部落位。
             assert_eq!(shell.actors().moves(),[(me,from,to)]);
             assert!(shell.actors()[me].site()==&site&&shell.actors().find(&name).is_some()&&shell.actors().try_actor(me).is_ok());
             assert_eq!(shell.actors().shard_of(me),to);
+            assert!(everyone(&shell)==others);
             shell.land(&c,&name,home_site.clone(),home_pos,None);
             assert_eq!((shell.actors().moves(),shell.actors().shard_of(me)),(&[(me,from,to),(me,to,from)][..],from));
             let pos=shell.actors()[peer].pos().clone();
             shell.land(&c,&name,site.clone(),pos,None);
         }
-        assert!(g.actors().moves().is_empty()&&home(&c,&g));
+        assert!(g.actors().moves().is_empty()&&home(&c,&g)&&everyone(&g)==others);
         assert_eq!((g.actors().shard_of(me),g.actors()[me].site()),(to,&site));
         g.verify_invariants(&c).unwrap();
     }

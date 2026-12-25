@@ -1,4 +1,4 @@
-use crate::{body::Table, data::{County,Source},game::Actor,ledger::Refusal,shard::{ShardActors,ShardId,ShardMap,Shards,CROSS_CLUSTER_VIOLATION}};
+use crate::{body::Table, data::{County,Source},game::Actor,ledger::Refusal,shard::{Seat,ShardActors,ShardId,ShardMap,Shards,CROSS_CLUSTER_VIOLATION}};
 use serde::{ser::SerializeMap,Serialize,Serializer};
 use std::ops::{Index,IndexMut};
 use std::{collections::HashMap,hash::{BuildHasherDefault,Hasher},sync::Arc};
@@ -91,24 +91,25 @@ pub struct Site(pub usize);
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Tap(pub usize);
 
-// 全县名册。各外壳共用一份只读，没有外壳在外时才改得动。
 #[derive(Default)]
 struct PopulationIndex{
-    // 全引擎唯一的人名表。调度时整份借出，只加一次引用计数。
-    names:Arc<Vec<String>>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
     lookup:NameMap<String,Person>,
-    person_shard:Vec<ShardId>,
     // 读入的编号不是从零起逐一相连。
     misplaced:bool,
 }
 #[derive(Default)]
 pub struct Population{
+    // 全引擎唯一的人名表。调度时整份借出，只加一次引用计数。各外壳也共用这一份与反查表，外壳在外时不许加人。
+    names:Arc<Vec<String>>,
     index:Arc<PopulationIndex>,
+    // 各人本体所在的片与行。外壳共用原表，壳内有人跨片时先换成自己的一份再改，查人始终只看这里。
+    seats:Arc<Vec<Seat>>,
     // 人物本体按所在地点归片。外壳里只有自己那几片。
     shards:Shards<ShardActors>,
-    // 名册被共用期间的跨片落位，依次为谁、从哪片、到哪片。查人先看这里，外壳全部归还后写回名册。
+    // 外壳里的跨片落位，依次为谁、从哪片、到哪片。归还时据此改原表。
     local_shard_moves:Vec<(Person,ShardId,ShardId)>,
+    shell:bool,
     // 开启后，片内也只许动用当前簇所辖地点上的人。
     strict_isolation:bool,
     active_cluster_sites:Option<Arc<[bool]>>,
@@ -116,87 +117,79 @@ pub struct Population{
 impl Population{
     pub(crate) fn open(map:ShardMap)->Self{Self{shards:Shards::open(map),..Self::default()}}
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.len()).map(Person)}
-    pub fn is_empty(&self)->bool{self.len()==0}
-    pub fn len(&self)->usize{self.index.names.len()}
-    pub fn names(&self)->&Arc<Vec<String>>{&self.index.names}
+    pub fn is_empty(&self)->bool{self.names.is_empty()}
+    pub fn len(&self)->usize{self.names.len()}
+    pub fn names(&self)->&Arc<Vec<String>>{&self.names}
     pub fn contains(&self,id:&str)->bool{self.locate(id).is_some()}
     pub(crate) fn append(&mut self,name:String,row:Actor){
         let index=Arc::get_mut(&mut self.index).expect("person added while a shell is out");
-        let (i,s)=(Person(index.names.len()),self.shards.map().at(row.location()));
+        let (i,shard)=(Person(self.names.len()),self.shards.map().at(row.location()));
         assert!(index.lookup.insert(name.clone(),i).is_none());
-        Arc::make_mut(&mut index.names).push(name);
-        index.person_shard.push(s);
-        self.shards.at_mut(s).insert(i,row);
+        Arc::make_mut(&mut self.names).push(name);
+        let row=self.shards.at_mut(shard).push(i,row);
+        Arc::make_mut(&mut self.seats).push(Seat{shard,row});
     }
     fn locate(&self,name:&str)->Option<Person>{self.index.lookup.get(name).copied()}
     pub fn find(&self,id:&str)->Option<&Actor>{self.locate(id).map(|i|&self[i])}
     pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{self.locate(id).map(|i|&mut self[i])}
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
-    pub fn name(&self,id:Person)->&str{&self.index.names[id.0]}
+    pub fn name(&self,id:Person)->&str{&self.names[id.0]}
 }
 // 归片、移交与越界核验。
 impl Population{
-    #[inline]
-    pub(crate) fn shard_of(&self,i:Person)->ShardId{
-        if !self.local_shard_moves.is_empty(){
-            if let Some(&(_,_,to))=self.local_shard_moves.iter().rev().find(|m|m.0==i){return to;}
-        }
-        self.index.person_shard[i.0]
-    }
-    #[inline]
-    fn active(&self,a:&Actor)->bool{
-        !self.strict_isolation||self.active_cluster_sites.as_ref().is_none_or(|sites|sites[a.location().0])
-    }
+    pub(crate) fn shard_of(&self,i:Person)->ShardId{self.seats[i.0].shard}
+    fn active(&self,a:&Actor)->bool{self.active_cluster_sites.as_ref().is_none_or(|sites|sites[a.location().0])}
     #[inline]
     pub(crate) fn try_actor(&self,i:Person)->Result<&Actor,Refusal>{
-        let found=self.shards.get(self.shard_of(i)).and_then(|s|s.get(&i)).filter(|a|self.active(a));
-        debug_assert!(found.is_some(),"{CROSS_CLUSTER_VIOLATION} {}",self.name(i));
-        found.ok_or(CROSS_CLUSTER_VIOLATION)
+        let seat=self.seats[i.0];
+        if let Some(shard)=self.shards.get(seat.shard){
+            let a=shard.at(seat.row);
+            if !self.strict_isolation||self.active(a){return Ok(a);}
+        }
+        Err(denied(self.name(i)))
     }
     #[inline]
     pub(crate) fn try_actor_mut(&mut self,i:Person)->Result<&mut Actor,Refusal>{
         if self.strict_isolation{self.try_actor(i)?;}
-        let s=self.shard_of(i);
-        let found=self.shards.get_mut(s).and_then(|s|s.get_mut(&i));
-        debug_assert!(found.is_some(),"{CROSS_CLUSTER_VIOLATION} {}",self.index.names[i.0]);
-        found.ok_or(CROSS_CLUSTER_VIOLATION)
+        let seat=self.seats[i.0];
+        if let Some(shard)=self.shards.get_mut(seat.shard){return Ok(shard.at_mut(seat.row));}
+        Err(denied(&self.names[i.0]))
     }
     // 人跨片落位的唯一入口。先认准去处，再搬人。
     pub(crate) fn move_actor_shard(&mut self,i:Person,from:ShardId,to:ShardId){
         if from==to{return;}
         assert!(self.shards.get(to).is_some(),"{CROSS_CLUSTER_VIOLATION} {to:?}");
-        let actor=self.shards.at_mut(from).remove(&i).expect("person in shard");
-        self.shards.at_mut(to).insert(i,actor);
-        self.local_shard_moves.push((i,from,to));
-        self.enroll();
-    }
-    // 名册无人共用时，把攒下的落位依次写回。
-    fn enroll(&mut self){
-        let Some(index)=Arc::get_mut(&mut self.index) else{return};
-        for (i,from,to) in self.local_shard_moves.drain(..){
-            assert_eq!(std::mem::replace(&mut index.person_shard[i.0],to),from,"person shard");
-        }
+        let seats=Arc::make_mut(&mut self.seats);
+        let left=seats[i.0];
+        assert_eq!(left.shard,from,"person shard");
+        let (actor,shifted)=self.shards.at_mut(from).remove(left.row);
+        if let Some(other)=shifted{seats[other.0]=left;}
+        seats[i.0]=Seat{shard:to,row:self.shards.at_mut(to).push(i,actor)};
+        if self.shell{self.local_shard_moves.push((i,from,to));}
     }
     // 读入的人先都在一片，拿到划分后各归其位。
     pub(crate) fn settle(&mut self,map:ShardMap){
         let old=std::mem::replace(&mut self.shards,Shards::open(map));
-        let index=Arc::get_mut(&mut self.index).expect("settled while a shell is out");
-        for (i,actor) in old.drain().flatten(){
-            let s=self.shards.map().at(actor.location());
-            index.person_shard[i.0]=s;
-            self.shards.at_mut(s).insert(i,actor);
+        let seats=Arc::make_mut(&mut self.seats);
+        for (i,actor) in old.drain().flat_map(ShardActors::drain){
+            let shard=self.shards.map().at(actor.location());
+            seats[i.0]=Seat{shard,row:self.shards.at_mut(shard).push(i,actor)};
         }
     }
     pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
-        assert!(self.local_shard_moves.is_empty(),"unsettled moves");
-        Self{index:self.index.clone(),shards:self.shards.lend(shards),strict_isolation:strict,..Self::default()}
+        Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),shards:self.shards.lend(shards),
+            shell:true,strict_isolation:strict,..Self::default()}
     }
+    // 只有换过人的片需要重新登记行号。
     pub(crate) fn reclaim(&mut self,shell:Self,shards:&[ShardId]){
-        let Self{index,shards:mut held,local_shard_moves,..}=shell;
-        drop(index);
+        let Self{seats,shards:mut held,local_shard_moves,..}=shell;
+        drop(seats);
         for &s in shards{self.shards.restore(s,held.take(s));}
-        self.local_shard_moves.extend(local_shard_moves);
-        self.enroll();
+        if local_shard_moves.is_empty(){return;}
+        let seats=Arc::make_mut(&mut self.seats);
+        for shard in local_shard_moves.iter().flat_map(|m|[m.1,m.2]).collect::<std::collections::BTreeSet<_>>(){
+            for (row,i) in self.shards.at(shard).people().iter().enumerate(){seats[i.0]=Seat{shard,row:row as u32};}
+        }
     }
     pub(crate) fn all_home(&self)->bool{self.shards.all_home()}
     // 换到同一外壳里的下一簇。
@@ -204,6 +197,12 @@ impl Population{
     pub(crate) fn activate(&mut self,sites:Arc<[bool]>){self.active_cluster_sites=Some(sites);}
     #[cfg(test)]
     pub(crate) fn moves(&self)->&[(Person,ShardId,ShardId)]{&self.local_shard_moves}
+}
+#[cold]
+#[inline(never)]
+fn denied(name:&str)->Refusal{
+    debug_assert!(false,"{CROSS_CLUSTER_VIOLATION} {name}");
+    CROSS_CLUSTER_VIOLATION
 }
 #[cold]
 #[inline(never)]
@@ -255,17 +254,18 @@ impl Population{
         let (names,actors):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
         let lookup:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
         let misplaced=!slots||lookup.len()!=names.len();
-        let person_shard=vec![ShardId(0);names.len()];
-        let mut out=Self{index:Arc::new(PopulationIndex{names:Arc::new(names),lookup,person_shard,misplaced}),..Self::default()};
-        *out.shards.at_mut(ShardId(0))=actors.into_iter().enumerate().map(|(i,a)|(Person(i),a)).collect();
+        let mut out=Self{names:Arc::new(names),index:Arc::new(PopulationIndex{lookup,misplaced}),..Self::default()};
+        let shard=ShardId(0);
+        let seats=actors.into_iter().enumerate().map(|(i,a)|Seat{shard,row:out.shards.at_mut(shard).push(Person(i),a)}).collect();
+        out.seats=Arc::new(seats);
         out
     }
     // 编号错乱，或有人不在所在地点的那一片，或名册与本体对不上。
     pub(crate) fn misplaced(&self)->bool{
         self.index.misplaced||self.shards.iter().map(ShardActors::len).sum::<usize>()!=self.len()||
-            self.shards.iter().enumerate().any(|(k,s)|s.iter().any(|(&i,a)|{
-                let here=ShardId(k as u32);
-                self.shard_of(i)!=here||self.shards.map().at(a.location())!=here
+            self.shards.iter().enumerate().any(|(k,s)|s.people().iter().enumerate().any(|(row,&i)|{
+                let here=Seat{shard:ShardId(k as u32),row:row as u32};
+                self.seats[i.0]!=here||self.shards.map().at(s.at(here.row).location())!=here.shard
             }))
     }
 }

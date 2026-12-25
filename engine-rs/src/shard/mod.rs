@@ -9,8 +9,32 @@ pub(crate) mod shell;
 
 // 动用了不归自己管的人、片或全县目录。
 pub(crate) const CROSS_CLUSTER_VIOLATION:&str="CROSS_CLUSTER_VIOLATION";
-// 一片里的人，按编号升序。人住在哪片由 Population 登记。
-pub(crate) type ShardActors=BTreeMap<Person,Actor>;
+// 人物本体在哪片的第几行。
+#[derive(Copy,Clone,PartialEq,Debug)]
+pub(crate) struct Seat{pub shard:ShardId,pub row:u32}
+// 一片里的人，本体紧挨着存放，按行号直取。行号由 Population 登记，行的先后没有意义。
+#[derive(Default)]
+pub(crate) struct ShardActors{rows:Vec<Actor>,people:Vec<Person>}
+impl ShardActors{
+    pub(crate) fn len(&self)->usize{self.people.len()}
+    pub(crate) fn people(&self)->&[Person]{&self.people}
+    #[inline]
+    pub(crate) fn at(&self,row:u32)->&Actor{&self.rows[row as usize]}
+    #[inline]
+    pub(crate) fn at_mut(&mut self,row:u32)->&mut Actor{&mut self.rows[row as usize]}
+    pub(crate) fn push(&mut self,i:Person,actor:Actor)->u32{
+        self.rows.push(actor);
+        self.people.push(i);
+        self.people.len() as u32-1
+    }
+    // 末行补进空出的行。返回取走的人，以及因此换了行的人。
+    pub(crate) fn remove(&mut self,row:u32)->(Actor,Option<Person>){
+        let actor=self.rows.swap_remove(row as usize);
+        self.people.swap_remove(row as usize);
+        (actor,self.people.get(row as usize).copied())
+    }
+    pub(crate) fn drain(self)->impl Iterator<Item=(Person,Actor)>{self.people.into_iter().zip(self.rows)}
+}
 
 // 地点怎样分片。开局编译一次，各门面共用一份。空表只有一片，装下一切。
 #[derive(Clone,Default)]
