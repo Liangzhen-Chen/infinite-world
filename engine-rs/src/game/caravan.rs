@@ -585,7 +585,12 @@ impl Game{
                 if !self.perceive(c,id).offers.iter().find(|o|o.id==key).is_some_and(|o|worth(self,o)){continue;}
                 let mut s=Selection::default();
                 s.targets.insert("offer".into(),key);
-                let _=self.trade(c,id,"offer.accept",&s);
+                // 对方同刻撤单、付不起或背不动只算没成交；账本或规则出错照常上报。
+                match self.trade(c,id,"offer.accept",&s){
+                    Ok(_)=>{}
+                    Err(why) if crate::ledger::precondition(why)=>{}
+                    Err(why)=>return Err(why),
+                }
             }
             self.hire_porter(c,id,r,close)?;
             self.reconcile_after(c,id,self.caravan_offers(c,id,r),Some(close),false)?;

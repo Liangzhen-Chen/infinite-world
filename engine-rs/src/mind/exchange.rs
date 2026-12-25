@@ -536,17 +536,18 @@ impl Belief<'_>{
         terms
     }
 
-    // 在集上转卖惯了的货：近来本人卖出多少就备回多少。返回缺口与近来卖出的总钱数、总件数。
-    fn restock(&self,good:crate::index::Good,coin:crate::index::Good)->Option<(i128,i128,i128)>{
+    // 在集上零卖惯了的货：近来本人卖出多少就备回多少。返回缺口、近来卖出的总钱数、总件数与笔数。
+    fn restock(&self,good:crate::index::Good,coin:crate::index::Good)->Option<(i128,i128,i128,i128)>{
         if self.recall.market!=Some(self.location)||self.products.medium[good.0]||!self.products.medium[coin.0]{return None;}
         let (name,cash)=(self.products.name(good),self.products.name(coin));
-        let (mut units,mut money)=(0i128,0i128);
+        let (mut units,mut money,mut sales)=(0i128,0i128,0i128);
         for d in self.recall.deals.iter().filter(|d|d.sold&&d.item==name&&d.currency==cash&&self.recent(d)){
             units+=i128::from(d.pieces);
             money+=i128::from(d.amount);
+            sales+=1;
         }
         let gap=units-self.stock(good)-self.sought(good);
-        (gap>0&&money>0).then_some((gap,money,units))
+        (gap>0&&money>0).then_some((gap,money,units,sales))
     }
 
     // 进货前先留够要命几样的自留天数用度，按此刻的参考价折钱。估不出价就不进货。
@@ -567,12 +568,13 @@ impl Belief<'_>{
         Some(total)
     }
 
-    // 整批比自己近来卖价便宜就收下，付完仍留得住自留用度。
+    // 批发进货：这一整批比自己平均每笔零卖的量大、又不超过近来卖出的缺口，单价比自己近来零卖价便宜，
+    // 付完仍留得住自留用度，就整批收下。零碎小单不算批发，不在居民之间来回倒手。
     pub(super) fn resells(&self,o:&Quote<'_>,wallet:i128)->bool{
         if o.reply{return false;}
-        let Some((_,money,units))=self.restock(o.goods.give,o.goods.want) else{return false};
-        let x=i128::from(o.want_qty);
-        x*units<money*i128::from(o.qty)&&self.upkeep(o.want).is_some_and(|k|wallet-x>=k)
+        let Some((gap,money,units,sales))=self.restock(o.goods.give,o.goods.want) else{return false};
+        let (x,lot)=(i128::from(o.want_qty),i128::from(o.qty));
+        lot<=gap&&lot*sales>units&&x*units<money*lot&&self.upkeep(o.want).is_some_and(|k|wallet-x>=k)
     }
 
     pub(super) fn resale(&self)->bool{

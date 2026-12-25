@@ -24,8 +24,8 @@ fn accept(c:&County,g:&mut Game,id:&str,offer:&str){
     s.targets.insert("offer".into(),offer.into());
     g.trade(c,id,"offer.accept",&s).unwrap();
 }
-// 有人在集上转卖过这包货、手里已卖空：商队再挂出同一包且比他近来卖价便宜，他整包吃下补库；
-// 只买过没卖过的人不吃，补够近来卖出的量后也不再吃。
+// 有人把一包货拆成两笔零卖、手里已卖空：商队再挂出同一包且比他零卖价便宜，他整包吃下补库；
+// 只买过没卖过的人不吃，只零卖了半包时整包超出缺口也不吃，补够近来卖出的量后不再吃。
 #[test]
 fn wholesale_025a2_reseller_restocks_whole_caravan_lots(){
     let c=county();
@@ -39,7 +39,7 @@ fn wholesale_025a2_reseller_restocks_whole_caravan_lots(){
     let found=loop{
         let found=c.visitors.iter().find_map(|(seller,t)|{
             let r=&c.routes[t.route?];
-            let offer=g.posted(g.actors().id(seller)).find(|o|r.supply.contains_key(&o.give))?.clone();
+            let offer=g.posted(g.actors().id(seller)).find(|o|r.supply.contains_key(&o.give)&&o.qty>=2)?.clone();
             let site=g.actors()[seller].site().clone();
             let able=|id:&String,coins:i64|{
                 let a=&g.actors()[id];
@@ -50,7 +50,7 @@ fn wholesale_025a2_reseller_restocks_whole_caravan_lots(){
                 g.projected(&c,id.as_str()).is_ok_and(|b|b.recall.market==Some(b.location)&&b.owned(&offer.give)==0&&
                     b.upkeep(&offer.want).is_some_and(|k|b.wallet(&offer.want)-i128::from(offer.want_qty)*3>=k)))
                 .max_by_key(|id|carried(&g,id,&offer.want))?.clone();
-            let buyer=c.residents.keys().find(|id|**id!=shop&&able(id,offer.want_qty+1))?.clone();
+            let buyer=c.residents.keys().find(|id|**id!=shop&&able(id,offer.want_qty*2))?.clone();
             let coin=offer.want.clone();
             Some((seller.clone(),offer,shop,buyer,coin))
         });
@@ -68,17 +68,23 @@ fn wholesale_025a2_reseller_restocks_whole_caravan_lots(){
     assert_eq!((qty,cost),(n,price));
     let plan=g.projected(&c,shop.as_str()).unwrap().buy(&[],false);
     assert!(!accepts(&plan,&lot)&&caravan_lot(&c,&g,&plan,&good).is_none(),"a mere buyer does not stock up");
-    // 转手卖给另一位居民，比商队贵一枚。
-    let mut post=Selection::default();
-    post.lot=Some((shop.clone(),g.payment(&shop,&good,n).unwrap()));
-    post.targets.insert("want".into(),coin.clone());
-    post.numbers.extend([("qty".into(),n),("wantQty".into(),price+1),("minutes".into(),c.parameters.expiry)]);
-    g.trade(&c,&shop,"offer.post",&post).unwrap();
-    let resale=g.posted(g.actors().id(&shop)).max_by_key(|o|o.seq).unwrap().id.clone();
-    accept(&c,&mut g,&buyer,&resale);
+    // 拆成两笔零卖给另一位居民，每笔都要整包的价钱，单价是商队的两倍上下。
+    let mut retail=|g:&mut Game,qty:i64|{
+        let mut post=Selection::default();
+        post.lot=Some((shop.clone(),g.payment(&shop,&good,qty).unwrap()));
+        post.targets.insert("want".into(),coin.clone());
+        post.numbers.extend([("qty".into(),qty),("wantQty".into(),price),("minutes".into(),c.parameters.expiry)]);
+        g.trade(&c,&shop,"offer.post",&post).unwrap();
+        let resale=g.posted(g.actors().id(&shop)).max_by_key(|o|o.seq).unwrap().id.clone();
+        accept(&c,g,&buyer,&resale);
+    };
+    retail(&mut g,n/2);
+    let plan=g.projected(&c,shop.as_str()).unwrap().buy(&[],false);
+    assert!(caravan_lot(&c,&g,&plan,&good).is_none(),"half a lot sold does not justify a whole lot");
+    retail(&mut g,n-n/2);
     assert_eq!(carried(&g,&shop,&good),0);
     let b=g.projected(&c,shop.as_str()).unwrap();
-    assert!(b.recall.deals.iter().any(|d|d.sold&&d.item==good&&d.pieces==n&&d.amount==price+1));
+    assert_eq!(b.recall.deals.iter().filter(|d|d.sold&&d.item==good).map(|d|d.pieces).sum::<i64>(),n);
     // 整包比他刚卖的便宜，缺口正是刚卖出的一包：成批吃下，不是只买一天自用。
     let plan=b.buy(&[],false);
     let (lot,size)=caravan_lot(&c,&g,&plan,&good).expect("reseller must take a whole caravan lot");
