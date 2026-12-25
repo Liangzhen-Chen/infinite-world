@@ -3,6 +3,7 @@ import { initRust } from '../../engine-rs/bridge.mjs';
 // 参数取 tools/host/host.json；端口可由环境变量 PORT 覆盖（0 为系统分配），存档根可由环境变量 IF_SAVE_ROOT 覆盖（主会话补充约定）。
 // 启动后在 stdout 打一行 JSON {"ready": "<前端页面地址>"}。
 import { createServer } from 'node:http';
+import { wrapRes } from './transport/node-response.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -22,19 +23,6 @@ const router = {
   /** @param {RegExp | string} path @param {Handler} fn */
   get(path, fn) { gets.push({ path, fn }); },
 };
-
-/** 把 node 的响应包成插件要的形状（set 可链式，send 结束响应）。 @param {import('node:http').ServerResponse} raw */
-function wrapRes(raw) {
-  const res = {
-    /** @param {number} code */
-    status(code) { raw.statusCode = code; return res; },
-    /** @param {string} name @param {string} value */
-    set(name, value) { raw.setHeader(name, value); return res; },
-    /** @param {string | Uint8Array} body */
-    send(body) { raw.end(body); },
-  };
-  return res;
-}
 
 const saveRoot = process.env.IF_SAVE_ROOT ?? fileURLToPath(new URL(HOST.saveRoot, REPO));
 const rust = await initRust(router, saveRoot, CLIENT);
