@@ -71,6 +71,8 @@ async function exercise(fault){
       await (await dialog).setFiles({name:'backup.ind',mimeType:'application/octet-stream',buffer});
       return (await reply).json();
     };
+    const engines=()=>readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim().split(/\s+/).filter(Boolean);
+    const engine=engines();
     await fail();
     assert.equal((await upload(Buffer.from('{}'))).result,'rejected');
     assert.equal((await send(show)).code,code);
@@ -79,6 +81,9 @@ async function exercise(fault){
     await page.locator('.recovery').waitFor({state:'hidden'});
     assert.deepEqual(await send(show),initial);
     assert.deepEqual(readSlot(slot),backup);
+    // 隔离中的进程还活着：导入由它自己核验接管，不另起子进程；失联时只起一个新进程。
+    if(fault)assert.deepEqual(engines(),engine);
+    else{assert.equal(engines().length,1);assert.notDeepEqual(engines(),engine);}
     const wait=initial.menu.find(r=>r.op==='time');
     assert.equal((await send({payload:'act',act:wait.act,numbers:{minutes:wait.numbers.minutes.min}})).result,'ok');
     rmSync(slot,{recursive:true});
