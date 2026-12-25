@@ -280,7 +280,7 @@ const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardState>();};
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::{day0::Day0,game::Game,ledger::{Leg,Source},view::Selection};
+    use crate::{day0::Day0,game::{Action,Game},ledger::{Leg,Source},view::Selection};
     use std::path::Path;
 
     // k 为零用正式划分，否则随机分成 k 片。
@@ -364,10 +364,17 @@ mod tests{
             let (c,mut g)=world(k,seed);
             let (id,from,peer,to)=walker(&c,&g);
             let bag=carried(&g,from,&id);
+            // 手上有事的人跨片，日程也要跟着走。
+            let due=g.minute+c.parameters.turn;
+            g.begin(&c,&id,Action::Wait,due).unwrap();
+            let me=g.actors().id(&id);
             let (goods,totals)=(serde_json::to_vec(g.ledger()).unwrap(),g.ledger().opening_totals(&c));
             for (dest,at) in [(peer.as_str(),to),(c.residents.keys().find(|p|**p!=id&&c.shard_map.of(g.actors()[*p].site())==from).unwrap(),from)]{
                 go(&c,&mut g,&id,dest);
-                for s in shards(&c){assert_eq!(carried(&g,s,&id),if s==at{bag.clone()}else{BTreeSet::new()},"{id} {s:?}");}
+                for s in shards(&c){
+                    assert_eq!(carried(&g,s,&id),if s==at{bag.clone()}else{BTreeSet::new()},"{id} {s:?}");
+                    assert_eq!(g.shard(s).due().get(&due).is_some_and(|batch|batch.contains(&me)),s==at,"{id} {s:?} due");
+                }
                 assert_eq!(serde_json::to_vec(g.ledger()).unwrap(),goods);
                 assert_eq!(g.ledger().opening_totals(&c),totals);
                 g.verify_invariants(&c).unwrap();
