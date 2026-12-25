@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {path: h}
       - uses: actions/checkout@v4
-        with: {ref: bcd10fda9, path: w}
+        with: {ref: bcd10fda9300ad3e62707625d6d3438f5aeccda8, path: w}
       - run: |
           set -euo pipefail
           cd w/engine-rs
