@@ -36,3 +36,37 @@ jobs:
           printf '%s\n' ${{ matrix.ks }} | xargs -P 4 -I{} sh -c "EV_LODGE={} $bin residents_vary_payment_and_deadlines --nocapture > ../../proof/{}.log 2>&1 || true"
       - uses: actions/upload-artifact@v4
         with: {name: "fix-${{ matrix.seed }}", path: proof/}
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.BASE }}", path: base}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ env.FIX }}", path: fix}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 同一台机器交替三轮，各 140 天
+        run: |
+          set -euo pipefail
+          lscpu | grep 'Model name'
+          mkdir proof
+          for s in base fix; do (cd $s/engine-rs && cargo build --release --locked 2>&1 | tail -1 && target/release/county --day0 ../world target/day0 >/dev/null); done
+          for i in 1 2 3; do for s in base fix; do (cd $s/engine-rs && node offline/cloud.mjs --days 140) > proof/$s$i.log 2>&1; done; done
+          python3 - <<'P'
+          import json
+          from statistics import mean
+          t={}
+          for s in ('base','fix'):
+              for i in (1,2,3):
+                  v=[json.loads(l)['seconds'] for l in open(f'proof/{s}{i}.log') if l.startswith('{"phase":"day"')]
+                  assert len(v)==140
+                  t[s,i]=[mean(v),mean(v[:45]),mean(v[45:90]),mean(v[90:])]
+          for k,n in enumerate(['all','1-45','46-90','91-140']):
+              b=[t['base',i][k] for i in (1,2,3)];f=[t['fix',i][k] for i in (1,2,3)]
+              print('SPEED',n,'base',[round(x,4) for x in b],'fix',[round(x,4) for x in f],f'{100*(mean(f)/mean(b)-1):+.2f}%')
+          P
