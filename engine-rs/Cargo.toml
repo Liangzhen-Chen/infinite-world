@@ -11,6 +11,7 @@ sha2 = "0.10"
 
 [[bench]]
 name = "body_profile"
+path = "benches/body_profile.rs"
 harness = false
 
 [profile.release]

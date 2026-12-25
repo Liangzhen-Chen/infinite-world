@@ -12,7 +12,7 @@ import {readSlot} from './save.mjs';
 const root=mkdtempSync(join(tmpdir(),'county-rescue-'));
 const crate=join(root,'engine-rs');
 mkdirSync(crate);
-for(const file of ['src','benches','Cargo.toml','Cargo.lock','bridge.mjs'])cpSync(file,join(crate,file),{recursive:true});
+for(const file of ['src','Cargo.toml','Cargo.lock','bridge.mjs'])cpSync(file,join(crate,file),{recursive:true});
 cpSync('../tools/host',join(root,'tools/host'),{recursive:true});
 for(const name of ['world','client'])symlinkSync(resolve('..',name),join(root,name),'dir');
 // 只在独立临时编译目录内注入写请求 panic。常规发布二进制另验进程失联。
