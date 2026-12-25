@@ -269,36 +269,110 @@ impl SiteRevisions{
     }
 }
 
-// 批次、挂单与约定的唯一发号处。眼下全县一套号，发号时已指明地点，日后可改为各地自编。
-#[derive(Clone,Copy)]
-pub(crate) struct IdAuthority(Issuer);
-#[derive(Clone,Copy)]
-enum Issuer{
-    Global{ledger_next:u64,offer_seq:u64,obligation_next:u64},
-    // 号已整本借出，归还之前发不出号。
-    Lent,
+// 批次、挂单、约定与跨簇消息的唯一发号处，各地自编，号里带地点。一地四本号，依次如上。
+#[cfg_attr(test,derive(Clone))]
+pub(crate) struct IdAuthority{
+    // 全县的一本。没列出的地点尚未发过号，局部的一本则无权替它发。
+    whole:bool,
+    // 按地点编号排。借出或不归本册的地点为空。
+    sites:Vec<Option<Issued>>,
 }
+pub(crate) type Issued=[u64;4];
+const LOT:usize=0;
+const OFFER:usize=1;
+const OBLIGATION:usize=2;
+const MSG:usize=3;
 impl Default for IdAuthority{
-    fn default()->Self{Self::resume(0,0,0)}
+    fn default()->Self{Self{whole:true,sites:vec![]}}
 }
 impl IdAuthority{
-    pub(crate) fn resume(ledger_next:u64,offer_seq:u64,obligation_next:u64)->Self{Self(Issuer::Global{ledger_next,offer_seq,obligation_next})}
-    pub(crate) fn issued(&self)->[u64;3]{
-        let Issuer::Global{ledger_next,offer_seq,obligation_next}=self.0 else{panic!("numbers on loan")};
-        [ledger_next,offer_seq,obligation_next]
+    // 按读入的各地计数续编。同一地点出现两次即是坏档。
+    pub(crate) fn resume(rows:impl IntoIterator<Item=(Site,Issued)>)->Option<Self>{
+        let mut out=Self::default();
+        let mut seen=BTreeSet::new();
+        for (site,row) in rows{
+            if !seen.insert(site){return None;}
+            *out.slot(site)=Some(row);
+        }
+        Some(out)
     }
-    // 借出一批地点的发号权与归还。全县一套号拆不开，整本给先借的一份，后借的拿到空本。
-    pub(crate) fn take_local_slice(&mut self,_owned:&[Site])->Self{Self(std::mem::replace(&mut self.0,Issuer::Lent))}
+    // 发过号的地点，按编号升序。借出期间账不全，不许读。
+    pub(crate) fn rows(&self)->impl Iterator<Item=(Site,Issued)>+use<'_>{
+        assert!(self.whole,"partial numbers");
+        self.sites.iter().enumerate().map(|(i,row)|(Site(i),row.expect("numbers on loan"))).filter(|(_,row)|*row!=Issued::default())
+    }
+    fn slot(&mut self,site:Site)->&mut Option<Issued>{
+        if self.sites.len()<=site.0{
+            let blank=self.whole.then(Issued::default);
+            self.sites.resize(site.0+1,blank);
+        }
+        &mut self.sites[site.0]
+    }
+    fn get(&self,site:Site)->Option<Issued>{
+        self.sites.get(site.0).copied().unwrap_or_else(||self.whole.then(Issued::default))
+    }
+
+    // 借出一批地点的发号权与归还。互不相交的几批可以同时借出，同一地点不能借两次。
+    pub(crate) fn take_local_slice(&mut self,owned:&[Site])->Self{
+        let mut local=Self{whole:false,sites:vec![]};
+        for &site in owned{*local.slot(site)=Some(self.slot(site).take().expect("numbers on loan"));}
+        local
+    }
     pub(crate) fn merge_local_slice(&mut self,local:Self){
-        if matches!(local.0,Issuer::Lent){return;}
-        assert!(matches!(self.0,Issuer::Lent),"numbers already home");
-        *self=local;
+        assert!(!local.whole,"not a local slice");
+        for (i,row) in local.sites.into_iter().enumerate(){
+            let Some(row)=row else{continue};
+            assert!(self.slot(Site(i)).replace(row).is_none(),"numbers already home");
+        }
     }
-    fn draw(n:&mut u64)->Option<u64>{*n=n.checked_add(1)?;Some(*n)}
-    pub(crate) fn lot(&mut self,_:Site)->Option<u64>{let Issuer::Global{ledger_next,..}=&mut self.0 else{return None};Self::draw(ledger_next)}
-    pub(crate) fn offer(&mut self,_:Site)->Option<u64>{let Issuer::Global{offer_seq,..}=&mut self.0 else{return None};Self::draw(offer_seq)}
-    pub(crate) fn obligation(&mut self,_:Site)->Option<u64>{let Issuer::Global{obligation_next,..}=&mut self.0 else{return None};Self::draw(obligation_next)}
+    pub(crate) fn all_home(&self)->bool{self.whole&&self.sites.iter().all(Option::is_some)}
+    pub(crate) fn is_fresh(&self)->bool{self.all_home()&&self.rows().next().is_none()}
+
+    // 下一个将发的号，只看不取。无权代发的地点为空。
+    fn peek(&self,site:Site,book:usize)->Option<u64>{self.get(site)?[book].checked_add(1)}
+    pub(crate) fn peek_offer(&self,site:Site)->Option<u64>{self.peek(site,OFFER)}
+    pub(crate) fn peek_obligation(&self,site:Site)->Option<u64>{self.peek(site,OBLIGATION)}
+    fn draw(&mut self,site:Site,book:usize)->Option<u64>{
+        let next=self.peek(site,book)?;
+        self.slot(site).as_mut()?[book]=next;
+        Some(next)
+    }
+    pub(crate) fn offer(&mut self,site:Site)->Option<u64>{self.draw(site,OFFER)}
+    pub(crate) fn obligation(&mut self,site:Site)->Option<u64>{self.draw(site,OBLIGATION)}
+    // 跨簇消息由 2A-2b 接上。
+    #[allow(dead_code)]
+    pub(crate) fn msg(&mut self,site:Site)->Option<u64>{self.draw(site,MSG)}
+    // 一笔过账先在草稿上取批次号，整笔成立才入册，被拒时不耗号。
+    pub(crate) fn draft_lot(&self,site:Site,draft:&mut LotDraft)->Option<u64>{
+        if let Some((_,last))=draft.0.iter_mut().find(|r|r.0==site){*last=last.checked_add(1)?;return Some(*last);}
+        let next=self.peek(site,LOT)?;
+        draft.0.push((site,next));
+        Some(next)
+    }
+    pub(crate) fn settle_lots(&mut self,draft:LotDraft){
+        for (site,last) in draft.0{self.slot(site).as_mut().expect("numbers on loan")[LOT]=last;}
+    }
+
+    fn site(&self,site:Site,book:usize)->u64{self.get(site).expect("numbers on loan")[book]}
+    pub(crate) fn site_ledger_next(&self,site:Site)->u64{self.site(site,LOT)}
+    pub(crate) fn site_offer_seq(&self,site:Site)->u64{self.site(site,OFFER)}
+    pub(crate) fn site_obligation_next(&self,site:Site)->u64{self.site(site,OBLIGATION)}
+    #[allow(dead_code)]
+    pub(crate) fn site_msg_seq(&self,site:Site)->u64{self.site(site,MSG)}
+    fn total(&self,book:usize)->u64{self.rows().map(|(_,row)|row[book]).fold(0,u64::saturating_add)}
+    pub(crate) fn total_offer_seq(&self)->u64{self.total(OFFER)}
+    pub(crate) fn total_obligation_next(&self)->u64{self.total(OBLIGATION)}
 }
+// 号的唯一写法与读法。各类只差前缀，不同地点的同一序号因此不会重。
+pub(crate) fn numbered(kind:&str,site:Site,n:u64)->String{format!("{kind}_{}_{n}",site.0)}
+pub(crate) fn number_of(kind:&str,text:&str)->Option<(Site,u64)>{
+    let (site,n)=text.strip_prefix(kind)?.strip_prefix('_')?.split_once('_')?;
+    let (site,n)=(Site(site.parse().ok()?),n.parse().ok()?);
+    (numbered(kind,site,n)==text).then_some((site,n))
+}
+// 本笔过账取过号的地点与各自的末号。
+#[derive(Default)]
+pub(crate) struct LotDraft(Vec<(Site,u64)>);
 
 // 一片的日程、在场名单、地块进度和做工者。货物、挂单与约定各由自己的门面持有，不在这里另留一份。
 #[derive(Default)]

@@ -1,6 +1,6 @@
 //! 世界状态与存档块的对应。块名和块内容是格式的一部分，2A 各卡按块接手。
 use super::*;
-use crate::{data::Parameters,index::ActorKey,ledger::{Flows,Lot},save::{Blocks,Decoder,Encoder},shard::ShardMap,trade::Offer};
+use crate::{data::Parameters,index::ActorKey,ledger::{Flows,Lot},save::{Blocks,Decoder,Encoder},shard::{IdAuthority,Issued,ShardMap},trade::Offer};
 use serde::{Deserialize,Serializer};
 use std::collections::VecDeque;
 
@@ -16,21 +16,23 @@ macro_rules! block{($view:ident,$row:ident{$($field:ident:$kind:ty),*$(,)?})=>{
 block!{CoreView,Core{
     minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,seats:BTreeSet<String>,created:Value,
     abandoned:Sealed<BTreeSet<String>>,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
-    // 全县共用的编号、账目合计、地块日序与已关闭的约，眼下不归任何一片。
-    issued:[u64;3],flows:Flows,fields_day:i64,history:obligation::History,
+    // 全县共用的账目合计、地块日序与已关闭的约，眼下不归任何一片。
+    flows:Flows,fields_day:i64,history:obligation::History,
 }}
 // 一片的全部业务状态。块名是 sigma_ 接片号。
 #[derive(Serialize)]
 struct SigmaView<'a>{
     actors:Roster<'a>,goods:BTreeMap<&'a str,&'a Table<Lot>>,issued:BTreeMap<&'a str,u64>,offers:BTreeMap<&'a String,&'a Offer>,
     agreements:&'a Table<obligation::Agreement>,hearths:BTreeMap<&'a String,(i64,i64)>,fields:&'a Table<regrowth::Progress>,
+    // 本片各地已发到几号，只写发过号的。
+    site_ids:BTreeMap<&'a String,Issued>,
 }
 #[derive(Deserialize)]
 #[cfg_attr(test,derive(Serialize))]
 #[serde(deny_unknown_fields)]
 struct Sigma{
     actors:Vec<Row>,goods:Table<Table<Lot>>,issued:Table<u64>,offers:Table<Offer>,
-    agreements:Table<obligation::Agreement>,hearths:Table<(i64,i64)>,fields:Table<regrowth::Progress>,
+    agreements:Table<obligation::Agreement>,hearths:Table<(i64,i64)>,fields:Table<regrowth::Progress>,site_ids:Table<Issued>,
 }
 impl Sigma{
     // 写明地点的都须在本片。随身货、件号与灶火跟人走，写错片时重新写出的字节对不上，由读档入口拒绝。
@@ -39,6 +41,8 @@ impl Sigma{
         self.actors.iter().all(|r|r.actor_key.names(&r.id)&&here(&r.actor.site))
             &&self.goods.values().flat_map(|row|row.values()).filter_map(|l|l.place.as_ref()).all(here)
             &&self.offers.values().all(|o|here(&o.place))&&self.agreements.values().all(|r|here(&r.place))&&self.fields.keys().all(here)
+            // 不认识的地名会归到首片，须先查到地点。没发过号的不写，写了即不是规范写法。
+            &&self.site_ids.iter().all(|(place,row)|map.site(place).is_some_and(|site|map.at(site)==s)&&*row!=Issued::default())
     }
 }
 fn sigma(s:ShardId)->String{format!("sigma_{}",s.0)}
@@ -70,20 +74,23 @@ impl Serialize for Game{
     }
 }
 impl<'de> Deserialize<'de> for Game{
-    fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{GameRow::deserialize(d).map(Self::from)}
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+        GameRow::deserialize(d)?.try_into().map_err(serde::de::Error::custom)
+    }
 }
-// 读入的各份状态先都在一片，restore_indexes 再按地点归片。三种编号收回同一个发号处。
-impl From<GameRow> for Game{
-    fn from(row:GameRow)->Self{
-        let GameRow{minute,inputs,offset,birth,actors,seats,created,mut ledger,hearths,fields,abandoned,obligations,offers,offer_seq,events,halt,stopped}=row;
+// 读入的各份状态先都在一片，restore_indexes 再按地点归片。挂单与约定另写的全县合计须与各地之和相符。
+impl TryFrom<GameRow> for Game{
+    type Error=&'static str;
+    fn try_from(row:GameRow)->Result<Self,Self::Error>{
+        let GameRow{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields,abandoned,obligations,offers,offer_seq,events,halt,stopped}=row;
         let (next,obligations)=obligations.open();
-        *ledger.ids_mut()=crate::shard::IdAuthority::resume(ledger.ids().issued()[0],offer_seq,next);
+        if (offer_seq,next)!=(ledger.ids().total_offer_seq(),ledger.ids().total_obligation_next()){return Err("number totals");}
         let mut g=Self{minute,inputs,offset,birth,actors,seats,created:created.into(),ledger,hearths,abandoned,obligations,offers,events,halt,stopped,
             fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,partial:false,watch_seat:None,
             travel:Default::default(),weather:Default::default(),scratch:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None};
         g.plant_fields(fields);
-        g
+        Ok(g)
     }
 }
 
@@ -119,14 +126,17 @@ impl Game{
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
         let mut out=Encoder::default();
         out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,
-            issued:&ledger.ids().issued(),flows:&ledger.flows(),fields_day,history:obligations.history()})?;
+            flows:&ledger.flows(),fields_day,history:obligations.history()})?;
         let mut lit=self.hearths_by_shard();
+        let mut numbers=BTreeMap::<_,BTreeMap<_,_>>::new();
+        for (site,row) in ledger.ids().rows(){numbers.entry(c.shard_map.at(site)).or_default().insert(c.shard_map.name(site),row);}
         // 开局前的空账本还没有分片，各片照写空账。
         let mut books=ledger.slices().into_iter();
         for s in shards(c){
             let book=books.next().unwrap_or_default();
             out.block(sigma(s),&SigmaView{actors:Roster{rows:actors.in_shard(s),people:actors,c,now:*minute},goods:book.goods,issued:book.issued,
-                offers:offers.in_shard(s),agreements:obligations.in_shard(s),hearths:lit.remove(&s).unwrap_or_default(),fields:self.shards.at(s).fields()})?;
+                offers:offers.in_shard(s),agreements:obligations.in_shard(s),hearths:lit.remove(&s).unwrap_or_default(),fields:self.shards.at(s).fields(),
+                site_ids:numbers.remove(&s).unwrap_or_default()})?;
         }
         let mut blocks=out.seal();
         // 遭遇（含秒级游标）、消息箱与文书的位置先占好，由 2A-2、S7 和 S2-3a 填。
@@ -140,9 +150,10 @@ impl Game{
         if blocks.len()!=2+RESERVED.len()+c.shard_map.len()||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
-        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,issued:[ledger_next,offer_seq,next],flows,fields_day,history}=from.block("core").ok()?;
+        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,flows,fields_day,history}=from.block("core").ok()?;
         let (mut people,mut goods,mut numbers,mut offers)=(vec![],Table::<Table<Lot>>::new(),Table::new(),Table::new());
         let (mut live,mut hearths,mut plots)=(Table::new(),Table::new(),Table::new());
+        let mut issued=vec![];
         for s in shards(c){
             let part:Sigma=from.block(&sigma(s)).ok()?;
             if !part.local(&c.shard_map,s){return None;}
@@ -153,11 +164,14 @@ impl Game{
             join(&mut live,part.agreements)?;
             join(&mut hearths,part.hearths)?;
             join(&mut plots,part.fields)?;
+            for (place,row) in part.site_ids{issued.push((c.shard_map.site(&place)?,row));}
         }
+        let ids=IdAuthority::resume(issued)?;
+        let (offer_seq,next)=(ids.total_offer_seq(),ids.total_obligation_next());
         let mut g:Self=GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,hearths,offer_seq,
-            actors:Population::from_indexed(people),ledger:Ledger::assemble(goods,numbers,flows,ledger_next),
+            actors:Population::from_indexed(people),ledger:Ledger::assemble(goods,numbers,flows,ids),
             obligations:obligation::StoredBook{next,live,history},offers:Offers::from(offers.into_iter().collect::<crate::index::NameMap<_,_>>()),
-            fields:Default::default()}.into();
+            fields:Default::default()}.try_into().ok()?;
         g.fields_day=fields_day;
         for (unit,state) in plots{g.shards.at_mut(ShardId(0)).plant(unit,state);}
         Some(g)

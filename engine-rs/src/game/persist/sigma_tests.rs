@@ -41,7 +41,7 @@ impl Game{
         let rows=from.block::<Vec<Row>>("actors").ok()?.into_iter().map(|r|
             r.actor_key.names(&r.id).then_some((Person(r.person_slot as usize),r.id,r.actor))).collect::<Option<Vec<_>>>()?;
         Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,fields,hearths,
-            actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?}.into())
+            actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?}.try_into().ok()?)
     }
     // 全部业务状态的规范样子，看不出片号与片内先后。人物取写进存档的样子，近况何时清扫不算差别。
     pub(crate) fn f0_view(&self,c:&County)->Value{
@@ -261,5 +261,91 @@ fn state_written_into_a_foreign_shard_is_refused(){
         let mut read=Game::from_blocks(&c,&bad).unwrap();
         read.restore_indexes(&c).unwrap();
         assert!(read.blocks(&c).unwrap()!=bad,"{why}");
+    }
+}
+
+// 互不相交的几批地点同时在外各自发号，归还先后不影响结果。写进各片的计数只有一种写法，坏一处即拒。
+#[test]
+fn per_site_id_authority_concurrent_slices_and_canonical_save(){
+    let (c,mut g)=lively();
+    let sites:Vec<Site>=(0..c.geo.names.len()).map(Site).collect();
+    let (a,b):(Vec<_>,Vec<_>)=sites.iter().partition(|s|c.shard_map.at(**s).0%2==0);
+    assert!(!a.is_empty()&&!b.is_empty());
+    let mut parent=g.ledger.ids().clone();
+    let before=parent.clone();
+    let mut near=parent.take_local_slice(&a);
+    let mut far=parent.take_local_slice(&b);
+    assert!(!parent.all_home());
+    let draw=|ids:&mut IdAuthority,site:Site|{
+        let mut drawn=crate::shard::LotDraft::default();
+        let lots=[ids.draft_lot(site,&mut drawn),ids.draft_lot(site,&mut drawn)];
+        ids.settle_lots(drawn);
+        (lots,ids.offer(site),ids.obligation(site),ids.msg(site))
+    };
+    for (local,own,other) in [(&mut near,&a,&b),(&mut far,&b,&a)]{
+        for &site in own{
+            let n=[before.site_ledger_next(site),before.site_offer_seq(site),before.site_obligation_next(site),before.site_msg_seq(site)];
+            assert_eq!(draw(&mut parent,site),([None;2],None,None,None));
+            assert_eq!(draw(local,site),([Some(n[0]+1),Some(n[0]+2)],Some(n[1]+1),Some(n[2]+1),Some(n[3]+1)));
+        }
+        for &site in other{assert_eq!(draw(local,site),([None;2],None,None,None));}
+    }
+    let panics=|f:&dyn Fn()|catch_unwind(AssertUnwindSafe(f)).is_err();
+    // 已在外的不能再借，没借出的不能归还，整本不能当局部归还。
+    assert!(panics(&||{parent.clone().take_local_slice(&a[..1]);}));
+    assert!(panics(&||{before.clone().merge_local_slice(near.clone());}));
+    assert!(panics(&||{parent.clone().merge_local_slice(before.clone());}));
+    assert!(panics(&||{parent.total_offer_seq();}));
+    parent.merge_local_slice(far);
+    assert!(!parent.all_home());
+    parent.merge_local_slice(near);
+    assert!(parent.all_home());
+    for &site in &sites{
+        assert_eq!([parent.site_ledger_next(site),parent.site_offer_seq(site),parent.site_obligation_next(site),parent.site_msg_seq(site)],
+            [before.site_ledger_next(site)+2,before.site_offer_seq(site)+1,before.site_obligation_next(site)+1,before.site_msg_seq(site)+1]);
+    }
+
+    // 走真实外壳借还，两只壳同时在外各发各的号。
+    use crate::shard::shell::{return_component_shells,take_component_shell,ExecComponent,ExecComponentId};
+    let totals=g.ledger.opening_totals(&c).unwrap();
+    let mut shells:Vec<_>=[0,1].map(|k|ExecComponent{id:ExecComponentId(k),clusters:vec![k],shards:shards(&c).filter(|s|s.0%2==k).collect()})
+        .iter().map(|comp|take_component_shell(&mut g,&c,comp,true)).collect();
+    assert!(!g.all_home()&&!g.ledger.ids().all_home());
+    for (shell,(own,other)) in shells.iter_mut().zip([(&a,&b),(&b,&a)]){
+        let ids=shell.game.ledger.ids_mut();
+        assert!(ids.msg(own[0]).is_some()&&ids.msg(other[0]).is_none());
+    }
+    shells.reverse();
+    return_component_shells(&mut g,&c,&mut shells);
+    assert!(g.all_home());
+    assert_eq!([a[0],b[0]].map(|s|g.ledger.ids().site_msg_seq(s)),[a[0],b[0]].map(|s|before.site_msg_seq(s)+1));
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),totals);
+    g.verify_invariants(&c).unwrap();
+
+    let good=g.blocks(&c).unwrap();
+    let loaded=settled(&c,Game::from_blocks(&c,&good));
+    assert!(loaded.blocks(&c).unwrap()==good&&loaded.ledger.ids().rows().eq(g.ledger.ids().rows()));
+    assert!(copy(&c,&g).ledger.ids().rows().eq(g.ledger.ids().rows()));
+    let shard=|site:Site|c.shard_map.at(site).0 as usize;
+    let name=|site:Site|c.shard_map.name(site).clone();
+    let read=|edit:&dyn Fn(&mut Vec<Sigma>)|Game::from_blocks(&c,&rewrite(&c,&good,|p|edit(p)));
+    // 块里就看得出的错：别片的地点、不认识的地点、多写的零行。
+    assert!(read(&|p|{let row=p[shard(a[0])].site_ids.remove(&name(a[0])).unwrap();p[shard(b[0])].site_ids.insert(name(a[0]),row);}).is_none());
+    assert!(read(&|p|{p[shard(b[0])].site_ids.insert(name(a[0]),[1;4]);}).is_none());
+    for k in 0..2{assert!(read(&|p|{p[k].site_ids.insert("nowhere".into(),[1;4]);}).is_none());}
+    let idle=sites.iter().copied().find(|&s|!g.ledger.ids().rows().any(|r|r.0==s)).expect("a place without numbers");
+    assert!(read(&|p|{p[shard(idle)].site_ids.insert(name(idle),[0;4]);}).is_none());
+    // 计数低于已发的号：依次为散货、挂单、约定。
+    let lot=g.ledger.lots().filter_map(|l|crate::shard::number_of("b",&l.key)).next().expect("issued lot");
+    let offer=g.offers.values().next().map(|o|(c.geo.by_name[&o.place],o.seq)).unwrap();
+    let deal=shards(&c).flat_map(|s|g.obligations.in_shard(s).keys()).next().map(|id|crate::shard::number_of("a",id).unwrap()).unwrap();
+    for (book,(site,n)) in [lot,offer,deal].into_iter().enumerate(){
+        let load=|last:u64|{
+            let mut g=read(&|p|{p[shard(site)].site_ids.get_mut(&name(site)).unwrap()[book]=last;}).unwrap();
+            g.restore_indexes(&c).map_err(str::to_owned).and_then(|()|g.verify_invariants(&c))
+        };
+        load(u64::from(u32::MAX)).unwrap();
+        let why=load(n-1).unwrap_err();
+        assert!(why.contains(["unissued lot","invalid offer","unissued agreement"][book]),"{why}");
     }
 }

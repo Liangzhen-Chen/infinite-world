@@ -50,7 +50,8 @@ impl Session {
                 })))
                 ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
                 ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors().find(name).is_none())))
-            ||point.offers().len() as u64>point.offer_seq()||point.offer_seq()>=(1u64<<53){return Err(CORRUPT);}
+            ||point.offers().len() as u64>point.offer_seq()
+            ||point.ledger().ids().rows().any(|(site,row)|site.0>=c.geo.names.len()||row.iter().any(|n|*n>=(1u64<<53))){return Err(CORRUPT);}
         if let Some(note)=&point.halt{
             let last=point.events.last().ok_or(CORRUPT)?;
             if last["halt"]!=true||last["seq"]!=n
@@ -158,7 +159,7 @@ impl Session {
                 ||a.recall.buffer.is_some_and(|n|n<0)
                 ||a.recall.market.is_some_and(|k|k.0>=site_count)
                 ||a.recall.currencies.iter().any(|g|c.products.medium.get(g.0)!=Some(&true))
-                ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.offer_seq())
+                ||a.recall.job.is_some_and(|j|j.site.0>=site_count||j.give.0>=goods||j.want.0>=goods||j.count<=0||j.qty<=0||j.seq>point.site_offer_seq(j.site))
                 ||a.recall.orders.iter().any(|(k,n,t)|k.0>=goods||*n<=0||t.minute>now)
                 ||a.recall.stall.iter().chain(&a.recall.wants).any(|(k,n)|k.0>=goods||*n<0)
                 ||a.recall.kin.windows(2).any(|pair|pair[0].id>=pair[1].id)
@@ -279,6 +280,49 @@ mod tests{
             assert_eq!(probe.step(c,1)["result"],"ok");
         }
         panic!("no naturally escrowed visit on market 45");
+    }
+
+    // 读档按地点核对各类序号，拿别处的计数凑不过去。
+    #[test]
+    fn per_site_numbers_bound_every_loaded_row(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("numbers-{}",std::process::id()))).unwrap();
+        let who=s.data.residents.keys().next().unwrap().clone();
+        s.configure(&json!({"seats":[who]})).unwrap();
+        while s.game.offers().is_empty(){
+            assert!(s.game.minute<s.data.at+3*s.data.day);
+            assert_eq!(s.game.step(&s.data,s.data.day/4)["result"],"ok");
+        }
+        let c=&s.data;
+        let load=|state:&Value|serde_json::from_value::<Game>(state.clone()).map_err(|_|"parse").and_then(|g|s.checked_state(g).map(|_|()));
+        let state=json!(&s.game);
+        load(&state).unwrap();
+        let o=s.game.offers().values().next().unwrap();
+        let site=c.geo.by_name[&o.place];
+        let last=s.game.site_offer_seq(site);
+        let quiet=(0..c.geo.names.len()).map(crate::index::Site).find(|&k|s.game.site_offer_seq(k)==0).unwrap();
+        // 记着的活：序号以那一地为界。
+        for (at,seq,ok) in [(site,last,true),(site,last+1,false),(quiet,1,false)]{
+            let mut bad=state.clone();
+            bad["actors"][&who]["recall"]["job"]=json!(crate::memory::Order{seq,site:at,expires:o.expires,give:o.goods().give,qty:o.qty,want:o.goods().want,count:o.want_qty});
+            assert_eq!(load(&bad).is_ok(),ok,"{at:?} {seq}");
+        }
+        let row=state["ledger"]["ids"].as_array().unwrap().iter().position(|r|r[0]==site.0).unwrap();
+        // 合计对不上，或某地的数超出上限。
+        let mut bad=state.clone();
+        bad["offer_seq"]=json!(s.game.offer_seq()+1);
+        assert_eq!(load(&bad),Err("parse"));
+        for book in [0,3]{
+            let mut bad=state.clone();
+            bad["ledger"]["ids"][row][1][book]=json!(1u64<<53);
+            assert_eq!(load(&bad),Err(CORRUPT));
+        }
+        // 同一地点写两行，或写了县里没有的地点。
+        for (at,why) in [(site.0,"parse"),(c.geo.names.len(),CORRUPT)]{
+            let mut bad=state.clone();
+            bad["ledger"]["ids"].as_array_mut().unwrap().push(json!([at,[1,0,0,0]]));
+            assert_eq!(load(&bad),Err(why));
+        }
     }
 
     #[test]
