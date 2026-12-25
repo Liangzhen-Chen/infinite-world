@@ -208,6 +208,15 @@ fn an_empty_account_is_saved_where_its_holder_stands(){
 fn state_written_into_a_foreign_shard_is_refused(){
     let (c,g)=lively();
     let good=g.blocks(&c).unwrap();
+    // 少一块、多一块、预留块有内容，解码时就拒，不靠读档入口再写一遍来发现。
+    let refuse=|why:&str,edit:&dyn Fn(&mut Blocks)|{
+        let mut bad=good.clone();
+        edit(&mut bad);
+        assert!(Game::from_blocks(&c,&bad).is_none(),"{why}");
+    };
+    for name in good.keys(){refuse(name,&|b|{b.remove(name);});}
+    for name in [sigma(ShardId(c.shard_map.len() as u32)),"actors".into()]{refuse(&name,&|b|{b.insert(name.clone(),vec![]);});}
+    for name in RESERVED{refuse(name,&|b|{b.insert(name.into(),vec![1]);});}
     // 灶火写在这家人住的那一片，不止一片有灶。
     let mut lit=0;
     rewrite(&c,&good,|parts|for (s,part) in shards(&c).zip(parts){
