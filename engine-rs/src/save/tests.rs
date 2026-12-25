@@ -150,3 +150,39 @@ fn malformed_blocks_are_refused_without_panicking(){
         assert!(read::<VecDeque<Item>>(&long).is_none());
     }
 }
+
+// 规则摘要覆盖规则源码，不再只是版本号加规范编号。
+#[test]
+fn rules_digest_covers_rule_sources(){
+    let now=engine_rules_digest();
+    assert_eq!(now.len(),64);
+    assert!(now.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"{now}");
+    assert_ne!(now,digest(format!("{}/canonical-{}",env!("CARGO_PKG_VERSION"),CANONICAL)));
+    assert_eq!(now,engine_rules_digest());
+    assert_eq!(now,rules_digest_from(env!("CARGO_PKG_VERSION"),CANONICAL,RULE_SOURCES));
+}
+
+// 换行写法不改摘要；任一源码改一个字节、换名、换版本或规范编号都改摘要。
+#[test]
+fn rules_digest_ignores_line_endings_but_not_content(){
+    let lf:&[(&str,&[u8])]=&[("a.rs",b"fn a(){}\nfn b(){}\n"),("b.rs",b"x\n")];
+    let crlf:&[(&str,&[u8])]=&[("a.rs",b"fn a(){}\r\nfn b(){}\r\n"),("b.rs",b"x\r\n")];
+    let base=rules_digest_from("0.1.0",4,lf);
+    assert_eq!(base,rules_digest_from("0.1.0",4,crlf));
+    for (i,(_,bytes)) in lf.iter().enumerate(){
+        for at in 0..bytes.len(){
+            let mut changed=bytes.to_vec();
+            changed[at]^=1;
+            let mut sources=lf.to_vec();
+            sources[i].1=&changed;
+            assert_ne!(base,rules_digest_from("0.1.0",4,&sources),"source {i} byte {at}");
+        }
+    }
+    // 字节挪到相邻源码里，拼起来相同也要分得开。
+    assert_ne!(base,rules_digest_from("0.1.0",4,&[("a.rs",b"fn a(){}\nfn b(){}\nx"),("b.rs",b"\n")]));
+    assert_ne!(base,rules_digest_from("0.1.0",4,&[("c.rs",lf[0].1),lf[1]]));
+    assert_ne!(base,rules_digest_from("0.1.1",4,lf));
+    assert_ne!(base,rules_digest_from("0.1.0",5,lf));
+    // 孤立的回车不是换行，照原样计入。
+    assert_ne!(rules_digest_from("0.1.0",4,&[("a.rs",b"a\rb")]),rules_digest_from("0.1.0",4,&[("a.rs",b"ab")]));
+}
