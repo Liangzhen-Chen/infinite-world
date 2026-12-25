@@ -7,7 +7,7 @@ pub(super) fn holds(it:&Item,product:&str)->i128{
 }
 
 // 记得求购某种器具，且另有同种逐件物时，未用过的散货留空。
-pub(super) fn free(v:&SubjectiveView<'_>,items:&Table<Item>,r:&RecallView<'_>,goods:&Products,p:&Parameters,product:&str)->i128{
+pub(super) fn free(v:&SubjectiveView<'_>,items:&crate::index::Roster<Item>,r:&RecallView<'_>,goods:&Products,p:&Parameters,product:&str)->i128{
     let mut room=0;
     for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()){
         if l.resource==product{room-=l.qty;}
