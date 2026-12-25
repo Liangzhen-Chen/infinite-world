@@ -58,7 +58,6 @@
    {"token": "uitok_fld_load", "path": "now.loadRatio", "kind": "percent"},
    {"token": "uitok_fld_speed", "path": "now.speedFactor", "kind": "percent"},
    {"token": "uitok_fld_facility", "path": "scene.facility", "kind": "code"},
-   {"token": "uitok_fld_tools", "path": "scene.tools", "kind": "codeList"},
    {"token": "uitok_fld_market_opens_in", "path": "scene.marketDay.opensIn", "kind": "duration"},
    {"token": "uitok_fld_market_closes_in", "path": "scene.marketDay.closesIn", "kind": "duration"},
    {"token": "uitok_fld_gaps", "path": "now.gaps", "kind": "codeList"}

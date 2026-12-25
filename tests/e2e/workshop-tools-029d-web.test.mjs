@@ -46,28 +46,25 @@ async function visit(t, resident) {
   await page.waitForFunction(() => document.body.classList.contains('inworld') && document.body.dataset.state === '');
   await page.locator('.nearby .inspect').click();
   const facts = await page.locator('.dialogue .facts').innerText();
-  const panel = page.locator('dd[data-code="uitok_fld_tools"]');
-  return { view, facts, panel, errors };
+  return { view, facts, errors };
 }
 
 test('工坊里环顾四周，屋里的固定工具全用中文列出', async t => {
   const resident = Object.keys(c.residents).find(id => fitted(c.residents[id].place).length > 1);
   assert.ok(resident);
-  const { view, facts, panel, errors } = await visit(t, resident);
+  const { view, facts, errors } = await visit(t, resident);
   const tools = fitted(view.here.place);
   assert.deepEqual(view.scene.tools, [...tools].sort());
-  const shown = await panel.innerText();
-  for (const tool of tools) for (const text of [facts, shown]) assert.ok(text.includes(labels[tool].label), tool + ' ' + text);
-  for (const text of [facts, shown]) assert.doesNotMatch(text, /item_|fac_/);
+  for (const tool of tools) assert.ok(facts.includes(labels[tool].label), tool + ' ' + facts);
+  assert.doesNotMatch(facts, /item_|fac_/);
   assert.deepEqual(errors, []);
 });
 
 test('没有固定工具的地方不多出一行', async t => {
   const resident = Object.keys(c.residents).find(id => fitted(c.residents[id].place).length === 0);
   assert.ok(resident);
-  const { view, facts, panel, errors } = await visit(t, resident);
+  const { view, facts, errors } = await visit(t, resident);
   assert.deepEqual(view.scene.tools, []);
-  assert.equal(await panel.count(), 0);
   const [lead] = copy.tools.split('{');
   assert.ok(lead && !facts.includes(lead), facts);
   assert.deepEqual(errors, []);
