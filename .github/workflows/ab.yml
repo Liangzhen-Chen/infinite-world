@@ -1,4 +1,4 @@
-name: 029b 长局同机对比（一次性，不合入）
+name: 029b 长局归因（一次性，不合入）
 on:
   push:
     branches: ['ci-run/029b-1']
@@ -8,50 +8,61 @@ defaults:
   run:
     shell: bash
 jobs:
-  ab:
+  ablation:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        seed: [0, 7]
+        # base 基线；full 本单；nocold 本单去掉外宿受寒；coldonly 只改外宿受寒；tiny 本单但外宿只多耗 1 个最小单位
+        side: [base, full, nocold, coldonly, tiny]
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, path: candidate}
-      - uses: actions/setup-node@v4
-        with: {node-version: '24'}
-      - name: 准备两版，只在临时副本里换种子、加只读探针
+        with: {fetch-depth: 0, path: repo}
+      - name: 组出本侧代码并编译
         run: |
           set -euo pipefail
-          git -C candidate worktree add --detach ../base b8e380c6431c5e1f701591801dc21f14ced00451
-          mkdir proof
-          p=()
-          for side in base candidate; do
-            python3 candidate/.github/workflows/patch029.py $side ${{ matrix.seed }}
-            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0 && cargo test --release --locked --lib --no-run) > proof/build-$side.log 2>&1 & p+=($!)
+          B=b8e380c6431c5e1f701591801dc21f14ced00451 F=50277008a
+          cd repo
+          case ${{ matrix.side }} in
+            base) git checkout -q $B -- engine-rs/src; rm -f engine-rs/src/game/obligation/settlement.rs;;
+            full) git checkout -q $F -- engine-rs/src;;
+            nocold) git checkout -q $F -- engine-rs/src; git checkout -q $B -- engine-rs/src/wear.rs;;
+            coldonly) git checkout -q $B -- engine-rs/src; rm -f engine-rs/src/game/obligation/settlement.rs; git checkout -q $F -- engine-rs/src/wear.rs engine-rs/src/environment.rs;;
+            tiny) git checkout -q $F -- engine-rs/src
+              python3 - <<'P'
+          p='engine-rs/src/wear.rs'; s=open(p,encoding='utf8').read()
+          a='            self.chill(c,id,index,extra);\n            self.notice'
+          assert s.count(a)==1
+          open(p,'w',encoding='utf8').write(s.replace(a,a.replace('extra','1')))
+          P
+            ;;
+          esac
+          git diff --stat $F -- engine-rs/src; git diff --stat $B -- engine-rs/src
+          cd engine-rs
+          cargo build --release --locked
+          cargo test --release --locked --lib --no-run 2>&1 | tee ../../build.log
+      - name: 十个种子各跑一遍真实县体检
+        run: |
+          set -euo pipefail
+          bin=$PWD/repo/engine-rs/$(grep -oE 'target/release/deps/county-[0-9a-f]+' build.log | head -1)
+          county=$PWD/repo/engine-rs/target/release/county
+          mkdir -p proof runs
+          for s in 0 1 2 3 4 5 6 7 8 9; do
+            mkdir -p runs/$s/engine-rs/target; cp -r repo/world runs/$s/world
+            cp repo/engine-rs/Cargo.toml runs/$s/engine-rs/; cp -r repo/engine-rs/src runs/$s/engine-rs/src
+            python3 - $s <<'P'
+          import re,sys
+          p=f'runs/{sys.argv[1]}/world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          P
           done
-          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
-          test $ok = 0 || { grep -E '^error' -A12 proof/build-*.log | head -80; exit 1; }
-      - name: 同机交替计时与终局普查
-        run: |
-          set -euo pipefail
-          lscpu | grep 'Model name'
-          for run in 1 2; do for side in base candidate; do
-            (cd $side/engine-rs && COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days 140) > proof/cloud-$side-$run.log 2>&1 || { tail -5 proof/cloud-$side-$run.log; exit 1; }
-          done; done
-      - name: 140 日体检
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          p=()
-          for side in base candidate; do
-            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days) > proof/test-$side.log 2>&1 & p+=($!)
-          done
-          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
-          python3 candidate/.github/workflows/report029.py | tee proof/report.txt
-          test $ok = 0
-      - if: ${{ !cancelled() }}
-        run: for s in base candidate; do grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT) ' proof/test-$s.log > proof/t-$s.log || true; rm -f proof/test-$s.log; done
+          export bin county
+          seq 0 9 | xargs -P 4 -I{} bash -c 'cd runs/{}/engine-rs && "$county" --day0 ../world target/day0 >/dev/null && { "$bin" --nocapture --exact session::health::real_county_140_days > ../../../proof/{}.log 2>&1 || true; }'
+          for s in $(seq 0 9); do echo "SEED $s"; grep -E '^(WEEKLY_NUTRITION|HEALTH day=(45|90|140)|NUTRITION |test result|nutrition week|assertion|thread .*panicked)' proof/$s.log | cut -c1-190; done | tee proof/report.txt
+          grep -q 'WEEKLY_NUTRITION week=6' proof/report.txt
+      - run: for f in proof/[0-9].log; do grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT|SETTLE|PARTIAL) ' $f > $f.s || true; mv $f.s $f; done
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "029b-${{ matrix.seed }}", path: proof/}
+        with: {name: "abl-${{ matrix.side }}", path: proof/}
