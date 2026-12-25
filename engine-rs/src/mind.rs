@@ -773,7 +773,9 @@ impl Belief<'_>{
             return Some(step.plan);
         }
         if !felt&&self.recall.job().is_none(){
-            if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good.is_some_and(|g|self.fuel_for_home(g))){
+            // 家里等着用的货先送回去，柴、盐和口粮同一条规则。集市正开着时先做完买卖。
+            let trading=at_market&&self.hours.1.is_some();
+            if v.site!=self.home&&!trading&&self.homebound(false){
                 if !self.routes_ready{return None;}
                 if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
                     return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
@@ -804,7 +806,7 @@ impl Belief<'_>{
             }
             if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
         }
-        if v.site!=self.home&&self.deliver().is_some(){
+        if v.site!=self.home&&self.homebound(true){
             if !self.routes_ready{return None;}
             if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
                 return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));

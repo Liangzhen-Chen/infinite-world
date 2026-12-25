@@ -16,12 +16,7 @@ impl<'a> Belief<'a>{
                 pantry.reserve(self.view.lots.len()+kin.iter().map(|k|k.carried.len()).sum::<usize>()+
                     self.view.recalled.iter().map(|(_,o)|o.stored.len()+o.household.len()).sum::<usize>());
                 self.view.inventory(self.county,&kin,|g,q|pantry.push((g,q)));
-                pantry.sort_unstable_by_key(|(g,_)|*g);
-                pantry.dedup_by(|b,a|{
-                    if b.0!=a.0{return false;}
-                    a.1+=b.1;
-                    true
-                });
+                crate::memory::merge(&mut pantry);
                 kin
             }else{vec![]};
             (kin,pantry)
@@ -33,10 +28,7 @@ impl<'a> Belief<'a>{
             self.builds.built(1);
             self.view.body.needs.iter().enumerate().map(|(i,n)|{
                 if n.reserve==0{return n.awake;}
-                n.awake+self.kin().iter().map(|k|{
-                    let peer=k.courses[i];
-                    ratio(ratio(peer.awake,peer.reserve,UNIT),UNIT,n.reserve)
-                }).sum::<i64>()
+                n.awake+self.kin().iter().map(|k|ratio(k.courses[i].daily(),UNIT,n.reserve)).sum::<i64>()
             }).collect()
         })
     }

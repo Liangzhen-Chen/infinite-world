@@ -296,3 +296,288 @@ fn faded_relatives_carry_no_news_and_are_never_retold(){
         }
     }
 }
+
+use crate::index::Good;
+use serde_json::Value;
+
+// 以下几条看“记得的家仓”。家仓记忆由测试写明，其余取自真实开局：家人是谁、每日吃多少、本人留用几天。
+struct Staple{name:String,good:Good,need:usize,unit:i128,each:i128}
+impl Parting{
+    // 手里原有的口粮和柴先放在家中，家人也说过自己手里没有存货。
+    fn empty_handed()->Self{
+        use crate::ledger::Leg;
+        let mut p=Self::new();
+        let i=p.me();
+        let a=&p.g.actors()[i];
+        let parked:Vec<_>=p.g.ledger().held(&p.id).filter(|(_,l)|l.place.is_none()&&
+            (l.for_home(&p.id,&a.body,&p.c.items,&p.c.products)||l.good.is_some_and(|g|p.c.products.fuel[g.0]&&l.can_put(&p.id,&p.c.parameters,&p.c.products))))
+            .map(|(k,l)|Leg{from:Source::Lot(p.id.clone(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((p.id.clone(),Some(a.site().clone())))}).collect();
+        if !parked.is_empty(){p.g.post(&p.c,&parked).unwrap();}
+        for k in &mut p.g.recall_at_mut(i).kin{k.carried.clear();}
+        p
+    }
+    fn raw(&self,name:&str,n:usize)->i128{
+        let b=&self.g.actors()[&self.id].body;
+        i128::from(self.c.items[name].supply[&b.species].get(&b.needs[n].id).copied().unwrap_or(0))
+    }
+    fn pool(&self,name:&str)->i128{
+        self.g.ledger().goods().values().flat_map(|row|row.values())
+            .filter(|l|l.resource==name&&l.loose&&l.spendable&&l.place.is_some()).map(|l|l.qty).sum()
+    }
+    // 只补一种需要、附近取不到、县里存量够用的散货。
+    fn staple(&self)->Staple{
+        let c=&self.c;
+        let own=self.g.actors()[&self.id].body_at(c,self.left);
+        c.items.iter().find_map(|(name,item)|{
+            let &good=c.products.id.get(name)?;
+            if !item.trade||item.medium||c.products.vessel[good.0]||c.products.container[good.0]||c.products.fuel[good.0]
+                ||c.geo.sources.iter().any(|(_,row)|row.product==*name){return None;}
+            let needs:Vec<_>=(0..own.needs.len()).filter(|&n|self.raw(name,n)>0).collect();
+            let &[need]=needs.as_slice() else{return None};
+            let unit=self.raw(name,need);
+            let each=unit*i128::from(UNIT)/i128::from(own.needs[need].reserve);
+            // 一家人一刻钟吃不完一件，一天吃得完好几件，才看得出整件折减。
+            (each>0&&self.pool(name)>200&&self.eaten(need,c.day)/unit>4).then(||Staple{name:name.clone(),good,need,unit,each})
+        }).expect("一种单一用途的家用货")
+    }
+    // 不算本人，家人这些分钟里共耗多少原始补给量。只从各人离别时的身体推。
+    fn eaten(&self,n:usize,minutes:i64)->i128{
+        let id=&self.g.actors()[&self.id].body.needs[n].id;
+        self.bodies.iter().flat_map(|b|b.needs.iter().filter(|m|m.id==*id))
+            .map(|m|i128::from(m.awake)*i128::from(m.reserve)/i128::from(UNIT)).sum::<i128>()*i128::from(minutes)/i128::from(self.c.day)
+    }
+    // 全家照本人的留用天数该留几件，向上取整。
+    fn reserve(&self,s:&Staple)->i128{
+        let own=self.g.actors()[&self.id].body_at(&self.c,self.left);
+        let daily=i128::from(usage(&own,&self.bodies)[s.need]);
+        let kept=daily*i128::from(self.g.actors()[&self.id].recall.buffer.unwrap())/i128::from(UNIT);
+        (kept+s.each-1)/s.each
+    }
+    // 去到某地，记得离家时家仓里有这些。身上轻松无事，手里没有约定和待补的东西。
+    fn go(&mut self,place:&str,pantry:&[(Good,i128)]){
+        let home=self.c.geo.by_name[self.g.actors()[&self.id].home.as_ref().unwrap()];
+        self.market=place.to_owned();
+        self.leave();
+        let seen=Trace{minute:self.left,repeats:0};
+        // 又重温过一次，家人的近况先淡去，家仓还记得。
+        let o=crate::game::Observation{minute:self.left,encounters:1,sequence:None,opening:None,site:home,goods_seen:seen,stored:vec![],household:pantry.to_vec()};
+        self.edit(|a|{
+            a["observations"]=json!([o]);
+            a["trials"]=json!([]);
+            for key in ["wants","orders","deals","markets","stall"]{a["recall"][key]=json!([]);}
+            a["recall"]["job"]=Value::Null;
+        });
+    }
+    fn edit(&mut self,f:impl FnOnce(&mut Value)){
+        let mut v=serde_json::to_value(&self.g).unwrap();
+        f(&mut v["actors"][&self.id]);
+        self.g=serde_json::from_value(v).unwrap();
+        self.g.restore_indexes(&self.c).unwrap();
+    }
+    fn give(&mut self,name:&str,qty:i128){
+        use crate::ledger::Leg;
+        let mut left=qty;
+        let legs:Vec<_>=self.g.ledger().goods().into_iter().flat_map(|(owner,row)|row.iter().map(move |(k,l)|(owner,k,l)))
+            .filter(|(_,_,l)|l.resource==name&&l.loose&&l.spendable&&l.place.is_some()).map_while(|(owner,k,l)|{
+                let take=left.min(l.qty);
+                left-=take;
+                (take>0).then(||Leg{from:Source::Lot((*owner).clone(),(*k).clone()),resource:name.to_owned(),qty:take,to:Some((self.id.clone(),None))})
+            }).collect();
+        assert_eq!(left,0,"{name}");
+        self.g.post(&self.c,&legs).unwrap();
+    }
+    fn at(&self,minute:i64)->Game{
+        let mut g:Game=serde_json::from_slice(&serde_json::to_vec(&self.g).unwrap()).unwrap();
+        g.restore_indexes(&self.c).unwrap();
+        g.minute=minute;
+        g
+    }
+    // 吃饱睡足、手头没有活动时，此刻会选什么。
+    fn choice(&self,minute:i64)->(Option<Plan>,work::Intent){
+        let mut v=serde_json::to_value(&self.g).unwrap();
+        let a=&mut v["actors"][&self.id];
+        for n in a["body"]["needs"].as_array_mut().unwrap(){n["severity"]=json!(0);}
+        a["settled"]=json!(minute);
+        a["activity"]=Value::Null;
+        a.as_object_mut().unwrap().remove("anchor");
+        let mut g:Game=serde_json::from_value(v).unwrap();
+        g.restore_indexes(&self.c).unwrap();
+        g.minute=minute;
+        let mut b=g.projected(&self.c,&self.id).unwrap();
+        let mut intent=work::Intent::default();
+        let plan=b.choose_plan(&mut intent,None).unwrap();
+        (plan,intent)
+    }
+    fn heads_home(&self,plan:&Option<Plan>)->bool{
+        matches!(plan,Some(Plan::Start(Action::Walk{place,..},_)) if Some(place)==self.g.actors()[&self.id].home.as_ref())
+    }
+}
+
+#[test]
+fn the_remembered_pantry_runs_down_as_the_family_eats(){
+    let mut p=Parting::empty_handed();
+    let s=p.staple();
+    let (c,market)=(&p.c,p.market.clone());
+    let inert=|vessel:bool|c.items.iter().find(|(name,it)|!it.medium&&it.supply.values().all(|row|row.is_empty())&&
+        c.products.container[c.products.id[*name].0]==vessel).map(|(name,_)|(name.clone(),c.products.id[name])).unwrap();
+    let (tool,pot)=(inert(false),inert(true));
+    // 在家时家仓是亲见的，多久都不靠记忆折减。
+    let stock=|g:&Game,good:Good|{
+        let mut b=g.projected(&p.c,&p.id).unwrap();
+        b.household_enabled=true;
+        b.stock(good)
+    };
+    assert_eq!(stock(&p.at(p.left),s.good),stock(&p.at(p.left+3*c.day),s.good));
+    let full=p.eaten(s.need,5*c.day)/s.unit;
+    let pantry=[(s.good,full),(tool.1,3),(pot.1,2)];
+    p.go(&market,&pantry);
+    let c=&p.c;
+    let hand=|name:&str|p.g.ledger().held(&p.id).filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
+    assert_eq!(hand(&s.name),0);
+    for days in [0,1,3,5,6,8]{
+        let left=(full-p.eaten(s.need,days*c.day)/s.unit).max(0);
+        assert_eq!(left>0,days<5);
+        for g in p.after(days){
+            let mut b=g.projected(c,&p.id).unwrap();
+            b.household_enabled=true;
+            for (name,good,n) in [(&s.name,s.good,left),(&tool.0,tool.1,3),(&pot.0,pot.1,2)]{
+                assert_eq!(b.stock(good),hand(name)+n,"{name} day {days}");
+                assert_eq!(g.known_count(c,&p.id,name),hand(name)+n,"{name} day {days}");
+            }
+            // 折减只在盘算时做，记下的见闻不改。
+            assert!(g.actors()[&p.id].observations[0].household==pantry);
+        }
+    }
+}
+
+#[test]
+fn someone_living_alone_remembers_the_pantry_as_it_was(){
+    let mut p=Parting::empty_handed();
+    let s=p.staple();
+    let i=p.g.actors().ids().find(|&i|{
+        let a=&p.g.actors()[i];
+        !a.lost&&a.home.as_ref()==Some(a.site())&&a.recall.market.is_some_and(|m|c_name(&p.c,m)!=a.site())&&family(&p.g,i).is_empty()
+    }).expect("独居的人");
+    p.id=p.g.actors().name(i).to_owned();
+    (p.peers,p.bodies)=(vec![],vec![]);
+    let market=c_name(&p.c,p.g.actors()[i].recall.market.unwrap()).to_owned();
+    p.go(&market,&[(s.good,40)]);
+    let hand=p.g.ledger().held(&p.id).filter(|(_,l)|l.place.is_none()&&l.resource==s.name).map(|(_,l)|l.qty).sum::<i128>();
+    for days in [0,1,6,8]{
+        for g in p.after(days){assert_eq!(g.known_count(&p.c,&p.id,&s.name),hand+40,"day {days}");}
+    }
+}
+fn c_name(c:&County,site:Site)->&String{&c.geo.names[site.0]}
+
+#[test]
+fn an_emptied_pantry_sends_someone_shopping_for_the_family(){
+    let mut p=Parting::empty_handed();
+    let s=p.staple();
+    let (me,market)=(p.me(),p.market.clone());
+    for k in &mut p.g.recall_at_mut(me).kin{
+        k.medium=false;
+        (k.courses[s.need].severity,k.courses[s.need].felt)=(UNIT,true);
+    }
+    let full=p.eaten(s.need,3*p.c.day)/s.unit;
+    p.go(&market,&[(s.good,full)]);
+    let (left,home)=(p.left,p.g.actors()[&p.id].home.clone().unwrap());
+    let site=p.c.geo.by_name[&home];
+    // 本人知道这样东西能补家人缺的那一项。
+    p.edit(|a|a["trials"]=json!([{"seen":Trace{minute:left,repeats:0},"stuck":null,"site":site,"need":s.need,"resource":s.name,"won":1,"lost":0}]));
+    for (days,empty) in [(1,false),(2,false),(3,true),(6,true)]{
+        for g in p.after(days){
+            let mut b=g.projected(&p.c,&p.id).unwrap();
+            b.household_enabled=true;
+            assert_eq!(b.shopping(vec![]).iter().any(|&(n,_)|n==s.need),empty,"day {days}");
+        }
+    }
+}
+
+#[test]
+fn only_what_the_family_will_run_short_of_is_worth_a_trip_home(){
+    let base=||{
+        let p=Parting::empty_handed();
+        let s=p.staple();
+        (p,s)
+    };
+    let (p,s)=base();
+    let away=p.c.day/2;
+    let nibble=p.eaten(s.need,away)/s.unit;
+    let day=p.eaten(s.need,p.c.day)/s.unit+1;
+    let full=p.reserve(&s);
+    let now=p.left+away;
+    let market=&p.c.parameters.market;
+    let (open,close)=market.hours(now,p.c.day);
+    assert!(close.is_none()&&nibble>1&&open-now>2*p.c.day);
+    // 到下一集散场还要吃这么多，留用量比它宽。
+    let until=p.eaten(s.need,open+market.close_minute-market.open_minute-now)/s.unit;
+    assert!(until+day+nibble<full-day);
+    for (label,home,carried,sent,urgent,idle) in [
+        ("家里足够",full*3,10,0,false,false),
+        ("离家后只吃掉零头，余货照旧等卖",full,nibble+10,nibble,false,false),
+        ("手里全是家里要用的",full,nibble,nibble,false,true),
+        ("留用不足，还撑得过下一集",full-day,day+nibble+10,day+nibble,false,true),
+        ("撑不到下一集散场",until/2+nibble,10,10,true,true),
+        ("家里已经空了",0,10,10,true,true),
+    ]{
+        let (mut p,s)=base();
+        let place=p.market.clone();
+        p.go(&place,&[(s.good,home)]);
+        p.give(&s.name,carried);
+        let g=p.at(now);
+        let b=g.projected(&p.c,&p.id).unwrap();
+        let got=match b.deliver(){Some(Plan::Start(Action::Stow{qty,..},_))=>i128::from(qty),None=>0,_=>panic!("{label}")};
+        assert_eq!((got,b.homebound(false),b.homebound(true)),(sent,urgent,idle),"{label}");
+    }
+}
+
+#[test]
+fn a_short_pantry_comes_before_trade_and_a_full_one_does_not(){
+    let p=Parting::empty_handed();
+    let s=p.staple();
+    let c=&p.c;
+    let species=p.g.actors()[&p.id].body.species.clone();
+    let market=p.market.clone();
+    let home=p.g.actors()[&p.id].home.clone().unwrap();
+    // 另一种可卖的口粮，家里堆得很满，手里带的都是余货。
+    let (goods,plenty)=c.items.iter().find_map(|(name,it)|{
+        let &g=c.products.id.get(name)?;
+        (it.trade&&!it.medium&&*name!=s.name&&p.raw(name,s.need)==0&&!it.supply[&species].is_empty()&&
+            !c.products.vessel[g.0]&&!c.products.container[g.0]&&!c.products.fuel[g.0]&&p.pool(name)>20).then(||(name.clone(),g))
+    }).expect("另一种可卖的口粮");
+    let fuel=c.items.keys().find(|k|c.products.fuel[c.products.id[*k].0]&&p.pool(k)>0).expect("柴").clone();
+    let place=c.places.iter().find(|(k,v)|**k!=home&&**k!=market&&v.town==c.places[&home].town&&v.anchor.is_some()).map(|(k,_)|k.clone()).unwrap();
+    let now=p.left+1;
+    let open=c.parameters.market.hours(now,c.day).0;
+    assert!(c.parameters.market.hours(now,c.day).1.is_none());
+    let full=p.reserve(&s);
+    let site=c.geo.by_name[&market];
+    let scene=|place:&str,pantry:i128,carried:&[(&str,i128)]|{
+        let mut p=Parting::empty_handed();
+        p.go(place,&[(s.good,pantry),(plenty,10_000_000)]);
+        let left=p.left;
+        // 记得集市上有人收那种余货。
+        p.edit(|a|a["recall"]["markets"]=json!([{"key":site,"value":{"bids":[[plenty,100]],"asks":[]},"time":Trace{minute:left,repeats:0}}]));
+        for &(name,qty) in carried{p.give(name,qty);}
+        p
+    };
+    for (pantry,urgent) in [(0,true),(full-1,false),(full*3,false)]{
+        let p=scene(&place,pantry,&[(&s.name,10),(&goods,5)]);
+        let (plan,_)=p.choice(now);
+        assert!(matches!(plan,Some(Plan::Start(..))),"pantry {pantry}: nothing to do");
+        assert_eq!(p.heads_home(&plan),urgent,"pantry {pantry}");
+    }
+    // 柴走同一条规则，照旧先送回家。
+    let p=scene(&place,full*3,&[(&fuel,1),(&goods,5)]);
+    assert!(p.heads_home(&p.choice(now).0));
+    // 守着集市等开集的卖家，不为离家后家里吃掉的那点零头跑一趟。
+    let later=p.left+c.day/2;
+    let nibble=p.eaten(s.need,c.day/2)/s.unit;
+    let p=scene(&market,full,&[(&s.name,nibble+10),(&goods,5)]);
+    assert!(p.at(later).projected(c,&p.id).unwrap().deliver().is_some());
+    assert!(!p.heads_home(&p.choice(later).0));
+    // 正开市时先把余货摆给人看，没有买卖可做才回去。
+    let p=scene(&market,0,&[(&s.name,10),(&goods,5)]);
+    let (plan,intent)=p.choice(open+1);
+    assert!(p.heads_home(&plan)&&intent.stall.iter().any(|&(g,_)|g==plenty));
+}
