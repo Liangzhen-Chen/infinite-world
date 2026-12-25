@@ -29,14 +29,24 @@ impl Weather{
 
 
 fn number(v: &Value) -> i64 { v.as_i64().expect("integer rule") }
-pub(crate) fn fixed(v: &Value, scale: i64) -> i64 {
+// 世界数值转定点的唯一算法。创世读表用可失败的一支，运行期读的是已验过的数据。
+pub(crate) fn try_fixed(v: &Value, scale: i64) -> Result<i64,&'static str> {
+    const RANGE:&str="number out of fixed point range";
+    if !v.is_number(){return Err("expected number");}
     let raw=v.to_string();
-    let (mantissa,exponent)=raw.split_once(['e','E']).map_or((raw.as_str(),0),|(m,e)|(m,e.parse::<i32>().unwrap()));
+    let (mantissa,exponent)=match raw.split_once(['e','E']){
+        Some((m,e))=>(m,e.parse::<i32>().map_err(|_|RANGE)?),
+        None=>(raw.as_str(),0),
+    };
     let (whole,frac)=mantissa.trim_start_matches('-').split_once('.').unwrap_or((mantissa.trim_start_matches('-'),""));
-    let n=format!("{whole}{frac}").parse::<i128>().expect("numeric world data")*scale as i128;
-    let places=frac.len() as i32-exponent;
-    let magnitude=if places<0{n*10i128.pow((-places) as u32)}else{n/10i128.pow(places as u32)};
-    i64::try_from(if raw.starts_with('-'){-magnitude}else{magnitude}).unwrap()
+    let n=format!("{whole}{frac}").parse::<i128>().ok().and_then(|n|n.checked_mul(scale as i128)).ok_or(RANGE)?;
+    let places=i32::try_from(frac.len()).ok().and_then(|n|n.checked_sub(exponent)).ok_or(RANGE)?;
+    let power=10i128.checked_pow(places.unsigned_abs()).ok_or(RANGE)?;
+    let magnitude=if places<0{n.checked_mul(power).ok_or(RANGE)?}else{n/power};
+    i64::try_from(if raw.starts_with('-'){-magnitude}else{magnitude}).map_err(|_|RANGE)
+}
+pub(crate) fn fixed(v: &Value, scale: i64) -> i64 {
+    try_fixed(v,scale).unwrap_or_else(|e|panic!("numeric world data: {e}, found {v}"))
 }
 pub(crate) fn quantile(dist:&Value,u:u128,range:u128,scale:i64)->Option<i64>{
     let q = &dist["normalQuantile"];
