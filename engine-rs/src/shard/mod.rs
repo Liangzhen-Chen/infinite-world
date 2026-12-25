@@ -1,10 +1,40 @@
 //! 逻辑分片。一片由若干地点组成，片内状态由各门面按片号分槽持有，同一份东西只在一片。
 //! 眼下仍由单线程推进，怎么划分都不改变结算与存档。
-use crate::{body::Table,data::County,game::regrowth::Progress,index::{Good,NameMap,Person,Site}};
+use crate::{body::Table,data::County,game::{regrowth::Progress,Actor},index::{Good,NameMap,Person,Site}};
 use std::{collections::{BTreeMap,BTreeSet},iter::Peekable,sync::Arc};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
 pub(crate) struct ShardId(pub u32);
+pub(crate) mod shell;
+
+// 动用了不归自己管的人、片或全县目录。
+pub(crate) const CROSS_CLUSTER_VIOLATION:&str="CROSS_CLUSTER_VIOLATION";
+// 人物本体在哪片的第几行。
+#[derive(Copy,Clone,PartialEq,Debug)]
+pub(crate) struct Seat{pub shard:ShardId,pub row:u32}
+// 一片里的人，本体紧挨着存放，按行号直取。行号由 Population 登记，行的先后没有意义。
+#[derive(Default)]
+pub(crate) struct ShardActors{rows:Vec<Actor>,people:Vec<Person>}
+impl ShardActors{
+    pub(crate) fn len(&self)->usize{self.people.len()}
+    pub(crate) fn people(&self)->&[Person]{&self.people}
+    #[inline]
+    pub(crate) fn at(&self,row:u32)->&Actor{&self.rows[row as usize]}
+    #[inline]
+    pub(crate) fn at_mut(&mut self,row:u32)->&mut Actor{&mut self.rows[row as usize]}
+    pub(crate) fn push(&mut self,i:Person,actor:Actor)->u32{
+        self.rows.push(actor);
+        self.people.push(i);
+        self.people.len() as u32-1
+    }
+    // 末行补进空出的行。返回取走的人，以及因此换了行的人。
+    pub(crate) fn remove(&mut self,row:u32)->(Actor,Option<Person>){
+        let actor=self.rows.swap_remove(row as usize);
+        self.people.swap_remove(row as usize);
+        (actor,self.people.get(row as usize).copied())
+    }
+    pub(crate) fn drain(self)->impl Iterator<Item=(Person,Actor)>{self.people.into_iter().zip(self.rows)}
+}
 
 // 地点怎样分片。开局编译一次，各门面共用一份。空表只有一片，装下一切。
 #[derive(Clone,Default)]
@@ -66,7 +96,6 @@ impl ShardMap{
     }
     pub(crate) fn len(&self)->usize{self.0.shard_names.len().max(1)}
     // 一片所辖的地点，供按片推进时取用。
-    #[allow(dead_code)]
     pub(crate) fn sites_in(&self,s:ShardId)->&[Site]{&self.0.shard_sites[s.0 as usize]}
     pub(crate) fn same(&self,other:&Self)->bool{Arc::ptr_eq(&self.0,&other.0)}
     // 编号或地名坏了归到首片，由整盘核验报出。
@@ -117,12 +146,23 @@ impl<T> Shards<T>{
     pub(crate) fn iter_mut(&mut self)->impl Iterator<Item=&mut T>{self.slots.iter_mut().map(|s|s.as_mut().expect("shard on loan"))}
     pub(crate) fn drain(self)->impl Iterator<Item=T>{self.slots.into_iter().map(|s|s.expect("shard on loan"))}
     pub(crate) fn with_map(&mut self,s:ShardId)->(&ShardMap,&mut T){(&self.map,self.slots[s.0 as usize].as_mut().expect("shard on loan"))}
+    // 借走或不存在的片返回空，由调用方拒绝。
+    pub(crate) fn get(&self,s:ShardId)->Option<&T>{self.slots.get(s.0 as usize)?.as_ref()}
+    pub(crate) fn get_mut(&mut self,s:ShardId)->Option<&mut T>{self.slots.get_mut(s.0 as usize)?.as_mut()}
+    pub(crate) fn all_home(&self)->bool{self.slots.iter().all(Option::is_some)}
     // 整片取走与放回，供按片推进时移交所有权。
-    #[allow(dead_code)]
     pub(crate) fn take(&mut self,s:ShardId)->T{self.slots[s.0 as usize].take().expect("shard on loan")}
-    #[allow(dead_code)]
+    // 空门面还不知道怎样分片，放进哪一号就补到哪一号，补出的槽都空着。
     pub(crate) fn restore(&mut self,s:ShardId,shard:T){
-        assert!(self.slots[s.0 as usize].replace(shard).is_none(),"shard already home");
+        let k=s.0 as usize;
+        if self.slots.len()<=k{self.slots.resize_with(k+1,||None);}
+        assert!(self.slots[k].replace(shard).is_none(),"shard already home");
+    }
+    // 分出一份只装指定几片的同名容器，其余槽位空着。
+    pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
+        let mut out=Self{map:self.map.clone(),slots:self.slots.iter().map(|_|None).collect()};
+        for &s in shards{out.restore(s,self.take(s));}
+        out
     }
 }
 
@@ -233,20 +273,31 @@ impl SiteRevisions{
 #[derive(Clone,Copy)]
 pub(crate) struct IdAuthority(Issuer);
 #[derive(Clone,Copy)]
-enum Issuer{Global{ledger_next:u64,offer_seq:u64,obligation_next:u64}}
+enum Issuer{
+    Global{ledger_next:u64,offer_seq:u64,obligation_next:u64},
+    // 号已整本借出，归还之前发不出号。
+    Lent,
+}
 impl Default for IdAuthority{
     fn default()->Self{Self::resume(0,0,0)}
 }
 impl IdAuthority{
     pub(crate) fn resume(ledger_next:u64,offer_seq:u64,obligation_next:u64)->Self{Self(Issuer::Global{ledger_next,offer_seq,obligation_next})}
     pub(crate) fn issued(&self)->[u64;3]{
-        let Issuer::Global{ledger_next,offer_seq,obligation_next}=self.0;
+        let Issuer::Global{ledger_next,offer_seq,obligation_next}=self.0 else{panic!("numbers on loan")};
         [ledger_next,offer_seq,obligation_next]
     }
+    // 借出一批地点的发号权与归还。全县一套号拆不开，整本给先借的一份，后借的拿到空本。
+    pub(crate) fn take_local_slice(&mut self,_owned:&[Site])->Self{Self(std::mem::replace(&mut self.0,Issuer::Lent))}
+    pub(crate) fn merge_local_slice(&mut self,local:Self){
+        if matches!(local.0,Issuer::Lent){return;}
+        assert!(matches!(self.0,Issuer::Lent),"numbers already home");
+        *self=local;
+    }
     fn draw(n:&mut u64)->Option<u64>{*n=n.checked_add(1)?;Some(*n)}
-    pub(crate) fn lot(&mut self,_:Site)->Option<u64>{let Issuer::Global{ledger_next,..}=&mut self.0;Self::draw(ledger_next)}
-    pub(crate) fn offer(&mut self,_:Site)->Option<u64>{let Issuer::Global{offer_seq,..}=&mut self.0;Self::draw(offer_seq)}
-    pub(crate) fn obligation(&mut self,_:Site)->Option<u64>{let Issuer::Global{obligation_next,..}=&mut self.0;Self::draw(obligation_next)}
+    pub(crate) fn lot(&mut self,_:Site)->Option<u64>{let Issuer::Global{ledger_next,..}=&mut self.0 else{return None};Self::draw(ledger_next)}
+    pub(crate) fn offer(&mut self,_:Site)->Option<u64>{let Issuer::Global{offer_seq,..}=&mut self.0 else{return None};Self::draw(offer_seq)}
+    pub(crate) fn obligation(&mut self,_:Site)->Option<u64>{let Issuer::Global{obligation_next,..}=&mut self.0 else{return None};Self::draw(obligation_next)}
 }
 
 // 一片的日程、在场名单、地块进度和做工者。货物、挂单与约定各由自己的门面持有，不在这里另留一份。
@@ -307,7 +358,7 @@ impl ShardState{
     #[cfg(test)]
     pub(crate) fn uproot(&mut self,unit:&str)->Option<Progress>{self.fields.remove(unit)}
 }
-const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardState>();};
+const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardState>();assert_sync::<ShardActors>();};
 
 #[cfg(test)]
 mod tests{
@@ -316,7 +367,7 @@ mod tests{
     use std::path::Path;
 
     // k 为零用正式划分，否则随机分成 k 片。
-    fn world(k:u32,seed:u64)->(County,Game){
+    pub(super) fn world(k:u32,seed:u64)->(County,Game){
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let mut c=County::take(&mut day).unwrap();
         if k>0{c.shard_map=legal_shard_partitions(&c,k,seed);}
@@ -521,27 +572,34 @@ mod tests{
         g.verify_invariants(&c).unwrap();
     }
 
-    // 块名、摘要口径与逐块字节不随划分变化。只有一片时即分片之前的摆法，其余划分须与它逐字节相同。
+    // 存档块一片一块，随划分变化。局面与行为不随划分变化：旧布局的写法看不出分片，各种划分须逐字节相同。
     #[test]
     fn p1g_block_layout_frozen_byte_for_byte(){
-        use crate::{day0::digest,save::{IdentityCodec,ManifestV2,Package}};
+        use crate::{day0::digest,save::{assert_f0_state_and_behavior_equivalent,IdentityCodec,ManifestV2,Package}};
         let run=|k,seed|{
             let (c,mut g)=world(k,seed);
             let mut out=vec![];
             for _ in 0..4{
-                out.push((g.blocks(&c).unwrap(),serde_json::to_vec(&g).unwrap()));
+                out.push((g.p1g_blocks(&c),serde_json::to_vec(&g).unwrap()));
                 assert_eq!(g.step(&c,c.day/4)["result"],"ok");
             }
             // 读档续跑与不停机一致。
             let mut loaded=reload(&c,&g);
-            assert!(loaded.blocks(&c).unwrap()==g.blocks(&c).unwrap());
+            let blocks=g.blocks(&c).unwrap();
+            assert!(loaded.blocks(&c).unwrap()==blocks);
+            // 每片恰有一块，此外只有公共块。
+            let names:BTreeSet<_>=["core","dict","encounter","mailbox","writings"].map(String::from).into_iter()
+                .chain(shards(&c).map(|s|format!("sigma_{}",s.0))).collect();
+            assert_eq!(blocks.keys().cloned().collect::<BTreeSet<_>>(),names);
+            assert!(["encounter","mailbox","writings"].iter().all(|name|blocks[*name].is_empty()));
             for g in [&mut g,&mut loaded]{assert_eq!(g.step(&c,c.day/4)["result"],"ok");}
             assert!(loaded.blocks(&c).unwrap()==g.blocks(&c).unwrap());
             g.verify_invariants(&c).unwrap();
-            out.push((g.blocks(&c).unwrap(),serde_json::to_vec(&g).unwrap()));
-            (c.shard_map.len(),out)
+            out.push((g.p1g_blocks(&c),serde_json::to_vec(&g).unwrap()));
+            (c,g,out)
         };
-        let (one,whole)=run(1,0);
+        let (c,first,whole)=run(1,0);
+        let one=c.shard_map.len();
         assert_eq!(one,1);
         for (blocks,_) in &whole{
             assert_eq!(blocks.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -555,12 +613,14 @@ mod tests{
             assert_eq!(m.save_digest,digest(all));
         }
         for (k,seed) in [(0,0),(3,7),(u32::MAX,9)]{
-            let (n,rows)=run(k,seed);
+            let (other,g,rows)=run(k,seed);
+            let n=other.shard_map.len();
             println!("SHARDS k={k} seed={seed} count={n}");
             for (i,(a,b)) in whole.iter().zip(&rows).enumerate(){
                 for (name,bytes) in &a.0{assert!(*bytes==b.0[name],"{n} shards, window {i}, block {name}");}
                 assert!(a.1==b.1,"{n} shards, window {i}, json");
             }
+            assert_f0_state_and_behavior_equivalent(&first,&g,&c);
         }
     }
 }

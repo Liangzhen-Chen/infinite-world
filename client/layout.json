@@ -46,7 +46,7 @@
  "blocks": [
   {"block": "uitok_blk_now", "kind": "fields", "rows": [
    {"token": "uitok_fld_day", "path": "now.day", "kind": "day"},
-   {"token": "uitok_fld_minute_of_day", "path": "now.minuteOfDay", "kind": "clock", "per": 60},
+   {"token": "uitok_fld_minute_of_day", "path": "now.minuteOfDay", "kind": "clock"},
    {"token": "uitok_fld_season", "path": "now.season.id", "kind": "code"},
    {"token": "uitok_fld_solar_term", "path": "now.solarTerm", "kind": "code"},
    {"token": "uitok_fld_calendar", "path": "now.calendar.id", "kind": "code"},

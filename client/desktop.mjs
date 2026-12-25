@@ -1,5 +1,5 @@
 import { paintMap } from './landscape.mjs';
-import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement } from './chronicle.mjs';
+import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement, formatTools } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -308,6 +308,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       facts.append(crowd);
     }
     if(spec.markets.includes(view.scene.facility))facts.append(node('p','',t(view.scene.marketDay.open?'marketOpen':'marketShut')));
+    const fixtures=person?'':formatTools(labels,view.scene.tools);
+    if(fixtures)facts.append(node('p','',fixtures));
     const add=(a,selected,caption,edit=false)=>{
       const b=button(caption,()=>submit(a,selected,edit));b.dataset.op=a.op;choices.append(b);
     };

@@ -47,7 +47,9 @@ fn encoding_is_idempotent_and_lists_every_block(){
         let back=s.restore(&bytes).unwrap();
         assert!(s.encode(&back,0).unwrap()==bytes);
         let m=s.pack(&s.game,0).unwrap().manifest;
-        assert!(m.blocks.keys().eq(["actors","agreements_offers","core","dict","encounter","fields_hearths","ledger","mailbox"]));
+        let parts=(0..s.data.shard_map.len()).map(|k|format!("sigma_{k}"));
+        assert_eq!(m.blocks.keys().cloned().collect::<BTreeSet<_>>(),
+            ["core","dict","encounter","mailbox","writings"].map(String::from).into_iter().chain(parts).collect());
         // 换槽只改清单，整档摘要认的是世界状态。
         let other=s.pack(&s.game,1).unwrap().manifest;
         assert_eq!((&m.save_digest,&m.merkle_root),(&other.save_digest,&other.merkle_root));
@@ -170,7 +172,7 @@ fn oversize_and_foreign_packages_are_refused(){
         short.remove(name);
         cases.push((name,seal(&|_|(),&short),CORRUPT));
     }
-    for (name,bytes) in [("encounter",vec![1]),("mailbox",vec![1]),("sigma_1",vec![])]{
+    for (name,bytes) in [("encounter",vec![1]),("mailbox",vec![1]),("writings",vec![1]),("sigma_999",vec![])]{
         let mut more=raw.clone();
         more.insert(name.into(),bytes);
         cases.push((name,seal(&|_|(),&more),CORRUPT));
@@ -193,8 +195,9 @@ fn oversize_and_foreign_packages_are_refused(){
 fn rewritten_blocks_never_panic_the_decoder(){
     let s=open("bits");
     let raw=s.game.blocks(&s.data).unwrap();
-    let mut refused=0;
-    for name in ["dict","core","agreements_offers","fields_hearths","actors","ledger"]{
+    let (mut refused,mut total)=(0,0);
+    let parts:Vec<_>=(0..s.data.shard_map.len()).map(|k|format!("sigma_{k}")).collect();
+    for name in ["dict","core"].into_iter().chain(parts.iter().map(String::as_str)){
         let len=raw[name].len();
         for k in 0..24{
             let mut bad=raw.clone();
@@ -202,9 +205,42 @@ fn rewritten_blocks_never_panic_the_decoder(){
             bad.get_mut(name).unwrap()[at]^=0x81;
             if k%6==5{bad.get_mut(name).unwrap().truncate(at);}
             refused+=usize::from(Game::from_blocks(&s.data,&bad).is_none());
+            total+=1;
         }
     }
-    assert!(refused>=72,"{refused}");
+    // 块数随分片变多，拒绝的比例也不得低于原来的一半。
+    assert!(refused>=72&&refused*2>=total,"{refused}/{total}");
+}
+
+// 摘要不改、只动块字节的一律拒绝。换了规范编码的旧档凭清单即拒，不去解块。
+#[test]
+fn writings_block_registered_and_merkle_covers_all_sigma_blocks(){
+    let mut s=open("writings");
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    let raw=s.game.blocks(&s.data).unwrap();
+    assert!(raw["writings"].is_empty());
+    let names:Vec<_>=(0..s.data.shard_map.len()).map(|k|format!("sigma_{k}")).chain(["writings".into()]).collect();
+    for name in &names{
+        let mut p=s.pack(&s.game,0).unwrap();
+        assert!(p.raw(&CODECS).is_some());
+        // 不动清单。空块只能添字节，其余改中间一位。
+        let bytes=p.blocks.get_mut(name).unwrap();
+        let mid=bytes.len()/2;
+        if let Some(b)=bytes.get_mut(mid){*b^=1;}else{bytes.push(1);}
+        assert!(p.raw(&CODECS).is_none(),"{name}");
+        // 连块摘要一起改过，仍过不了根摘要与整档摘要。
+        let row=p.manifest.blocks.get_mut(name).unwrap();
+        (row.raw_sha256,row.raw_len,row.enc_len)=(digest(&p.blocks[name]),p.blocks[name].len() as u64,p.blocks[name].len() as u64);
+        assert!(p.raw(&CODECS).is_none(),"{name}");
+        assert_eq!(import(&mut s,&save::to_base64(&p.bytes()))["code"],CORRUPT,"{name}");
+        let merkle=digest(p.manifest.blocks.values().map(|b|b.raw_sha256.as_str()).collect::<String>());
+        assert_ne!(std::mem::replace(&mut p.manifest.merkle_root,merkle),p.manifest.merkle_root);
+        assert!(p.raw(&CODECS).is_none(),"{name}");
+    }
+    let mut old=s.pack(&s.game,0).unwrap().manifest;
+    old.engine_rules_digest=digest(format!("{}/canonical-1",env!("CARGO_PKG_VERSION")));
+    let old=Package::seal(old,&s.game.p1g_blocks(&s.data),&IdentityCodec);
+    assert_eq!(import(&mut s,&save::to_base64(&old.bytes()))["code"],MISMATCH);
 }
 
 #[test]
