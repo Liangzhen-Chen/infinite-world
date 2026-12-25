@@ -78,7 +78,7 @@ pub(crate) enum Event {
 #[derive(Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Use { Gather, Ground, Spill, Ingest, Pick, Put, WearClothes, Doff, Takeout, Craft, CancelOffer, RenewOffer }
-#[derive(Serialize,Deserialize)]
+#[derive(Clone,Copy,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Change { PostAgreement, AcceptAgreement, FulfillAgreement, CancelAgreement, BreachAgreement, ExpireAgreement }
 
@@ -180,10 +180,11 @@ impl Game {
         }
     }
 
-    // 同一份约定变更只入事件账一次，各当事人保留自己的序号。未在场也只更新本人合同，不透露对方位置。
-    pub(crate) fn remember_terms(&mut self,c:&County,r:&Agreement,change:Option<Change>) {
+    // 同一份约定变更，此刻知情的几位当事人合记一条事件，各自保留自己的序号。未在场也只更新本人合同，不透露对方位置。
+    pub(crate) fn remember_terms(&mut self,c:&County,r:&Agreement,change:Option<Change>,parties:&[Person]) {
         let mut audience=BTreeMap::new();
-        for who in std::iter::once(&r.issuer).chain(&r.counterparty){
+        let names=self.names().clone();
+        for who in parties.iter().map(|i|&names[i.0]){
             if !self.seats.contains(who){continue;}
             let recall=&mut self.actors.get_mut(who).unwrap().recall;
             let at=recall.serial.stamp(self.minute);

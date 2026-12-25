@@ -862,11 +862,29 @@ impl Ledger {
         Ok(())
     }
 
-    pub(crate) fn leave_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str)->Result<(),Refusal>{
+    // 死者随身与留在本簇的货当场归入遗产户。返回他在别处还有货的各簇，每簇报一处地点。
+    pub(crate) fn leave_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str)->Result<Vec<Site>,Refusal>{
         if self.has_account(corpse){return Err("E-LEDGER-UNBALANCED");}
         let slot=self.ensure_owner(id);
+        let (map,near)=(self.shards.map(),|p:&str|self.same_cluster(c,p,site));
+        let far=self.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)).filter_map(|(_,l)|l.place.as_ref()).filter(|p|!near(p)).filter_map(|p|map.site(p));
+        // 不在手的片看不清是哪一簇有货，片上各簇都去问一遍。
+        let unseen=self.owners.at(slot).spread.iter().filter(|&s|self.shards.get(s).is_none()&&s!=map.transit()).flat_map(|s|map.sites_in(s)).copied();
+        let mut rest=std::collections::BTreeMap::new();
+        for p in far.chain(unseen){rest.entry(c.clusters.of(p)).and_modify(|q:&mut Site|*q=p.min(*q)).or_insert(p);}
+        self.move_estate(c,id,corpse,site);
+        Ok(rest.into_values().collect())
+    }
+    pub(crate) fn same_cluster(&self,c:&County,a:&str,b:&str)->bool{
+        let map=self.shards.map();
+        a==b||map.site(a).zip(map.site(b)).is_some_and(|(a,b)|c.clusters.of(a)==c.clusters.of(b))
+    }
+    // 一簇之内的遗物归户，遗产户可以已有别处并来的货。
+    pub(crate) fn move_estate(&mut self,c:&County,id:&str,corpse:&str,site:&str){
+        let slot=self.ensure_owner(id);
         self.broadcast(slot);
-        let estate:Vec<_>=self.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)).map(|(k,l)|(k.clone(),l.clone())).collect();
+        let estate:Vec<_>=self.held(id).filter(|(_,l)|c.items.contains_key(&l.resource)&&l.place.as_ref().is_none_or(|p|self.same_cluster(c,p,site)))
+            .map(|(k,l)|(k.clone(),l.clone())).collect();
         let heir=self.ensure_owner(corpse);
         let (mut from,mut to)=(vec![],vec![]);
         for (key,mut lot) in estate{
@@ -879,7 +897,6 @@ impl Ledger {
         self.tidy(slot,false);
         self.changed(slot,&from,true);
         self.stir(heir,&to,true);
-        Ok(())
     }
 
     pub(crate) fn rebuild_body(&mut self,c:&County,site:&str,legs:&[Leg],batch:&str,balances:[i64;2],revived:bool)->Result<(),Refusal>{

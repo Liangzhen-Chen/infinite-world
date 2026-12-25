@@ -65,6 +65,7 @@ pub(crate) fn return_component_shells(parent:&mut Game,c:&County,shells:&mut [Lo
     }
     assert!(parent.all_home(),"shard still on loan");
     if agreed{parent.trim_agreements(c);}
+    parent.post_mail(c);
 }
 
 // 诊断开关随外壳走，计数从零记起。

@@ -1,6 +1,8 @@
 //! 耦合簇。地点只要共用一份现场存量就须同刻结算，归为一簇；步行至少占一分钟，不并簇。
 //! 簇只看静态地理，与怎样分片、谁在哪里无关。
-use crate::{data::County,index::Site,shard::{shell::{ExecComponent,ExecComponentId},ShardId,ShardMap}};
+//! 一簇要改动别簇的人、货、约，只能发消息。消息最早下一分钟零刻送达，同刻各簇的先后因此互不相干。
+use crate::{data::{Cell,County},game::{Agreement,Change,Reward,WalkFraction},index::{Person,Site},shard::{shell::{ExecComponent,ExecComponentId},ShardId,ShardMap}};
+use serde::{de::Error,Deserialize,Deserializer,Serialize,Serializer};
 use std::collections::{BTreeMap,HashMap};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
@@ -72,6 +74,71 @@ pub(crate) fn compute_exec_components(graph:&ClusterGraph,map:&ShardMap)->Vec<Ex
         clusters.dedup();
         ExecComponent{id:ExecComponentId(k as u32),shards,clusters}
     }).collect()
+}
+
+// 消息按送达时刻、发出地点、当地序号排，序号由发号处按地点发放，全县不重。
+#[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MsgKey{pub effective_minute:i64,pub origin_site:Site,pub origin_seq:u64}
+
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum CrossClusterMsg{
+    // 走进别的簇。消息在途时本人与随身货在在途槽，不属于任何一簇。
+    Arrival{who:Person,site:Site,landing:Cell,precise:Option<WalkFraction>},
+    // 约已了结，托管的报酬还锁在外出的发约人身上。
+    EscrowUnlock{agreement:String,issuer:Person,reward:Reward},
+    // 承约人凭手里的条款副本在别处交了工。
+    CommissionDraw{agreement:String,n:i64},
+    // 当事人死在别处。
+    PartyLost{agreement:String,who:Person},
+    // 死者留在这一簇的遗物，归到同一个遗产户名下。
+    EstateReassign{owner:Person,corpse:String,site:Site},
+    // 约有了进展，叫醒外出的发约人。
+    AgreementWake{who:Person},
+    // 条款有变，知会外出的当事人。told 为假时只更新副本，不算一桩见闻。
+    RecallTermsNotify{to:Person,row:Agreement,change:Option<Change>,told:bool},
+    // 发约人在别处撤约。
+    AgreementCancel{agreement:String},
+}
+
+// 本分钟发出的消息。分钟过完才交进邮箱。
+#[derive(Default)]
+pub(crate) struct ClusterOutbox(Vec<(MsgKey,CrossClusterMsg)>);
+impl ClusterOutbox{
+    pub(crate) fn send(&mut self,now:i64,key:MsgKey,msg:CrossClusterMsg){
+        assert!(key.effective_minute>now,"cluster message within the same minute {key:?}");
+        self.0.push((key,msg));
+    }
+    pub(crate) fn append(&mut self,other:&mut Self){self.0.append(&mut other.0);}
+    pub(crate) fn take(&mut self)->Vec<(MsgKey,CrossClusterMsg)>{std::mem::take(&mut self.0)}
+    pub(crate) fn is_empty(&self)->bool{self.0.is_empty()}
+}
+
+// 未送达的消息，按键升序。
+#[derive(Default)]
+pub(crate) struct Mailbox(BTreeMap<MsgKey,CrossClusterMsg>);
+impl Mailbox{
+    pub(crate) fn put(&mut self,key:MsgKey,msg:CrossClusterMsg){assert!(self.0.insert(key,msg).is_none(),"repeated cluster message {key:?}");}
+    pub(crate) fn next_due(&self)->Option<i64>{self.0.first_key_value().map(|(key,_)|key.effective_minute)}
+    // 取走到时的消息。到齐的人先落脚，其余的事才有着落，两批各按键升序。
+    pub(crate) fn take_due(&mut self,now:i64)->impl Iterator<Item=CrossClusterMsg>+use<>{
+        let later=self.0.split_off(&MsgKey{effective_minute:now+1,origin_site:Site(0),origin_seq:0});
+        let (people,rest):(Vec<_>,Vec<_>)=std::mem::replace(&mut self.0,later).into_values().partition(|m|matches!(m,CrossClusterMsg::Arrival{..}));
+        people.into_iter().chain(rest)
+    }
+    pub(crate) fn iter(&self)->impl Iterator<Item=(&MsgKey,&CrossClusterMsg)>{self.0.iter()}
+    pub(crate) fn is_empty(&self)->bool{self.0.is_empty()}
+}
+impl Serialize for Mailbox{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_seq(&self.0)}
+}
+impl<'de> Deserialize<'de> for Mailbox{
+    fn deserialize<D:Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+        let rows=Vec::<(MsgKey,CrossClusterMsg)>::deserialize(d)?;
+        if !rows.is_sorted_by(|a,b|a.0<b.0){return Err(D::Error::custom("disordered mailbox"));}
+        Ok(Self(rows.into_iter().collect()))
+    }
 }
 
 #[cfg(test)]

@@ -87,7 +87,7 @@ impl Game{
         self.ledger.ensure_owner(&id);
         self.actors.append(id,a);
         self.join_family(i);
-        self.index_actor(i);
+        self.index_actor(c,i);
         Ok(i)
     }
 
@@ -102,9 +102,9 @@ impl Game{
         }
         self.actors[i].family=family;
     }
-    pub(super) fn index_actor(&mut self,i:Person){
+    pub(super) fn index_actor(&mut self,c:&County,i:Person){
         let a=&self.actors[i];
         if !a.lost&&!a.outside(){self.enter(i);}
-        self.track(i);
+        self.track(c,i);
     }
 }

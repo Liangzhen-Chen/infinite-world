@@ -125,8 +125,10 @@ impl Game{
             }
             let family:BTreeSet<_>=a.origin_houses.iter().flat_map(|h|families[h].iter().copied()).collect();
             if family.into_iter().ne(a.family.iter().copied()){return Err(format!("household index {id}"));}
-            if !a.lost&&!a.outside(){occupants.entry(a.site.clone()).or_default().insert(id.to_owned());}
-            if (a.lost||a.body.fatal())&&(a.activity.is_some()||a.wake.is_some()){
+            let afloat=self.actors.is_afloat(i);
+            if !a.lost&&!a.outside()&&!afloat{occupants.entry(a.site.clone()).or_default().insert(id.to_owned());}
+            // 倒在两簇之间的人，落脚后才了结。
+            if (a.lost||a.body.fatal()&&!afloat)&&(a.activity.is_some()||a.wake.is_some()){
                 return Err(format!("inactive actor scheduled {id}"));
             }
             if let Some(x)=&a.activity{
@@ -164,9 +166,9 @@ impl Game{
             let away=|site:Option<Site>|site.is_none_or(|site|self.shards.map().at(site)!=ShardId(k as u32));
             s.soonest()!=s.due().keys().next().copied()||s.occupants().keys().any(|&site|away(Some(site)))
                 ||s.fields().keys().any(|name|away(self.shards.map().site(name)))
-                ||s.due().values().flatten().chain(s.dependent()).any(|&i|away(Some(self.actors[i].location)))
+                ||s.due().values().flatten().chain(s.dependent()).any(|&i|self.shard_of(i)!=ShardId(k as u32))
         }){return Err("state shards".into());}
-        if let Some(i)=self.actors.ids().find(|&i|!self.ledger.stands_at(self.actors.name(i),self.actors[i].location)){
+        if let Some(i)=self.actors.ids().find(|&i|!self.ledger.stands_at(self.actors.name(i),if self.actors.is_afloat(i){AFLOAT}else{self.actors[i].location})){
             return Err(format!("carrier shard {}",self.actors.name(i)));
         }
         if !occupants.iter().eq(self.presence()){return Err("occupants".into());}
@@ -180,6 +182,7 @@ impl Game{
             }
         }
         if !agenda.is_empty(){return Err(format!("missing due {agenda:?}"));}
+        self.verify_mail(c)?;
         self.verify_lot_numbers(c)?;
         self.offers.verify(c,&self.actors,self.ledger.ids(),self.minute)
     }

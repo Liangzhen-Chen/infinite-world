@@ -9,10 +9,10 @@ block!{OldCoreView,OldCore{
 }}
 block!{GroundView,Ground{fields:regrowth::Fields,hearths:Table<(i64,i64)>}}
 #[derive(Serialize)]
-struct DealsView<'a>{obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>}
+struct DealsView<'a>{obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>,mail:&'a Mailbox}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Deals{obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>}
+struct Deals{obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>,mail:Mailbox}
 
 impl Game{
     fn everyone<'a>(&'a self,c:&'a County)->Roster<'a>{
@@ -20,12 +20,12 @@ impl Game{
     }
     // 旧布局不看分片，因此同一局面不论怎样划分，写出的字节都相同。
     pub(crate) fn p1g_blocks(&self,c:&County)->Blocks{
-        let Self{minute,inputs,offset,birth,seats,created,hearths,abandoned,offers,events,halt,stopped,..}=self;
+        let Self{minute,inputs,offset,birth,seats,created,hearths,abandoned,offers,events,halt,stopped,mail,..}=self;
         let mut out=Encoder::default();
         out.block("core",&OldCoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped}).unwrap();
         out.block("actors",&self.everyone(c)).unwrap();
         out.block("ledger",&self.ledger).unwrap();
-        out.block("agreements_offers",&DealsView{obligations:self.obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),numbers:self.ledger.ids().deals()}).unwrap();
+        out.block("agreements_offers",&DealsView{obligations:self.obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),numbers:self.ledger.ids().deals(),mail}).unwrap();
         out.block("fields_hearths",&GroundView{fields:&self.fields(),hearths}).unwrap();
         let mut blocks=out.seal();
         for name in ["encounter","mailbox"]{blocks.insert(name.into(),vec![]);}
@@ -36,11 +36,11 @@ impl Game{
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
         let OldCore{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped}=from.block("core").ok()?;
-        let Deals{obligations,offers,offer_seq,numbers}=from.block("agreements_offers").ok()?;
+        let Deals{obligations,offers,offer_seq,numbers,mail}=from.block("agreements_offers").ok()?;
         let Ground{fields,hearths}=from.block("fields_hearths").ok()?;
         let rows=from.block::<Vec<Row>>("actors").ok()?.into_iter().map(|r|
             r.actor_key.names(&r.id).then_some((Person(r.person_slot as usize),r.id,r.actor))).collect::<Option<Vec<_>>>()?;
-        Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,numbers,fields,hearths,
+        Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,numbers,fields,hearths,mail,
             actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?}.try_into().ok()?)
     }
     // 全部业务状态的规范样子，看不出片号与片内先后。人物取写进存档的样子，近况何时清扫不算差别。
@@ -82,11 +82,14 @@ fn rewrite(c:&County,blocks:&Blocks,edit:impl FnOnce(&mut Vec<Sigma>))->Blocks{
     let from=Decoder::new(blocks,&dict);
     let core:Core=from.block("core").unwrap();
     let mut parts:Vec<Sigma>=shards(c).map(|s|from.block(&sigma(s)).unwrap()).collect();
+    let mail=(!blocks[MAILBOX].is_empty()).then(||from.block::<Mail>(MAILBOX).unwrap());
     edit(&mut parts);
     let mut out=Encoder::default();
     out.block("core",&core).unwrap();
     for (s,part) in shards(c).zip(&parts){out.block(sigma(s),part).unwrap();}
+    if let Some(mail)=&mail{out.block(MAILBOX,mail).unwrap();}
     let mut blocks=out.seal();
+    if mail.is_none(){blocks.insert(MAILBOX.into(),vec![]);}
     for name in RESERVED{blocks.insert(name.into(),vec![]);}
     blocks
 }

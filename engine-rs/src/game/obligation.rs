@@ -10,6 +10,7 @@ mod indexes;
 #[cfg(test)]
 mod settlement;
 use crate::ledger::{Lot,Source};
+use crate::cluster::CrossClusterMsg as Msg;
 use crate::shard::{number_of,numbered,Loan,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
 use std::collections::{HashMap,HashSet,VecDeque};
 use serde::{Deserialize,Deserializer,Serializer,ser::{SerializeSeq,SerializeStruct,SerializeTuple}};
@@ -395,7 +396,7 @@ impl Book {
     }
     // 活约按约号升序。
     fn rows(&self)->impl Iterator<Item=(&String,&Agreement)>{Merged::of(self.shards.iter().map(|s|s.live.iter()))}
-    fn live(&self)->impl Iterator<Item=&Agreement>{self.rows().map(|(_,r)|r)}
+    pub(super) fn live(&self)->impl Iterator<Item=&Agreement>{self.rows().map(|(_,r)|r)}
     fn is_empty(&self)->bool{if self.shards.is_part(){self.shards.iter().all(|s|s.live.is_empty())}else{self.at.is_empty()}}
     fn find(&self,id:&str)->Option<&Agreement>{self.shards.at(self.locate(id)?).live.get(id).filter(|r|self.covers(r))}
     // 有这人约的各片。外壳里手上几片都要问。
@@ -442,9 +443,9 @@ impl Book {
     fn expired_history_at<'a>(&'a self,place:&str)->impl Iterator<Item=&'a Agreement>{
         self.pasts().map(|past|past?.expired_at.get(place)).into_iter().flatten().flatten().map(|&at|self.history_at(at))
     }
-    fn history_by_id(&self,id:&str)->Option<&Agreement>{self.pasts().into_iter().flatten().find_map(|past|past.id.get(id)).map(|&at|self.history_at(at))}
+    pub(super) fn history_by_id(&self,id:&str)->Option<&Agreement>{self.pasts().into_iter().flatten().find_map(|past|past.id.get(id)).map(|&at|self.history_at(at))}
     // 按约号升序，与 live 的键序一致。
-    fn live_of<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
+    pub(super) fn live_of<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         Merged::of(self.near(id).map(move |s|{
             let shard=self.shards.at(s);
             shard.lookup.parties.get(id).into_iter().flatten().filter_map(|k|shard.live.get_key_value(k))
@@ -499,6 +500,8 @@ impl Book {
             (r.party(id)||r.status=="open"&&!away&&r.place==site)&&self.covers(r))
     }
 
+    // 不论活约还是往约。
+    pub(super) fn any(&self,id:&str)->Option<&Agreement>{self.find(id).or_else(||self.history_by_id(id))}
     pub(super) fn has_assignment(&self,id:&str)->bool{self.live_of(id).any(|row|row.counterparty.as_deref()==Some(id))}
     pub(super) fn receiving<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         self.live_of(id).filter(move |row|row.issuer==id&&row.status=="active")
@@ -514,7 +517,7 @@ fn track<'a>(parties:&mut crate::index::NameMap<String,Spread>,who:impl Iterator
         if spread.is_empty(){parties.remove(id);}
     }
 }
-#[derive(Clone,Serialize,Deserialize)]
+#[derive(Clone,PartialEq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Agreement {
     pub id:String, pub issuer:String, pub counterparty:Option<String>, pub place:String,
@@ -524,13 +527,23 @@ pub(crate) struct Agreement {
     #[serde(default,skip_serializing_if="std::ops::Not::not")]
     expired:bool,
 }
-#[derive(Clone,Serialize,Deserialize)]
+#[derive(Clone,PartialEq,Serialize,Deserialize)]
 pub(crate) struct Delivery {
     pub resource:String,pub qty:i64,pub source:Option<String>,receiver:String,
 }
-#[derive(Clone,Serialize,Deserialize)]
+#[derive(Clone,PartialEq,Serialize,Deserialize)]
 pub(crate) struct Reward {
     pub resource:String,pub qty:i64,account:Option<String>,purpose:Option<String>,
+}
+impl Reward{
+    pub(super) fn locked(&self)->bool{self.account.is_some()}
+    // 从发约人的托管里取出，交到 to 手上。
+    fn release(&self,issuer:&str,to:&str)->Option<(Leg,Partition)>{
+        let key=self.account.clone()?;
+        let change=Partition{owner:issuer.into(),key:key.clone(),lock:None,purpose:self.purpose.clone()?};
+        let leg=Leg{from:Source::Lot(issuer.into(),key),resource:self.resource.clone(),qty:self.qty.into(),to:Some((to.into(),None))};
+        Some((leg,change))
+    }
 }
 impl Agreement {
     pub(super) fn expired_refund(&self)->Option<(String,i64)>{
@@ -553,8 +566,8 @@ impl Agreement {
         v.as_object_mut().unwrap().remove("closedAtMinute");
         v
     }
-    fn parties(&self)->impl Iterator<Item=&String>{std::iter::once(&self.issuer).chain(&self.counterparty)}
-    fn party(&self,id:&str)->bool{self.issuer==id||self.counterparty.as_deref()==Some(id)}
+    pub(super) fn parties(&self)->impl Iterator<Item=&String>{std::iter::once(&self.issuer).chain(&self.counterparty)}
+    pub(super) fn party(&self,id:&str)->bool{self.issuer==id||self.counterparty.as_deref()==Some(id)}
     pub(super) fn memory(&self,now:i64)->Value{
         json!({"id":self.id,"issuer":self.issuer,"counterparty":self.counterparty,"place":self.place,
             "status":if self.expired{"expired"}else{self.status.as_str()},
@@ -587,20 +600,30 @@ impl Game{
     }
     // 只看本人刚过期的委托。下一次开集、现场新见闻或重新走完一趟的时间才可能改变供求。
     pub(crate) fn previously_unfilled(&self,id:&str,place:&str,point:&str,good:&str,since:i64)->bool{
+        let told=self.told(id);
         self.obligations.history_of(id).rev().take_while(|r|r.closed_at_minute.is_some_and(|m|m>since))
-            .any(|r|r.issuer==id&&r.place==place&&r.expired&&
+            .any(|r|!told.contains_key(&r.id)&&r.issuer==id&&r.place==place&&r.expired&&
                 r.deliver.source.as_deref()==Some(point)&&r.deliver.resource==good)
     }
     pub(crate) fn next_agreement(&self)->Option<i64>{self.obligations.expiry}
+    // 人在外时手里的各约副本。眼下看不见的人没有。
+    fn told(&self,id:&str)->&Table<Agreement>{
+        static NONE:Table<Agreement>=Table::new();
+        id.seek(&self.actors).and_then(|who|self.actors.nearby(who.i())).map_or(&NONE,|a|&a.recall.contracts)
+    }
+    // 本人所知的一份约。外出时以副本为准，知会没到就还不知道。
+    fn terms_of(&self,id:&str,key:&str)->Option<&Agreement>{self.told(id).get(key).or_else(||self.obligations.find(key))}
     pub(crate) fn personal_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
-        self.obligations.live_of(id).chain(self.obligations.history_of(id))
+        let told=self.told(id);
+        told.values().chain(self.obligations.live_of(id).chain(self.obligations.history_of(id)).filter(|r|!told.contains_key(&r.id)))
     }
     pub(crate) fn expired_invitations<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         self.obligations.expired_history_at(self.actors[id].site()).filter(move |r|r.issuer!=id)
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
-        let actor=&self.actors[id];
-        self.obligations.known_in(self.obligations.shards.map().at(actor.location),id,&actor.site,actor.away(),self.minute)
+        let (actor,told)=(&self.actors[id],self.told(id));
+        told.values().filter(|r|r.check_time(self.minute).is_ok())
+            .chain(self.obligations.known_in(self.obligations.shards.map().at(actor.location),id,&actor.site,actor.away(),self.minute).filter(|r|!told.contains_key(&r.id)))
     }
     // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
     // 转授范围及失效回收机制，才能以该依据取代无主条件。约号不能解锁私人库存。
@@ -660,13 +683,11 @@ impl Game{
             remaining:if source.is_some(){qty}else{0},deliver:Delivery{resource:good.clone(),qty,source,receiver:id.into()},reward:pay,
             created_at_minute:self.minute,expires_at_minute:expires,duration,deadline_minute:None,status:"open".into(),closed_at_minute:None,expired:false})
     }
-    fn release_reward(&self,r:&Agreement,to:&str)->Option<(Leg,Partition)>{
-        let key=r.reward.account.clone()?;
-        let change=Partition{owner:r.issuer.clone(),key:key.clone(),lock:None,purpose:r.reward.purpose.clone()?};
-        let leg=Leg{from:Source::Lot(r.issuer.clone(),key),resource:r.reward.resource.clone(),qty:r.reward.qty.into(),to:Some((to.into(),None))};
-        Some((leg,change))
+    pub(crate) fn has_assignment(&self,id:&str)->bool{
+        let told=self.told(id);
+        if told.is_empty(){return self.obligations.has_assignment(id);}
+        told.values().chain(self.obligations.live_of(id).filter(|r|!told.contains_key(&r.id))).any(|r|r.counterparty.as_deref()==Some(id))
     }
-    pub(crate) fn has_assignment(&self,id:&str)->bool{self.obligations.has_assignment(id)}
 
     pub(crate) fn delivery_ready(&self,c:&County,id:&str,r:&Agreement)->Result<(),Refusal>{
         if r.status!="active"||r.counterparty.as_deref()!=Some(id){return Err(REFUSED);}
@@ -714,7 +735,7 @@ impl Game{
         let n=r.transfer_qty();
         let mut legs=Vec::new();
         let mut partition=None;
-        if let Some((payment,change))=self.release_reward(r,id){
+        if let Some((payment,change))=r.reward.release(maker,id){
             self.mobile_exchange(c,id,key,n,&r.reward.resource,r.reward.qty,false)?;
             self.mobile_exchange(c,maker,&change.key,r.reward.qty,good,n,true)?;
             legs.push(payment);
@@ -735,13 +756,15 @@ impl Game{
         Ok(())
     }
     fn store_agreement(&mut self,c:&County,mut row:Agreement,change:Option<Change>){
-        self.remember_terms(c,&row,change);
-        let book=&mut self.obligations;
         let live=matches!(row.status.as_str(),"open"|"active");
         if !live{
             row.remaining=0;
             row.closed_at_minute=Some(self.minute);
         }
+        let (far,near):(Vec<_>,Vec<_>)=row.parties().map(|who|self.actors.id(who)).partition(|&i|self.remote(c,i,&row));
+        self.remember_terms(c,&row,change,&near);
+        for to in far{self.notify_terms(c,to,&row,change,true);}
+        let book=&mut self.obligations;
         if self.metrics.flow{eprintln!("OBLIGATION {}",json!([self.minute,&row]));}
         book.record(row,live);
         self.trim_agreements(c);
@@ -771,7 +794,7 @@ impl Game{
             (row,Change::PostAgreement)
         }else{
             let key=s.targets.get("id").ok_or(REFUSED)?;
-            let record=self.obligations.find(key).or_else(||self.obligations.history_by_id(key)
+            let record=self.terms_of(id,key).or_else(||self.obligations.history_by_id(key)
                 .filter(|r|r.party(id))).or_else(||
                 (op=="obligation.accept").then(||self.expired_invitations(id).find(|r|r.id==*key)).flatten()).ok_or(REFUSED)?;
             record.check_time(self.minute)?;
@@ -783,14 +806,19 @@ impl Game{
                     r.counterparty=Some(id.into());
                     r.deadline_minute=Some(self.minute.checked_add(r.duration).ok_or(REFUSED)?);
                     r.status="active".into();
-                    self.wake(&r.issuer,self.minute+1);
+                    self.rouse_issuer(c,&r);
                     Change::AcceptAgreement
                 }
                 "obligation.fulfill" if r.status=="active"=>{
                     self.fulfill(c,id,s,&r)?;
-                    self.wake(&r.issuer,self.minute+1);
+                    self.rouse_issuer(c,&r);
                     r.status="fulfilled".into();
                     Change::FulfillAgreement
+                }
+                // 人不在约的所在，撤约的话要下一分钟才带到，眼下约仍开着。
+                "obligation.cancel" if r.status=="open"&&r.issuer==id&&self.remote(c,self.actors.id(id),&r)=>{
+                    self.send(self.actors[id].location,self.minute+1,Msg::AgreementCancel{agreement:r.id.clone()});
+                    return Ok(json!({"id":r.id,"status":r.status}));
                 }
                 "obligation.cancel" if r.status=="open"&&r.issuer==id=>{self.refund(c,&r)?;r.status="cancelled".into();Change::CancelAgreement}
                 _=>return Err(REFUSED),
@@ -801,14 +829,57 @@ impl Game{
         self.store_agreement(c,row,Some(change));
         Ok(facts)
     }
+    fn rouse_issuer(&mut self,c:&County,r:&Agreement){
+        let who=self.actors.id(&r.issuer);
+        if self.remote(c,who,r){self.send(c.geo.by_name[&r.place],self.minute+1,Msg::AgreementWake{who});}
+        else{self.wake(&r.issuer,self.minute+1);}
+    }
+    fn notify_terms(&mut self,c:&County,to:Person,row:&Agreement,change:Option<Change>,told:bool){
+        if self.actors.is_lost(to){return;}
+        self.send(c.geo.by_name[&row.place],self.minute+1,Msg::RecallTermsNotify{to,row:row.clone(),change,told});
+    }
+    pub(super) fn learn_terms(&mut self,c:&County,to:Person,row:Agreement,change:Option<Change>,told:bool){
+        if self.actors[to].lost{return;}
+        if told{self.remember_terms(c,&row,change,&[to]);}
+        let keep=row.closed_at_minute.is_none()&&self.remote(c,to,&row);
+        let copies=&mut self.actors[to].recall.contracts;
+        if keep{copies.insert(row.id.clone(),row);}else{copies.remove(&row.id);}
+    }
+    // 托管的报酬跟着发约人走，人在别处就捎信去开锁。
     fn refund(&mut self,c:&County,r:&Agreement)->Result<(),Refusal>{
-        if let Some((leg,change))=self.release_reward(r,&r.issuer){self.ledger.post_partition(c,&[leg],Some(change))?;}
+        let issuer=self.actors.id(&r.issuer);
+        if !r.reward.locked(){return Ok(());}
+        if self.remote(c,issuer,r){
+            self.send(c.geo.by_name[&r.place],self.minute+1,Msg::EscrowUnlock{agreement:r.id.clone(),issuer,reward:r.reward.clone()});
+            return Ok(());
+        }
+        self.unlock(c,&r.issuer,&r.reward)
+    }
+    // 发约人已故的，锁在他身死时就地开过，遗物里不再有这一笔。
+    pub(super) fn unlock(&mut self,c:&County,issuer:&str,reward:&Reward)->Result<(),Refusal>{
+        let Some((leg,change))=reward.release(issuer,issuer) else{return Ok(())};
+        if self.actors[issuer].lost&&self.ledger.lot(issuer,&change.key).is_none(){return Ok(());}
+        self.ledger.post_partition(c,&[leg],Some(change))
+    }
+    pub(super) fn cancel_from_afar(&mut self,c:&County,key:&str)->Result<(),Refusal>{
+        // 送到之前已有人接下或到了期，撤约不成。
+        let Some(mut r)=self.obligations.find(key).filter(|r|r.status=="open").cloned() else{return Ok(())};
+        self.refund(c,&r)?;
+        r.status="cancelled".into();
+        self.store_agreement(c,r,Some(Change::CancelAgreement));
+        Ok(())
+    }
+    pub(super) fn party_lost(&mut self,c:&County,key:&str,who:Person)->Result<(),Refusal>{
+        let Some(mut r)=self.obligations.find(key).cloned() else{return Ok(())};
+        if r.issuer!=self.actors.name(who){self.refund(c,&r)?;}
+        r.status="cancelled".into();
+        self.store_agreement(c,r,None);
         Ok(())
     }
     fn close_agreements(&mut self,c:&County,party:Option<&str>)->Result<(),Refusal>{
         let book=&self.obligations;
         let rows:Vec<_>=match party{
-            Some(id)=>book.live_of(id).cloned().collect(),
+            Some(id)=>{let told=self.told(id);book.live_of(id).filter(|r|!told.contains_key(&r.id)).cloned().collect()}
             None=>book.overdue(self.minute).into_values().collect(),
         };
         for mut r in rows{
@@ -824,15 +895,24 @@ impl Game{
         if self.next_agreement().is_some_and(|t|t<=self.minute){self.close_agreements(c,None)?;}
         Ok(())
     }
-    pub(super) fn terminate_agreements(&mut self,c:&County,id:&str)->Result<(),Refusal>{self.close_agreements(c,Some(id))}
+    // 当地的约当场了结。别处的约托管先就地开锁，好并入遗物，再报丧由当地了结。
+    pub(super) fn terminate_agreements(&mut self,c:&County,id:&str)->Result<(),Refusal>{
+        self.close_agreements(c,Some(id))?;
+        let who=self.actors.id(id);
+        for (agreement,r) in std::mem::take(&mut self.actors[who].recall.contracts){
+            if r.issuer==id{self.unlock(c,id,&r.reward)?;}
+            self.send(self.actors[who].location,self.minute+1,Msg::PartyLost{agreement,who});
+        }
+        Ok(())
+    }
 
     pub(crate) fn check_commission(&self,c:&County,key:&str,id:&str,point:&str,stock:&str,n:i128)->Result<(),Refusal>{
-        self.obligations.find(key).ok_or(REFUSED)?.check_time(self.minute).map_err(|_|REFUSED)?;
+        self.terms_of(id,key).ok_or(REFUSED)?.check_time(self.minute).map_err(|_|REFUSED)?;
         self.commission_covers(c,key,id,point,stock,n)
     }
     // 交工时核对。恰在截止分钟做完仍算按时，开工则须早于截止。
     pub(crate) fn commission_covers(&self,c:&County,key:&str,id:&str,point:&str,stock:&str,n:i128)->Result<(),Refusal>{
-        let r=self.obligations.find(key).ok_or(REFUSED)?;
+        let r=self.terms_of(id,key).ok_or(REFUSED)?;
         let resource=&r.deliver.resource;
         if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||self.minute>r.due()||
             r.deliver.source.as_deref()!=Some(point)||n<=0||n>i128::from(r.remaining)||
@@ -848,28 +928,49 @@ impl Game{
         self.actors.get_mut(id).unwrap().activity.as_mut().unwrap().obligation=Some(key.to_owned());
         Ok(())
     }
-    pub(crate) fn record_draw(&mut self,key:String,n:i64){
-        let left=self.obligations.draw(&key,n);
+    pub(crate) fn record_draw(&mut self,c:&County,id:&str,key:String,n:i64){
+        if let Some(copy)=self.recall_mut(id).contracts.get_mut(&key){
+            copy.remaining-=n;
+            self.send(self.actors[id].location,self.minute+1,Msg::CommissionDraw{agreement:key,n});
+        }else{self.draw_share(c,&key,n);}
+    }
+    // 从当地的约里划去一份。送到时约已了结的，交了工也不再记。
+    pub(super) fn draw_share(&mut self,c:&County,key:&str,n:i64){
+        if self.obligations.find(key).is_none(){return;}
+        let left=self.obligations.draw(key,n);
         if self.metrics.flow{eprintln!("DRAW {}",json!([self.minute,key,n,left]));}
+        let r=self.obligations.find(key).expect("live commission");
+        let issuer=self.actors.id(&r.issuer);
+        if self.remote(c,issuer,r){let r=r.clone();self.notify_terms(c,issuer,&r,None,false);}
     }
     pub(super) fn verify_agreements(&self,c:&County)->Result<(),String>{
         let mut locks=BTreeMap::new();
+        // 报丧还在路上的约，当地暂且留着，亡故的发约人已不再押着报酬。
+        let mourned:BTreeSet<_>=self.mail.iter().filter_map(|(_,m)|match m{Msg::PartyLost{agreement,who}=>Some((agreement.as_str(),self.names().get(who.0)?.as_str())),_=>None}).collect();
+        // 约已了结、开锁的信还没到的，报酬仍押在发约人身上。
+        for (_,m) in self.mail.iter(){
+            let Msg::EscrowUnlock{issuer,reward,..}=m else{continue};
+            let (Some(name),Some(key))=(self.names().get(issuer.0),&reward.account) else{return Err("invalid escrow release".into())};
+            if self.actors[*issuer].lost{continue;}
+            if locks.insert((name,key),(&reward.resource,i128::from(reward.qty))).is_some(){return Err("duplicate escrow".into());}
+        }
         if self.next_agreement()!=self.obligations.live().map(Agreement::due).min(){return Err("agreement clock".into());}
         // 约号写明发约地点与当地序号，序号不超过当地已发的数。
         let issued=|r:&Agreement|number_of("a",&r.id).is_some_and(|(site,n)|c.geo.by_name.get(&r.place)==Some(&site)
             &&(1..=self.ledger.ids().site_obligation_next(site)).contains(&n));
         if let Some(r)=self.obligations.live().chain(&self.obligations.history).find(|r|!issued(r)){return Err(format!("unissued agreement {}",r.id));}
         for (id,r) in self.obligations.rows(){
-            let valid=|who:&str|self.actors.find(who).is_some()&&!self.actors[who].lost;
+            let gone=|who:&str|mourned.contains(&(id.as_str(),who));
+            let valid=|who:&str|self.actors.find(who).is_some()&&self.actors[who].lost==gone(who);
             if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.check_time(self.minute).is_err()||r.expired||!c.places.contains_key(&r.place)||
                 r.counterparty.as_ref().is_some_and(|p|!valid(p)||p==&r.issuer)||
                 r.status!=if r.counterparty.is_some(){"active"}else{"open"}||
                 r.deadline_minute.is_some()!=r.counterparty.is_some()||r.reward.qty<=0||r.deliver.qty<=0||
-                !(0..=r.deliver.qty).contains(&r.remaining)||r.deliver.source.is_none()&&r.remaining!=0||r.deliver.source.as_ref().is_some_and(|p|!self.grantable(c,&r.issuer,p,&r.deliver.resource)){
+                !(0..=r.deliver.qty).contains(&r.remaining)||r.deliver.source.is_none()&&r.remaining!=0||r.deliver.source.as_ref().is_some_and(|p|!gone(&r.issuer)&&!self.grantable(c,&r.issuer,p,&r.deliver.resource)){
                 return Err(format!("invalid obligation {id}"));
             }
             if let Some(key)=&r.reward.account{
-                if r.reward.purpose.is_none()||locks.insert((&r.issuer,key),(&r.reward.resource,i128::from(r.reward.qty))).is_some(){return Err("duplicate escrow".into());}
+                if r.reward.purpose.is_none()||!gone(&r.issuer)&&locks.insert((&r.issuer,key),(&r.reward.resource,i128::from(r.reward.qty))).is_some(){return Err("duplicate escrow".into());}
             }else if r.reward.qty>=r.deliver.qty||r.reward.resource!=r.deliver.resource{return Err("invalid share".into());}
         }
         for holder in self.ledger.accounts(){

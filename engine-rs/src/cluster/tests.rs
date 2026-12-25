@@ -1,5 +1,5 @@
 use super::*;
-use crate::{game::{Action,Game},index::Person,ledger::{Leg,Refusal,Source},
+use crate::{game::Game,index::Person,ledger::{Leg,Refusal,Source},
     shard::{legal_shard_partitions,shell::{return_component_shells,take_component_shell,LocalGameShell},tests::world,CROSS_CLUSTER_VIOLATION},view::Selection};
 use std::{collections::BTreeSet,panic::{catch_unwind,AssertUnwindSafe}};
 
@@ -7,22 +7,16 @@ fn components(c:&County)->Vec<ExecComponent>{compute_exec_components(&c.clusters
 fn board(c:&County,g:&mut Game,parts:&[ExecComponent])->Vec<LocalGameShell>{
     parts.iter().map(|part|take_component_shell(g,c,part,true)).collect()
 }
-// 各分量各进各的外壳，依次走完同一分钟。
+// 先由全县送达到时的消息，再让各分量各进各的外壳，依次走完同一分钟。
 fn split_minute(c:&County,g:&mut Game,parts:&[ExecComponent]){
+    g.deliver_mail(c,None,&mut None).unwrap();
     let mut shells=board(c,g,parts);
     for shell in &mut shells{shell.game.pass_minute(c,None,&mut None,&mut false).unwrap();}
     return_component_shells(g,c,&mut shells);
 }
-// 这一刻有人跨片落脚，两边没有共用的先后，留给跨簇消息。
-fn crossing(c:&County,g:&Game,at:i64)->bool{
-    g.due_until(at).any(|i|{
-        let a=&g.actors()[i];
-        a.activity().as_ref().is_some_and(|x|matches!(&x.action,Action::Walk{place,..} if c.shard_map.of(place)!=c.shard_map.at(a.location())))
-    })
-}
 fn next(c:&County,g:&Game)->i64{
     let now=g.minute;
-    [g.next_due(),g.next_hearing(),g.next_agreement(),Some(now+c.parameters.tick-now%c.parameters.tick)].into_iter().flatten().filter(|&t|t>now).min().unwrap()
+    [g.next_due(),g.next_crossing(),g.next_hearing(),g.next_agreement(),Some(now+c.parameters.tick-now%c.parameters.tick)].into_iter().flatten().filter(|&t|t>now).min().unwrap()
 }
 // 调试版在断言处停下，发布版给出拒绝码。
 fn refused<T>(f:impl FnOnce()->Result<T,Refusal>)->bool{
@@ -98,7 +92,7 @@ fn component_shells_settle_exactly_like_the_whole_county(){
     while g.minute<end{
         let at=next(&c,&g);
         whole.advance(&c,at,None).unwrap();
-        if at%c.day==0||crossing(&c,&g,at){
+        if at%c.day==0{
             g.advance(&c,at,None).unwrap();
         }else{
             split+=1;

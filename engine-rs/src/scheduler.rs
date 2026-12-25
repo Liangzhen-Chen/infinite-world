@@ -238,7 +238,10 @@ impl Game{
             }
             *tick_in_progress=false;
         }
-        self.round(c,watch,settled)
+        let done=self.round(c,watch,settled);
+        // 有人结算出错，同刻该动身的人照样动身。
+        if done!=Err("Panic"){self.embark(c);}
+        done
     }
 
     pub fn advance(&mut self,c:&County,end:i64,watch:Option<&str>)->Result<Value,Refusal>{
@@ -249,6 +252,7 @@ impl Game{
         let start=self.minute;
         let mut settled=None;
         let mut tick_in_progress=false;
+        self.post_mail(c);
         let result=guarded(||{
             let tick=c.parameters.tick;
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
@@ -303,8 +307,13 @@ impl Game{
                 let beat=|n:i64|now+n-now%n;
                 let next=self.next_due().unwrap_or(end).max(now+1);
                 let heard=self.next_hearing().unwrap_or(end);
-                let at=end.min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
+                let moving=self.next_crossing().unwrap_or(end).max(now+1);
+                let at=end.min(moving).min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;
+                // 信已取出，送到一半出错就不可提交。
+                tick_in_progress=true;
+                self.deliver_mail(c,watch,&mut settled)?;
+                tick_in_progress=false;
                 if at%c.day==0{
                     self.grow_fields(c)?;
                     self.daily_memory(c);
@@ -344,6 +353,7 @@ impl Game{
             }
             Ok(())
         });
+        if !matches!(result,Err("Panic")){self.post_mail(c);}
         if let Err(cause)=result{
             self.panicked|=tick_in_progress||cause=="Panic";
             // 只保留内部诊断，dispatch 会丢弃整个故障世界。
@@ -353,6 +363,7 @@ impl Game{
                     Ok(None)=>{}
                     Err(reason)=>self.event(c,id,"dependencies",reason),
                 }
+                self.post_mail(c);
             }
             let mut note=json!({"cause":cause,"advancedMinutes":self.minute-start});
             match settled{

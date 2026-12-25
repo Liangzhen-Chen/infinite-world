@@ -1,5 +1,6 @@
 mod obligation;
-pub(crate) use obligation::Agreement;
+pub(crate) use obligation::{Agreement,Reward};
+mod crossing;
 pub(crate) mod caravan;
 pub(crate) use obligation::Partition;
 mod observation;
@@ -19,7 +20,8 @@ mod scale_bench;
 pub(crate) use obligation::ShardObligations;
 
 use crate::index::{Person,Population,Site,Whom};
-use crate::shard::{Loan,ShardId,ShardState,Shards,CROSS_CLUSTER_VIOLATION};
+use crate::shard::{Loan,ShardId,ShardState,Shards,AFLOAT,CROSS_CLUSTER_VIOLATION};
+use crate::cluster::{ClusterOutbox,Mailbox};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
@@ -30,6 +32,7 @@ use std::{collections::{BTreeSet,BTreeMap},sync::Arc};
 // 已走但不足一分钟的时间 = distance / rate。分子与步速同用定点米，
 // 同速切段不丢精度。换负重或体能档时，保留已经走过的时间比例。
 #[derive(Serialize,Clone,Copy,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct WalkFraction {
     distance:i64,
     rate:i64,
@@ -66,7 +69,7 @@ pub struct Activity {
     // 开工当时在场且空闲的家人和原有决策时刻。中断时一起撤去。
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub(crate) audience:Vec<(Person,Option<i64>)>,
-    // 细格段只执行一个完整调度步，结算后不留路线副本。
+    // 细格段只执行一个完整调度步，结算后不留路线副本。跨簇的一步随到达消息存档。
     #[serde(skip)]
     pub(crate) precise:Option<WalkFraction>,
 }
@@ -279,6 +282,9 @@ pub struct Game {
     partial:bool,
     // 借出期间共看的火塘与无主户底本，外壳新添的记在自己的 hearths 与 abandoned。
     folio:Loan<Folio>,
+    // 未送达的跨簇消息，与本分钟刚发出、还没入箱的。
+    mail:Mailbox,
+    outbox:ClusterOutbox,
     // 外壳里抹去见闻的死者，归还时原主的事件窗照样抹去。
     cleared:Vec<String>,
     #[cfg(test)]
@@ -306,7 +312,7 @@ impl Game {
     fn vacant(minute:i64)->Self{
         Self {minute, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Default::default(), seats:BTreeSet::new(), created:Default::default(),
             abandoned:Sealed::new(BTreeSet::new()),ledger:Ledger::default(),hearths:Table::new(),fields_day:0, obligations:Default::default(), offers:Default::default(), events:Default::default(), halt:None,
-            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,partial:false,folio:Default::default(),cleared:vec![],
+            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,partial:false,folio:Default::default(),mail:Default::default(),outbox:Default::default(),cleared:vec![],
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -360,6 +366,7 @@ impl Game {
         let agreed=self.obligations.reclaim(std::mem::take(&mut shell.obligations));
         self.hearths.append(&mut shell.hearths);
         self.adopt_abandoned(&mut shell.abandoned);
+        self.outbox.append(&mut shell.outbox);
         for id in std::mem::take(&mut shell.cleared){self.clear_audience(&id);}
         shell.scratch.clear();
         self.panicked|=shell.panicked;
@@ -377,10 +384,10 @@ impl Game {
     // 新增字段时这里编译不过，逼着决定它随外壳走，还是留在原处。
     fn trade_places(&mut self,other:&mut Self){
         let Self{minute:_,inputs:_,offset:_,seats:_,created:_,partial:_,folio:_,cleared:_,
-            actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,travel,weather,scratch,
+            actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,mail,outbox,travel,weather,scratch,
             #[cfg(test)] fail_exchange,#[cfg(test)] checkpoint}=self;
         macro_rules! swap{($($field:ident),*)=>{$(std::mem::swap($field,&mut other.$field);)*}}
-        swap!(actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,travel,weather,scratch);
+        swap!(actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,mail,outbox,travel,weather,scratch);
         #[cfg(test)]
         swap!(fail_exchange,checkpoint);
     }
@@ -470,7 +477,7 @@ impl Game {
         for (at,batch) in self.agenda(){all.entry(at).or_default().extend(batch);}
         all
     }
-    fn shard_of(&self,i:Person)->ShardId{self.shards.map().at(self.actors[i].location)}
+    fn shard_of(&self,i:Person)->ShardId{if self.actors.is_afloat(i){self.shards.map().transit()}else{self.shards.map().at(self.actors[i].location)}}
     // 在场名单按人名升序，不按人物编号。
     pub(crate) fn people_at<'a>(&'a self,site:&str)->impl Iterator<Item=&'a String>+use<'a>{
         let map=self.shards.map();
@@ -483,7 +490,7 @@ impl Game {
     }
     // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。进场时本人与随身货跟到所在的片。
     fn enter(&mut self,i:Person){
-        self.actors.move_actor_shard(i,self.actors.shard_of(i),self.shard_of(i));
+        self.actors.move_actor_shard(i,self.actors.shard_of(i),self.shards.map().at(self.actors[i].location));
         self.appear(i);
         self.ledger.transfer_carrier_lots(self.actors.name(i),self.actors[i].location);
     }
@@ -546,6 +553,7 @@ impl Game {
         for i in self.actors.ids(){self.actors[i].restore_names(c);}
         self.restore_agreements(c);
         self.index_actors(c);
+        self.reboard(c)?;
         self.scratch.clear();
         self.offers.restore(c,&self.actors,self.actors.names(),self.ledger.ids(),self.minute)
     }
@@ -559,8 +567,9 @@ impl Game {
         (&self.actors[id],&mut self.metrics)
     }
 
-    fn track(&mut self,i:Person){
+    fn track(&mut self,c:&County,i:Person){
         let s=self.shard_of(i);
+        if let Some(due)=self.crossing(c,i){self.shards.at_mut(s).depart_at(i,due-1);}
         let a=&self.actors[i];
         if let Some(x)=&a.activity{
             if matches!(x.action,Action::Craft{..}){
@@ -582,7 +591,9 @@ impl Game {
 
     fn untrack(&mut self,i:Person,at:i64){
         let s=self.shard_of(i);
-        self.shards.at_mut(s).unschedule(i,at);
+        let shard=self.shards.at_mut(s);
+        shard.unschedule(i,at);
+        shard.forget_departure(i,at-1);
     }
 
     pub(crate) fn cancel_wake(&mut self,i:Person){
@@ -596,7 +607,8 @@ impl Game {
         let i=id.i();
         if actor.wake.is_some(){self.metrics.woke_early+=1;self.cancel_wake(i);}
         self.actors[i].wake=Some(time);
-        self.track(i);
+        let s=self.shard_of(i);
+        self.shards.at_mut(s).schedule(i,time);
     }
 
     // 调度器只请求结算或中断，不能直接抽掉活动。异常时也先尝试中断结算。
@@ -621,7 +633,7 @@ impl Game {
 
     pub(crate) fn release(&mut self,c:&County,id:impl Whom,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
         let id=id.whom(&self.actors);
-        if self.actors()[id].activity().is_none(){return Ok(None);}
+        if self.actors()[id].activity().is_none()||self.committed(c,id.i()){return Ok(None);}
         let revision=self.ledger.revision_vector();
         let receipt=match crate::scheduler::guarded(||{
             let halted=self.metabolic(c,id.i())?;
@@ -706,19 +718,21 @@ impl Game {
             _=>{}
         }
         if self.metrics.flow && matches!(action,Action::Walk{..}|Action::Work{..}) &&
-            self.obligations.has_assignment(&id){
+            self.has_assignment(&id){
             eprintln!("ASSIGNMENT {}",json!([self.minute,id,&action,end]));
         }
         if self.metrics.flow{
             for r in self.obligations.receiving(&id){
-                eprintln!("MAKER-ACT {}",json!([self.minute,r.id,id,actor.site(),&action,end]));
+                eprintln!("MAKER-ACT {}",json!([self.minute,r.id,id,self.actors[i].site(),&action,end]));
             }
         }
         let sleep=matches!(action,Action::Sleep);
-        actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
+        self.actors[i].activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
         if sleep{self.remember(c,&id,Event::Sleep);}
-        self.track(i);
+        self.track(c,i);
         if leaving {self.withdraw(id);}
+        // 一分钟就到的跨簇步行，动身即出件。
+        if self.committed(c,i){self.set_off(c,i);}
         Ok(())
     }
 
@@ -729,7 +743,7 @@ impl Game {
 
     pub fn interrupt(&mut self,c:&County,id:impl Whom)->Result<Value,Refusal>{
         let id=id.whom(&self.actors);
-        if self.actors[id].activity.is_none(){return Ok(Value::Null);}
+        if self.actors[id].activity.is_none()||self.committed(c,id.i()){return Ok(Value::Null);}
         match self.finish(c,id,true){
             Err(e) if crate::ledger::precondition(e)=>Ok(Value::Null),
             result=>result,
@@ -760,6 +774,8 @@ impl Game {
             if self.actors[i].autonomous.is_some(){self.wake(&self.names().clone()[i.0],self.minute);}
             (facts,reason)
         }else{return Ok(Value::Null);};
+        // 人还在两簇之间，停下或倒下都等落脚再说。
+        if self.actors[i].activity.is_some(){return Ok(Value::Null);}
         if facts.is_null(){facts=json!({});}
         facts["reason"]=json!(reason);
         Ok(facts)
@@ -770,9 +786,13 @@ impl Game {
         let location=c.geo.by_name[&place];
         let i=id.i();
         let moved=self.actors[i].location!=location;
+        let away=c.clusters.of(self.actors[i].location)!=c.clusters.of(location);
+        if away&&!self.actors.is_afloat(i){self.take_terms(c,i);}
         // 原地落位不离场，名册、日程与账户都不必再对一遍。
         if moved{
-            self.leave(i);
+            if !self.actors.is_afloat(i){self.leave(i);}
+            let s=self.shard_of(i);
+            if let Some(due)=self.crossing(c,i){self.shards.at_mut(s).forget_departure(i,due-1);}
             self.migrate(i,self.shards.map().at(location));
         }
         let a=&mut self.actors[i];
@@ -781,6 +801,8 @@ impl Game {
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
         if moved{self.enter(i);}else{self.appear(i);}
+        if let Some(due)=self.crossing(c,i){let s=self.shard_of(i);self.shards.at_mut(s).depart_at(i,due-1);}
+        if away{self.drop_terms(c,i);}
         if moved&&self.seats.contains(id.name()){self.remember(c,&id,Event::Move);}
     }
 
@@ -909,9 +931,14 @@ impl Game {
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<Value,Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
         let facts=self.interrupt(c,id)?;
+        // 停脚处要再走一分钟才到，落脚后再了结后事。
+        if self.actors[id].activity.is_some(){return Ok(facts);}
         if self.metrics.flow&&!self.actors[id].visiting(){self.trace_estate(c,id);}
         self.terminate_agreements(c,id)?;
-        self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
+        let (i,here)=(self.actors.id(id),self.actors[id].location);
+        for site in self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?{
+            self.send(here,self.minute+1,crate::cluster::CrossClusterMsg::EstateReassign{owner:i,corpse:corpse.clone(),site});
+        }
         self.cancel_wake(self.actors.id(id));
         self.abandon(corpse);
         // 已离境的人不在场，没有占位可撤。
@@ -964,7 +991,7 @@ impl Game {
         // 不在场的人也有随身货，先逐人对准所在地点再登记。
         for i in self.actors.ids(){
             self.ledger.transfer_carrier_lots(self.actors.name(i),self.actors[i].location);
-            self.index_actor(i);
+            self.index_actor(c,i);
         }
     }
 
@@ -1116,7 +1143,12 @@ impl Game {
             let until=|end:i64,now:i64|end.min(now.saturating_add(chunk));
             if let Some((_,_,due))=self.actors[&actor].on_road() {
                 if body.get("cell").is_some(){return Err(DENIED.into());}
-                if body["stop"]==true {return self.interrupt(c,&actor).map_err(Into::into);}
+                if body["stop"]==true {
+                    let facts=self.interrupt(c,&actor)?;
+                    // 停脚处在别的簇，或已在最后一分钟，走完这一分钟才站定。
+                    let Some((_,_,due))=self.actors[&actor].on_road() else{return Ok(facts)};
+                    return self.advance_outcome(c,due,Some(&actor));
+                }
                 return self.advance_outcome(c,until(due,self.minute),Some(&actor));
             }
             if body.get("stop").is_some(){return Err(DENIED.into());}
@@ -1128,7 +1160,9 @@ impl Game {
                 let stride=fraction.cells_until_tick(c.parameters.metre);
                 let (place,trail,done)=c.footpath(&v,a.pos(),target,stride)?;
                 let landing=trail.last().ok_or(DENIED)?.clone();
-                let duration=fraction.charge(trail.len(),c.parameters.metre)?;
+                let mut duration=fraction.charge(trail.len(),c.parameters.metre)?;
+                // 跨簇至少占一分钟，不足的零头并在这一分钟里。
+                if duration==0&&c.clusters.of(c.geo.by_name[&place])!=c.clusters.of(a.location){(duration,fraction.distance)=(1,0);}
                 precise=Some(fraction);
                 path=trail;
                 reached=done;
@@ -1152,6 +1186,7 @@ impl Game {
             }else if !matches!(action,Action::Await){self.begin_route(c,&actor,action,end,vec![],precise)?;}
             self.advance_outcome(c,until(end,self.minute),Some(&actor))
         })();
+        self.post_mail(c);
         if !self.panicked&&self.halt.is_none()&&(result.is_ok()||self.minute>before){
             for who in self.seats.clone(){
                 if !self.actors[&who].away(){self.public_facts(c,&who,false);}
