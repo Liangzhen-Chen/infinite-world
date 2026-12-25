@@ -12,13 +12,24 @@ mod physiology;
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap,BTreeSet}, fs, path::{Path,PathBuf}};
+use std::{collections::{BTreeMap,BTreeSet}, fmt::Display, fs, path::{Path,PathBuf}};
 
 pub fn digest(input: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(input))
 }
 
 type Error = Box<dyn std::error::Error>;
+
+// 坏数据沿调用链逐层补上所在的表、对象和字段，读作「阶段: 表.对象: 字段: 原因」。
+trait Context<T>{
+    fn at(self,place:impl Display)->Result<T,Error>;
+}
+impl<T,E:Into<Error>> Context<T> for Result<T,E>{
+    fn at(self,place:impl Display)->Result<T,Error>{self.map_err(|e|format!("{place}: {}",e.into()).into())}
+}
+fn ensure(ok:bool,reason:impl Display)->Result<(),Error>{
+    if ok{Ok(())}else{Err(reason.to_string().into())}
+}
 
 #[derive(Deserialize,Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -84,7 +95,7 @@ fn world_digest(root:&Path)->Result<String,Error>{
 }
 
 fn json(path: &Path) -> Result<Value, Error> {
-    Ok(serde_json::from_slice(&fs::read(path)?)?)
+    fs::read(path).map_err(Error::from).and_then(|bytes|Ok(serde_json::from_slice(&bytes)?)).at(path.display())
 }
 
 pub fn rule<'a>(rules: &'a BTreeMap<String, Value>, table: &str, key: &str) -> Result<&'a Value, Error> {
@@ -120,7 +131,7 @@ impl Day0 {
             (manifest,serde_json::from_slice(&bytes)?)
         }else{
             let world=world::World::read(root,&rules)?;
-            let initial=world.compile(root,&registry)?;
+            let initial=world.compile(root,&registry).at("genesis")?;
             let state_digest=digest(serde_json::to_vec(&initial)?);
             (Manifest{schema:"county-day0".into(),version:1,wire_version:1,world_digest,state_digest,seed:world.seed},initial)
         };
@@ -145,15 +156,15 @@ impl Day0 {
         let world=World::read(root,&self.rules).unwrap();
         let mut roster=BTreeSet::new();
         let mut children=BTreeSet::new();
-        let seats:BTreeSet<_>=obj(world.table("org")).values().filter_map(|org|{
+        let seats:BTreeSet<_>=obj(world.table("org").unwrap()).unwrap().values().filter_map(|org|{
             let kind=org["orgKind"].as_str()?;
-            (world.vocab("orgkind")[kind]["settlement"]==true).then(||text(&org["seat"]))
+            (world.vocab("orgkind").unwrap()[kind]["settlement"]==true).then(||text(&org["seat"]).unwrap())
         }).collect();
-        let places=world.table("place");
-        for (id,row) in obj(world.table("person")){
+        let places=world.table("place").unwrap();
+        for (id,row) in obj(world.table("person").unwrap()).unwrap(){
             let Some(home)=row["homePlace"].as_str() else{continue};
             // 先追地点来源，再沿行政上级查最邻近的聚落。不能仅沿 parent 数人。
-            let seat=world.chain(home).into_iter().find_map(|mut p|{
+            let seat=world.chain(home).unwrap().into_iter().find_map(|mut p|{
                 let mut visited=BTreeSet::new();
                 while !seats.contains(p){
                     assert!(visited.insert(p));
@@ -163,7 +174,7 @@ impl Day0 {
             });
             if !seat.is_some_and(|s|places[s]["genOpen"]==true){continue;}
             roster.insert(id.clone());
-            if !world.adult(&world.instantiate(id,row,text(&row["species"]))){children.insert(id.clone());}
+            if !world.adult(&world.instantiate(id,row,text(&row["species"]).unwrap()).unwrap()).unwrap(){children.insert(id.clone());}
         }
         (roster,children)
     }
@@ -173,6 +184,7 @@ impl Day0 {
 mod tests {
     use super::*;
     mod seeds;
+    mod bad_data;
 
     #[test]
     fn real_genesis() -> Result<(), Error> {
@@ -234,11 +246,16 @@ mod tests {
     }
 }
 
+// 摘要只含十六进制字符，位数在世界载入时已限定为 1 至 16。逐位累加，不经可失败的解析。
+fn radix(hash:&str,digits:usize)->u128{
+    hash.bytes().take(digits).fold(0,|n,b|n<<4|u128::from(if b<b'a'{b-b'0'}else{b-b'a'+10}))
+}
+
 pub(crate) fn draw(seed:i64,digits:usize,stream:&str,subject:&str,at:i64,site:&str)->(u128,u128){
     let key = digest(format!("{}|{stream}|{subject}|{at}|{site}", seed));
     let raw = digest(format!("{key}|0"));
     let size = digits;
-    (u128::from_str_radix(&raw[..size], 16).unwrap(), 1u128 << (4 * size))
+    (radix(&raw,size), 1u128 << (4 * size))
 }
 
 fn load_rules(root:&Path)->Result<(Value,BTreeMap<String,Value>),Error>{
