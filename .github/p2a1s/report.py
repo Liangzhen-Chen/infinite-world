@@ -27,12 +27,13 @@ if sys.argv[1]=='windows':
     ok=same and daily and x['viewMatches'] and y['viewMatches']
     print(f'V0 seed={seed} D{d} equal={same} daily_counts_equal={daily}','PASS' if ok else 'FAIL');sys.exit(not ok)
 t={};dig=set();n=len(glob.glob('proof/a*.log'))
-for s in 'ab':
+sides=[s for s in 'abd' if glob.glob(f'proof/{s}1.log')]
+for s in sides:
     for i in range(1,n+1):
         ls=rows(f'proof/{s}{i}.log')
         v=[json.loads(l)['seconds'] for l in ls if l.startswith('{"phase":"day"')]
         dig.add(json.loads(ls[-1])['digest']);t[s,i]=(mean(v),mean(v[30:60]),mean(v[-30:]))
 assert len(dig)==1,dig
 for k,name in enumerate([f'all{len(v)}','days31-60','last30']):
-    r={s:[t[s,i][k] for i in range(1,n+1)] for s in 'ab'}
-    print(f'V1 {name}',' '.join(f'{s} mean={mean(r[s]):.4f} rounds={[round(x,4) for x in r[s]]}' for s in 'ab'),f'time={100*(mean(r["b"])/mean(r["a"])-1):+.2f}% speedup={mean(r["a"])/mean(r["b"]):.3f}x')
+    r={s:[t[s,i][k] for i in range(1,n+1)] for s in sides}
+    print(f'V1 {name}',' '.join(f'{s} mean={mean(r[s]):.4f} rounds={[round(x,4) for x in r[s]]}' for s in sides),*(f'{s}_vs_a={100*(mean(r[s])/mean(r["a"])-1):+.2f}%' for s in sides[1:]))

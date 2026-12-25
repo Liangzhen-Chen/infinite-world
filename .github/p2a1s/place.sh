@@ -1,7 +1,7 @@
 #!/bin/bash
 # 把构建产物放回两侧工作树。用法：place.sh <种子>
 set -euo pipefail
-for s in a b; do
+for s in a b ${2:-}; do
   mkdir -p $s/engine-rs/target/release
   cp art/side-$s/bin/county $s/engine-rs/target/release/
   chmod +x $s/engine-rs/target/release/county
