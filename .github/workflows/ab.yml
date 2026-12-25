@@ -16,20 +16,22 @@ jobs:
         run: |
           set -euo pipefail
           cp -r .github/workflows ../tools029
-          git checkout -q --detach f2b1b5967
           for side in base fix; do
-            mkdir -p ../w/$side; git archive HEAD engine-rs world | tar x -C ../w/$side
-            (cd ../w/$side; git init -q .; [ $side = base ] || git apply ../../tools029/fix.patch
-             cd engine-rs; python3 ../../../tools029/nudge029.py
-             cargo build --release --locked; cargo test --release --locked --lib --no-run
-             target/release/county --day0 ../world target/day0 >/dev/null)
+            [ $side = base ] && sha=19846bc32a6dece7960d48ed3d7d188f878781a9 || sha=287cb044e3a9718b4f20d0f2b4c77926cfa98b5e
+            mkdir -p ../w/$side; git archive $sha engine-rs world | tar x -C ../w/$side
+            (cd ../w/$side/engine-rs; python3 ../../../tools029/nudge029.py
+             cargo test --release --locked --lib --no-run > ../build.log 2>&1 || { cat ../build.log; exit 1; }) &
           done
+          wait %1; wait %2
+          cd ../w/base/engine-rs; cargo build --release --locked
+          for side in base fix; do (cd ../../$side/engine-rs; mkdir -p target; ../../base/engine-rs/target/release/county --day0 ../world target/day0 >/dev/null); done
       - name: 交替
         run: |
           set -euo pipefail
           for i in 1 2 3; do for side in base fix; do
-            (cd ../w/$side/engine-rs; bin=$(ls -t target/release/deps/county-* | grep -v '\.' | while read f; do "$f" --list 2>/dev/null | grep -q real_county_140_days && echo $f && break; done || true)
-             NUDGE=0 "$bin" --nocapture --exact session::health::real_county_140_days 2>/dev/null | grep -aE '^HEALTH day=(90|140)' | grep -oE 'day=[0-9]+|alive=[0-9]+|mean_s=[0-9.]+' | tr '\n' ' '; echo "SIDE $side $i")
+            (cd ../w/$side/engine-rs; bin=$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' ../build.log); test -x "$bin"
+             s=$(date +%s.%N); NUDGE=0 "$bin" --nocapture --exact session::health::real_county_140_days > ../run.log 2>/dev/null || true; e=$(date +%s.%N)
+             echo "$side $i 总秒 $(echo "$e-$s" | bc) $(grep -aE '^HEALTH day=(90|140)' ../run.log | grep -oE 'day=[0-9]+|alive=[0-9]+|mean_s=[0-9.]+' | tr '\n' ' ')")
           done; done | tee pace.txt
       - uses: actions/upload-artifact@v4
         with: {name: pace, path: pace.txt}
