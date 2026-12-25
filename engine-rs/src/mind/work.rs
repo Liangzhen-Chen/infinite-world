@@ -723,9 +723,11 @@ impl<'a> Belief<'a>{
     }
 
     // 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，求购时再减库存。
+    // 性命已在眼前，或正缺的吃喝就在旁边卖着时，钱先留给吃喝。
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
-        if self.craft().is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
+        if self.craft().is_empty()||!self.order_active||self.critical()||self.view.body.needs.iter().enumerate()
+            .any(|(i,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&self.on_sale(i)){return required;}
         for &(g,n,t) in self.recall.orders(){
             if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft().iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
@@ -857,9 +859,9 @@ impl<'a> Belief<'a>{
         let journey=self.market_only.as_ref().or_else(||self.trips.iter().find(|t|t.site==market));
         let buy=||{
             if !self.has_money(){return None;}
-            let missing=!felt&&open&&self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants)).any(|&(g,_)|{
+            let missing=!felt&&open&&(!self.restock().is_empty()||self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants)).any(|&(g,_)|{
                 self.should_bid(g)&&self.lacks(g)>0
-            });
+            }));
             if !missing&&(shopping.is_empty()||!open&&!supply){return None;}
             self.depart(journey?,shopping)
         };

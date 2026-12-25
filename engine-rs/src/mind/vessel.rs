@@ -113,6 +113,11 @@ impl Belief<'_>{
         best
     }
 
+    // 致死线之前的最后一道警戒线。
+    fn worst(n:&Need,end:i64)->i64{n.marks.iter().copied().filter(|&m|m<end).next_back().unwrap_or(end)}
+    pub(super) fn critical(&self)->bool{
+        self.view.body.needs.iter().any(|n|n.lethal.is_some_and(|end|n.severity>=Self::worst(n,end)))
+    }
     pub(super) fn affords(&self,minutes:i64)->bool{self.round_trip(minutes,&[])}
     fn round_trip(&self,minutes:i64,shopping:&[(usize,i64)])->bool{
         self.view.body.needs.iter().all(|n|{
@@ -127,7 +132,7 @@ impl Belief<'_>{
                     x=next;
                 }
             }
-            let worst=n.marks.iter().copied().filter(|&m|m<end).next_back().unwrap_or(end);
+            let worst=Self::worst(n,end);
             n.severity<worst&&(n.awake<=0||ceiling((worst-n.severity) as i128*self.day as i128,n.awake)>2*minutes)
         })
     }
@@ -185,6 +190,38 @@ impl Belief<'_>{
             }
         }
         Some(go(market))
+    }
+
+    // 等着救命却被货压得挪不动时，就地放下，直到负重回到背力以内。
+    // 与活命无关的先放，其次才是吃喝和盛器，各自先放重的。最后一批只放够数，盛器总留一件。
+    pub(super) fn shed(&self,intent:&mut work::Intent)->Option<Plan>{
+        let v=&self.view;
+        if v.speed>0{return None;}
+        let vital=|name:&str|v.body.needs.iter().enumerate().any(|(i,n)|self.deadly(n)&&self.nutrition_at(i,name)>0);
+        let mut lots:Vec<_>=v.lots.iter().filter_map(|&(key,l)|{
+            let g=l.good?;
+            let mass=i128::from(self.products.mass[g.0]);
+            if mass<=0||self.products.medium[g.0]||!l.can_put(v.id,self.parameters,self.products){return None;}
+            let vessel=self.items[&l.resource].fits.keys().any(|r|holds(&self.items[&l.resource],r)>0&&vital(r));
+            let qty=if vessel{l.qty-1}else{l.qty};
+            (qty>0).then(||(vessel||vital(&l.resource),mass,qty,key))
+        }).collect();
+        lots.sort_by_key(|&(keep,mass,qty,key)|(keep,-mass*qty,key));
+        let limit=i128::from(v.motion.capacity);
+        let mut load=self.carried_mass();
+        let mut down=Vec::new();
+        for (_,mass,qty,key) in lots{
+            if load<=limit{break;}
+            let n=((load-limit+mass-1)/mass).min(qty);
+            load-=n*mass;
+            down.push((key.clone(),i64::try_from(n).ok()?));
+        }
+        if v.motion.speed(&self.parameters.speed,self.scale,load)<=0{return None;}
+        let mut down=down.into_iter();
+        let (key,qty)=down.next()?;
+        intent.extra.extend(down);
+        let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key,qty,to:None};
+        Some(Plan::Start(put,self.parameters.stow_minutes*(1+intent.extra.len() as i64)))
     }
 
     // 整批放下占一次活动，共同到期。

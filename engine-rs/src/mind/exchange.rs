@@ -97,6 +97,50 @@ impl Belief<'_>{
         needs
     }
 
+    // 眼前有没有人拿能补这一项的货换钱。
+    pub(super) fn on_sale(&self,i:usize)->bool{
+        self.view.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money&&self.nutrition_at(i,o.give)>0)
+    }
+
+    // 随身可付的一种钱和枚数。
+    fn cash(&self)->Option<(&str,i128)>{
+        self.view.lots.iter().filter(|(k,l)|l.good.is_some_and(|g|self.products.medium[g.0])&&self.sale_lot(k,l))
+            .map(|(_,l)|(l.resource.as_str(),self.goods.lots(self,l.good.unwrap()).sale)).max_by_key(|p|p.1)
+    }
+    // 照参考价买这么多要花多少。没听过价的至少算一枚。
+    fn cost(&self,name:&str,coin:&str,qty:i128)->i128{
+        self.reference(name,coin).map_or(1,|(p,q)|ceil(p*qty,q)).max(1)
+    }
+    // 现钱够不够把这几项性命攸关的缺口各补上一天的量。
+    pub(super) fn funded(&self,needs:&[(usize,i64)])->bool{
+        let Some((coin,purse))=self.cash() else{return false};
+        let b=&self.view.body;
+        needs.iter().filter(|p|self.deadly(&b.needs[p.0])).filter_map(|&(i,s)|{
+            let name=self.known_item(i)?;
+            let piece=ratio(self.nutrition_at(i,name),UNIT,b.needs[i].reserve);
+            (piece>0).then(||self.cost(name,coin,ceil(s.max(self.daily(i)).into(),piece.into())))
+        }).sum::<i128>()<=purse
+    }
+    // 开市时，家里的救命口粮低于本人惯常留足的天数，就趁手有余钱照缺口缓急补一些。
+    // 其他也得花钱补的日用先留出一份，剩下的才算余钱。
+    pub(super) fn restock(&self)->Vec<(usize,i64)>{
+        let mut rows=Vec::new();
+        if self.hours.1.is_none(){return rows;}
+        let Some((coin,purse))=self.cash() else{return rows};
+        let mut owed=0;
+        for (i,n) in self.view.body.needs.iter().enumerate(){
+            let Some(name)=self.known_item(i) else{continue};
+            if !self.items[name].trade||self.free_at_source(name){continue;}
+            let good=self.products.id[name];
+            let Some((missing,urgency))=self.shortage(good) else{continue};
+            let missing=missing-self.sought(good);
+            if missing<=0{continue;}
+            if self.deadly(n){rows.push((i,urgency.max(1)));}else{owed+=self.cost(name,coin,missing);}
+        }
+        if purse<=owed{rows.clear();}
+        rows
+    }
+
     // 只出随身可交的余量。实物还要扣掉同户承诺，保留在手工单及下一批生产所需。
     fn bid_funds(&self,want:&str,intent:&super::work::Intent,materials:&[(crate::index::Good,i128)])->Option<(&str,&str,i128)>{
         let v=&self.view;
@@ -139,17 +183,34 @@ impl Belief<'_>{
     }
 
     pub(super) fn ask_listings(&self,intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
-        if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
             if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|a.good==l.good&&**k==s.from)){continue;}
-            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
-            let good=self.products.id[&l.resource];
+            let Some(&good)=self.products.id.get(&l.resource) else{continue};
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin().iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
-            if l.qty<deal.pieces.into()||self.ready_to_sell(good)-committed<deal.pieces.into(){continue;}
-            intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
+            let spare=l.qty.min(self.ready_to_sell(good)-committed);
+            if let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)){
+                if spare>=deal.pieces.into(){intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));}
+            }else if let Some((coin,price,qty))=self.hours.1.and_then(|_|self.first_ask(good,spare)){
+                intent.listings.push((false,Listing::new(key,coin,qty,price)));
+            }
         }
+    }
+
+    // 在这里还没卖过的余货头一回开价。有人求购就照出价最高那张的件数卖，
+    // 没人问价时，天天离不了的口粮拆成一家一天的量，慢用的按留存量整份卖，其余论件。
+    fn first_ask(&self,good:crate::index::Good,spare:i128)->Option<(&str,i64,i64)>{
+        let name=self.products.name(good);
+        if spare<=0||!self.items[name].trade||self.feeling(name){return None;}
+        let coin=self.products.name(*self.recall.currencies.first()?);
+        let qty=self.public_price(coin,name).map(|(goods,_)|goods).or_else(||
+            self.view.body.needs.iter().enumerate().filter_map(|(i,n)|{
+                let piece=ratio(self.nutrition_at(i,name),UNIT,n.reserve);
+                if piece<=0{return None;}
+                if self.deadly(n){Some(ceil(self.daily(i).into(),piece.into()).max(1))}else{self.buffer(i,piece)}
+            }).max()).unwrap_or(1).min(spare);
+        Some((coin,quantity(self.ask(name,coin,qty)?)?,quantity(qty)?))
     }
 
     fn wallet(&self,coin:&str)->i128{
@@ -264,8 +325,21 @@ impl Belief<'_>{
         ceil(wallet*weight(0),sum).max(1)
     }
 
+    // 自家留足以后的余货不看口袋深浅。照眼前最高出价估，带来的货比求购多得越多，越肯往一枚让。
+    fn clearing(&self,name:&str,coin:&str,qty:i128,spare:i128)->i128{
+        let good=self.products.id[name];
+        let wanted=self.order_qty(good);
+        let spare=spare.min(self.goods.lots(self,good).sale).max(1);
+        let top=self.public_price(coin,name).map_or(1,|(goods,coins)|ceil(coins*qty,goods));
+        1+(top-1)*wanted/(wanted+spare)
+    }
+
     fn buy_back(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
         let wallet=self.wallet(coin);
+        if wallet>0{
+            let spare=self.ready_to_sell(self.products.id[name]);
+            if spare>0{return Some(self.clearing(name,coin,qty,spare));}
+        }
         if wallet==0{
             return (self.recall.currencies.contains(&self.products.id[coin])||
                 self.recall.deals.iter().any(|d|d.currency==coin&&self.recent(d))||
@@ -619,3 +693,6 @@ mod ordered_022;
 mod reference_022;
 #[cfg(test)]
 pub(super) mod streaming_022;
+
+#[cfg(test)]
+mod survival_030a;

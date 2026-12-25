@@ -530,6 +530,8 @@ struct AfterSale{
     shopping:Vec<(usize,i64)>,
     felt:bool,
     broke:bool,
+    lacking:bool,
+    stuck:bool,
 }
 impl Choice{
     // 候选按原顺序比较，严格胜出时才复制动作所需的账户名、批号或目的地。
@@ -730,10 +732,17 @@ impl Belief<'_>{
         }
         let felt=v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0));
         let at_market=self.recall.market==Some(self.location);
-        let broke=!unmet.is_empty()&&!self.has_money();
-        let may_earn=!felt||broke;
-        let pressure=if broke{unmet.iter().map(|x|x.1).max().unwrap_or(0)}else{0};
-        let shopping=self.shopping(unmet);
+        // 缺的东西就地没有着落，才算 lacking。这时照样可以挣钱，眼前有卖的仍先买。
+        let lacking=!unmet.is_empty();
+        let may_earn=!felt||lacking;
+        let worst=unmet.iter().map(|x|x.1).max().unwrap_or(0);
+        let stuck=unmet.iter().any(|&(i,_)|self.deadly(&v.body.needs[i]));
+        let mut shopping=self.shopping(unmet);
+        let broke=lacking&&!self.funded(&shopping);
+        let pressure=if broke{worst}else{0};
+        if at_market{
+            for row in self.restock(){if !shopping.iter().any(|r|r.0==row.0){shopping.push(row);}}
+        }
         if !shopping.is_empty()&&!self.routes_ready{return None;}
         if !v.offers.is_empty(){
             let heard=v.offers.iter().any(|o|!o.mine&&o.reply);
@@ -741,21 +750,21 @@ impl Belief<'_>{
             if heard||at_market&&may_earn{
                 if let Some(plan)=self.sell(Some((heard,pressure))){
                     if matches!(plan,Plan::Negotiate("offer.accept",_)){
-                        intent.sold=Some(AfterSale{choice,shopping,felt,broke});
+                        intent.sold=Some(AfterSale{choice,shopping,felt,broke,lacking,stuck});
                     }
                     return Some(plan);
                 }
             }
         }
-        self.after_talk(intent,AfterSale{choice,shopping,felt,broke})
+        self.after_talk(intent,AfterSale{choice,shopping,felt,broke,lacking,stuck})
     }
 
     fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{
-        let AfterSale{choice,shopping,felt,broke}=state;
+        let AfterSale{choice,shopping,felt,broke,lacking,stuck}=state;
         let v=&self.view;
         let at_market=self.recall.market==Some(self.location);
-        let may_earn=!felt||broke;
-        let materials=if at_market&&!felt{self.materials()}else{vec![]};
+        let may_earn=!felt||lacking;
+        let materials=if at_market{self.materials()}else{vec![]};
         self.bids(&shopping,intent,&materials);
         if at_market{
             self.missing_goods(intent,&materials);
@@ -764,6 +773,9 @@ impl Belief<'_>{
         // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
         if v.site==self.home{
             if let Some(delivery)=self.deliver(){return Some(delivery);}
+        }
+        if stuck&&choice.as_ref().is_none_or(|x|matches!(x.plan,Plan::Start(Action::Sleep,_))){
+            if let Some(lighter)=self.shed(intent){return Some(lighter);}
         }
         if let Some(step)=choice{
             if matches!(step.plan,Plan::Start(Action::Sleep,_)){
@@ -786,8 +798,12 @@ impl Belief<'_>{
         let (_,close)=self.hours;
         if self.recall.job().is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
             if !self.routes_ready{return None;}
-            if may_earn{
-                let safe=|step:&Plan|!broke||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
+            // 买得起就先去买，开市时守在集上等货。买不着才去挣下一集的钱。
+            let buying=felt&&!broke;
+            if buying{if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}}
+            let wait=buying&&at_market&&close.is_some();
+            if may_earn&&!(wait&&shopping.iter().any(|&(i,_)|self.on_sale(i))){
+                let safe=|step:&Plan|!felt||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
                 if let Some((step,job))=self.work_order().filter(|(step,_)|safe(step)){
                     intent.job=Some(job);
                     return Some(step);
@@ -800,11 +816,11 @@ impl Belief<'_>{
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
-                if !waiting&&!serving&&homeward.is_none(){
+                if !waiting&&!serving&&!wait&&homeward.is_none(){
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
                 }
             }
-            if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}
+            if !buying{if let Some(step)=self.market_trip(intent,felt,broke,&shopping,close){return Some(step);}}
         }
         if v.site!=self.home&&self.homebound(true){
             if !self.routes_ready{return None;}
@@ -977,6 +993,12 @@ impl Game{
         if belief.routes_ready{return;}
         let a=&self.actors()[id];
         self.bearings(c,&mut belief.view);
+        // 就地没有办法、要往外想时，手里还剩几个钱的人也得知道自己能靠什么手艺挣下一顿。
+        if !belief.skills_enabled&&(belief.orders||belief.hours.1.is_some()||
+            belief.view.offers.iter().any(|o|!o.mine&&!o.busy&&!o.reply&&c.products.made[o.goods.want.0])){
+            belief.skills_enabled=true;
+            belief.craft=std::cell::OnceCell::from(self.available_crafts(c,id));
+        }
         let v=&belief.view;
         let delivery=belief.agreements.iter().find(|r|r.deliver.source.is_none()&&r.counterparty.as_deref()==Some(&id))
             .map(|r|r.place.as_str());
@@ -996,6 +1018,7 @@ impl Game{
         let any_felt=(0..v.body.needs.len()).any(felt);
         let home=a.home.as_ref().and_then(|h|c.geo.by_name.get(h)).copied();
         let mut familiar=a.familiar.iter().copied().peekable();
+        let landmarks=a.landmarks_here(c);
         let mut recalled=v.recalled.iter().map(|(_,o)|*o).peekable();
         let edible=c.products.nourishing.get(&v.body.species);
         let mut trips=Vec::with_capacity(v.known.len());
@@ -1006,7 +1029,7 @@ impl Game{
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
-            let common=familiar.peek()==Some(&site);
+            let common=familiar.peek()==Some(&site)||landmarks.binary_search(&site).is_ok();
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
             // freeFor 取本人知道的所有地点。为家人代买时，本人可能没觉得渴，

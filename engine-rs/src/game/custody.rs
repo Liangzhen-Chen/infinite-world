@@ -45,6 +45,10 @@ impl Actor{
             else{self.known.0.insert(name.clone());}
         }
     }
+    // 人在哪个聚落，就看得见那里的公共地标。只认此刻所在的聚落，离开后仍凭各自的见闻。
+    pub(crate) fn landmarks_here<'a>(&self,c:&'a County)->&'a [Site]{
+        c.geo.town[self.location.0].map_or(&[],|town|&c.geo.adjacent[town.0][1..])
+    }
     // 存档里 known 只留县外地名，县内的由 familiar 说明。
     pub(super) fn keep_foreign_names(&mut self,c:&County){self.known.0.retain(|name|!c.geo.by_name.contains_key(name));}
     pub(super) fn restore_names(&mut self,c:&County){

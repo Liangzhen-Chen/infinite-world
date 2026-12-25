@@ -86,7 +86,7 @@ impl Game{
         // homeKnown；以后即便用光，仍记得它能解渴。只有为之而来的需要增加尝试次数。
         let a=&self.actors[index];
         let mut learned=Vec::new();
-        let familiar=a.familiar.binary_search(&site).is_ok();
+        let familiar=a.familiar.binary_search(&site).is_ok()||a.landmarks_here(c).binary_search(&site).is_ok();
         for (k,n) in a.body.needs.iter().enumerate(){
             if a.trials.iter().any(|t|t.site==site&&t.need==k){continue;}
             // 物种表里没有任何物品能补这一项时，遍历家中库存和取用点也不会生成记录。
