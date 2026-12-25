@@ -123,24 +123,32 @@ impl<T> Shards<T>{
     }
 }
 
-// 一户或一人的行分别落在哪几片，各有几行。按片号升序，绝大多数只有一片。
+// 一户或一人的行分别落在哪几片，各有几行。按片号升序，绝大多数只有一片，首片就地存放，取用不必再跳一次。
 #[derive(Default,PartialEq)]
-pub(crate) struct Spread(Vec<(ShardId,usize)>);
+pub(crate) struct Spread{first:Option<(ShardId,usize)>,rest:Vec<(ShardId,usize)>}
 impl Spread{
-    pub(crate) const EMPTY:Self=Self(vec![]);
+    pub(crate) const EMPTY:Self=Self{first:None,rest:vec![]};
     pub(crate) fn raise(&mut self,s:ShardId){
-        match self.0.binary_search_by_key(&s,|r|r.0){
-            Ok(i)=>self.0[i].1+=1,
-            Err(i)=>self.0.insert(i,(s,1)),
+        match &mut self.first{
+            Some(first) if first.0==s=>first.1+=1,
+            Some(first) if first.0<s=>match self.rest.binary_search_by_key(&s,|r|r.0){
+                Ok(i)=>self.rest[i].1+=1,
+                Err(i)=>self.rest.insert(i,(s,1)),
+            },
+            first=>if let Some(old)=first.replace((s,1)){self.rest.insert(0,old);},
         }
     }
     pub(crate) fn lower(&mut self,s:ShardId){
-        let Ok(i)=self.0.binary_search_by_key(&s,|r|r.0) else{return};
-        self.0[i].1-=1;
-        if self.0[i].1==0{self.0.remove(i);}
+        if let Some(first)=self.first.as_mut().filter(|r|r.0==s){
+            first.1-=1;
+            if first.1==0{self.first=if self.rest.is_empty(){None}else{Some(self.rest.remove(0))};}
+        }else if let Ok(i)=self.rest.binary_search_by_key(&s,|r|r.0){
+            self.rest[i].1-=1;
+            if self.rest[i].1==0{self.rest.remove(i);}
+        }
     }
-    pub(crate) fn is_empty(&self)->bool{self.0.is_empty()}
-    pub(crate) fn iter(&self)->impl Iterator<Item=ShardId>+use<'_>{self.0.iter().map(|r|r.0)}
+    pub(crate) fn is_empty(&self)->bool{self.first.is_none()}
+    pub(crate) fn iter(&self)->impl Iterator<Item=ShardId>+use<'_>{self.first.iter().chain(&self.rest).map(|r|r.0)}
 }
 
 // 各片有序行归并成一个有序序列。只有一片时直接借用，不排队。
@@ -157,20 +165,27 @@ impl<I:Iterator> Merged<I>{
 }
 impl<I:Iterator> Iterator for Merged<I> where I::Item:Keyed{
     type Item=I::Item;
+    #[inline]
     fn next(&mut self)->Option<I::Item>{
         match self{
             Self::One(rows)=>rows.next(),
-            Self::Many(parts)=>{
-                let mut best:Option<(usize,&str)>=None;
-                for (i,rows) in parts.iter_mut().enumerate(){
-                    let Some(row)=rows.peek() else{continue};
-                    if best.is_none_or(|(_,key)|row.key()<key){best=Some((i,row.key()));}
-                }
-                let i=best?.0;
-                parts[i].next()
-            }
+            Self::Many(parts)=>least(parts),
         }
     }
+    fn size_hint(&self)->(usize,Option<usize>){
+        match self{Self::One(rows)=>rows.size_hint(),Self::Many(_)=>(0,None)}
+    }
+}
+// 归并单独成函数，免得拖累只有一片的常路。
+#[inline(never)]
+fn least<I:Iterator>(parts:&mut [Peekable<I>])->Option<I::Item> where I::Item:Keyed{
+    let mut best:Option<(usize,&str)>=None;
+    for (i,rows) in parts.iter_mut().enumerate(){
+        let Some(row)=rows.peek() else{continue};
+        if best.is_none_or(|(_,key)|row.key()<key){best=Some((i,row.key()));}
+    }
+    let i=best?.0;
+    parts[i].next()
 }
 
 // 片内各地点的修订号，随写入递增，不进存档。供按地点失效的只读投影使用。

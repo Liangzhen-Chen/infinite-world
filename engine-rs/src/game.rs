@@ -375,9 +375,12 @@ impl Game {
     fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{Merged::of(self.shards.iter().map(|s|s.occupants().iter()))}
     // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。进场时随身货跟到所在的片。
     fn enter(&mut self,i:Person){
-        let (s,a)=(self.shard_of(i),&self.actors[i]);
-        self.shards.at_mut(s).enter(&a.site,self.actors.name(i));
-        self.ledger.transfer_carrier_lots(self.actors.name(i),a.location);
+        self.appear(i);
+        self.ledger.transfer_carrier_lots(self.actors.name(i),self.actors[i].location);
+    }
+    fn appear(&mut self,i:Person){
+        let s=self.shard_of(i);
+        self.shards.at_mut(s).enter(&self.actors[i].site,self.actors.name(i));
     }
     fn leave(&mut self,i:Person){
         let s=self.shard_of(i);
@@ -658,7 +661,8 @@ impl Game {
         a.site=place;
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
-        self.enter(i);
+        // 原地落位不必再对一遍账户。
+        if moved{self.enter(i);}else{self.appear(i);}
         if moved&&self.seats.contains(id.name()){self.remember(c,&id,Event::Move);}
     }
 

@@ -675,10 +675,11 @@ impl Game {
     }
     fn conversing_elsewhere(&self,id:impl Whom,peer:&str)->bool{
         let id=id.whom(self.actors());
-        self.other_talk(id.i(),&id,peer)
+        self.other_talk(self.talking(id.i()),&id,peer)
     }
-    fn other_talk(&self,who:Person,id:&str,peer:&str)->bool{
-        self.book().near(who).flat_map(|s|s.of(s.book.talk.get(&who))).any(|(_,o)|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
+    fn talking(&self,who:Person)->impl Iterator<Item=&Offer>{self.book().near(who).flat_map(move |s|s.of(s.book.talk.get(&who))).map(|(_,o)|o)}
+    fn other_talk<'a>(&self,mut talks:impl Iterator<Item=&'a Offer>,id:&str,peer:&str)->bool{
+        talks.any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
             (o.maker==id&&to!=peer)||(to==id&&o.maker!=peer)))
     }
     // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
@@ -709,12 +710,15 @@ impl Game {
     fn project_quotes<'a>(&'a self,terms:Option<(&'a County,&[(&'a String,&'a crate::ledger::Lot)])>,id:impl Whom,site:&str)->Vec<Quote<'a>>{
         let id=id.whom(self.actors());
         static EMPTY:BTreeSet<String>=BTreeSet::new();
-        let shard=self.book().at(site);
-        let local=shard.book.place.get(site).unwrap_or(&EMPTY);
         let me=id.i();
-        let mine=self.posted(me).count();
+        // 多半问的就是脚下，直接用本人的地点编号。
+        let a=&self.actors()[me];
+        let shard=if a.site()==site{self.book().shards.at(self.book().shards.map().at(a.location()))}else{self.book().at(site)};
+        let local=shard.book.place.get(site).unwrap_or(&EMPTY);
+        let mine=self.book().near(me).filter_map(|s|s.book.own.get(&me)).map(BTreeSet::len).sum::<usize>();
         if local.is_empty()&&mine==0{return Vec::new();}
-        let waiting=self.waiting(&id).is_some();
+        let incoming:Vec<_>=self.talking(me).collect();
+        let waiting=!incoming.is_empty()&&self.waiting(&id).is_some();
         let mut rows=Vec::with_capacity(local.len().max(mine));
         // 一次感知按货种清点本人随身批次，报价与成交共用选批口径。
         let mut payment=None;
@@ -728,7 +732,7 @@ impl Game {
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
             let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
-                !self.other_talk(me,&id,&o.maker)&&!self.other_talk(maker,&o.maker,&id);
+                !self.other_talk(incoming.iter().copied(),&id,&o.maker)&&!self.other_talk(self.talking(maker),&o.maker,&id);
             let mut reason=absent.or(busy.then_some("why_maker_busy"));
             let mut cannot=OnceCell::from(None);
             let mut payer=None;
