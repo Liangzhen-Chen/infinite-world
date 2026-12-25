@@ -79,7 +79,8 @@ impl Belief<'_>{
         asks.peek()?;
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
-        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin().iter().all(|k|k.wants.is_empty()){
+        let resale=self.resale();
+        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin().iter().all(|k|k.wants.is_empty())&&!resale{
             return None;
         }
         // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。
@@ -99,11 +100,13 @@ impl Belief<'_>{
                 budgets.push((o.goods,self.buy_terms(needs,o,wallet,&materials)));
                 budgets.len()-1
             });
-            if !budgets[budget].1.is_empty(){offers.push((o,key,lot,budget));}
+            let stocking=resale&&self.restocks(o.goods.give,o.goods.want);
+            if !budgets[budget].1.is_empty()||stocking{offers.push((o,key,lot,budget,wallet,stocking));}
         }
         // 只排序实际能补本人或同户缺口的卖单。仍先比较公开单，再按单价和原序号。
         offers.sort_unstable_by(|(a,..),(b,..)|{streaming_022::old_comparison();a.reply.cmp(&b.reply).then((a.want_qty as i128*b.qty as i128).cmp(&(b.want_qty as i128*a.qty as i128))).then(a.seq.cmp(&b.seq))});
-        for (o,key,lot,budget) in offers{
+        for (o,key,lot,budget,wallet,stocking) in offers{
+            if stocking&&self.resells(o,wallet)&&streaming_022::reference_payment(o).is_none(){return self.selection(o,None);}
             let terms=&budgets[budget].1;
             let g=o.qty as i128;
             let Some(t)=terms.iter().copied().reduce(|b,t|{

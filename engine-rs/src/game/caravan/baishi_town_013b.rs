@@ -129,7 +129,8 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
         if !r.supply.contains_key(cargo){return None;}
         let cash=&r.currency;
         let available=|good:&str|g.ledger.carried(seller).filter(|l|l.resource==good&&l.spendable).map(|l|l.qty).sum::<i128>();
-        let [price,n]=r.supply[cargo];
+        let [_,n]=r.supply[cargo];
+        let price=g.caravan_quote(&c,seller,r,cargo)?.ask(n)?;
         let freight=available(cargo)-i128::from(r.equipment.get(cargo).copied().unwrap_or(0));
         if freight<2*i128::from(n){return None;}
         // 逐位核真实钱包与收货能力，不要求同一居民付完整车货款。
@@ -137,9 +138,9 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
             let buyer=&g.actors()[*id];
             buyer.visible_at(a.site())&&!buyer.busy()&&buyer.able(&c)
         }).map(|id|{
-            let Some(key)=g.payment(id,cash,price+1) else{return 0;};
-            let mut packs=(g.ledger.goods()[id][&key].qty/i128::from(price+1)).min(freight/i128::from(n)) as i64;
-            while packs>0&&g.mobile_exchange(&c,id,&key,packs*(price+1),cargo,packs*n,false).is_err(){packs-=1;}
+            let Some(key)=g.payment(id,cash,price) else{return 0;};
+            let mut packs=(g.ledger.goods()[id][&key].qty/i128::from(price)).min(freight/i128::from(n)) as i64;
+            while packs>0&&g.mobile_exchange(&c,id,&key,packs*price,cargo,packs*n,false).is_err(){packs-=1;}
             packs
         }).sum::<i64>();
         if i128::from(funded)<freight/i128::from(n){return None;}
@@ -182,10 +183,11 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
     let mut others=vec![0i128;goods.len()];
     let mut bought=vec![0i128;goods.len()];
     let mut paid=0;
+    let mut quoted=0;
     let mut payers=BTreeSet::new();
     for (i,good) in goods.iter().enumerate(){
-        let [price,n]=r.supply[*good];
-        assert!(n>0&&price+1>0&&initial[i]>=2*i128::from(n));
+        let [_,n]=r.supply[*good];
+        assert!(n>0&&initial[i]>=2*i128::from(n));
         loop{
             assert!(g.minute<close,"all loads must sell within the first market");
             let taken=step(&mut g);
@@ -198,7 +200,11 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
                 break;
             }
             let offer=offer.expect("saleable stock must be posted after every caravan step");
-            assert_eq!([offer.qty,offer.want_qty],[n,price+1]);
+            // 挂出的每一包都按此刻的统一估值叫价，严格高于估值，也不是写死的价目加一。
+            let quote=g.caravan_quote(&c,&seller,r,good).unwrap();
+            assert_eq!([offer.qty,offer.want_qty],[n,quote.ask(n).unwrap()]);
+            assert!(quote.above(offer.want_qty,n));
+            quoted+=offer.want_qty;
             assert_eq!(offer.want,r.currency);
             let buyer=c.residents.keys().find(|id|{
                 let a=&g.actors()[*id];
@@ -232,7 +238,7 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
         }
         assert!(bought[i]>=2,"test buyer must buy multiple loads of {good}");
     }
-    assert_eq!(i128::from(paid),bought[0]*i128::from(r.supply[cargo][0]+1));
+    assert_eq!(paid,quoted);
     println!("MULTILOAD024 {}",json!({"cargo":cargo,"seller":seller,"buyers":payers,"manual_loads":bought[0],"paid":paid}));
     let accept=g.metrics.accept;
     for _ in 0..3{assert_eq!(step(&mut g),vec![0;goods.len()]);}
@@ -253,8 +259,9 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
     assert!(g.actors[&seller].activity().is_none());
     assert!(!g.actors[&seller].busy());
     assert!(r.supply.iter().any(|(good,[_,n])|available(&g,good)>=i128::from(*n))||
-        r.demand.iter().any(|(good,[price,n])|*price>1&&g.payment(&seller,&r.currency,price-1).is_some_and(|key|
-            g.mobile_exchange(&c,&seller,&key,price-1,good,*n,false).is_ok())),"续营必须有整包余货或真实可买的一份货");
+        r.demand.iter().any(|(good,[_,n])|g.caravan_quote(&c,&seller,r,good).and_then(|q|q.bid(*n)).is_some_and(|price|
+            g.payment(&seller,&r.currency,price).is_some_and(|key|g.mobile_exchange(&c,&seller,&key,price,good,*n,false).is_ok()))),
+        "续营必须有整包余货或真实可买的一份货");
     assert!(g.cash_continuation(&c,&seller));
     assert!(c.parameters.tick>0);
     g.begin(&c,&seller,Action::Sleep,now+c.parameters.tick).unwrap();

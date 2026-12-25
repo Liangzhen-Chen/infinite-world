@@ -13,10 +13,40 @@ struct Plot{id:String}
 // 外埠最小聚落：队员这一户，以及只有他们用得到的井、田、盐坑。邻郡接通后换成当地村镇。
 #[derive(Deserialize)]
 struct Settlement{household:String,plots:Vec<Plot>}
+// 外埠代理聚落的叫价习性，三项都是整数分子分母。路上每走一天，买卖两头各让出一份差价；
+// 存货或现钱离开期初水位时价格跟着走，depth 越大越迟钝；近来自己成交的单价按 recall 的比重拉动估值。
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+struct Pricing{markup_per_day:[i64;2],depth:[i64;2],recall:[i64;2]}
+// 行商对一单位货的估值，以最小币单位乘 UNIT 计。叫卖价在估值之上加路途差价，收购价在估值之下让出同一份差价。
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) struct CaravanQuote{value:i128,spread:i128}
+impl CaravanQuote{
+    fn worth(&self,qty:i64)->Option<i128>{i128::from(qty).checked_mul(self.value)}
+    // 卖 qty 件要的整数钱，向上取整。估值见零时不卖。
+    pub(crate) fn ask(&self,qty:i64)->Option<i64>{
+        let u=i128::from(UNIT);
+        let marked=self.worth(qty)?.checked_mul(self.spread)?/u;
+        i64::try_from((marked+u-1)/u).ok().filter(|&p|p>=1)
+    }
+    // 收 qty 件肯出的整数钱，向下取整。不足一枚最小币就不收。
+    pub(crate) fn bid(&self,qty:i64)->Option<i64>{
+        let u=i128::from(UNIT);
+        let marked=self.worth(qty)?.checked_mul(u)?/self.spread;
+        i64::try_from(marked/u).ok().filter(|&p|p>=1)
+    }
+    // 这笔钱换 qty 件，是否严格高于或低于估值。
+    pub(crate) fn above(&self,coins:i64,qty:i64)->bool{
+        self.worth(qty).is_some_and(|w|i128::from(coins)*i128::from(UNIT)>w)
+    }
+    pub(crate) fn below(&self,coins:i64,qty:i64)->bool{
+        self.worth(qty).is_some_and(|w|i128::from(coins)*i128::from(UNIT)<w)
+    }
+}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Route{
-    settlement:Settlement,
+    settlement:Settlement,pricing:Pricing,
     node:String,gate:String,currency:String,pub(crate) journey_days:i64,recruit_share:[i64;2],
     warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
     loads:Table<i64>,pub(crate) supply:Table<[i64;2]>,demand:Table<[i64;2]>,
@@ -49,7 +79,8 @@ impl County{
         let mut nodes=BTreeSet::new();
         for (i,r) in self.routes.iter().enumerate(){
             let [part,total]=r.recruit_share;
-            if part<=0||part>=total||!nodes.insert(&r.node)||!nodes.insert(&r.settlement.household)
+            let Pricing{markup_per_day:[mn,md],depth:[dn,dd],recall:[rn,rd]}=r.pricing;
+            if part<=0||part>=total||mn<0||md<=0||dn<=0||dd<=0||rn<0||rd<=0||rn>=rd||!nodes.insert(&r.node)||!nodes.insert(&r.settlement.household)
                 ||r.settlement.plots.iter().any(|p|!self.sources.contains_key(&p.id))||self.visitors.contains_key(&r.node)||self.residents.contains_key(&r.node)
                 ||!self.places.contains_key(&r.gate)||r.journey_days<=0||r.equipment.contains_key(&r.currency)
                 ||!self.items.get(&r.currency).is_some_and(|it|it.medium)||r.party.is_empty()
@@ -100,6 +131,9 @@ pub(super) struct Visit{
     // 离境时正睡着，这一觉该醒的时刻。零点结算只是记账，不把人叫醒。
     #[serde(default,skip_serializing_if="Option::is_none")]
     rest:Option<i64>,
+    // 这一趟动身时清点的外埠存量：外仓、外埠那一户和全队名下的在售货、收购货与现钱。集上叫价只凭这份清点。
+    #[serde(default,skip_serializing_if="Table::is_empty")]
+    depot:Table<i64>,
 }
 // 离境的人下一段时间做什么。
 enum Chore{
@@ -149,22 +183,68 @@ impl Game{
         let mut listed=BTreeSet::new();
         for (k,l) in self.ledger.in_hand(id){
             if !l.spendable||!self.can_pay(c,id,k,l){continue;}
-            if let Some(&[price,n])=r.supply.get(&l.resource){
-                if !listed.contains(&l.resource)&&l.qty>=i128::from(n)&&
-                    free[l.resource.as_str()]>=i128::from(n)+i128::from(r.equipment.get(&l.resource).copied().unwrap_or(0))&&
-                    self.mobile_exchange(c,id,k,n,&r.currency,price+1,true).is_ok(){
+            if let Some(&[_,n])=r.supply.get(&l.resource){
+                if listed.contains(&l.resource)||l.qty<i128::from(n)||
+                    free[l.resource.as_str()]<i128::from(n)+i128::from(r.equipment.get(&l.resource).copied().unwrap_or(0)){continue;}
+                let Some(price)=self.caravan_quote(c,id,r,&l.resource).and_then(|q|q.ask(n)) else{continue};
+                if self.mobile_exchange(c,id,k,n,&r.currency,price,true).is_ok(){
                     listed.insert(l.resource.clone());
-                    offers.push((false,Listing::new(k,&r.currency,n,price+1)));
+                    offers.push((false,Listing::new(k,&r.currency,n,price)));
                 }
             }else if l.resource==r.currency{
-                for (good,&[price,n]) in &r.demand{
-                    if price>1&&l.qty>=i128::from(price-1)&&self.mobile_exchange(c,id,k,price-1,good,n,false).is_ok(){
-                        offers.push((true,Listing::new(k,good,price-1,n)));
+                for (good,&[_,n]) in &r.demand{
+                    let Some(price)=self.caravan_quote(c,id,r,good).and_then(|q|q.bid(n)) else{continue};
+                    if l.qty>=i128::from(price)&&self.mobile_exchange(c,id,k,price,good,n,false).is_ok(){
+                        offers.push((true,Listing::new(k,good,price,n)));
                     }
                 }
             }
         }
         offers
+    }
+
+    // 这条商路此刻掌握的一种货：外仓、外埠那一户和全体队员名下的全部实物。只在零点过境时全县可读。
+    fn route_stock(&self,r:&Route,good:&str)->i128{
+        [&r.node,&r.settlement.household].into_iter().chain(r.party.iter().map(|m|&m.id))
+            .flat_map(|h|self.ledger.held(h)).filter(|(_,l)|l.resource==good).map(|(_,l)|l.qty).sum()
+    }
+
+    fn take_stock(&self,r:&Route)->Option<Table<i64>>{
+        r.supply.keys().chain(r.demand.keys()).chain([&r.currency])
+            .map(|k|Some((k.clone(),i64::try_from(self.route_stock(r,k)).ok()?))).collect()
+    }
+
+    // 叫卖、收购、雇脚夫和吃单共用的唯一估值。外埠价目是期初水位上的价，存量取本人动身时的清点。
+    pub(crate) fn caravan_quote(&self,c:&County,id:&str,r:&Route,good:&str)->Option<CaravanQuote>{
+        let depot=&self.actors.find(id)?.visit.as_ref()?.depot;
+        let count=|k:&str|i128::from(depot.get(k).copied().unwrap_or(0));
+        self.quote_with(c,id,r,good,count(good),count(&r.currency))
+    }
+
+    fn quote_with(&self,c:&County,id:&str,r:&Route,good:&str,held:i128,cash:i128)->Option<CaravanQuote>{
+        let &[p,n]=r.supply.get(good).or_else(||r.demand.get(good))?;
+        let u=i128::from(UNIT);
+        let Pricing{markup_per_day:[mn,md],depth:[dn,dd],recall:[rn,rd]}=r.pricing;
+        // 期初水位上为一，见底时升到 1+1/depth，囤得越多越低。期初没有存的货不论多寡。
+        let scarce=|held:i128,base:Option<&i64>|->Option<i128>{
+            let Some(&base)=base.filter(|b|**b>0) else{return Some(u)};
+            let base=i128::from(base);
+            base.checked_mul(i128::from(dn+dd))?.checked_mul(u)?.checked_div(held.max(0).checked_mul(dd.into())?.checked_add(base*i128::from(dn))?)
+        };
+        // 货越缺越贵；现钱越紧，卖价越肯让、收价越压得低。
+        let model=i128::from(p).checked_mul(u)?.checked_mul(scarce(held,r.warehouse.get(good))?)?
+            .checked_div(i128::from(n).checked_mul(scarce(cash,r.warehouse.get(&r.currency))?)?)?;
+        let spread=u.checked_add(i128::from(r.journey_days).checked_mul(i128::from(mn))?.checked_mul(u)?/i128::from(md))?;
+        let recent=self.actors.find(id).and_then(|a|a.recall.deals.iter().rev()
+            .find(|d|d.item==good&&d.currency==r.currency&&d.pieces>0&&d.fresh(&c.parameters,self.minute)));
+        let value=match recent{
+            Some(d)=>{
+                let seen=i128::from(d.amount).checked_mul(u)?/i128::from(d.pieces);
+                model+(seen-model)*i128::from(rn)/i128::from(rd)
+            }
+            None=>model,
+        };
+        (value>0).then_some(CaravanQuote{value,spread})
     }
 
     // 每一腿都有来源和收方。节点不是资源生成器，县内流出统计只包括真实消耗。
@@ -390,7 +470,7 @@ impl Game{
             let existing=self.actors.find(id).is_some();
             let mut a=if existing{self.actors[id].clone()}else{
                 let mut a=Actor::from_entry(c,t)?;
-                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new(),eaten:Table::new(),gathered:Table::new(),rest:None});
+                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new(),eaten:Table::new(),gathered:Table::new(),rest:None,depot:Table::new()});
                 a
             };
             a.catch_up(c,self.minute);
@@ -404,6 +484,8 @@ impl Game{
                 if !existing{deferred+=1;}
                 continue;
             }
+            let depot=self.take_stock(r).ok_or(UNKNOWN)?;
+            self.actors.get_mut(id).ok_or(UNKNOWN)?.visit.as_mut().ok_or(UNKNOWN)?.depot=depot;
             self.enter(self.actors.id(id));
             self.wake(id,self.minute);
         }
@@ -423,15 +505,19 @@ impl Game{
         for (point,items) in sources{
             if &point==self.actors[id].site(){continue;}
             for item in items{
-                let Some(&[price,qty])=r.demand.get(&item) else{continue};
-                if price<=1||!self.can_receive_share(c,id,&item,qty){continue;}
+                let Some(&[_,qty])=r.demand.get(&item) else{continue};
+                let Some(quote)=self.caravan_quote(c,id,r,&item) else{continue};
+                let Some(price)=quote.bid(qty) else{continue};
+                if !self.can_receive_share(c,id,&item,qty){continue;}
                 let wage=r.party.iter().find(|p|p.id==id).ok_or(UNKNOWN)?.wage.as_deref();
                 let (pay,n)=if let Some(cargo)=wage{
-                    let [cost,n]=r.supply[cargo];
-                    if cost>=price||self.ledger.carried(id).filter(|l|l.spendable&&l.resource==cargo).map(|l|l.qty).sum::<i128>()
+                    let [_,n]=r.supply[cargo];
+                    // 拿一包货抵工钱，这包货按估值须比收来的货便宜。
+                    let cheaper=self.caravan_quote(c,id,r,cargo).and_then(|q|q.worth(n)).zip(quote.worth(qty)).is_some_and(|(cost,gain)|cost<gain);
+                    if !cheaper||self.ledger.carried(id).filter(|l|l.spendable&&l.resource==cargo).map(|l|l.qty).sum::<i128>()
                         <i128::from(n)+i128::from(r.equipment.get(cargo).copied().unwrap_or(0)){continue;}
                     (cargo,n)
-                }else{(r.currency.as_str(),price-1)};
+                }else{(r.currency.as_str(),price)};
                 let Some(key)=self.payment(id,pay,n) else{continue};
                 let mut s=Selection::default();
                 s.targets.extend([("source".into(),point.clone()),("want".into(),item)]);
@@ -478,17 +564,20 @@ impl Game{
             #[cfg(test)]
             {self.metrics.at_stall.insert(id.into());}
             // 只吃当面可兑现、扣除外埠成本仍有盈余的单。成交复查双方实物和负重。
+            let worth=|g:&Game,o:&crate::trade::Quote<'_>|if o.give==r.currency&&r.supply.contains_key(o.want){
+                g.caravan_quote(c,id,r,o.want).is_some_and(|q|q.above(o.qty,o.want_qty))
+            }else if o.want==r.currency&&r.demand.contains_key(o.give){
+                g.caravan_quote(c,id,r,o.give).is_some_and(|q|q.below(o.want_qty,o.qty))
+            }else{false};
             let bids:Vec<_>=self.perceive(c,id).offers.iter().filter(|o|!o.mine&&!o.busy&&o.cannot().is_none()&&(
-                o.give==r.currency&&r.supply.get(o.want).is_some_and(|[p,q]|
-                    o.qty as i128*(*q as i128)>o.want_qty as i128*(*p as i128)&&
-                    self.ledger.carried(id).filter(|l|l.spendable&&l.resource==o.want).map(|l|l.qty).sum::<i128>()>=
-                        i128::from(o.want_qty+r.equipment.get(o.want).copied().unwrap_or(0)))||
-                o.want==r.currency&&r.demand.get(o.give).is_some_and(|[p,q]|
-                    o.qty as i128*(*p as i128)>o.want_qty as i128*(*q as i128))
-            )&&self.payment(id,o.want,o.want_qty).is_some_and(|key|
+                o.give!=r.currency||self.ledger.carried(id).filter(|l|l.spendable&&l.resource==o.want).map(|l|l.qty).sum::<i128>()>=
+                    i128::from(o.want_qty+r.equipment.get(o.want).copied().unwrap_or(0)))&&worth(self,o)
+            &&self.payment(id,o.want,o.want_qty).is_some_and(|key|
                 self.mobile_exchange(c,id,&key,o.want_qty,o.give,o.qty,false).is_ok()))
                 .map(|o|o.id.to_owned()).collect();
             for key in bids{
+                // 前一笔成交改了存货、现钱和记忆，逐单按此刻的估值复核。
+                if !self.perceive(c,id).offers.iter().find(|o|o.id==key).is_some_and(|o|worth(self,o)){continue;}
                 let mut s=Selection::default();
                 s.targets.insert("offer".into(),key);
                 let _=self.trade(c,id,"offer.accept",&s);
@@ -532,9 +621,10 @@ impl Game{
     #[cfg(test)]
     pub(crate) fn external_price(&self,c:&County,id:&str,good:&str,selling:bool,qty:i64,cash:i64){
         let r=&c.routes[c.visitors[id].route.unwrap()];
-        let &[p,q]=if selling{&r.supply[good]}else{&r.demand[good]};
-        let margin=i128::from(cash)*i128::from(q)-i128::from(p)*i128::from(qty);
-        assert!(if selling{margin>0}else{margin<0},"{id} {good} {qty} for {cash}");
+        assert!(if selling{r.supply.contains_key(good)}else{r.demand.contains_key(good)},"{id} {good}");
+        // 交割已过账而成交尚未记进记忆，仍是行商拍板时的估值。
+        let q=self.caravan_quote(c,id,r,good).unwrap();
+        assert!(if selling{q.above(cash,qty)}else{q.below(cash,qty)},"{id} {good} {qty} for {cash} {q:?}");
     }
 
     pub(super) fn verify_routes(&self,c:&County)->Result<(),String>{

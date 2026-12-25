@@ -231,6 +231,8 @@ impl Belief<'_>{
         }).min().unwrap_or(0)
     }
 
+    pub(super) fn restocks(&self,give:crate::index::Good,want:crate::index::Good)->bool{self.restock(give,want).is_some()}
+
     pub(super) fn deadly(&self,n:&Need)->bool{
         n.lethal.is_some()||n.overflow.as_ref().and_then(|k|self.view.body.needs.iter().find(|x|&x.id==k))
             .is_some_and(|x|self.deadly(x))
@@ -279,10 +281,25 @@ impl Belief<'_>{
             let purse=self.allowance(i,name,count,coin,wallet);
             Some(bid_total(purse,qty,count.max(qty),None,UNIT))
         }).max();
+        if let Some(back)=highest{
+            if let Some(glut)=self.glut(name,coin,qty){return Some(back.min(glut));}
+        }
         highest.or_else(||{
             let count=self.owned(name).max(ceil(self.recall.buffer?.into(),UNIT.into()));
             Some(bid_total(wallet,qty,count.max(qty),None,UNIT))
         })
+    }
+
+    // 只卖自留之外的余粮余盐时，底价不随自家钱包涨：照买方此刻的最高公开出价，没有就照本人近来的成交价，
+    // 再按余货比自留多出几成往下压，最低一枚最小币。没有可参照的价时返回空，仍按回购价守。
+    fn glut(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
+        let surplus=self.surplus(name);
+        if surplus<qty||qty<=0{return None;}
+        let keep=(self.owned(name)-surplus).max(0);
+        let bid=self.public_price(coin,name).filter(|&(units,coins)|units>0&&coins>0).map(|(units,coins)|(coins,units));
+        let (coins,units)=bid.or_else(||self.recall.deals.iter().rev().find(|d|d.item==name&&d.currency==coin&&d.pieces>0&&self.recent(d))
+            .map(|d|(d.amount as i128,d.pieces as i128)))?;
+        Some(ceil(coins.checked_mul(qty)?.checked_mul(keep)?,units.checked_mul(keep+surplus)?).max(1))
     }
 
     // 一口价守保留价。当面还价另计开口和底价。
@@ -497,6 +514,49 @@ impl Belief<'_>{
         terms
     }
 
+    // 在集上转卖惯了的货：近来本人卖出多少就备回多少。返回缺口与近来卖出的总钱数、总件数。
+    fn restock(&self,good:crate::index::Good,coin:crate::index::Good)->Option<(i128,i128,i128)>{
+        if self.recall.market!=Some(self.location)||self.products.medium[good.0]||!self.products.medium[coin.0]{return None;}
+        let (name,cash)=(self.products.name(good),self.products.name(coin));
+        let (mut units,mut money)=(0i128,0i128);
+        for d in self.recall.deals.iter().filter(|d|d.sold&&d.item==name&&d.currency==cash&&self.recent(d)){
+            units+=i128::from(d.pieces);
+            money+=i128::from(d.amount);
+        }
+        let gap=units-self.stock(good)-self.sought(good);
+        (gap>0&&money>0).then_some((gap,money,units))
+    }
+
+    // 进货前先留够要命几样的自留天数用度，按此刻的参考价折钱。估不出价就不进货。
+    fn upkeep(&self,coin:&str)->Option<i128>{
+        let b=&self.view.body;
+        let mut total=0i128;
+        for (i,n) in b.needs.iter().enumerate().filter(|(_,n)|self.deadly(n)){
+            let Some(resource)=self.known_item(i) else{continue};
+            if self.free_at_source(resource){continue;}
+            let Some(&unit)=self.items[resource].supply[&b.species].get(&n.id) else{continue};
+            let piece=ratio(unit,UNIT,n.reserve);
+            if piece<=0{continue;}
+            let need=(self.buffer(i,piece)?-self.owned(resource)).max(0);
+            if need==0{continue;}
+            let (p,q)=self.reference(resource,coin)?;
+            total=total.checked_add(ceil(p.checked_mul(need)?,q))?;
+        }
+        Some(total)
+    }
+
+    // 整批比自己近来卖价便宜就收下，付完仍留得住自留用度。
+    pub(super) fn resells(&self,o:&Quote<'_>,wallet:i128)->bool{
+        if o.reply{return false;}
+        let Some((_,money,units))=self.restock(o.goods.give,o.goods.want) else{return false};
+        let x=i128::from(o.want_qty);
+        x*units<money*i128::from(o.qty)&&self.upkeep(o.want).is_some_and(|k|wallet-x>=k)
+    }
+
+    pub(super) fn resale(&self)->bool{
+        self.recall.market==Some(self.location)&&self.recall.deals.iter().any(|d|d.sold&&self.recent(d))
+    }
+
     pub(super) fn buy(&self,needs:&[(usize,i64)],heard:bool)->Option<Plan>{
         #[cfg(test)]
         let before=streaming_022::begin_buy(self);
@@ -513,14 +573,16 @@ impl Belief<'_>{
         if !v.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money){return None;}
         // 同一次看单共用一次估料。成交后会重建投影，重新核对库存。
         let materials=if self.recall.market==Some(self.location){self.materials()}else{vec![]};
-        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin().iter().all(|k|k.wants.is_empty()){
+        let resale=self.resale();
+        if needs.is_empty()&&materials.is_empty()&&self.recall.wants.is_empty()&&self.kin().iter().all(|k|k.wants.is_empty())&&!resale{
             return None;
         }
         // 一次决策中同一货对的预算、缺口与参考价相同。最终比价仍按每张单的实际件数走。
         let mut budgets:Vec<(crate::trade::GoodsPair,Vec<Terms>)>=Vec::new();
         let related=|give:crate::index::Good,want:crate::index::Good|self.products.medium[want.0]&&!self.products.medium[give.0]
             &&(needs.iter().any(|&(i,_)|self.nutrition_at(i,self.products.name(give))>0)
-                ||self.recall.market==Some(self.location)&&(self.wants(give)>0||materials.iter().any(|(g,_)|*g==give)));
+                ||self.recall.market==Some(self.location)&&(self.wants(give)>0||materials.iter().any(|(g,_)|*g==give))
+                ||resale&&self.restock(give,want).is_some());
         let eligible=|o:&Quote<'_>|!o.mine&&!o.busy&&related(o.goods.give,o.goods.want);
         let compare=|a:&Quote<'_>,b:&Quote<'_>|a.reply.cmp(&b.reply)
             .then((i128::from(a.want_qty)*i128::from(b.qty)).cmp(&(i128::from(b.want_qty)*i128::from(a.qty))))
@@ -536,6 +598,7 @@ impl Belief<'_>{
             }
             let (_,batch,wallet)=payment.unwrap();
             let Some((key,lot))=batch else{continue;};
+            if resale&&self.resells(o,wallet)&&o.cannot().is_none(){return self.selection(o,None);}
             let budget=budgets.iter().position(|(pair,_)|*pair==o.goods).unwrap_or_else(||{
                 budgets.push((o.goods,self.buy_terms(needs,o,wallet,&materials)));
                 budgets.len()-1
