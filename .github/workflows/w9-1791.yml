@@ -6,43 +6,70 @@ permissions:
   contents: read
 env:
   BASE: bcd10fda9300ad3e62707625d6d3438f5aeccda8
-  FIX: 6fee3c0588f8332d1c4ef3d60a5984e2b49bd347
+  FIX: 4e3f608fdab9f32ec9ccf7f4c65f3f46f920f0e7
 defaults:
   run:
     shell: bash
 jobs:
-  trace:
+  promise:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {seed: 0, ks: '9 11'}
-          - {seed: 7, ks: '1 4'}
+        seed: [0, 7, 3, 16]
+        side: [base, fix]
+        ks: ['0 1 2 3 4 5', '6 7 8 9 10 11']
+        exclude: [{seed: 0, side: base}, {seed: 7, side: base}]
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
       - uses: actions/checkout@v4
-        with: {ref: "${{ env.FIX }}", path: w}
-      - run: |
+        with: {ref: "${{ matrix.side == 'base' && env.BASE || env.FIX }}", path: w}
+      - name: 两条约定长跑，断言原样
+        run: |
           set -euo pipefail
           cd w/engine-rs
-          for f in trace none nudge; do python3 ../../h/.github/w9-1791/$f.py; done
+          python3 ../../h/.github/w9-1791/nudge.py
           cargo build --release --locked 2>&1 | tail -1
           bin=$(cargo test --release --locked --lib --no-run 2>&1 | grep -oE 'target/release[^)]*' | tail -1)
           python3 ../../h/.github/w9-1791/seed.py ${{ matrix.seed }}
-          mkdir ../../proof
-          printf '%s\n' ${{ matrix.ks }} | xargs -P 4 -I{} sh -c "EV_LODGE={} $bin residents_vary_payment_and_deadlines --nocapture > ../../proof/{}.log 2>&1 || true"
-      - uses: actions/upload-artifact@v4
-        with: {name: "fix-${{ matrix.seed }}", path: proof/}
+          T='residents_vary_payment_and_deadlines actual_recalled_sources_and_completed_deliveries'
+          for t in $T; do for k in ${{ matrix.ks }}; do echo "$t $k"; done; done |
+            xargs -P 4 -L 1 sh -c "EV_LODGE=\$1 $bin \$0 --show-output > ../../\$0.\$1.log 2>&1 || true"
+          for t in $T; do for k in ${{ matrix.ks }}; do
+            grep -aE -A1 '^PERTURB|^BREACH|^COMMISSIONS|panicked|^test result' ../../$t.$k.log | grep -avE '^--|^stack|^$' | cut -c1-700 | sed "s/^/ROW ${{ matrix.side }} ${{ matrix.seed }} $k ${t%%_*} /"
+          done; done
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+        side: [fix]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'base' && env.BASE || env.FIX }}", path: w}
+      - name: 十二种扰动各跑 140 天体检，缺盐超线只记录
+        run: |
+          set -euo pipefail
+          cd w/engine-rs
+          python3 ../../h/.github/w9-1791/health.py
+          cargo build --release --locked 2>&1 | tail -1
+          bin=$(cargo test --release --locked --lib --no-run 2>&1 | grep -oE 'target/release[^)]*' | tail -1)
+          python3 ../../h/.github/w9-1791/seed.py ${{ matrix.seed }}
+          seq 0 11 | xargs -P 4 -I{} sh -c "NUDGE={} $bin --nocapture --exact session::health::real_county_140_days > ../../{}.log 2>&1 || true"
+          for k in $(seq 0 11); do grep -aE -A1 '^(PERTURB|OVER|WEEKLY_NUTRITION|HEALTH day=(45|90|140)|NUTRITION |ECONOMY day=140|test result|thread .*panicked)' ../../$k.log | grep -avE '^--' | cut -c1-600 | sed "s/^/ROW ${{ matrix.side }} ${{ matrix.seed }} $k health /"; done
   speed:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2]
+        copy: [1]
     steps:
       - uses: actions/checkout@v4
         with: {ref: "${{ env.BASE }}", path: base}
