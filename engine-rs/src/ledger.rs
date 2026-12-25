@@ -1,4 +1,4 @@
-use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{IdAuthority,Merged,ShardId,Shards,SiteRevisions,Spread}};
+use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{IdAuthority,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread}};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::borrow::Cow;
@@ -169,7 +169,7 @@ const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardLedger>();};
 enum Consumed{Lot(Owner),Field(usize)}
 impl ShardLedger{
     // 单笔消耗在写入前完成全部核验，不需要复制整户财物来回滚。返回是否牵动器具装载。
-    fn consume(&mut self,c:&County,from:&Source,row:Consumed,resource:&str,qty:&i128,site:Option<Site>)->Result<bool,Refusal>{
+    fn consume(&mut self,c:&County,map:&ShardMap,from:&Source,row:Consumed,resource:&str,qty:&i128)->Result<bool,Refusal>{
         let total=self.outflow.get(resource).copied().unwrap_or(0).checked_add(*qty).ok_or(INVALID)?;
         let packing=match (from,row){
             (Source::Lot(name,key),Consumed::Lot(owner))=>{
@@ -177,19 +177,19 @@ impl ShardLedger{
                 let lot=row.get_mut(key).ok_or(DENIED)?;
                 if !lot.spendable || lot.resource!=*resource || lot.qty<*qty || (!lot.loose&&lot.qty!=*qty){return Err(DENIED);}
                 let packing=lot.good.is_none_or(|g|c.products.packing_input[g.0]);
+                self.site_revs.goods(lot.place.as_ref().and_then(|p|map.site(p)));
                 lot.qty-=*qty;
                 if lot.qty==0{
                     let lot=row.remove(key).unwrap();
                     self.lift(name,key,&lot);
                 }
-                self.site_revs.goods(site);
                 packing
             }
-            (Source::Field(_,stock),Consumed::Field(i))=>{
+            (Source::Field(unit,stock),Consumed::Field(i))=>{
                 let have=self.reserves[i].1.get_mut(stock).ok_or(UNKNOWN)?;
                 if *have<*qty{return Err(DENIED);}
                 *have-=*qty;
-                self.site_revs.reserve(site);
+                self.site_revs.reserve(map.site(unit));
                 false
             }
             _=>return Err(INVALID),
@@ -278,8 +278,8 @@ impl Ledger {
         for (key,dest,lot) in split{
             let (_,source)=self.lot_mut(id,&key).unwrap();
             source.qty-=1;
-            if source.qty==0{self.replace(slot,&key,None,&mut at);}
-            self.replace(slot,&dest,Some(lot),&mut at);
+            if source.qty==0{self.replace(slot,key,None,&mut at);}
+            self.replace(slot,dest,Some(lot),&mut at);
         }
         self.tidy(slot,true);
         self.changed(slot,&at,true);
@@ -362,10 +362,7 @@ impl Ledger {
         let owner=self.owner(name)?;
         self.shards.at(self.base(owner)).rows.get(owner)
     }
-    fn beside(&self,name:&str,key:&str)->Option<&Table<Lot>>{
-        let owner=self.owner(name)?;
-        Some(&self.shards.at(self.find(owner,key)?).rows[owner])
-    }
+    fn beside(&self,owner:Owner,key:&str)->Option<&Table<Lot>>{Some(&self.shards.at(self.find(owner,key)?).rows[owner])}
     fn stocks(&self,unit:&str)->Option<&Table<i128>>{self.units.get(unit).map(|&(s,i)|&self.shards.at(s).reserves[i].1)}
     fn stock_mut(&mut self,unit:&str,stock:&str)->Option<(ShardId,&mut i128)>{
         let &(s,i)=self.units.get(unit)?;
@@ -396,8 +393,12 @@ impl Ledger {
         let site=map.site(place);
         (site.map_or(ShardId(0),|s|map.at(s)),site)
     }
+    // 这一批若在账上，只会在哪一片。全户只在一片时不先探，由取用处判断有没有。
     fn find(&self,owner:Owner,key:&str)->Option<ShardId>{
-        self.owners.rows[owner.0 as usize].spread.iter().find(|&s|self.shards.at(s).rows[owner].contains_key(key))
+        let spread=&self.owners.rows[owner.0 as usize].spread;
+        let (first,rest)=spread.split();
+        if rest.is_empty(){return first;}
+        spread.iter().find(|&s|self.shards.at(s).rows[owner].contains_key(key))
     }
     fn lot_mut(&mut self,name:&str,key:&str)->Option<(ShardId,&mut Lot)>{
         let owner=self.owner(name)?;
@@ -405,18 +406,17 @@ impl Ledger {
         Some((s,self.shards.at_mut(s).rows.get_mut(owner)?.get_mut(key)?))
     }
     // 写入或撤去一批。落点不变时原地改，否则从旧片取出再放进新片，地面索引随之更新。
-    fn replace(&mut self,owner:Owner,key:&str,mut lot:Option<Lot>,at:&mut Vec<ShardId>){
-        if let Some(s)=self.find(owner,key){
-            note(at,s);
-            let site=|l:&Lot|l.place.as_ref().and_then(|p|self.shards.map().site(p));
-            let place=site(&self.shards.at(s).rows[owner][key]);
-            let shard=self.shards.at_mut(s);
-            shard.site_revs.goods(place);
+    fn replace(&mut self,owner:Owner,key:String,mut lot:Option<Lot>,at:&mut Vec<ShardId>){
+        if let Some(s)=self.find(owner,&key){
+            let (map,shard)=self.shards.with_map(s);
             let row=shard.rows.get_mut(owner).unwrap();
-            let old=row.get_mut(key).unwrap();
-            if let Some(new)=lot.take_if(|new|new.place==old.place){*old=new;return;}
-            let old=row.remove(key).unwrap();
-            shard.lift(&self.owners.names[owner.0 as usize],key,&old);
+            if let Some(old)=row.get_mut(&key){
+                note(at,s);
+                shard.site_revs.goods(old.place.as_ref().and_then(|p|map.site(p)));
+                if let Some(new)=lot.take_if(|new|new.place==old.place){*old=new;return;}
+                let old=row.remove(&key).unwrap();
+                shard.lift(&self.owners.names[owner.0 as usize],&key,&old);
+            }
         }
         let Some(lot)=lot else{return};
         let (s,site)=lot.place.as_ref().map_or_else(||(self.base(owner),None),|p|self.spot(p));
@@ -424,8 +424,8 @@ impl Ledger {
         self.open_row(owner,s);
         let shard=self.shards.at_mut(s);
         shard.site_revs.goods(site);
-        shard.lay(&self.owners.names[owner.0 as usize],key,&lot);
-        shard.rows.get_mut(owner).unwrap().insert(key.to_owned(),lot);
+        shard.lay(&self.owners.names[owner.0 as usize],&key,&lot);
+        shard.rows.get_mut(owner).unwrap().insert(key,lot);
     }
     fn open_row(&mut self,owner:Owner,s:ShardId){
         let rows=&mut self.shards.at_mut(s).rows;
@@ -777,11 +777,11 @@ impl Ledger {
         let heir=self.ensure_owner(corpse);
         let (mut from,mut to)=(vec![],vec![]);
         for (key,mut lot) in estate{
-            self.replace(slot,&key,None,&mut from);
+            self.replace(slot,key.clone(),None,&mut from);
             lot.owner=corpse.to_owned();
             lot.holding=None;
             lot.place.get_or_insert_with(||site.to_owned());
-            self.replace(heir,&key,Some(lot),&mut to);
+            self.replace(heir,key,Some(lot),&mut to);
         }
         self.tidy(slot,false);
         self.changed(slot,&from,true);
@@ -806,9 +806,9 @@ impl Ledger {
             *shard.production.entry(resource.into()).or_default()+=i128::from(balance)-have;
             if revived {
                 *shard.outflow.entry(resource.into()).or_default()+=balance as i128;
-                self.replace(slot,&key,None,&mut at);
+                self.replace(slot,key,None,&mut at);
             }else if balance>0 {
-                self.replace(slot,&key,Some(Lot{key:batch.into(),owner:owner.into(),purpose:purpose.into(),resource:resource.into(),
+                self.replace(slot,key,Some(Lot{key:batch.into(),owner:owner.into(),purpose:purpose.into(),resource:resource.into(),
                     good:c.products.id.get(resource).copied(),
                     qty:balance.into(),instance:None,holding:None,repairs:None,wear:None,spendable:true,loose:true,place:Some(site.into())}),&mut at);
             }
@@ -926,7 +926,7 @@ impl Ledger {
     fn fill_at(&self,c:&County,at:&str,lot:&Lot,cache:&mut Table<Vec<crate::index::Good>>){
         let mut vessels=Vec::new();
         let mut amounts=Vec::new();
-        for (key,l) in self.beside(&lot.owner,at).into_iter().flatten().filter(|(_,l)|l.place==lot.place){
+        for (key,l) in self.owner(&lot.owner).and_then(|owner|self.beside(owner,at)).into_iter().flatten().filter(|(_,l)|l.place==lot.place){
             let Some(g)=l.good else{continue};
             if l.spendable&&c.products.container[g.0]{vessels.push((key,l,g));}
             if c.products.contents[g.0]{
@@ -989,12 +989,12 @@ impl Ledger {
 
     // 盛量仍按原始容器顺序计算。各容器从同一张扣余表取货，不能重复使用前批。
     pub(crate) fn contents_batch(&self,c:&County,holder:&str,containers:&[(&str,i128)])->Result<Vec<Leg>,Refusal>{
-        if !self.has_account(holder){return Err(DENIED);}
+        let owner=self.owner(holder).filter(|o|!self.owners.rows[o.0 as usize].spread.is_empty()).ok_or(DENIED)?;
         let mut moves=vec![];
         let mut remaining=std::collections::BTreeMap::new();
         for &(key,count) in containers{
-            let row=self.beside(holder,key).ok_or(DENIED)?;
-            let lot=&row[key];
+            let row=self.beside(owner,key).ok_or(DENIED)?;
+            let lot=row.get(key).ok_or(DENIED)?;
             if !lot.spendable{continue;}
             let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{continue};
             if count<=0||count>lot.qty{return Err(DENIED);}
@@ -1129,20 +1129,20 @@ impl Ledger {
     fn settle(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
         if let (true,[Leg{from,resource,qty,to:None}])=(commit,legs){
             if *qty<=0{return Err(INVALID);}
-            let (s,row,site)=match from{
+            let (s,row)=match from{
                 Source::Lot(name,key)=>{
                     let owner=self.owner(name).ok_or(DENIED)?;
                     let s=self.find(owner,key).ok_or(DENIED)?;
-                    let site=self.shards.at(s).rows[owner][key].place.as_ref().and_then(|p|self.shards.map().site(p));
-                    (s,Consumed::Lot(owner),site)
+                    (s,Consumed::Lot(owner))
                 }
                 Source::Field(unit,_)=>{
                     let &(s,i)=self.units.get(unit).ok_or(UNKNOWN)?;
-                    (s,Consumed::Field(i),self.shards.map().site(unit))
+                    (s,Consumed::Field(i))
                 }
                 Source::Craft=>return Err(INVALID),
             };
-            let packing=self.shards.at_mut(s).consume(c,from,row,resource,qty,site)?;
+            let (map,shard)=self.shards.with_map(s);
+            let packing=shard.consume(c,map,from,row,resource,qty)?;
             match row{
                 Consumed::Lot(owner)=>{self.tidy(owner,false);self.changed(owner,&[s],packing);}
                 Consumed::Field(_)=>self.shards.at_mut(s).revision+=1,
@@ -1269,7 +1269,7 @@ impl Ledger {
         for (owner,edits) in changes {
             let slot=self.ensure_owner(owner);
             let mut at=Vec::new();
-            for (key,change) in edits{self.replace(slot,&key,change,&mut at);}
+            for (key,change) in edits{self.replace(slot,key,change,&mut at);}
             self.tidy(slot,false);
             self.changed(slot,&at,packing);
         }

@@ -14,6 +14,7 @@ struct Partition{
     site_to_shard:Vec<ShardId>,
     shard_sites:Vec<Vec<Site>>,
     shard_names:Vec<String>,
+    site_names:Vec<String>,
     // 地名，以及县外货仓等不是地点的户名所挂靠的地点。只查不遍历。
     sites:NameMap<String,Site>,
     anchors:NameMap<String,Site>,
@@ -61,7 +62,7 @@ impl ShardMap{
             let &site=sites.get(&place).ok_or_else(||format!("unknown anchor {name}"))?;
             Ok((name,site))
         }).collect::<Result<_,String>>()?;
-        Ok(Self(Arc::new(Partition{site_to_shard,shard_sites,shard_names,sites,anchors})))
+        Ok(Self(Arc::new(Partition{site_to_shard,shard_sites,shard_names,site_names:names.to_vec(),sites,anchors})))
     }
     pub(crate) fn len(&self)->usize{self.0.shard_names.len().max(1)}
     // 一片所辖的地点，供按片推进时取用。
@@ -72,6 +73,7 @@ impl ShardMap{
     pub(crate) fn at(&self,site:Site)->ShardId{self.0.site_to_shard.get(site.0).copied().unwrap_or(ShardId(0))}
     pub(crate) fn site(&self,name:&str)->Option<Site>{self.0.sites.get(name).copied()}
     pub(crate) fn of(&self,name:&str)->ShardId{self.site(name).map_or(ShardId(0),|site|self.at(site))}
+    pub(crate) fn name(&self,site:Site)->&String{&self.0.site_names[site.0]}
     pub(crate) fn anchor(&self,name:&str)->Option<Site>{self.0.anchors.get(name).copied()}
 }
 
@@ -114,6 +116,7 @@ impl<T> Shards<T>{
     pub(crate) fn iter(&self)->impl Iterator<Item=&T>{self.slots.iter().map(|s|s.as_ref().expect("shard on loan"))}
     pub(crate) fn iter_mut(&mut self)->impl Iterator<Item=&mut T>{self.slots.iter_mut().map(|s|s.as_mut().expect("shard on loan"))}
     pub(crate) fn drain(self)->impl Iterator<Item=T>{self.slots.into_iter().map(|s|s.expect("shard on loan"))}
+    pub(crate) fn with_map(&mut self,s:ShardId)->(&ShardMap,&mut T){(&self.map,self.slots[s.0 as usize].as_mut().expect("shard on loan"))}
     // 整片取走与放回，供按片推进时移交所有权。
     #[allow(dead_code)]
     pub(crate) fn take(&mut self,s:ShardId)->T{self.slots[s.0 as usize].take().expect("shard on loan")}
@@ -250,15 +253,18 @@ impl IdAuthority{
 #[derive(Default)]
 pub(crate) struct ShardState{
     due:BTreeMap<i64,Vec<Person>>,
+    // 日程里最早的时刻，没有日程即空。
+    soonest:Option<i64>,
     // 腾空的名单留着，下个时刻接着用，省去反复申请。
     spare:Vec<Vec<Person>>,
-    occupants:Table<BTreeSet<String>>,
+    occupants:BTreeMap<Site,BTreeSet<String>>,
     fields:Table<Progress>,
     dependent_dirty:BTreeSet<Person>,
 }
 impl ShardState{
     pub(crate) fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
     pub(crate) fn schedule(&mut self,i:Person,at:i64){
+        if self.soonest.is_none_or(|t|at<t){self.soonest=Some(at);}
         let spare=&mut self.spare;
         self.due.entry(at).or_insert_with(||spare.pop().unwrap_or_default()).push(i);
     }
@@ -266,18 +272,22 @@ impl ShardState{
         let batch=self.due.get_mut(&at).expect("scheduled time");
         let k=batch.iter().position(|&other|other==i).expect("scheduled actor");
         batch.swap_remove(k);
-        if batch.is_empty(){self.spare.extend(self.due.remove(&at));}
+        if batch.is_empty(){
+            self.spare.extend(self.due.remove(&at));
+            if self.soonest==Some(at){self.soonest=self.due.keys().next().copied();}
+        }
     }
+    pub(crate) fn soonest(&self)->Option<i64>{self.soonest}
     // 在场名单按人名升序，不按人物编号。
-    pub(crate) fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
-    pub(crate) fn enter(&mut self,site:&str,name:&str){
-        if let Some(here)=self.occupants.get_mut(site){if !here.contains(name){here.insert(name.to_owned());}}
-        else{self.occupants.insert(site.to_owned(),BTreeSet::from([name.to_owned()]));}
+    pub(crate) fn occupants(&self)->&BTreeMap<Site,BTreeSet<String>>{&self.occupants}
+    pub(crate) fn enter(&mut self,site:Site,name:&str){
+        let here=self.occupants.entry(site).or_default();
+        if !here.contains(name){here.insert(name.to_owned());}
     }
-    pub(crate) fn leave(&mut self,site:&str,name:&str){
-        let here=self.occupants.get_mut(site).unwrap();
+    pub(crate) fn leave(&mut self,site:Site,name:&str){
+        let here=self.occupants.get_mut(&site).unwrap();
         here.remove(name);
-        if here.is_empty(){self.occupants.remove(site);}
+        if here.is_empty(){self.occupants.remove(&site);}
     }
     pub(crate) fn dependent(&self)->&BTreeSet<Person>{&self.dependent_dirty}
     pub(crate) fn depend(&mut self,i:Person){self.dependent_dirty.insert(i);}
@@ -288,6 +298,7 @@ impl ShardState{
     // 重建人物索引时只清派生的三张表，地块进度是权威状态，原样留下。
     pub(crate) fn clear_people(&mut self){
         self.due.clear();
+        self.soonest=None;
         self.occupants.clear();
         self.dependent_dirty.clear();
     }

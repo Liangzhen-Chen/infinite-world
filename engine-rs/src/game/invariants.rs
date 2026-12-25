@@ -161,7 +161,8 @@ impl Game{
         }
         if self.shards.iter().enumerate().any(|(k,s)|{
             let away=|site:Option<Site>|site.is_none_or(|site|self.shards.map().at(site)!=ShardId(k as u32));
-            s.occupants().keys().chain(s.fields().keys()).any(|name|away(self.shards.map().site(name)))
+            s.soonest()!=s.due().keys().next().copied()||s.occupants().keys().any(|&site|away(Some(site)))
+                ||s.fields().keys().any(|name|away(self.shards.map().site(name)))
                 ||s.due().values().flatten().chain(s.dependent()).any(|&i|away(Some(self.actors[i].location)))
         }){return Err("state shards".into());}
         if let Some(i)=self.actors.ids().find(|&i|!self.ledger.stands_at(self.actors.name(i),self.actors[i].location)){
@@ -265,9 +266,9 @@ mod tests{
         game.home_shard(i).depend(i);
         assert_eq!(game.verify_invariants(&c).unwrap_err(),"dependent crafts");
         assert!(game.home_shard(i).release(i));
-        game.home_shard(i).leave(&site,buyer);
+        game.home_shard(i).leave(c.shard_map.site(&site).unwrap(),buyer);
         assert_eq!(game.verify_invariants(&c).unwrap_err(),"occupants");
-        game.home_shard(i).enter(&site,buyer);
+        game.home_shard(i).enter(c.shard_map.site(&site).unwrap(),buyer);
         game.actors[i].lost=true;
         assert!(game.verify_invariants(&c).unwrap_err().contains("inactive actor"));
         game.actors[i].lost=false;

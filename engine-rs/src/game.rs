@@ -19,7 +19,7 @@ mod scale_bench;
 pub(crate) use obligation::ShardObligations;
 
 use crate::index::{Person,Population,Site,Whom};
-use crate::shard::{Merged,ShardId,ShardState,Shards};
+use crate::shard::{ShardId,ShardState,Shards};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
@@ -370,9 +370,14 @@ impl Game {
     fn shard_of(&self,i:Person)->ShardId{self.shards.map().at(self.actors[i].location)}
     // 在场名单按人名升序，不按人物编号。
     pub(crate) fn people_at<'a>(&'a self,site:&str)->impl Iterator<Item=&'a String>+use<'a>{
-        self.shards.at(self.shards.map().of(site)).occupants().get(site).into_iter().flatten()
+        let map=self.shards.map();
+        map.site(site).and_then(|site|self.shards.at(map.at(site)).occupants().get(&site)).into_iter().flatten()
     }
-    fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{Merged::of(self.shards.iter().map(|s|s.occupants().iter()))}
+    fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{
+        let mut all:Vec<_>=self.shards.iter().flat_map(|s|s.occupants()).map(|(&site,here)|(self.shards.map().name(site),here)).collect();
+        all.sort_unstable_by_key(|r|r.0);
+        all.into_iter()
+    }
     // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。进场时随身货跟到所在的片。
     fn enter(&mut self,i:Person){
         self.appear(i);
@@ -380,11 +385,11 @@ impl Game {
     }
     fn appear(&mut self,i:Person){
         let s=self.shard_of(i);
-        self.shards.at_mut(s).enter(&self.actors[i].site,self.actors.name(i));
+        self.shards.at_mut(s).enter(self.actors[i].location,self.actors.name(i));
     }
     fn leave(&mut self,i:Person){
         let s=self.shard_of(i);
-        self.shards.at_mut(s).leave(&self.actors[i].site,self.actors.name(i));
+        self.shards.at_mut(s).leave(self.actors[i].location,self.actors.name(i));
     }
     // 跨片落位时，已登记的日程与做工登记一起搬走。
     fn migrate(&mut self,i:Person,to:ShardId){
@@ -399,10 +404,10 @@ impl Game {
     }
     // 各片的日程，片内按时刻升序。同刻各人的先后由调度另排。
     pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.shards.iter().flat_map(|s|s.due().iter()).map(|(&at,batch)|(at,batch.as_slice()))}
-    pub(crate) fn next_due(&self)->Option<i64>{self.shards.iter().filter_map(|s|s.due().keys().next().copied()).min()}
+    pub(crate) fn next_due(&self)->Option<i64>{self.shards.iter().filter_map(|s|s.soonest()).min()}
     pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+use<>{
         let mut all=Vec::new();
-        for s in self.shards.iter(){
+        for s in self.shards.iter().filter(|s|s.soonest().is_some_and(|t|t<=now)){
             for (_,batch) in s.due().iter().take_while(|(&at,_)|at<=now){all.extend_from_slice(batch);}
         }
         all.into_iter()
