@@ -73,6 +73,8 @@ fn illegal_ranges_are_refused_before_any_arithmetic(){
     names(&e,&["grid.cellM","expected positive number, found 0"]);
     let e=world.refuse(GRID,|d|*rule_value(d,"regionCellM")=json!(-100),genesis);
     names(&e,&["grid.regionCellM","expected positive number, found -100"]);
+    let e=world.refuse("rules/tables/worldgen.json",|d|*rule_value(d,"genesisMinute")=json!(i64::MAX),genesis);
+    names(&e,&["gen.genesisMinute","expected integer within range"]);
     let e=world.refuse(ITEM,|d|d["rows"]["item_oats"]["massKg"]=json!(1e60),genesis);
     names(&e,&["item_oats","massKg","out of fixed point range"]);
     let e=world.refuse(VOCAB,|d|d["families"]["body_need"]["entries"]["bneed_reserve"]["needRatio"]=json!(0),genesis);
@@ -91,7 +93,7 @@ fn baking_refuses_coordinates_outside_the_grid(){
     let world=Copy::new("bake");
     let bake=|root:&Path|Day0::grid(root,Path::new("--check"));
     let e=world.refuse(PLACE,|d|d["rows"]["bld_well_bs"]["anchor"]["x"]=json!(i64::MAX),bake);
-    names(&e,&["place.bld_well_bs","anchor","building outside grid"]);
+    names(&e,&["place.bld_well_bs","anchor","x","integer within range"]);
     let e=world.refuse(PLACE,|d|d["rows"]["bld_well_bs"]["anchor"]["x"]=json!(900_000_000),bake);
     names(&e,&["place.bld_well_bs","anchor","building outside grid"]);
 }
@@ -130,7 +132,7 @@ fn public_readers_return_errors_for_every_wrong_type(){
         assert_eq!(text(&v).is_ok(),v.is_string());
         assert!(points(&v).is_err(),"{v}");
     }
-    assert!(int(&json!(1.5)).is_err()&&points(&json!([])).is_err());
+    assert!(int(&json!(1.5)).is_err()&&int(&json!(i64::MIN)).is_err()&&points(&json!([])).is_err());
     // 期望值按一万分之一与一亿分之一两档精度手算。
     for (raw,coarse,exact) in [("1.5",15_000,150_000_000),("-0.25",-2_500,-25_000_000),("2e3",20_000_000,200_000_000_000),("12.5e-1",12_500,125_000_000)]{
         let v:Value=serde_json::from_str(raw).unwrap();

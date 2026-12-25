@@ -292,7 +292,7 @@ impl World<'_>{
         space.field("box",|b|{
             let [x,y,w,h]=[b.int("x0")?,b.int("y0")?,b.int("cellsX")?,b.int("cellsY")?];
             ensure(w>0&&h>0,format_args!("expected positive cellsX and cellsY, found {w} and {h}"))?;
-            ensure(x.checked_add(w).is_some()&&y.checked_add(h).is_some()&&w.checked_mul(h).is_some(),"extent out of range")?;
+            for n in [x,y,w,h]{i32::try_from(n).at(format_args!("cell index out of range {n}"))?;}
             Ok([x,y,w,h])
         }).at("place.gridSpaces")
     }

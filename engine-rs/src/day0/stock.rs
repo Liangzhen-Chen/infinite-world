@@ -185,7 +185,8 @@ impl World<'_>{
             let d=days.checked_mul(self.scale).ok_or_else(||format!("pantry.{item}: days out of range"))?;
             let lo=p["daysMin"].as_i64().unwrap_or(days).checked_mul(self.scale).ok_or_else(||format!("pantry.{item}: daysMin out of range"))?;
             let drawn=if max||lo==d{d}else{self.uniform("provision",&format!("{owner}|{item}"),"pantry_days",lo,d).at(format_args!("pantry.{item}: daysMin"))?};
-            add(&mut out,c.resource(item)?,(count(item,days)?*drawn+d-1)/d);
+            let full=count(item,days)?.checked_mul(drawn).and_then(|n|n.checked_add(d-1)).ok_or_else(||format!("pantry.{item}: days out of range"))?;
+            add(&mut out,c.resource(item)?,full/d);
         }
         Ok(out)
     }

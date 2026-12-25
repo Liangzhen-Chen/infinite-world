@@ -11,9 +11,15 @@ fn want<T>(v:&Value,got:Option<T>,kind:&str)->Result<T,Error>{
 pub(super) fn obj(v:&Value)->Result<&Object,Error>{want(v,v.as_object(),"object")}
 pub(super) fn list(v:&Value)->Result<&[Value],Error>{want(v,v.as_array().map(Vec::as_slice),"array")}
 pub(super) fn text(v:&Value)->Result<&str,Error>{want(v,v.as_str(),"identifier")}
-pub(super) fn int(v:&Value)->Result<i64,Error>{want(v,v.as_i64(),"integer")}
+// 读入的数留足整数上限的余量，数十项相加仍不溢出。乘除另由 ratio 逐次核对。
+const LIMIT:i64=100_000_000_000_000_000;
+fn bounded(n:i64)->Option<i64>{(-LIMIT..=LIMIT).contains(&n).then_some(n)}
+pub(super) fn int(v:&Value)->Result<i64,Error>{
+    want(v,v.as_i64(),"integer").and_then(|n|want(v,bounded(n),"integer within range"))
+}
 fn decimal(v:&Value,scale:i64)->Result<i64,Error>{
-    try_fixed(v,scale).map_err(|e|format!("{e}, found {}",v.to_string().chars().take(60).collect::<String>()).into())
+    try_fixed(v,scale).and_then(|n|bounded(n).ok_or("number out of fixed point range"))
+        .map_err(|e|format!("{e}, found {}",v.to_string().chars().take(60).collect::<String>()).into())
 }
 pub(super) fn fixed(v:&Value)->Result<i64,Error>{decimal(v,UNIT.isqrt())}
 pub(super) fn fine(v:&Value)->Result<i64,Error>{decimal(v,UNIT)}
@@ -94,7 +100,9 @@ impl<'a> World<'a>{
         ensure(minute>0,"_units.minute: expected positive integer")?;
         let day=day/minute;
         let read=|table:&str,key:&str|int(rule(rules,table,key)?).at(format_args!("{table}.{key}"));
-        let seed=read("gen","worldSeed")?;
+        // 种子只进摘要，不参与运算，任何整数都可用。
+        let seed=rule(rules,"gen","worldSeed")?;
+        let seed=want(seed,seed.as_i64(),"integer").at("gen.worldSeed")?;
         let at=read("gen","genesisMinute")?;
         let digits=read("kernelConstants","prngHexDigits")? as usize;
         let scale=read("kernelConstants","SCALE")?;
@@ -210,7 +218,8 @@ impl<'a> World<'a>{
                         sp.fixed("maturityYears").at(format_args!("species.{species}"))?)?
                 };
             let [n,d]=self.ages(years)?;
-            person["birthMinute"]=json!(self.at-((d as i128*self.scale as i128+n as i128-1)/n as i128) as i64);
+            let age=i64::try_from((d as i128*self.scale as i128+n as i128-1)/n as i128).at("startAgeYears")?;
+            person["birthMinute"]=json!(self.at.checked_sub(age).ok_or("startAgeYears: out of range")?);
         }
         person["species"]=json!(species);
         Ok(person)
