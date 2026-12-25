@@ -193,32 +193,33 @@ impl Body {
 
     // 一个需要达到上限以后才会驱动下一级，闹钟也要算上这段时间。
     pub fn alarm(&self, day: i64, asleep: bool, include_feeling: bool) -> Option<i64> {
-        self.next_mark(day,asleep,include_feeling,false)
+        self.next_mark(day,asleep,!include_feeling,|n,v|n.marks.iter().copied().chain(n.feel.filter(|_|include_feeling)).filter(|&m|m>v).min())
     }
 
     // 共用时钟时，日常作业只因队友进入危险档而停手。沿溢出链继续看守下游的致死线。
     pub(crate) fn crisis(&self,day:i64,asleep:bool)->Option<i64>{
-        self.next_mark(day,asleep,false,true)
+        self.next_mark(day,asleep,true,|n,v|n.revive.into_iter().chain(n.lethal).filter(|&m|m>v).min())
     }
 
-    fn next_mark(&self,day:i64,asleep:bool,include_feeling:bool,crisis:bool)->Option<i64>{
+    // 从此刻起不吃不喝，一直醒着或一直睡着，还能活多久。
+    pub(crate) fn lifetime(&self,day:i64,asleep:bool)->Option<i64>{
+        self.next_mark(day,asleep,true,|n,v|n.lethal.filter(|&m|m>v))
+    }
+
+    // follow 时，本条没有要等的线就沿溢出链往下级看。只认本条的感知点与登记档的是自主 nextWake。
+    fn next_mark(&self,day:i64,asleep:bool,follow:bool,mark:impl Fn(&Need,i64)->Option<i64>)->Option<i64>{
         let mut alarm = None;
         for start in &self.needs {
             let mut n = start;
             let mut rate = if asleep { n.asleep } else { n.awake };
             let mut lead = 0;
             while rate > 0 {
-                let next=if crisis{
-                    n.revive.into_iter().chain(n.lethal).filter(|&v|v>n.severity).min()
-                }else{
-                    n.marks.iter().copied().chain(n.feel.filter(|_|include_feeling)).filter(|&v|v>n.severity).min()
-                };
-                if let Some(mark)=next{
+                if let Some(mark)=mark(n,n.severity){
                     let delay = lead + until(mark - n.severity, rate, day);
                     alarm = Some(alarm.map_or(delay, |a: i64| a.min(delay)));
                     break;
                 }
-                if include_feeling{break;} // 自主 nextWake 只认本条的感知点与登记档。
+                if !follow{break;}
                 let Some(next) = self.needs.iter().find(|v| Some(&v.id) == n.overflow.as_ref()) else { break };
                 lead += until(UNIT - n.severity, rate, day);
                 rate = ratio(ratio(rate, n.reserve, UNIT), UNIT, next.reserve);

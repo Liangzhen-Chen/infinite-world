@@ -22,6 +22,20 @@ pub(super) fn free(v:&SubjectiveView<'_>,items:&crate::index::Roster<Item>,r:&Re
     room.max(0)
 }
 
+impl<'a> Belief<'a>{
+    // 眼前能取的一份按背得走的量收小。工时随件数减少。
+    pub(super) fn draws<'b>(&'b self)->Result<impl Iterator<Item=(Draw<'a>,i64,&'a str,i64)>+use<'a,'b>,Refusal>{
+        Ok(self.harvest()?.iter().filter_map(|&(mut draw,time,product,qty)|{
+            if !self.products.vessel[self.products.id[product].0]{return Some((draw,time,product,qty));}
+            let kept=self.haul(product,0,qty.into()) as i64;
+            if kept<=0{return None;}
+            draw.asked=kept;
+            let mass=i128::from(self.items[product].mass);
+            Some((draw,ceiling(i128::from(kept)*mass,self.parameters.methods[draw.method].rate),product,kept))
+        }))
+    }
+}
+
 impl Belief<'_>{
     pub(super) fn spare(&self,name:&str)->i128{
         let v=&self.view;
@@ -30,6 +44,32 @@ impl Belief<'_>{
         if mass<=0{return 0;}
         let max=ceiling(v.motion.capacity as i128,mass) as i128+1;
         v.motion.unslowed(&self.parameters.speed,self.scale,self.carried_mass(),mass,max)
+    }
+
+    // 装得下不等于背得走。越重越慢，多装的到某一点就补不回慢下来的工夫。
+    // 在还装得下的 room 件里，取走同一段路时单位时间送到最多的件数，背不动就是零。
+    // 步速随负重逐段线性，最优点只会落在各段两端或段内顶点。
+    pub(super) fn haul(&self,name:&str,tare:i64,room:i128)->i128{
+        let piece=i128::from(self.items[name].mass);
+        if room<=0||piece<=0{return room.max(0);}
+        let v=&self.view;
+        let held=v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.resource==name).map(|(_,l)|l.qty).sum::<i128>();
+        let base=self.carried_mass()+i128::from(tare);
+        let points=&self.parameters.speed;
+        let heavy=|load:i64|i128::from(load)*i128::from(v.motion.capacity)/i128::from(self.scale);
+        let mut tries=vec![0,room];
+        for w in points.windows(2){
+            let (from,to)=(heavy(w[0][0]),heavy(w[1][0]));
+            let (fast,drop)=(i128::from(w[0][1]),i128::from(w[0][1]-w[1][1]));
+            tries.push((from-base)/piece);
+            if drop>0{
+                let top=(fast*(to-from)+drop*(from-base-piece*held))/(2*drop*piece);
+                tries.push(top.clamp((from-base)/piece,(to-base)/piece));
+            }
+        }
+        tries.into_iter().filter(|q|(0..=room).contains(q))
+            .max_by_key(|&q|((held+q)*i128::from(v.motion.speed(points,self.scale,base+q*piece)),q))
+            .filter(|&q|v.motion.speed(points,self.scale,base+q*piece)>0).unwrap_or(0)
     }
 
     fn memory_at(&self,site:Site,index:usize)->Option<&Experience>{
@@ -82,12 +122,14 @@ impl Belief<'_>{
         let mut best=None;
         let mut compare=|vessel:Option<(&String,&crate::ledger::Lot,&Item)>|{
             for &(t,name,won,trials,meal,benefit,piece,draw,room) in &options{
-                let (extra,spare)=if let Some((_,_,it))=vessel{
+                let (extra,tare,spare)=if let Some((_,_,it))=vessel{
                     let more=holds(it,name);
                     // 盛不了的带法比直接走多花一步，又不计随身余量，必输。
                     if !draw||more<=0{continue;}
-                    (self.parameters.stow_minutes,room+more)
-                }else{(0,room)};
+                    (self.parameters.stow_minutes,it.mass,room+more)
+                }else{(0,0,room)};
+                // 多带一只罐，只有连罐带水仍背得走的那部分才算多得。
+                let spare=if self.products.needs_vessel(name){self.haul(name,tare,spare)}else{spare};
                 let cost=extra+t.minutes+meal+i64::from(spare>0);
                 Choice::select(&mut best,(benefit as i128+piece as i128*spare)*(won+1) as i128,
                     cost as i128*(trials+2) as i128*left as i128,||{
@@ -168,8 +210,8 @@ impl Belief<'_>{
             if let Some(&(i,_))=match self.filled(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|&&(i,g)|self.available_vessel(i)&&piece(self.products.name(g))>0){
                 return Some(pick(i));
             }
-            if let Some((a,time,_,_))=match self.harvest(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|(_,_,r,_)|piece(r)>0){
-                return Some(Plan::Start((*a).into(),*time));
+            if let Some((a,time,_,_))=match self.draws(){Ok(rows)=>rows,Err(_)=>return None}.find(|(_,_,r,_)|piece(r)>0){
+                return Some(Plan::Start(a.into(),time));
             }
             let near=|t:&Trip<'_>|(t.minutes<trip||self.local_town.is_some()&&t.town==self.local_town)&&
                 (t.common||self.memories.iter().any(|m|m.site==t.site&&v.body.needs[m.need].id==n.id&&m.seen.fresh(self.parameters,v.minute)));

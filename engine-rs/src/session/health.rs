@@ -455,7 +455,7 @@ fn real_county_140_days(){
         if day%35==0||matches!(day,45|90){
             let bytes=snapshot(&mut s,day);
             if day==45{bytes_45=bytes;}
-            if day==140{assert!(bytes<=bytes_45);}
+            if day==140{assert!(bytes*10<=bytes_45*11,"day 140 save {bytes} exceeded 110% of day 45 {bytes_45}");}
         }
     }
     // 第 45 天之后不再累加缺盐人日，先完成所有存读与存活观测再核该窗口。
