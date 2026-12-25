@@ -84,7 +84,7 @@ impl Session {
             if t.route.and_then(|i|c.routes.get(i)).is_none_or(|r|now<r.arrival(c,c.at)){return Err(CORRUPT);}
             visitors+=1;
         }
-        if point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
+        if *point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
             ||visitors>c.expected_visitors(now)
             ||point.actors().len()<c.residents.len()+usize::from(birth.is_some())+visitors
             ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}

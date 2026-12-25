@@ -1,4 +1,4 @@
-use crate::{body::Table, data::{County,Source},game::Actor};
+use crate::{body::Table, data::{County,Source},game::Actor,ledger::Refusal,shard::{ShardActors,ShardId,ShardMap,Shards,CROSS_CLUSTER_VIOLATION}};
 use serde::{ser::SerializeMap,Serialize,Serializer};
 use std::ops::{Index,IndexMut};
 use std::{collections::HashMap,hash::{BuildHasherDefault,Hasher},sync::Arc};
@@ -91,36 +91,123 @@ pub struct Site(pub usize);
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Serialize,Debug,serde::Deserialize)]
 pub struct Tap(pub usize);
 
+// 全县名册。各外壳共用一份只读，没有外壳在外时才改得动。
 #[derive(Default)]
-pub struct Population{
-    rows:Vec<Actor>,
+struct PopulationIndex{
     // 全引擎唯一的人名表。调度时整份借出，只加一次引用计数。
     names:Arc<Vec<String>>,
     // 反查表只按名取值。编号和所有遍历顺序仍取自排序后的 names。
     lookup:NameMap<String,Person>,
+    person_shard:Vec<ShardId>,
     // 读入的编号不是从零起逐一相连。
     misplaced:bool,
 }
+#[derive(Default)]
+pub struct Population{
+    index:Arc<PopulationIndex>,
+    // 人物本体按所在地点归片。外壳里只有自己那几片。
+    shards:Shards<ShardActors>,
+    // 名册被共用期间的跨片落位，依次为谁、从哪片、到哪片。查人先看这里，外壳全部归还后写回名册。
+    local_shard_moves:Vec<(Person,ShardId,ShardId)>,
+    // 开启后，片内也只许动用当前簇所辖地点上的人。
+    strict_isolation:bool,
+    active_cluster_sites:Option<Arc<[bool]>>,
+}
 impl Population{
-    pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.rows.len()).map(Person)}
-    pub fn is_empty(&self)->bool{self.rows.is_empty()}
-    pub fn len(&self)->usize{self.rows.len()}
-    pub fn names(&self)->&Arc<Vec<String>>{&self.names}
+    pub(crate) fn open(map:ShardMap)->Self{Self{shards:Shards::open(map),..Self::default()}}
+    pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.len()).map(Person)}
+    pub fn is_empty(&self)->bool{self.len()==0}
+    pub fn len(&self)->usize{self.index.names.len()}
+    pub fn names(&self)->&Arc<Vec<String>>{&self.index.names}
     pub fn contains(&self,id:&str)->bool{self.locate(id).is_some()}
     pub(crate) fn append(&mut self,name:String,row:Actor){
-        assert!(self.lookup.insert(name.clone(),Person(self.rows.len())).is_none());
-        Arc::make_mut(&mut self.names).push(name);
-        self.rows.push(row);
+        let index=Arc::get_mut(&mut self.index).expect("person added while a shell is out");
+        let (i,s)=(Person(index.names.len()),self.shards.map().at(row.location()));
+        assert!(index.lookup.insert(name.clone(),i).is_none());
+        Arc::make_mut(&mut index.names).push(name);
+        index.person_shard.push(s);
+        self.shards.at_mut(s).insert(i,row);
     }
-    fn locate(&self,name:&str)->Option<Person>{self.lookup.get(name).copied()}
-    pub fn find(&self,id:&str)->Option<&Actor>{self.rows.get(self.locate(id)?.0)}
-    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{
-        let p=self.locate(id)?;
-        self.rows.get_mut(p.0)
-    }
+    fn locate(&self,name:&str)->Option<Person>{self.index.lookup.get(name).copied()}
+    pub fn find(&self,id:&str)->Option<&Actor>{self.locate(id).map(|i|&self[i])}
+    pub fn get_mut(&mut self,id:&str)->Option<&mut Actor>{self.locate(id).map(|i|&mut self[i])}
     pub fn id(&self,id:&str)->Person{self.locate(id).expect("unknown actor")}
-    pub fn name(&self,id:Person)->&str{&self.names[id.0]}
+    pub fn name(&self,id:Person)->&str{&self.index.names[id.0]}
 }
+// 归片、移交与越界核验。
+impl Population{
+    #[inline]
+    pub(crate) fn shard_of(&self,i:Person)->ShardId{
+        if !self.local_shard_moves.is_empty(){
+            if let Some(&(_,_,to))=self.local_shard_moves.iter().rev().find(|m|m.0==i){return to;}
+        }
+        self.index.person_shard[i.0]
+    }
+    #[inline]
+    fn active(&self,a:&Actor)->bool{
+        !self.strict_isolation||self.active_cluster_sites.as_ref().is_none_or(|sites|sites[a.location().0])
+    }
+    #[inline]
+    pub(crate) fn try_actor(&self,i:Person)->Result<&Actor,Refusal>{
+        let found=self.shards.get(self.shard_of(i)).and_then(|s|s.get(&i)).filter(|a|self.active(a));
+        debug_assert!(found.is_some(),"{CROSS_CLUSTER_VIOLATION} {}",self.name(i));
+        found.ok_or(CROSS_CLUSTER_VIOLATION)
+    }
+    #[inline]
+    pub(crate) fn try_actor_mut(&mut self,i:Person)->Result<&mut Actor,Refusal>{
+        if self.strict_isolation{self.try_actor(i)?;}
+        let s=self.shard_of(i);
+        let found=self.shards.get_mut(s).and_then(|s|s.get_mut(&i));
+        debug_assert!(found.is_some(),"{CROSS_CLUSTER_VIOLATION} {}",self.index.names[i.0]);
+        found.ok_or(CROSS_CLUSTER_VIOLATION)
+    }
+    // 人跨片落位的唯一入口。先认准去处，再搬人。
+    pub(crate) fn move_actor_shard(&mut self,i:Person,from:ShardId,to:ShardId){
+        if from==to{return;}
+        assert!(self.shards.get(to).is_some(),"{CROSS_CLUSTER_VIOLATION} {to:?}");
+        let actor=self.shards.at_mut(from).remove(&i).expect("person in shard");
+        self.shards.at_mut(to).insert(i,actor);
+        self.local_shard_moves.push((i,from,to));
+        self.enroll();
+    }
+    // 名册无人共用时，把攒下的落位依次写回。
+    fn enroll(&mut self){
+        let Some(index)=Arc::get_mut(&mut self.index) else{return};
+        for (i,from,to) in self.local_shard_moves.drain(..){
+            assert_eq!(std::mem::replace(&mut index.person_shard[i.0],to),from,"person shard");
+        }
+    }
+    // 读入的人先都在一片，拿到划分后各归其位。
+    pub(crate) fn settle(&mut self,map:ShardMap){
+        let old=std::mem::replace(&mut self.shards,Shards::open(map));
+        let index=Arc::get_mut(&mut self.index).expect("settled while a shell is out");
+        for (i,actor) in old.drain().flatten(){
+            let s=self.shards.map().at(actor.location());
+            index.person_shard[i.0]=s;
+            self.shards.at_mut(s).insert(i,actor);
+        }
+    }
+    pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
+        assert!(self.local_shard_moves.is_empty(),"unsettled moves");
+        Self{index:self.index.clone(),shards:self.shards.lend(shards),strict_isolation:strict,..Self::default()}
+    }
+    pub(crate) fn reclaim(&mut self,shell:Self,shards:&[ShardId]){
+        let Self{index,shards:mut held,local_shard_moves,..}=shell;
+        drop(index);
+        for &s in shards{self.shards.restore(s,held.take(s));}
+        self.local_shard_moves.extend(local_shard_moves);
+        self.enroll();
+    }
+    pub(crate) fn all_home(&self)->bool{self.shards.all_home()}
+    // 换到同一外壳里的下一簇。
+    #[cfg(test)]
+    pub(crate) fn activate(&mut self,sites:Arc<[bool]>){self.active_cluster_sites=Some(sites);}
+    #[cfg(test)]
+    pub(crate) fn moves(&self)->&[(Person,ShardId,ShardId)]{&self.local_shard_moves}
+}
+#[cold]
+#[inline(never)]
+fn foreign(why:Refusal,i:Person)->!{panic!("{why} {i:?}")}
 // 已经认定的一个人。编号与名字一起传，后面取本人记录不再按名反查。只由人员表发出。
 #[derive(Copy,Clone)]
 pub struct Who<'a>{i:Person,name:&'a str}
@@ -165,28 +252,42 @@ impl Population{
     pub(crate) fn from_indexed(mut rows:Vec<(Person,String,Actor)>)->Self{
         rows.sort_by_key(|row|row.0);
         let slots=rows.iter().enumerate().all(|(i,row)|row.0.0==i);
-        let (names,rows):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
+        let (names,actors):(Vec<_>,Vec<_>)=rows.into_iter().map(|(_,name,actor)|(name,actor)).unzip();
         let lookup:NameMap<_,_>=names.iter().enumerate().map(|(i,n)|(n.clone(),Person(i))).collect();
         let misplaced=!slots||lookup.len()!=names.len();
-        Self{names:Arc::new(names),rows,lookup,misplaced}
+        let person_shard=vec![ShardId(0);names.len()];
+        let mut out=Self{index:Arc::new(PopulationIndex{names:Arc::new(names),lookup,person_shard,misplaced}),..Self::default()};
+        *out.shards.at_mut(ShardId(0))=actors.into_iter().enumerate().map(|(i,a)|(Person(i),a)).collect();
+        out
     }
-    pub(crate) fn misplaced(&self)->bool{self.misplaced}
+    // 编号错乱，或有人不在所在地点的那一片，或名册与本体对不上。
+    pub(crate) fn misplaced(&self)->bool{
+        self.index.misplaced||self.shards.iter().map(ShardActors::len).sum::<usize>()!=self.len()||
+            self.shards.iter().enumerate().any(|(k,s)|s.iter().any(|(&i,a)|{
+                let here=ShardId(k as u32);
+                self.shard_of(i)!=here||self.shards.map().at(a.location())!=here
+            }))
+    }
 }
 // 分片线程共读人员表。混入单线程缓存时，这里编不过。
 const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Population>();};
 impl Index<Person> for Population{
     type Output=Actor;
-    fn index(&self,i:Person)->&Actor{&self.rows[i.0]}
+    #[inline]
+    fn index(&self,i:Person)->&Actor{self.try_actor(i).unwrap_or_else(|why|foreign(why,i))}
 }
 impl IndexMut<Person> for Population{
-    fn index_mut(&mut self,i:Person)->&mut Actor{&mut self.rows[i.0]}
+    #[inline]
+    fn index_mut(&mut self,i:Person)->&mut Actor{self.try_actor_mut(i).unwrap_or_else(|why|foreign(why,i))}
 }
 impl Index<Who<'_>> for Population{
     type Output=Actor;
-    fn index(&self,who:Who<'_>)->&Actor{&self.rows[who.i.0]}
+    #[inline]
+    fn index(&self,who:Who<'_>)->&Actor{&self[who.i]}
 }
 impl IndexMut<Who<'_>> for Population{
-    fn index_mut(&mut self,who:Who<'_>)->&mut Actor{&mut self.rows[who.i.0]}
+    #[inline]
+    fn index_mut(&mut self,who:Who<'_>)->&mut Actor{&mut self[who.i]}
 }
 impl Index<&str> for Population{
     type Output=Actor;
@@ -199,7 +300,7 @@ impl Index<&String> for Population{
 // 查档与诊断用的 JSON 以姓名为键，编号另写在各人名下。
 impl Serialize for Population{
     fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
-        let mut rows=s.serialize_map(Some(self.rows.len()))?;
+        let mut rows=s.serialize_map(Some(self.len()))?;
         for i in self.ids(){
             let mut row=serde_json::to_value(&self[i]).map_err(serde::ser::Error::custom)?;
             row[SLOT]=i.0.into();

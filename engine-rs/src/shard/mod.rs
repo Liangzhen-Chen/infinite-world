@@ -1,10 +1,16 @@
 //! 逻辑分片。一片由若干地点组成，片内状态由各门面按片号分槽持有，同一份东西只在一片。
 //! 眼下仍由单线程推进，怎么划分都不改变结算与存档。
-use crate::{body::Table,data::County,game::regrowth::Progress,index::{Good,NameMap,Person,Site}};
+use crate::{body::Table,data::County,game::{regrowth::Progress,Actor},index::{Good,NameMap,Person,Site}};
 use std::{collections::{BTreeMap,BTreeSet},iter::Peekable,sync::Arc};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
 pub(crate) struct ShardId(pub u32);
+pub(crate) mod shell;
+
+// 动用了不归自己管的人、片或全县目录。
+pub(crate) const CROSS_CLUSTER_VIOLATION:&str="CROSS_CLUSTER_VIOLATION";
+// 一片里的人，按编号升序。人住在哪片由 Population 登记。
+pub(crate) type ShardActors=BTreeMap<Person,Actor>;
 
 // 地点怎样分片。开局编译一次，各门面共用一份。空表只有一片，装下一切。
 #[derive(Clone,Default)]
@@ -66,7 +72,6 @@ impl ShardMap{
     }
     pub(crate) fn len(&self)->usize{self.0.shard_names.len().max(1)}
     // 一片所辖的地点，供按片推进时取用。
-    #[allow(dead_code)]
     pub(crate) fn sites_in(&self,s:ShardId)->&[Site]{&self.0.shard_sites[s.0 as usize]}
     pub(crate) fn same(&self,other:&Self)->bool{Arc::ptr_eq(&self.0,&other.0)}
     // 编号或地名坏了归到首片，由整盘核验报出。
@@ -117,12 +122,23 @@ impl<T> Shards<T>{
     pub(crate) fn iter_mut(&mut self)->impl Iterator<Item=&mut T>{self.slots.iter_mut().map(|s|s.as_mut().expect("shard on loan"))}
     pub(crate) fn drain(self)->impl Iterator<Item=T>{self.slots.into_iter().map(|s|s.expect("shard on loan"))}
     pub(crate) fn with_map(&mut self,s:ShardId)->(&ShardMap,&mut T){(&self.map,self.slots[s.0 as usize].as_mut().expect("shard on loan"))}
+    // 借走或不存在的片返回空，由调用方拒绝。
+    pub(crate) fn get(&self,s:ShardId)->Option<&T>{self.slots.get(s.0 as usize)?.as_ref()}
+    pub(crate) fn get_mut(&mut self,s:ShardId)->Option<&mut T>{self.slots.get_mut(s.0 as usize)?.as_mut()}
+    pub(crate) fn all_home(&self)->bool{self.slots.iter().all(Option::is_some)}
     // 整片取走与放回，供按片推进时移交所有权。
-    #[allow(dead_code)]
     pub(crate) fn take(&mut self,s:ShardId)->T{self.slots[s.0 as usize].take().expect("shard on loan")}
-    #[allow(dead_code)]
+    // 空门面还不知道怎样分片，放进哪一号就补到哪一号，补出的槽都空着。
     pub(crate) fn restore(&mut self,s:ShardId,shard:T){
-        assert!(self.slots[s.0 as usize].replace(shard).is_none(),"shard already home");
+        let k=s.0 as usize;
+        if self.slots.len()<=k{self.slots.resize_with(k+1,||None);}
+        assert!(self.slots[k].replace(shard).is_none(),"shard already home");
+    }
+    // 分出一份只装指定几片的同名容器，其余槽位空着。
+    pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
+        let mut out=Self{map:self.map.clone(),slots:self.slots.iter().map(|_|None).collect()};
+        for &s in shards{out.restore(s,self.take(s));}
+        out
     }
 }
 
@@ -233,20 +249,31 @@ impl SiteRevisions{
 #[derive(Clone,Copy)]
 pub(crate) struct IdAuthority(Issuer);
 #[derive(Clone,Copy)]
-enum Issuer{Global{ledger_next:u64,offer_seq:u64,obligation_next:u64}}
+enum Issuer{
+    Global{ledger_next:u64,offer_seq:u64,obligation_next:u64},
+    // 号已整本借出，归还之前发不出号。
+    Lent,
+}
 impl Default for IdAuthority{
     fn default()->Self{Self::resume(0,0,0)}
 }
 impl IdAuthority{
     pub(crate) fn resume(ledger_next:u64,offer_seq:u64,obligation_next:u64)->Self{Self(Issuer::Global{ledger_next,offer_seq,obligation_next})}
     pub(crate) fn issued(&self)->[u64;3]{
-        let Issuer::Global{ledger_next,offer_seq,obligation_next}=self.0;
+        let Issuer::Global{ledger_next,offer_seq,obligation_next}=self.0 else{panic!("numbers on loan")};
         [ledger_next,offer_seq,obligation_next]
     }
+    // 借出一批地点的发号权与归还。全县一套号拆不开，整本给先借的一份，后借的拿到空本。
+    pub(crate) fn take_local_slice(&mut self,_owned:&[Site])->Self{Self(std::mem::replace(&mut self.0,Issuer::Lent))}
+    pub(crate) fn merge_local_slice(&mut self,local:Self){
+        if matches!(local.0,Issuer::Lent){return;}
+        assert!(matches!(self.0,Issuer::Lent),"numbers already home");
+        *self=local;
+    }
     fn draw(n:&mut u64)->Option<u64>{*n=n.checked_add(1)?;Some(*n)}
-    pub(crate) fn lot(&mut self,_:Site)->Option<u64>{let Issuer::Global{ledger_next,..}=&mut self.0;Self::draw(ledger_next)}
-    pub(crate) fn offer(&mut self,_:Site)->Option<u64>{let Issuer::Global{offer_seq,..}=&mut self.0;Self::draw(offer_seq)}
-    pub(crate) fn obligation(&mut self,_:Site)->Option<u64>{let Issuer::Global{obligation_next,..}=&mut self.0;Self::draw(obligation_next)}
+    pub(crate) fn lot(&mut self,_:Site)->Option<u64>{let Issuer::Global{ledger_next,..}=&mut self.0 else{return None};Self::draw(ledger_next)}
+    pub(crate) fn offer(&mut self,_:Site)->Option<u64>{let Issuer::Global{offer_seq,..}=&mut self.0 else{return None};Self::draw(offer_seq)}
+    pub(crate) fn obligation(&mut self,_:Site)->Option<u64>{let Issuer::Global{obligation_next,..}=&mut self.0 else{return None};Self::draw(obligation_next)}
 }
 
 // 一片的日程、在场名单、地块进度和做工者。货物、挂单与约定各由自己的门面持有，不在这里另留一份。
@@ -307,7 +334,7 @@ impl ShardState{
     #[cfg(test)]
     pub(crate) fn uproot(&mut self,unit:&str)->Option<Progress>{self.fields.remove(unit)}
 }
-const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardState>();};
+const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardState>();assert_sync::<ShardActors>();};
 
 #[cfg(test)]
 mod tests{
@@ -316,7 +343,7 @@ mod tests{
     use std::path::Path;
 
     // k 为零用正式划分，否则随机分成 k 片。
-    fn world(k:u32,seed:u64)->(County,Game){
+    pub(super) fn world(k:u32,seed:u64)->(County,Game){
         let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let mut c=County::take(&mut day).unwrap();
         if k>0{c.shard_map=legal_shard_partitions(&c,k,seed);}
