@@ -1,0 +1,57 @@
+name: 029b 长局同机对比（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/029b-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 准备两版，只在临时副本里换种子、加只读探针
+        run: |
+          set -euo pipefail
+          git -C candidate worktree add --detach ../base b8e380c6431c5e1f701591801dc21f14ced00451
+          mkdir proof
+          p=()
+          for side in base candidate; do
+            python3 candidate/.github/workflows/patch029.py $side ${{ matrix.seed }}
+            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0 && cargo test --release --locked --lib --no-run) > proof/build-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          test $ok = 0 || { grep -E '^error' -A12 proof/build-*.log | head -80; exit 1; }
+      - name: 同机交替计时与终局普查
+        run: |
+          set -euo pipefail
+          lscpu | grep 'Model name'
+          for run in 1 2; do for side in base candidate; do
+            (cd $side/engine-rs && COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days 140) > proof/cloud-$side-$run.log 2>&1 || { tail -5 proof/cloud-$side-$run.log; exit 1; }
+          done; done
+      - name: 140 日体检
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days) > proof/test-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          python3 candidate/.github/workflows/report029.py | tee proof/report.txt
+          test $ok = 0
+      - if: ${{ !cancelled() }}
+        run: for s in base candidate; do grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT) ' proof/test-$s.log > proof/t-$s.log || true; rm -f proof/test-$s.log; done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "029b-${{ matrix.seed }}", path: proof/}
