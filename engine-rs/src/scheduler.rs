@@ -1,4 +1,4 @@
-use crate::index::Person;
+use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
@@ -32,7 +32,7 @@ impl Game{
         }
         let names=self.names().clone();
         while let Some(i)=pending.pop_first(){
-            if let Err(cause)=self.recheck(c,i,&names[i.0],watch,settled){
+            if let Err(cause)=self.recheck(c,i,Who::of(&names,i),watch,settled){
                 // 没核完的人连同出错者都留到下一次重核。
                 pending.insert(i);
                 self.requeue(pending);
@@ -44,7 +44,7 @@ impl Game{
         Ok(())
     }
 
-    fn recheck(&mut self,c:&County,i:Person,id:&str,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
+    fn recheck(&mut self,c:&County,i:Person,id:Who<'_>,watch:Option<&str>,settled:&mut Option<Outcome>)->Result<(),Refusal>{
         let Some(activity)=self.actors()[i].activity() else{return Ok(());};
         let Action::Craft{recipe,batches,..}=&activity.action else{return Ok(());};
         let (recipe,rule)=c.recipes.get_key_value(recipe).expect("active recipe");
@@ -64,7 +64,7 @@ impl Game{
         facts["reason"]=json!(reason);
         self.metrics.craft_interrupted+=1;
         self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"code":DENIED,"reason":reason,"facts":facts}));
-        if Some(id)==watch{*settled=Some(Err(Rejection(reason,facts)));}
+        if Some(id.name())==watch{*settled=Some(Err(Rejection(reason,facts)));}
         self.wake(id,self.minute+1);
         Ok(())
     }
@@ -77,7 +77,7 @@ impl Game{
     fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
         self.metabolic(c,i)?;
         let names=self.names().clone();
-        let id=&names[i.0];
+        let id=Who::of(&names,i);
         if phase=="settle"{
             if self.actors()[i].activity().is_none(){return Ok(json!({}));}
             let _span=crate::phases::Phase::Settlement.start();
@@ -87,7 +87,7 @@ impl Game{
             let before=pending.as_ref().and_then(|a|crate::accounting::before(self,a));
             let action=&self.actors()[i].activity().as_ref().unwrap().action;
             let stow=matches!(action,crate::game::Action::Stow{..});
-            let pickup=self.pickup_snapshot(c,id,action);
+            let pickup=self.pickup_snapshot(c,&id,action);
             let kind=match action{
                 Action::Ingest{from:crate::ledger::Source::Field(..),..}=>"ingest.stock",
                 Action::Ingest{..}=>"ingest",Action::Work{..}=>"take",Action::Craft{..}=>"craft",
@@ -102,7 +102,7 @@ impl Game{
             if let Some(row)=pickup{self.record_pickup(row,result.as_ref().err().copied());}
             #[cfg(test)]
             if let Some(balances)=before{
-                crate::accounting::after(self,id,pending.as_ref().unwrap(),balances,result.as_ref().err().copied());
+                crate::accounting::after(self,&id,pending.as_ref().unwrap(),balances,result.as_ref().err().copied());
             }
             #[cfg(test)]
             if let Err(reason)=&result{
@@ -122,7 +122,7 @@ impl Game{
         let now=self.minute;
         let names=self.names().clone();
         let sort=crate::phases::Phase::Order.start();
-        let mut order:Vec<_>=self.due().range(..=now).flat_map(|(_,batch)|batch.iter().copied()).collect();
+        let mut order:Vec<_>=self.due_until(now).collect();
         let hearing=self.audible();
         for peer in &hearing{
             let id=&names[peer.0];
@@ -183,15 +183,13 @@ impl Game{
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
-                if let Some(due)=self.due().get(&now){
-                    let added:Vec<_>=due.iter().copied().filter(|i|!order.contains(i)).collect();
-                    if !added.is_empty(){
-                        let finished:std::collections::BTreeSet<_>=order.iter().copied().zip(ended)
-                            .filter_map(|(i,done)|done.then_some(i)).collect();
-                        order.extend(added);
-                        sort_order(&mut order);
-                        ended=order.iter().map(|i|finished.contains(i)).collect();
-                    }
+                let added:Vec<_>=self.due_at(now).iter().copied().filter(|i|!order.contains(i)).collect();
+                if !added.is_empty(){
+                    let finished:std::collections::BTreeSet<_>=order.iter().copied().zip(ended)
+                        .filter_map(|(i,done)|done.then_some(i)).collect();
+                    order.extend(added);
+                    sort_order(&mut order);
+                    ended=order.iter().map(|i|finished.contains(i)).collect();
                 }
             }
         }
@@ -258,7 +256,7 @@ impl Game{
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
-                let next=self.due().keys().next().copied().unwrap_or(end).max(now+1);
+                let next=self.next_due().unwrap_or(end).max(now+1);
                 let heard=self.next_hearing().unwrap_or(end);
                 let at=end.min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
                 self.minute=at;

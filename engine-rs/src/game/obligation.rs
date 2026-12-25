@@ -440,8 +440,8 @@ impl Game{
     }
     // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
     // 转授范围及失效回收机制，才能以该依据取代无主条件。约号不能解锁私人库存。
-    pub(crate) fn grantable(&self,c:&County,id:&str,point:&str,resource:&str)->bool{
-        self.actors.find(id).is_some()&&!self.actors[id].lost&&c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
+    pub(crate) fn grantable(&self,c:&County,id:impl Whom,point:&str,resource:&str)->bool{
+        id.seek(&self.actors).is_some_and(|id|!self.actors[id].lost)&&c.sources.get(point).is_some_and(|sources|sources.iter().any(|r|
             !r.facility&&!r.vessel&&r.unit==point&&r.product==resource&&r.owners.is_empty()
             &&c.parameters.methods.values().any(|m|m.kinds.contains(&r.kind))))
     }
@@ -479,7 +479,7 @@ impl Game{
         if let Some((owner,key))=&s.lot{
             if owner!=id{return Err(REFUSED);}
             self.handover(c,id,key,reward)?;
-            let lot=&self.ledger.goods()[id][key];
+            let lot=self.ledger.lot(id,key).unwrap();
             pay.resource=lot.resource.clone();
             pay.purpose=Some(lot.purpose.clone());
             let lot_key=if lot.loose{format!("obligation_{seq}")}else{lot.key.clone()};
@@ -518,7 +518,7 @@ impl Game{
     }
     pub(crate) fn delivery_lot(&self,c:&County,id:&str,key:&str,r:&Agreement)->Result<(),Refusal>{
         self.handover(c,id,key,r.transfer_qty())?;
-        if self.ledger.goods()[id][key].resource!=r.deliver.resource{return Err(REFUSED);}
+        if self.ledger.lot(id,key).unwrap().resource!=r.deliver.resource{return Err(REFUSED);}
         Ok(())
     }
 
@@ -693,8 +693,8 @@ impl Game{
                 if r.reward.purpose.is_none()||locks.insert((&r.issuer,key),(&r.reward.resource,i128::from(r.reward.qty))).is_some(){return Err("duplicate escrow".into());}
             }else if r.reward.qty>=r.deliver.qty||r.reward.resource!=r.deliver.resource{return Err("invalid share".into());}
         }
-        for (holder,rows) in self.ledger.goods(){
-            for (key,lot) in rows{
+        for holder in self.ledger.accounts(){
+            for (key,lot) in self.ledger.held(holder){
                 if lot.purpose==c.parameters.escrow&&(lot.spendable||locks.remove(&(holder,key))!=Some((&lot.resource,lot.qty))){return Err("orphan escrow".into());}
             }
         }

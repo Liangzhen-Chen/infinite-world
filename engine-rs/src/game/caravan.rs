@@ -216,7 +216,7 @@ impl Game{
         let mut equipment=r.equipment.clone();
         for (key,name) in pieces{
             let held=if enter{
-                let lot=&self.ledger.goods()[to][&key];
+                let lot=self.ledger.lot(to,&key).unwrap();
                 let slot=c.wearable(lot).filter(|_|c.usage.rules.get(&name).is_some_and(|v|v.days));
                 let worn=slot.filter(|_|equipment.get_mut(&name).is_some_and(|n|{
                     if *n<=0{return false;}*n-=1;true
@@ -267,7 +267,7 @@ impl Game{
                 if !existing{deferred+=1;}
                 continue;
             }
-            self.occupants.entry(r.gate.clone()).or_default().insert(id.clone());
+            self.enter(self.actors.id(id));
             self.wake(id,self.minute);
         }
         // 只有实际调度过境才要求到齐，独立推进作物不触发过境。读档另核完整名册。
@@ -334,9 +334,7 @@ impl Game{
             let a=&mut self.actors[i];
             a.visit.as_mut().unwrap().departed=Some(now);
             a.anchor=None;
-            let occupants=self.occupants.get_mut(dest).unwrap();
-            occupants.remove(id);
-            if occupants.is_empty(){self.occupants.remove(dest);}
+            self.leave(i);
             return Ok(());
         }
         if now>=open{

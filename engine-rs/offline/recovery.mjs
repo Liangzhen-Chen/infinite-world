@@ -74,6 +74,47 @@ try{
       assert.equal((await send(create)).result,'ok');
       assert.deepEqual(await send(show),view);
     }
+    // 健康时的重开请求原样交给引擎按协议拒收：不换进程，未存的时间不丢。
+    const live=await send(show);
+    const [current]=children();
+    assert.ok(current>0&&current!==pid);
+    const pass=live.menu.find(a=>c.effects[c.actions[a.act].effects.success[0].family].outputs[0].op==='time');
+    const passed=await send({payload:'act',act:pass.act,stateSeq:live.stateSeq,numbers:{minutes:pass.numbers.minutes.min}});
+    assert.ok(passed.result==='ok'&&passed.advancedMinutes>0);
+    const unsaved=await send(show);
+    assert.equal(unsaved.now.minute,live.now.minute+passed.advancedMinutes);
+    const refused=await send({...show,panel:'restart'});
+    assert.equal(refused.result,'rejected');
+    assert.equal(refused.code,'E-WIRE-ENVELOPE');
+    assert.deepEqual(children(),[current]);
+    assert.deepEqual(await send(show),unsaved);
+    // 进程死后导入备份：落盘即接管，只起一个新进程，不必再补读档。
+    assert.equal((await send({...save,saveSlot:2})).result,'ok');
+    const exported=await fetch(new URL('save_export',url),{method:'POST',body:JSON.stringify({slot:2}),signal:AbortSignal.timeout(30000)});
+    assert.equal(exported.headers.get('wire_body'),'bytes');
+    const backup=Buffer.from(await exported.arrayBuffer());
+    process.kill(current,'SIGKILL');
+    await onceExit(current);
+    assert.deepEqual(await send(show),lost);
+    const imported=await (await fetch(new URL('save_import',url),{method:'POST',
+      body:JSON.stringify({slot:3,bytes:backup.toString('base64')}),signal:AbortSignal.timeout(30000)})).json();
+    assert.equal(imported.result,'ok');
+    assert.equal(imported.save.clockMinute,unsaved.now.minute);
+    const [adopted]=children();
+    assert.ok(adopted>0&&adopted!==current);
+    assert.equal(children().length,1);
+    assert.deepEqual(await send(show),unsaved);
+    assert.deepEqual(children(),[adopted]);
+    // 进程失联后重开仍可用。
+    process.kill(adopted,'SIGKILL');
+    await onceExit(adopted);
+    assert.deepEqual(await send(show),lost);
+    const reopened=await send({...show,panel:'restart'});
+    assert.equal(reopened.result,'ok');
+    const [fresh]=children();
+    assert.ok(fresh>0&&fresh!==adopted);
+    if(resident)assert.equal(reopened.self.subject,resident);
+    else assert.equal(reopened.self,null);
     console.log('RECOVERY',resident??'create',interrupted.code,'explicit load, exactly one confirmed action');
   }finally{
     if(children().includes(pid))process.kill(pid,'SIGCONT');

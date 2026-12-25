@@ -127,7 +127,7 @@ impl crate::game::Game {
     pub(crate) fn pickup_snapshot(&self,c:&crate::data::County,id:&str,act:&crate::game::Action)->Option<Storage>{
         self.metrics.storage.as_ref()?;
         let crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty,..}=act else{return None};
-        let l=self.ledger().goods().get(owner)?.get(key)?;
+        let l=self.ledger().lot(owner,key)?;
         if !c.products.needs_vessel(&l.resource){return None;}
         Some(Storage{minute:self.minute,actor:id.into(),owner:owner.clone(),key:key.clone(),resource:l.resource.clone(),
             asked:*qty,before:l.qty,after:0,carried:self.ledger().carried(id).filter(|x|x.resource==l.resource).map(|x|x.qty).sum(),
@@ -136,7 +136,7 @@ impl crate::game::Game {
 
     pub(crate) fn record_pickup(&mut self,mut row:Storage,reason:Option<crate::ledger::Refusal>){
         row.reason=reason;
-        row.after=self.ledger().goods().get(&row.owner).and_then(|m|m.get(&row.key)).map_or(0,|l|l.qty);
+        row.after=self.ledger().lot(&row.owner,&row.key).map_or(0,|l|l.qty);
         row.received=self.ledger().carried(&row.actor).filter(|x|x.resource==row.resource).map(|x|x.qty).sum::<i128>()-row.carried;
         self.metrics.storage.as_mut().unwrap().push(row);
     }
@@ -145,11 +145,11 @@ impl crate::game::Game {
     pub(crate) fn footprint(&self,c:&crate::data::County)->serde_json::Value{
         let mut size=std::collections::BTreeMap::<&'static str,usize>::new();
         let mut add=|key:&'static str,n:usize|*size.entry(key).or_default()+=n;
-        for row in self.ledger().goods().values(){
+        for owner in self.ledger().accounts(){
             let mut groups=std::collections::BTreeSet::new();
-            add("lots",row.len());
-            add("emptyOwners",usize::from(row.is_empty()));
-            for l in row.values(){
+            add("lots",self.ledger().held(owner).count());
+            add("emptyOwners",usize::from(self.ledger().held(owner).next().is_none()));
+            for (_,l) in self.ledger().held(owner){
                 add("staleGoods",usize::from(l.good!=c.products.id.get(&l.resource).copied()));
                 add("containers",usize::from(l.good.is_some_and(|g|c.products.container[g.0])));
                 add("zero",usize::from(l.qty==0));
@@ -165,7 +165,7 @@ impl crate::game::Game {
         add("groundSites",sites);add("emptyGround",empty);add("groundIndex",entries);
         add("offers",self.offers().len());
         for (key,n) in ["byPlace","byMaker","talk","hearing","until"].into_iter().zip(self.book().sizes()){add(key,n);}
-        add("due",self.due().values().map(Vec::len).sum());
+        add("due",self.agenda().map(|(_,batch)|batch.len()).sum());
         add("eventWindow",self.events.len());
         add("dependencies",self.dependent().len());
         for i in self.actors().ids(){
@@ -183,7 +183,8 @@ impl crate::game::Game {
         serde_json::json!(size)
     }
 
-    pub fn count_choice(&mut self,c:&crate::data::County,id:&str,seq:u64){
+    pub fn count_choice(&mut self,c:&crate::data::County,id:impl crate::index::Whom,seq:u64){
+        let id=id.whom(self.actors());
         use crate::game::Action;
         let minute=self.minute;
         let posted=self.offer_seq()-seq;

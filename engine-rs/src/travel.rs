@@ -9,11 +9,11 @@ pub struct Ground {
     // Only ground-storey obstructions exclude an outdoor interruption spot.
     pub(crate) footprints:BTreeMap<[i64;3],Site>,
     buildings:BTreeSet<[i64;3]>,
-    components:std::collections::HashMap<[i64;3],Vec<u32>>,
+    components:crate::index::NameMap<[i64;3],Vec<u32>>,
     entrances:BTreeMap<Site,BTreeSet<u32>>,
     adjacent:BTreeSet<(Site,Site)>,
     // 地名 → 关联路边在 parameters.roads 中的下标，升序。只查不遍历。
-    road_edges:std::collections::HashMap<String,Vec<u32>>,
+    road_edges:crate::index::NameMap<String,Vec<u32>>,
 }
 
 // 由世界持有的行程备忘录，县数据只读。只存可重算的结果，丢掉也不改变任何行程。
@@ -297,7 +297,7 @@ impl County{
             return self.segment(memo,from,pos,to,speed);
         }
         let road=self.distance(memo,origin,end,at)?;
-        let gate=self.places[self.geo.name(end)].anchor.as_ref().ok_or(UNKNOWN)?;
+        let gate=self.geo.gates[end.0].as_ref().ok_or(UNKNOWN)?;
         let (into,landing)=if end==to{(0,gate.clone())}else{
             self.segment(memo,end,gate,to,speed)?
         };

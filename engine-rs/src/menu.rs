@@ -314,7 +314,7 @@ impl Game {
                         serving(&source.row.product,source.available)
                     }else{
                         let (holder,key)=&menu.keys[r["act"].as_str()?][i];
-                        let lot=&self.ledger().goods()[holder][key];
+                        let lot=self.ledger().lot(holder,key).unwrap();
                         serving(&lot.resource,lot.qty)
                     },
                     "effort"=>v.here.iter().filter(|s|s.row.stock==x).find_map(|s|{

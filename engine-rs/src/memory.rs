@@ -1,4 +1,4 @@
-use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap}};
+use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap,Whom}};
 use serde::Serialize;
 use std::borrow::Cow;
 
@@ -26,7 +26,7 @@ impl crate::view::SubjectiveView<'_>{
 
     // knownSupplies 先按地点展开 tapsKnown，再用非空 homeKnown 整处覆盖。
     // 有针对某需要的亲身尝试时，调用者仍优先读该条记录。
-    pub(crate) fn home_supply<'a>(&'a self,items:&crate::body::Table<crate::data::Item>,
+    pub(crate) fn home_supply<'a>(&'a self,items:&crate::index::Roster<crate::data::Item>,
         products:&'a crate::index::Products,p:&Parameters,site:Site,need:usize)->(bool,Option<&'a str>){
         let held=self.lots.iter().map(|(_,l)|(l.resource.as_str(),l.good));
         let stored=self.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(p,self.minute))
@@ -332,8 +332,9 @@ impl Game{
     }
 
     // 不在眼前的家人按人物编号排，先后与近况何时清扫无关。
-    pub fn household<'a>(&'a self,c:&County,id:&str)->Vec<Cow<'a,Kin>>{
-        let me=self.actors().id(id);
+    pub fn household<'a>(&'a self,c:&County,id:impl Whom)->Vec<Cow<'a,Kin>>{
+        let id=id.whom(self.actors());
+        let me=id.i();
         let present=self.housemates(me);
         let r=&self.actors()[me].recall;
         let mut reports=Vec::with_capacity(r.kin.len()+r.relatives.rows().len()+present.len());
@@ -344,8 +345,9 @@ impl Game{
     }
 
     // 离家后只能凭分开时听到的自述。反复听到原话不延长记忆。
-    pub fn meet(&mut self,c:&County,id:&str){
-        let me=self.actors().id(id);
+    pub fn meet(&mut self,c:&County,id:impl Whom){
+        let id=id.whom(self.actors());
+        let me=id.i();
         for peer in self.housemates(me){
             for (listener,speaker) in [(me,peer),(peer,me)]{
                 let next=self.report(c,listener,speaker);
@@ -389,13 +391,14 @@ impl Recall{
 }
 
 impl Game{
-    pub fn public_facts(&mut self,c:&County,id:&str,arrived:bool){
-        let i=self.actors().id(id);
+    pub fn public_facts(&mut self,c:&County,id:impl Whom,arrived:bool){
+        let id=id.whom(self.actors());
+        let i=id.i();
         let site=self.actors()[i].location();
         let now=self.minute;
         self.remember_stock(c,i,site,arrived);
-        let personal=self.seats.contains(id)&&!self.actors()[i].away();
-        if personal{self.observe_people(c,id);}
+        let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
+        if personal{self.observe_people(c,&id);}
         if self.offers().is_empty()&&self.actors()[i].recall.markets.is_empty(){return;}
         let mut prices=std::collections::BTreeMap::new();
         let mut tally=Tally::default();

@@ -16,7 +16,7 @@ mod event_log;
 #[cfg(test)]
 mod scale_bench;
 
-use crate::index::{Person,Population,Site};
+use crate::index::{Person,Population,Site,Whom};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
@@ -296,13 +296,17 @@ pub struct Game {
     pub(crate) travel:crate::travel::TravelMemo,
     #[serde(skip)]
     pub(crate) weather:crate::environment::WeatherMemo,
+    #[serde(skip)]
+    pub(crate) scratch:crate::trade::WorkerScratch,
 }
+// 整个世界可以移交给另一个线程，但不能共享，行程等备忘录只供一个线程用。
+const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<Game>();};
 
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
             abandoned:Sealed::new(c.abandoned.clone()),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),stopped:false,watch_seat:None,panicked:false,
+            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -368,8 +372,28 @@ impl Game {
     pub(crate) fn names(&self)->&std::sync::Arc<Vec<String>>{self.actors.names()}
     pub fn actors(&self)->&Population{&self.actors}
     pub fn ledger(&self)->&Ledger{&self.ledger}
+    #[cfg(test)]
     pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
+    #[cfg(test)]
     pub fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
+    // 在场名单按人名升序，不按人物编号。
+    pub(crate) fn people_at<'a>(&'a self,site:&str)->impl Iterator<Item=&'a String>+use<'a>{self.occupants.get(site).into_iter().flatten()}
+    fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{self.occupants.iter()}
+    // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。
+    fn enter(&mut self,i:Person){
+        self.occupants.entry(self.actors[i].site.clone()).or_default().insert(self.actors.name(i).to_owned());
+    }
+    fn leave(&mut self,i:Person){
+        let site=&self.actors[i].site;
+        let here=self.occupants.get_mut(site).unwrap();
+        here.remove(self.actors.name(i));
+        if here.is_empty(){self.occupants.remove(site);}
+    }
+    // 日程按时刻升序，同刻各人的先后由调度另排。
+    pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.due.iter().map(|(&at,batch)|(at,batch.as_slice()))}
+    pub(crate) fn next_due(&self)->Option<i64>{self.due.keys().next().copied()}
+    pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+'_{self.due.range(..=now).flat_map(|(_,batch)|batch.iter().copied())}
+    pub(crate) fn due_at(&self,now:i64)->&[Person]{self.due.get(&now).map_or(&[],Vec::as_slice)}
     pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
     // 取走待核的做工者。登记撤下后残留的人不再核。
     pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{
@@ -381,10 +405,12 @@ impl Game {
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
+        if let Some(key)=change.removed(){self.scratch.forget(key);}
         change.apply(&mut self.offers,&self.actors,&mut self.offer_seq);
     }
 
     pub fn expire(&mut self){
+        for key in self.offers.lapsed(self.minute){self.scratch.forget(key);}
         self.metrics.expired+=self.offers.expire(&self.actors,self.minute);
     }
 
@@ -393,11 +419,13 @@ impl Game {
         for i in self.actors.ids(){self.actors[i].restore_names(c);}
         self.restore_agreements();
         self.index_actors(c);
+        self.scratch.clear();
         self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq,self.minute)
     }
     pub fn offer_seq(&self)->u64{self.offer_seq}
 
-    pub(crate) fn choice_metrics(&mut self,id:&str)->(&Actor,&mut crate::metrics::Counts){
+    pub(crate) fn choice_metrics(&mut self,id:impl Whom)->(&Actor,&mut crate::metrics::Counts){
+        let id=id.whom(&self.actors);
         (&self.actors[id],&mut self.metrics)
     }
 
@@ -432,45 +460,49 @@ impl Game {
         if let Some(at)=self.actors[i].wake.take(){self.untrack(i,at);}
     }
 
-    pub fn wake(&mut self,id:&str,time:i64){
-        let Some(actor)=self.actors.find(id) else{return};
+    pub fn wake(&mut self,id:impl Whom,time:i64){
+        let Some(id)=id.seek(&self.actors) else{return};
+        let actor=&self.actors[id];
         if actor.autonomous.is_none()||actor.lost||actor.outside()||actor.activity.is_some()||actor.wake.is_some_and(|n|n<=time){return;}
-        let i=self.actors.id(id);
+        let i=id.i();
         if actor.wake.is_some(){self.metrics.woke_early+=1;self.cancel_wake(i);}
         self.actors[i].wake=Some(time);
         self.track(i);
     }
 
     // 调度器只请求结算或中断，不能直接抽掉活动。异常时也先尝试中断结算。
-    fn take_activity(&mut self,id:&str)->Option<Activity>{
-        let i=self.actors.id(id);
+    fn take_activity(&mut self,id:impl Whom)->Option<Activity>{
+        let id=id.whom(&self.actors);
+        let i=id.i();
         let x=self.actors[i].activity.take()?;
         self.untrack(i,x.due);
         if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);self.ledger.unwatch(i);}
         Some(x)
     }
 
-    fn finish(&mut self,c:&County,id:&str,interrupted:bool)->Result<Value,Refusal>{
+    fn finish(&mut self,c:&County,id:impl Whom,interrupted:bool)->Result<Value,Refusal>{
+        let id=id.whom(&self.actors);
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
         let stop=interrupted&&!matches!(activity.action,Action::Sleep|Action::Wait);
         let result=self.finish_activity(c,id,Settlement(activity),interrupted);
-        if stop{self.remember(c,id,Event::Stop);}
-        self.notify_delivery(c,id);
+        if stop{self.remember(c,&id,Event::Stop);}
+        self.notify_delivery(c,&id);
         result
     }
 
-    pub(crate) fn release(&mut self,c:&County,id:&str,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
+    pub(crate) fn release(&mut self,c:&County,id:impl Whom,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<Option<Value>,Refusal>{
+        let id=id.whom(&self.actors);
         if self.actors()[id].activity().is_none(){return Ok(None);}
         let revision=self.ledger.revision();
         let receipt=match crate::scheduler::guarded(||{
-            self.metabolic(c,self.actors().id(id))?;
+            self.metabolic(c,id.i())?;
             self.interrupt(c,id)
         }){
             Ok(facts) if facts.as_object().is_some_and(|o|!o.is_empty())=>Some(facts),
             Ok(_)=>None,
             Err(cause)=>{
                 if cause=="Panic"{self.panicked=true;return Err(cause);}
-                self.event(c,id,"interrupt",cause);
+                self.event(c,&id,"interrupt",cause);
                 self.take_activity(id);
                 None
             }
@@ -482,15 +514,18 @@ impl Game {
         Ok(receipt)
     }
 
-    pub fn begin(&mut self,c:&County,id:&str,action:Action,end:i64)->Result<(),Refusal>{
+    pub fn begin(&mut self,c:&County,id:impl Whom,action:Action,end:i64)->Result<(),Refusal>{
+        let id=id.whom(&self.actors);
         self.begin_with(c,id,action,end,vec![])
     }
 
-    pub(crate) fn begin_with(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>)->Result<(),Refusal>{
+    pub(crate) fn begin_with(&mut self,c:&County,id:impl Whom,action:Action,end:i64,extra:Vec<(String,i64)>)->Result<(),Refusal>{
+        let id=id.whom(&self.actors);
         self.begin_route(c,id,action,end,extra,None)
     }
 
-    fn begin_route(&mut self,c:&County,id:&str,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
+    fn begin_route(&mut self,c:&County,id:impl Whom,action:Action,end:i64,extra:Vec<(String,i64)>,precise:Option<WalkFraction>)->Result<(),Refusal>{
+        let id=id.whom(&self.actors);
         if crate::motion::Phase::Start(&action).refusal(self.actors[id].incapacity(c)).is_some(){return Err("E-ACT-CAPACITY");}
         if self.actors[id].activity.is_some() || end<self.minute{return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
@@ -498,11 +533,11 @@ impl Game {
         self.prepare_stow(c,id,&action)?;
         if !extra.is_empty(){
             let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&action else{return Err(DENIED)};
-            if owner!=id{return Err(DENIED);}
+            if owner!=id.name(){return Err(DENIED);}
             let mut keys=BTreeSet::from([key]);
             for (other,n) in &extra{
-                if !keys.insert(other)||*n<=0||!self.ledger.goods().get(id).and_then(|r|r.get(other))
-                    .is_some_and(|l|l.qty>=i128::from(*n)&&c.can_stow(crate::data::Direction::Put,l,id,self.actors[id].site(),true)){
+                if !keys.insert(other)||*n<=0||!self.ledger.lot(&id,other)
+                    .is_some_and(|l|l.qty>=i128::from(*n)&&c.can_stow(crate::data::Direction::Put,l,&id,self.actors[id].site(),true)){
                     return Err(DENIED);
                 }
             }
@@ -523,7 +558,7 @@ impl Game {
             self.observe(c,id,false);
             if matches!(action,Action::Walk{..}){self.meet(c,id);}
         }
-        let i=self.actors.id(id);
+        let i=id.i();
         let audience=self.delivery_audience(c,i,&action);
         self.cancel_wake(i);
         let actor=&mut self.actors[i];
@@ -542,27 +577,29 @@ impl Game {
             _=>{}
         }
         if self.metrics.flow && matches!(action,Action::Walk{..}|Action::Work{..}) &&
-            self.obligations.has_assignment(id){
+            self.obligations.has_assignment(&id){
             eprintln!("ASSIGNMENT {}",json!([self.minute,id,&action,end]));
         }
         if self.metrics.flow{
-            for r in self.obligations.receiving(id){
+            for r in self.obligations.receiving(&id){
                 eprintln!("MAKER-ACT {}",json!([self.minute,r.id,id,actor.site(),&action,end]));
             }
         }
         let sleep=matches!(action,Action::Sleep);
         actor.activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
-        if sleep{self.remember(c,id,Event::Sleep);}
+        if sleep{self.remember(c,&id,Event::Sleep);}
         self.track(i);
         if leaving {self.withdraw(id);}
         Ok(())
     }
 
-    pub fn settle(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
+    pub fn settle(&mut self,c:&County,id:impl Whom)->Result<Value,Refusal>{
+        let id=id.whom(&self.actors);
         self.finish(c,id,false)
     }
 
-    pub fn interrupt(&mut self,c:&County,id:&str)->Result<Value,Refusal>{
+    pub fn interrupt(&mut self,c:&County,id:impl Whom)->Result<Value,Refusal>{
+        let id=id.whom(&self.actors);
         if self.actors[id].activity.is_none(){return Ok(Value::Null);}
         match self.finish(c,id,true){
             Err(e) if crate::ledger::precondition(e)=>Ok(Value::Null),
@@ -595,19 +632,19 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn land(&mut self,c:&County,id:&str,place:String,landing:Cell,precise:Option<WalkFraction>){
+    pub(crate) fn land(&mut self,c:&County,id:impl Whom,place:String,landing:Cell,precise:Option<WalkFraction>){
+        let id=id.whom(&self.actors);
         let location=c.geo.by_name[&place];
-        let a=self.actors.get_mut(id).unwrap();
-        let old=self.occupants.get_mut(&a.site).unwrap();
-        old.remove(id);
-        if old.is_empty(){self.occupants.remove(&a.site);}
+        let i=id.i();
+        self.leave(i);
+        let a=&mut self.actors[i];
         let moved=a.location!=location;
         a.location=location;
         a.site=place;
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
-        self.occupants.entry(a.site.clone()).or_default().insert(id.into());
-        if moved&&self.seats.contains(id){self.remember(c,id,Event::Move);}
+        self.enter(i);
+        if moved&&self.seats.contains(id.name()){self.remember(c,&id,Event::Move);}
     }
 
     // 随身件的持有人只记在账本批次上，过账即移交。
@@ -620,14 +657,14 @@ impl Game {
             if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
             let n=i64::try_from(leg.qty).map_err(|_|DENIED)?;
             if partition.as_ref().is_some_and(|p|p.unlocks(from,key)){
-                let mut released=self.ledger.goods()[from.as_str()][key].clone();
+                let mut released=self.ledger.lot(from,key).unwrap().clone();
                 released.spendable=true;
                 self.give_lot(c,from,key,&released,n)?;
             }else{self.handover(c,from,key,n)?;}
         }
         let pieces:Vec<_>=if self.metrics.flow{legs.iter().filter_map(|leg|{
             let (Source::Lot(from,key),Some((to,_)))=(&leg.from,&leg.to) else{return None};
-            Some((from,to,self.ledger.goods()[from.as_str()][key].instance.clone()?))
+            Some((from,to,self.ledger.lot(from,key).unwrap().instance.clone()?))
         }).collect()}else{vec![]};
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
         else{self.post(c,legs)?;}
@@ -650,21 +687,22 @@ impl Game {
         }
         Ok(())
     }
-    pub(crate) fn use_pieces(&mut self,c:&County,id:&str,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
+    pub(crate) fn use_pieces(&mut self,c:&County,id:impl Whom,legs:Vec<Leg>,used:&[(String,String,i64)])->Result<(),Refusal>{
+        let id=id.whom(&self.actors);
         if used.is_empty(){return self.post(c,&legs);}
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
-            .map(|p|(a.body.household.first().map_or(id,String::as_str),p));
+            .map(|p|(a.body.household.first().map_or(id.name(),String::as_str),p));
         let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
-            self.notice(c,id,"notice_broken",&name,1);
+            self.notice(c,&id,"notice_broken",&name,1);
             if let Some(a)=self.actors.get_mut(&owner){a.body.detach(&instance);}
             #[cfg(test)]
             {*self.metrics.losses.entry(name.clone()).or_default()+=1;self.metrics.lost_pieces.push((owner,name.clone()));}
-            let target=self.known_count(c,id,&name)+1;
-            self.replacement(c,id,&name,target);
+            let target=self.known_count(c,&id,&name)+1;
+            self.replacement(c,&id,&name,target);
         }
         Ok(())
     }
@@ -676,20 +714,22 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],wear:crate::wear::Wear,
+    pub(crate) fn post_take(&mut self,c:&County,id:impl Whom,legs:&[Leg],wear:crate::wear::Wear,
         lost:impl Iterator<Item=String>)->Result<(),Refusal>{
-        self.ledger.post_take(c,id,legs,self.minute/c.day,wear)?;
-        let body=&mut self.actors.get_mut(id).unwrap().body;
+        let id=id.whom(&self.actors);
+        self.ledger.post_take(c,&id,legs,self.minute/c.day,wear)?;
+        let body=&mut self.actors[id].body;
         for instance in lost{body.detach(&instance);}
         Ok(())
     }
-    pub(crate) fn set_holding(&mut self,c:&County,id:&str,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
+    pub(crate) fn set_holding(&mut self,c:&County,id:impl Whom,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
+        let id=id.whom(&self.actors);
         self.ledger.set_holding(c,owner,key,held)?;
-        let lot=&self.ledger.goods()[owner][key];
+        let lot=self.ledger.lot(owner,key).unwrap();
         let Some(instance)=lot.instance.clone() else{return Ok(())};
         // 身上只登记穿戴等专门的关系。随身携带由账本批次说明，不另记一份。
         let edge=lot.holding.as_ref().filter(|kind|c.parameters.stow["carryKind"]!=**kind).map(|_|self.piece_edge(c,lot,&instance));
-        let body=&mut self.actors.get_mut(id).unwrap().body;
+        let body=&mut self.actors[id].body;
         body.detach(&instance);
         if let Some(edge)=edge{body.attach(edge);}
         Ok(())
@@ -708,18 +748,20 @@ impl Game {
 
     pub(crate) fn hearth(&self,owner:&str)->Option<(i64,i64)>{self.hearths.get(owner).copied()}
     pub(crate) fn heated(&mut self,owner:String,span:(i64,i64)){self.hearths.insert(owner,span);}
-    pub(crate) fn chill(&mut self,c:&County,id:&str,index:usize,extra:i64){
-        let a=self.actors.get_mut(id).unwrap();
+    pub(crate) fn chill(&mut self,c:&County,id:impl Whom,index:usize,extra:i64){
+        let id=id.whom(&self.actors);
+        let a=&mut self.actors[id];
         a.project_body(c,self.minute,true,true);
         crate::body::add_need(&mut a.body.needs,index,extra);
     }
-    pub(crate) fn consume(&mut self,c:&County,id:&str,resource:&str,n:i64){
-        let a=self.actors.get_mut(id).unwrap();
+    pub(crate) fn consume(&mut self,c:&County,id:impl Whom,resource:&str,n:i64){
+        let id=id.whom(&self.actors);
+        let a=&mut self.actors[id];
         let item=&c.items[resource];
         a.project_body(c,self.minute,false,true);
         a.body.consume(self.minute,n,&item.supply[&a.body.species],item,&c.parameters.emptying);
         #[cfg(test)]
-        self.metrics.eaten.push((self.minute,id.into(),resource.into(),n));
+        self.metrics.eaten.push((self.minute,id.name().into(),resource.into(),n));
     }
     pub(crate) fn record_practice(&mut self,id:&str,name:String,record:crate::practice::Record){
         let maker=self.actors.get_mut(id).unwrap();
@@ -734,13 +776,11 @@ impl Game {
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
         self.abandon(corpse);
+        self.leave(self.actors.id(id));
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=reshape;
         a.walk_fraction=None;
         a.lost=true;
-        let here=self.occupants.get_mut(&a.site).unwrap();
-        here.remove(id);
-        if here.is_empty(){self.occupants.remove(&a.site);}
         a.anchor=None;
         a.body.meals.clear();
         a.body.leave_households();
@@ -765,10 +805,10 @@ impl Game {
         if clear{a.forget();}
         a.reshape=None;
         a.lost=false;
-        self.occupants.entry(a.site.clone()).or_default().insert(id.to_owned());
         c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
         a.settled=self.minute;
         for n in &mut a.body.needs{n.severity=n.revive.unwrap_or(0);}
+        self.enter(self.actors.id(id));
         if clear{self.clear_audience(id);}
         self.remember(c,id,Event::Reshape);
         self.wake(id,self.minute);
@@ -954,7 +994,7 @@ impl Game {
                 self.prepare(c,&actor,primitive,&selection).map_err(|why|{
                     if why=="why_not_enough"{
                         if let (Some((owner,key)),Some(want))=(&selection.lot,selection.numbers.get("qty")){
-                            if let Some(lot)=self.ledger().goods().get(owner).and_then(|lots|lots.get(key)){
+                            if let Some(lot)=self.ledger().lot(owner,key){
                                 return Rejection(why,json!({"reason":why,"have":lot.qty,"want":want}));
                             }
                         }
@@ -1041,6 +1081,8 @@ impl County {
 
 #[cfg(test)]
 impl Game{
+    // 某单挂单人腿的核验次数，依次为沿用缓存、重新核验。
+    pub(crate) fn checked_counts(&self,key:&str)->(usize,usize){self.scratch.checked_counts(key)}
     pub(crate) fn corrupt_site(&mut self,id:&str,site:String){
         self.actors.get_mut(id).unwrap().site=site;
     }

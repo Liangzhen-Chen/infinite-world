@@ -427,13 +427,15 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     hint.textContent=reason?refused(reason,true):t('unreachable');
   }
   function go(target){
-    if(!details()?.scene)return;
+    // 赶路途中停下时没有街景，也没有所在聚落，县图仍须能点镇子继续或改道。
     if(level==='county'){
+      if(!details()?.county)return;
       if(row('walk')?.slots.place.includes(target.place))journey(target.place);
-      else if(target.place===details().settlement.id)switchTo('street');
+      else if(target.place===details().settlement?.id)switchTo('street');
       else blockedWalk();
       return;
     }
+    if(!details()?.scene)return;
     if(level!=='street')switchTo('street');
     focus=null;conversation();
     held.clear();destination=target;

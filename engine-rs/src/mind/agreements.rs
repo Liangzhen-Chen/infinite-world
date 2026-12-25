@@ -1,5 +1,5 @@
 use super::*;
-use crate::memory::Order;
+use crate::{index::Whom,memory::Order};
 
 pub(super) enum Step{
     Commit(&'static str,Selection),
@@ -187,11 +187,13 @@ impl Belief<'_>{
 
 impl Game{
     // 试算备具后这一步仍要去往何处。只交出地名，不交出整步行动。
-    pub(crate) fn agreement_walk(&self,c:&County,id:&str,b:&Belief<'_>)->Option<String>{
+    pub(crate) fn agreement_walk(&self,c:&County,id:impl Whom,b:&Belief<'_>)->Option<String>{
+        let id=id.whom(self.actors());
         match self.agreement_step(c,id,b)?{Step::Go(Action::Walk{place,..},_)=>Some(place),_=>None}
     }
 
-    pub(super) fn agreement_step(&self,c:&County,id:&str,b:&Belief<'_>)->Option<Step>{
+    pub(super) fn agreement_step(&self,c:&County,id:impl Whom,b:&Belief<'_>)->Option<Step>{
+        let id=id.whom(self.actors());
         let v=&b.view;
         let _span=crate::phases::Phase::Agreements.start();
         let terms=b.agreements.iter().copied();
@@ -201,10 +203,10 @@ impl Game{
             let dt=duration.max(1);
             b.affords(dt).then(||(Action::Walk{place:dest.to_owned(),landing},dt))
         };
-        if let Some((seq,r))=terms.enumerate().find(|(_,r)|r.counterparty.as_deref()==Some(id)){
+        if let Some((seq,r))=terms.enumerate().find(|(_,r)|r.counterparty.as_deref()==Some(&id)){
             let d=&r.deliver;
             if r.remaining==0{
-                let Some((key,_))=v.lots.iter().find(|(k,l)|b.sale_lot(k,l)&&self.delivery_lot(c,id,k,r).is_ok()) else{
+                let Some((key,_))=v.lots.iter().find(|(k,l)|b.sale_lot(k,l)&&self.delivery_lot(c,&id,k,r).is_ok()) else{
                     if d.source.is_some(){return None;}
                     let order=b.terms(c,r,seq)?;
                     return b.provision(c,self.actors()[id].pos(),order)?.0;
@@ -217,13 +219,13 @@ impl Game{
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
                 let retry=b.revisit_at(due);
-                if self.delivery_ready(c,id,r).is_err(){
+                if self.delivery_ready(c,&id,r).is_err(){
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     return b.affords(retry-v.minute).then_some(Step::Meet(retry));
                 }
                 let mut s=Selection::default();
                 s.targets.insert("id".into(),r.id.clone());
-                s.lot=Some((id.to_owned(),(*key).clone()));
+                s.lot=Some((id.name().to_owned(),(*key).clone()));
                 return b.affords(retry-v.minute).then_some(Step::Submit(s,retry));
             }
             let point=d.source.as_deref()?;
@@ -237,10 +239,10 @@ impl Game{
             let dt=ceiling(i128::from(draw.asked)*i128::from(c.items[&d.resource].mass),rate);
             return (v.minute+dt<r.deadline_minute?).then(||Step::Work(draw.into(),dt,r.id.clone()));
         }
-        if let Some(r)=b.agreements.iter().copied().find(|r|r.issuer==id){
+        if let Some(r)=b.agreements.iter().copied().find(|r|r.issuer==id.name()){
             if let Some(due)=r.deadline_minute{
                 if let Some(meal)=b.meal_before_return(None){return Some(meal);}
-                if r.share_due().is_some_and(|q|!self.can_receive_share(c,id,&r.deliver.resource,q)){
+                if r.share_due().is_some_and(|q|!self.can_receive_share(c,&id,&r.deliver.resource,q)){
                     let home=b.residence?;
                     if home==v.site{return b.make_room();}
                     let (a,t)=trip(home)?;
@@ -273,7 +275,7 @@ impl Game{
         let mut coin=None;
         let mut needs=Vec::new();
         let mut departures=Vec::new();
-        for (seq,r) in b.agreements.iter().copied().filter(|r|r.status=="open"&&r.issuer!=id).enumerate(){
+        for (seq,r) in b.agreements.iter().copied().filter(|r|r.status=="open"&&r.issuer!=id.name()).enumerate(){
             // 户内划拨酬金不能补家户缺口。只约束居民择单，不改变公开约定的可见范围。
             if self.actors()[id].shares_household(&self.actors()[&r.issuer]){continue;}
             let Some(o)=b.terms(c,r,seq) else{continue};
@@ -327,7 +329,7 @@ impl Game{
             let interval=span+ratio((cycle-span).max(0),UNIT-urgency,UNIT);
             let last_open=b.hours.0-cycle;
             let since=(v.minute-interval).max(last_open).max(fact.time.minute).min(v.minute-1);
-            if self.previously_unfilled(id,v.site,point,&row.product,since){continue;}
+            if self.previously_unfilled(&id,v.site,point,&row.product,since){continue;}
             let mut s=Selection::default();
             s.targets.extend([("source".into(),point.into()),("want".into(),row.product.clone())]);
             // 铜钱先扣本人挂单已承诺的份额。按本地行情与缺口紧迫度报价，不动最后的周转金。
@@ -343,7 +345,7 @@ impl Game{
                 Some(((*key).clone(),i64::try_from(amount).ok()?))
             });
             let reward=if let Some((key,pay))=cash{
-                s.lot=Some((id.into(),key));
+                s.lot=Some((id.name().into(),key));
                 pay
             }else{
                 // 净留份额随缺口增加，劳务份额随搬运耗时、紧迫度和本地价差增加。

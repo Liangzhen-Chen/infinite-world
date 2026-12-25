@@ -222,7 +222,7 @@ fn a_death_elsewhere_keeps_other_offers_checked(){
     assert!(mine(&g,&dying.0).is_some());
     let seen=|g:&Game|{
         g.standing(&c,&peer,&place).filter(|o|o.id==key).count();
-        g.offers()[&key].checked_counts.get()
+        g.checked_counts(&key)
     };
     seen(&g);
     let before=seen(&g);
