@@ -148,6 +148,7 @@ impl Spread{
         }
     }
     pub(crate) fn is_empty(&self)->bool{self.first.is_none()}
+    pub(crate) fn split(&self)->(Option<ShardId>,&[(ShardId,usize)]){(self.first.map(|r|r.0),&self.rest)}
     pub(crate) fn iter(&self)->impl Iterator<Item=ShardId>+use<'_>{self.first.iter().chain(&self.rest).map(|r|r.0)}
 }
 
@@ -249,18 +250,23 @@ impl IdAuthority{
 #[derive(Default)]
 pub(crate) struct ShardState{
     due:BTreeMap<i64,Vec<Person>>,
+    // 腾空的名单留着，下个时刻接着用，省去反复申请。
+    spare:Vec<Vec<Person>>,
     occupants:Table<BTreeSet<String>>,
     fields:Table<Progress>,
     dependent_dirty:BTreeSet<Person>,
 }
 impl ShardState{
     pub(crate) fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
-    pub(crate) fn schedule(&mut self,i:Person,at:i64){self.due.entry(at).or_default().push(i);}
+    pub(crate) fn schedule(&mut self,i:Person,at:i64){
+        let spare=&mut self.spare;
+        self.due.entry(at).or_insert_with(||spare.pop().unwrap_or_default()).push(i);
+    }
     pub(crate) fn unschedule(&mut self,i:Person,at:i64){
         let batch=self.due.get_mut(&at).expect("scheduled time");
         let k=batch.iter().position(|&other|other==i).expect("scheduled actor");
         batch.swap_remove(k);
-        if batch.is_empty(){self.due.remove(&at);}
+        if batch.is_empty(){self.spare.extend(self.due.remove(&at));}
     }
     // 在场名单按人名升序，不按人物编号。
     pub(crate) fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}

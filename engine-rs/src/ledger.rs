@@ -50,17 +50,25 @@ mod quantity {
     }
 }
 
-// 一户的全部批次，按批次键升序。货分在几片就归并几片，绝大多数户只借一张表。
+// 一户的全部批次，按批次键升序。首片的表直接借来，货分在几片时才逐片归并。
 #[derive(Clone,Copy)]
-pub struct Row<'a>{book:&'a Ledger,owner:Option<Owner>}
+pub struct Row<'a>{first:Option<&'a Table<Lot>>,rest:Option<Rest<'a>>}
+#[derive(Clone,Copy)]
+struct Rest<'a>{book:&'a Ledger,owner:Owner,shards:&'a [(ShardId,usize)]}
+impl<'a> Rest<'a>{
+    fn tables(self)->impl Iterator<Item=&'a Table<Lot>>+use<'a>{self.shards.iter().map(move |r|&self.book.shards.at(r.0).rows[self.owner])}
+}
 impl<'a> Row<'a>{
-    fn parts(&self)->impl Iterator<Item=&'a Table<Lot>>+use<'a>{
-        let book=self.book;
-        self.owner.into_iter().flat_map(move |owner|book.owners.rows[owner.0 as usize].spread.iter().map(move |s|&book.shards.at(s).rows[owner]))
+    pub fn get(&self,key:&str)->Option<&'a Lot>{
+        self.first?.get(key).or_else(||self.rest?.tables().find_map(|row|row.get(key)))
     }
-    pub fn get(&self,key:&str)->Option<&'a Lot>{self.parts().find_map(|row|row.get(key))}
-    pub(crate) fn iter(&self)->impl Iterator<Item=(&'a String,&'a Lot)>+use<'a>{Merged::of(self.parts().map(|row|row.iter()))}
-    fn len(&self)->usize{self.parts().map(|row|row.len()).sum()}
+    pub(crate) fn iter(&self)->Merged<std::collections::btree_map::Iter<'a,String,Lot>>{
+        let first=self.first.map(|row|row.iter()).unwrap_or_default();
+        match self.rest{
+            None=>Merged::One(first),
+            Some(rest)=>Merged::of(std::iter::once(first).chain(rest.tables().map(|row|row.iter()))),
+        }
+    }
 }
 impl Serialize for Row<'_>{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_map(self.iter())}
@@ -114,8 +122,8 @@ struct Account{version:u64,site:Site,spread:Spread}
 #[derive(Default)]
 struct Rows(Vec<Option<Table<Lot>>>);
 impl Rows{
+    fn get(&self,owner:Owner)->Option<&Table<Lot>>{self.0.get(owner.0 as usize)?.as_ref()}
     fn get_mut(&mut self,owner:Owner)->Option<&mut Table<Lot>>{self.0.get_mut(owner.0 as usize)?.as_mut()}
-    fn has(&self,owner:Owner)->bool{self.0.get(owner.0 as usize).is_some_and(Option::is_some)}
     fn insert(&mut self,owner:Owner,row:Table<Lot>){
         let i=owner.0 as usize;
         if self.0.len()<=i{self.0.resize_with(i+1,||None);}
@@ -340,7 +348,18 @@ impl Ledger {
     pub(crate) fn restore_shard(&mut self,s:ShardId,shard:ShardLedger){self.shards.restore(s,shard);}
 
     fn row(&self,name:&str)->Row<'_>{
-        Row{book:self,owner:self.owner(name)}
+        let Some(owner)=self.owner(name) else{return Row{first:None,rest:None}};
+        let (first,shards)=self.owners.rows[owner.0 as usize].spread.split();
+        Row{first:first.map(|s|&self.shards.at(s).rows[owner]),rest:(!shards.is_empty()).then_some(Rest{book:self,owner,shards})}
+    }
+    // 随身货只在持有人所在的一片，同一落点的货只在落点那一片。只问这些时不必归并整户。
+    fn on_person(&self,name:&str)->Option<&Table<Lot>>{
+        let owner=self.owner(name)?;
+        self.shards.at(self.shards.map().at(self.owners.rows[owner.0 as usize].site)).rows.get(owner)
+    }
+    fn beside(&self,name:&str,key:&str)->Option<&Table<Lot>>{
+        let owner=self.owner(name)?;
+        Some(&self.shards.at(self.find(owner,key)?).rows[owner])
     }
     fn stocks(&self,unit:&str)->Option<&Table<i128>>{self.units.get(unit).map(|&(s,i)|&self.shards.at(s).reserves[i].1)}
     fn stock_mut(&mut self,unit:&str,stock:&str)->Option<(ShardId,&mut i128)>{
@@ -405,7 +424,7 @@ impl Ledger {
     }
     fn open_row(&mut self,owner:Owner,s:ShardId){
         let rows=&mut self.shards.at_mut(s).rows;
-        if !rows.has(owner){
+        if rows.get(owner).is_none(){
             rows.insert(owner,Table::new());
             self.owners.rows[owner.0 as usize].spread.raise(s);
         }
@@ -895,10 +914,10 @@ impl Ledger {
 
     // 同一持有人、同一落点的器具只排一次。分配按逐件物在前、散货在后，
     // 拿一件取批尾。多批同货需逐批拆腿，或表中有未知容量时交给 contents 原路核算。
-    fn fill_at(&self,c:&County,lot:&Lot,cache:&mut Table<Vec<crate::index::Good>>){
+    fn fill_at(&self,c:&County,at:&str,lot:&Lot,cache:&mut Table<Vec<crate::index::Good>>){
         let mut vessels=Vec::new();
         let mut amounts=Vec::new();
-        for (key,l) in self.held(&lot.owner).filter(|(_,l)|l.place==lot.place){
+        for (key,l) in self.beside(&lot.owner,at).into_iter().flatten().filter(|(_,l)|l.place==lot.place){
             let Some(g)=l.good else{continue};
             if l.spendable&&c.products.container[g.0]{vessels.push((key,l,g));}
             if c.products.contents[g.0]{
@@ -929,11 +948,11 @@ impl Ledger {
         let mut cache=self.packed.borrow_mut();
         let mut vessels=lots.iter().copied().enumerate().filter(|(_,(_,l))|
             l.place.is_some()&&l.good.is_some_and(|g|c.products.container[g.0])).peekable();
-        while let Some(&(_,(_,first)))=vessels.peek(){
+        while let Some(&(_,(at,first)))=vessels.peek(){
             let owner=&first.owner;
             if !cache.contains_key(owner){
                 let mut row=Table::new();
-                self.fill_at(c,first,&mut row);
+                self.fill_at(c,at,first,&mut row);
                 cache.insert(owner.clone(),row);
             }
             let row=cache.get_mut(owner).unwrap();
@@ -962,11 +981,11 @@ impl Ledger {
     // 盛量仍按原始容器顺序计算。各容器从同一张扣余表取货，不能重复使用前批。
     pub(crate) fn contents_batch(&self,c:&County,holder:&str,containers:&[(&str,i128)])->Result<Vec<Leg>,Refusal>{
         if !self.has_account(holder){return Err(DENIED);}
-        let row=self.row(holder);
         let mut moves=vec![];
         let mut remaining=std::collections::BTreeMap::new();
         for &(key,count) in containers{
-            let lot=row.get(key).ok_or(DENIED)?;
+            let row=self.beside(holder,key).ok_or(DENIED)?;
+            let lot=&row[key];
             if !lot.spendable{continue;}
             let Some(item)=c.items.get(&lot.resource).filter(|it|!it.fits.is_empty()) else{continue};
             if count<=0||count>lot.qty{return Err(DENIED);}
@@ -1027,7 +1046,7 @@ impl Ledger {
     }
 
     pub fn carried<'a>(&'a self, owner: &str) -> impl Iterator<Item=&'a Lot> {
-        self.held(owner).map(|(_,lot)| lot).filter(|lot| lot.place.is_none())
+        self.on_person(owner).into_iter().flat_map(|row|row.values()).filter(|lot| lot.place.is_none())
     }
 
     pub fn mass(&self, c: &County, id: &str) -> i128 {
@@ -1035,7 +1054,7 @@ impl Ledger {
     }
 
     pub fn room(&self, c: &County, id: &str, product: &str, skip: Option<&str>) -> Result<i128, Refusal> {
-        Self::space(c,product,self.held(id).filter(|(k,_)|Some(k.as_str())!=skip).map(|(_,l)|l))
+        Self::space(c,product,self.on_person(id).into_iter().flatten().filter(|(k,_)|Some(k.as_str())!=skip).map(|(_,l)|l))
     }
     fn space<'a>(c:&County,product:&str,lots:impl Iterator<Item=&'a Lot>)->Result<i128,Refusal>{
         let mut room = 0;
@@ -1054,13 +1073,23 @@ impl Ledger {
         Ok(room)
     }
 
-    pub fn reachable(&self, actor: &str, body: &Body, place: &str, home:Option<&str>) -> Vec<(&String, &Lot)> {
+    pub fn reachable<'a>(&'a self, actor: &str, body: &Body, place: &str, home:Option<&str>) -> Vec<(&'a String, &'a Lot)> {
         let mut out:Vec<(&String,&Lot)>=Vec::new();
         // 首户是本人，随身货也可取。其余各户只取放在此地的。
         for (k,holder) in Self::read_accounts(actor,body,place,home).enumerate(){
             let row=self.row(holder);
-            out.reserve(row.len());
-            out.extend(row.iter().filter(|(_,l)|l.spendable&&l.place.as_deref().map_or(k==0,|p|p==place)));
+            let here=|(_,l):&(&'a String,&'a Lot)|l.spendable&&l.place.as_deref().map_or(k==0,|p|p==place);
+            let Some(rest)=row.rest else{
+                let lots=row.first.into_iter().flatten();
+                out.reserve(row.first.map_or(0,|row|row.len()));
+                out.extend(lots.filter(here));
+                continue;
+            };
+            // 货散在几片的户只问两片：放在此地的归此地那片，本人随身的归本人所在那片。
+            let near=self.shards.map().of(place);
+            let at=|s:ShardId|self.shards.at(s).rows.get(rest.owner);
+            let mine=(k==0).then(||self.base_shard(holder)).filter(|&s|s!=near).and_then(at);
+            out.extend(Merged::of(at(near).into_iter().chain(mine).map(|row|row.iter())).filter(here));
         }
         out
     }

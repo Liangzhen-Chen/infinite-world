@@ -860,8 +860,10 @@ impl Game {
     pub fn standing<'a,W:Whom>(&'a self,c:&'a County,id:W,site:&str)->impl Iterator<Item=&'a Offer>+use<'a,W>{
         let id=id.whom(self.actors());
         let me=id.i();
-        let here=c.geo.by_name.get(site).map(|&i|c.geo.name(i));
-        let shard=self.book().at(site);
+        let at=c.geo.by_name.get(site).copied();
+        let here=at.map(|i|c.geo.name(i));
+        let shards=&self.book().shards;
+        let shard=shards.at(at.map_or(ShardId(0),|i|shards.map().at(i)));
         shard.of(shard.book.place.get(site)).map(|(_,o)|o).filter(move |o|
             o.party.is_none()&&o.publisher!=Some(me)&&o.expires>self.minute&&o.hear<=self.minute&&
             here.is_some_and(|site|self.actors()[o.publisher.expect("indexed offer")].visible_at(site))&&

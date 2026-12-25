@@ -428,10 +428,11 @@ impl Book {
         self.expiry=self.next_due();
     }
 
-    fn known<'a>(&'a self,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{
+    #[cfg(test)]
+    fn known<'a>(&'a self,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{self.known_in(self.shards.map().of(site),id,site,away,now)}
+    fn known_in<'a>(&'a self,here:ShardId,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{
         static EMPTY:BTreeSet<String>=BTreeSet::new();
         // 公开的约只在脚下这一片，本人的约可能还散在别片。
-        let here=self.shards.map().of(site);
         Merged::of(std::iter::once(here).chain(self.near(id).filter(move |&s|s!=here)).map(move |s|{
             let shard=self.shards.at(s);
             let personal=shard.lookup.parties.get(id).unwrap_or(&EMPTY);
@@ -538,7 +539,7 @@ impl Game{
     }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let actor=&self.actors[id];
-        self.obligations.known(id,&actor.site,actor.away(),self.minute)
+        self.obligations.known_in(self.obligations.shards.map().at(actor.location),id,&actor.site,actor.away(),self.minute)
     }
     // 公共场约定只追踪交付份额，不产生排他权。私田须先有可核验的地块使用权、
     // 转授范围及失效回收机制，才能以该依据取代无主条件。约号不能解锁私人库存。
