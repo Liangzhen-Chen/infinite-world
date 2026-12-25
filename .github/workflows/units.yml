@@ -1,0 +1,50 @@
+name: 028-34 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/028-34-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: engine-rs
+jobs:
+  units:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mutate: [none, nodecay, everything, own, anything, fuelonly, trading, fallback, pocket, pocketshop]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 按需改坏临时副本
+        run: |
+          python3 - "${{ matrix.mutate }}" <<'PY'
+          import sys
+          m=sys.argv[1]
+          def sub(p,a,b):
+              s=open(p,encoding='utf8').read(); assert s.count(a)==1,(p,s.count(a)); open(p,'w',encoding='utf8').write(s.replace(a,b))
+          M='src/memory.rs'
+          K='src/mind/work.rs'
+          if m=='nodecay': sub(M,'add(g,q-gone.unwrap_or(0));','let _=gone;add(g,q);')
+          if m=='everything': sub(M,"used.iter().filter(|(units,..)|units[g.0]>0).map(|&(_,held,eaten)|if held>0{q*eaten/held}else{0}).min();","used.iter().map(|&(_,held,eaten)|if held>0{q*eaten/held}else{0}).max();")
+          if m=='own': sub(M,'let daily=kin.iter().map(|k|i128::from(k.courses[i].daily())).sum::<i128>();','let daily=kin.iter().map(|k|i128::from(k.courses[i].daily())).sum::<i128>()+i128::from(ratio(n.awake,n.reserve,UNIT));')
+          if m=='anything': sub(K,'if rows.iter().any(|&(g,..)|self.fuel_for_home(g)){return true;}','return true;')
+          if m=='fuelonly': sub(K,'self.margin(g).any(|(i,_)|runs_out(i))||','')
+          if m=='trading': sub('src/mind.rs','!trading&&self.homebound(false)','self.homebound(false)')
+          if m=='fallback': sub('src/mind.rs','self.homebound(true)','self.deliver().is_some()')
+          if m=='pocket': sub(K,'-self.kin().iter().map(|k|worth(&k.carried)).sum::<i128>();',';')
+          if m=='pocketshop': sub('src/mind/exchange.rs','&&q>others(g)){continue;}','){let _=&others;continue;}')
+          PY
+          git diff
+      - run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+      - name: 定向单测
+        run: |
+          code=0
+          cargo test --release --locked -- mind:: game::persist:: game::observation:: wear:: session::save_v2:: session::checkpoint:: session::spawn:: capability:: > target/u.log 2>&1 || code=$?
+          grep -E '^(error|warning)|panicked|test result|^test .*(FAILED|ok)$' -A4 target/u.log | head -200
+          if [ "${{ matrix.mutate }}" = none ]; then exit $code; fi
+          test $code != 0 && grep 'test result: FAILED' target/u.log

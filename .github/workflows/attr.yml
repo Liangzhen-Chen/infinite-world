@@ -1,0 +1,49 @@
+name: 028-34 归因（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/028-34-1']
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 .github/workflows/patch028a.py .
+          cd engine-rs
+          cargo test --release --locked --lib --no-run 2>&1 | tee target.log | grep -E '^error' -A9 || true
+          mkdir -p ../out; cp "$(sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' target.log)" ../out/t
+          cargo build --release --locked; cp target/release/county ../out/county
+      - uses: actions/upload-artifact@v4
+        with: {name: bin, path: out/, retention-days: 2}
+  run:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: {seed: [0, 7, 1, 2, 3]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bin, path: out}
+      - run: |
+          chmod +x out/*; mkdir proof
+          python3 - ${{ matrix.seed }} <<'PY'
+          import re,sys
+          p='world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          PY
+          cd engine-rs
+          case ${{ matrix.seed }} in 0|7) ;; *) ../out/county --grid ../world --write;; esac
+          ../out/county --day0 ../world target/day0
+          for v in none decay_home_wait decay_wait_pocket decay_home_wait_pocket; do
+            V28=$v ../out/t --nocapture --exact session::health::real_county_140_days > ../proof/$v.log 2>&1 &
+          done; wait
+          cd ../proof; for f in *.log; do echo "== $f"; grep -aE '^WEEKLY_NUTRITION week=[1-6] |^NUTRITION |panicked at|^test result' -A1 $f | grep -aE 'counts=|^NUTRITION|panicked|^test result' | cut -c1-260; done
+          sed -i -E '/^(HOME|NEED-BID|BID|ESTATE|CREDIT) /d' *.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "attr-${{ matrix.seed }}", path: proof/}
