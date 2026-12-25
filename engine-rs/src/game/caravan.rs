@@ -97,6 +97,9 @@ pub(super) struct Visit{
     eaten:Table<i64>,
     #[serde(default,skip_serializing_if="Table::is_empty")]
     gathered:Table<i64>,
+    // 离境时正睡着，这一觉该醒的时刻。零点结算只是记账，不把人叫醒。
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    rest:Option<i64>,
 }
 // 离境的人下一段时间做什么。
 enum Chore{
@@ -258,11 +261,12 @@ impl Game{
     fn sojourn(&mut self,c:&County,id:&str,r:&Route)->Result<(),Refusal>{
         let i=self.actors.id(id);
         loop{
-            if self.actors[i].body.fatal(){return self.terminate(c,id);}
+            if self.actors[i].body.fatal(){return self.terminate(c,id).map(drop);}
             let now=self.actors[i].settled;
             let left=self.minute-now;
             if left<=0{return Ok(());}
-            let (minutes,asleep)=match self.chore(c,id,r,now,left)?{
+            let rest=self.actors[i].visit.as_mut().ok_or(UNKNOWN)?.rest.take().map(|due|Chore::Sleep(due-now));
+            let (minutes,asleep)=match rest.map_or_else(||self.chore(c,id,r,now,left),Ok)?{
                 Chore::Eat{from,resource,qty}=>{
                     let item=&c.items[&resource];
                     let pace=item.volumes.keys().next().and_then(|k|c.parameters.pace.get(k)).ok_or(UNKNOWN)?;
@@ -282,7 +286,9 @@ impl Game{
                 Chore::Sleep(minutes)=>(minutes,true),
                 Chore::Idle(minutes)=>(minutes,false),
             };
-            self.actors[i].project_body(c,now+minutes.clamp(1,left),asleep,true);
+            let a=&mut self.actors[i];
+            a.project_body(c,now+minutes.clamp(1,left),asleep,true);
+            if asleep&&minutes>left{a.visit.as_mut().ok_or(UNKNOWN)?.rest=Some(now+minutes);}
         }
     }
 
@@ -384,7 +390,7 @@ impl Game{
             let existing=self.actors.find(id).is_some();
             let mut a=if existing{self.actors[id].clone()}else{
                 let mut a=Actor::from_entry(c,t)?;
-                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new(),eaten:Table::new(),gathered:Table::new()});
+                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new(),eaten:Table::new(),gathered:Table::new(),rest:None});
                 a
             };
             a.catch_up(c,self.minute);
@@ -393,6 +399,7 @@ impl Game{
             v.trips+=1;
             v.hired=false;
             v.departed=None;
+            v.rest=None;
             if !self.border(c,id,r,true,Some(ActorSpec{id:id.clone(),actor:a}))?{
                 if !existing{deferred+=1;}
                 continue;
@@ -546,6 +553,7 @@ impl Game{
                     ||v.entered<v.first||v.entered>self.minute||v.trips<1
                     ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-v.first)/interval
                     ||(v.trips==1)!=(v.entered==v.first)
+                    ||v.rest.is_some_and(|due|v.departed.is_none()||due<=a.settled)
                     ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate
                         ||a.activity.is_some()||a.wake.is_some()||self.ledger.held(id).next().is_some()
                         ||self.posted(self.actors.id(id)).next().is_some()){return Err(format!("invalid crossing {id}"));}

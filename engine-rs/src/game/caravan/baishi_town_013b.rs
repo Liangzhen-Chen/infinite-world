@@ -682,6 +682,36 @@ fn outland_025b_rest_and_meals_come_from_real_stock(){
     assert!(serde_json::to_vec(&g).unwrap()==serde_json::to_vec(&twin).unwrap(),"reload drift");
 }
 
+// 零点结算只记账，不叫醒人。睡到一半跨零点的，要一直睡到原定醒来的时刻。
+#[test]
+fn outland_025b_midnight_does_not_wake_a_sleeper(){
+    let c=outland();
+    let mut g=opening(&c);
+    while g.minute<c.routes[0].arrival(&c,c.at){nightfall(&c,&mut g);}
+    let mut slept=0;
+    for _ in 0..c.routes[0].journey_days{
+        nightfall(&c,&mut g);
+        g.verify_routes(&c).unwrap();
+        for (id,t) in &c.visitors{
+            let a=&g.actors[id];
+            let Some(due)=a.visit.as_ref().unwrap().rest else{continue};
+            assert!(a.outside()&&a.settled==g.minute&&due>g.minute&&due<g.minute+c.day,"{id}");
+            // 按睡眠推到醒来那一刻的身体，与真正走完这段的身体逐项相同。
+            let mut wanted=a.clone();
+            wanted.project_body(&c,due,true,true);
+            let mut run=reload(&c,&g);
+            run.minute=due;
+            run.sojourn(&c,id,&c.routes[t.route.unwrap()]).unwrap();
+            let levels=|a:&Actor|a.body.needs.iter().map(|n|(n.id.clone(),n.severity)).collect::<Vec<_>>();
+            assert_eq!(levels(&run.actors[id]),levels(&wanted),"woken {id} at {}",g.minute);
+            assert!(run.actors[id].visit.as_ref().unwrap().rest.is_none());
+            slept+=1;
+        }
+    }
+    println!("SLEEP025 {slept}");
+    assert!(slept>0);
+}
+
 // 家里没有余粮时，水、粮、盐都从外仓批次扣。
 #[test]
 fn outland_025b_node_itself_pays_water_grain_and_salt(){
