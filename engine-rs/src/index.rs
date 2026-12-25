@@ -104,7 +104,8 @@ pub struct Population{
     names:Arc<Vec<String>>,
     index:Arc<PopulationIndex>,
     // 各人本体所在的片与行。外壳共用原表，壳内有人跨片时先换成自己的一份再改，查人始终只看这里。
-    seats:Arc<Vec<Seat>>,
+    // 表尾按倍数预留空位，加人不必每次整表复制。
+    seats:Arc<[Seat]>,
     // 人物本体按所在地点归片。外壳里只有自己那几片。
     shards:Shards<ShardActors>,
     // 外壳里的跨片落位，依次为谁、从哪片、到哪片。归还时据此改原表。
@@ -114,6 +115,8 @@ pub struct Population{
     strict_isolation:bool,
     active_cluster_sites:Option<Arc<[bool]>>,
 }
+// 还没有人的空位。哪一片都对不上，误取即拒。
+const NOWHERE:Seat=Seat{shard:ShardId(u32::MAX),row:0};
 impl Population{
     pub(crate) fn open(map:ShardMap)->Self{Self{shards:Shards::open(map),..Self::default()}}
     pub fn ids(&self)->impl Iterator<Item=Person>+use<> {(0..self.len()).map(Person)}
@@ -127,7 +130,8 @@ impl Population{
         assert!(index.lookup.insert(name.clone(),i).is_none());
         Arc::make_mut(&mut self.names).push(name);
         let row=self.shards.at_mut(shard).push(i,row);
-        Arc::make_mut(&mut self.seats).push(Seat{shard,row});
+        if self.seats.len()==i.0{self.seats=self.seats.iter().copied().chain(std::iter::repeat_n(NOWHERE,i.0.max(8))).collect();}
+        Arc::make_mut(&mut self.seats)[i.0]=Seat{shard,row};
     }
     fn locate(&self,name:&str)->Option<Person>{self.index.lookup.get(name).copied()}
     pub fn find(&self,id:&str)->Option<&Actor>{self.locate(id).map(|i|&self[i])}
@@ -179,6 +183,14 @@ impl Population{
     pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
         Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),shards:self.shards.lend(shards),
             shell:true,strict_isolation:strict,..Self::default()}
+    }
+    // 整份名册移进外壳与移出。片都在手，不必另备一份登记表。
+    pub(crate) fn enclose(&mut self,strict:bool){self.shell=true;self.strict_isolation=strict;}
+    pub(crate) fn disclose(&mut self){
+        self.shell=false;
+        self.strict_isolation=false;
+        self.active_cluster_sites=None;
+        self.local_shard_moves.clear();
     }
     // 只有换过人的片需要重新登记行号。
     pub(crate) fn reclaim(&mut self,shell:Self,shards:&[ShardId]){
@@ -257,7 +269,7 @@ impl Population{
         let mut out=Self{names:Arc::new(names),index:Arc::new(PopulationIndex{lookup,misplaced}),..Self::default()};
         let shard=ShardId(0);
         let seats=actors.into_iter().enumerate().map(|(i,a)|Seat{shard,row:out.shards.at_mut(shard).push(Person(i),a)}).collect();
-        out.seats=Arc::new(seats);
+        out.seats=seats;
         out
     }
     // 编号错乱，或有人不在所在地点的那一片，或名册与本体对不上。
