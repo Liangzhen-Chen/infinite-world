@@ -1,0 +1,45 @@
+name: 029c 长局取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/029c-1']
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: {seed: [0, 7]}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 编译
+        run: |
+          set -euo pipefail
+          python3 - ${{ matrix.seed }} <<'E'
+          import re,sys
+          p='world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          E
+          cd engine-rs
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0 >/dev/null
+          python3 ../.github/workflows/nudge029.py
+          python3 ../.github/workflows/probe029c.py
+          cargo test --release --locked --lib --no-run 2>&1 | tee ../build.log
+      - name: 十二局各 140 天
+        run: |
+          set -euo pipefail
+          mkdir proof; cd engine-rs
+          bin=$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' ../build.log); test -x "$bin"; export bin
+          seq 0 11 | xargs -P 4 -I{} bash -c 'NUDGE={} "$bin" --nocapture --exact session::health::real_county_140_days > ../proof/{}.log 2>/dev/null || true'
+          cd ../proof
+          for k in $(seq 0 11); do echo "RUN $k"; grep -aE '^(PERTURB|OVER|EARLY|DEATH|HEALTH|WEEKLY|NUTRITION|ECONOMY|WAREHOUSE|SAVE|test result)' $k.log | cut -c1-420; done > report.txt
+          for k in $(seq 0 11); do echo "RUN $k"; grep -aE '^(DEATH|TRACE)' $k.log | grep -v 'starving' || true; done > trace.txt
+          rm -f *.log; gzip trace.txt; ls -l
+          test "$(grep -c '^HEALTH day=140' report.txt)" = 12
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "trace-${{ matrix.seed }}", path: proof/}
