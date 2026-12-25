@@ -1,6 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
-use crate::shard::shell::{Crew,Step};
+use crate::shard::shell::{crew,Step};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -182,7 +182,7 @@ impl Game{
                     else if a.alarm_time().is_some_and(|w|w<=now){self.metrics.alarm+=1;}
                     else{self.metrics.heard+=1;}
                 }
-                let version=self.ledger().revision_vector();
+                let version=self.ledger().revision_total();
                 let out=guarded(||self.individual(c,i,watch,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
@@ -202,7 +202,7 @@ impl Game{
                         if Some(id.as_str())==watch{*settled=Some(out.map_err(Into::into));}
                     }
                 }
-                if self.ledger().revision_vector()!=version{self.check_dependencies(c,watch,settled)?;}
+                if self.ledger().revision_total()!=version{self.check_dependencies(c,watch,settled)?;}
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
@@ -241,7 +241,7 @@ impl Game{
             let _span=crate::phases::Phase::Tick.start();
             // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
             *tick_in_progress=true;
-            let mut version=self.ledger().revision_vector();
+            let mut version=self.ledger().revision_total();
             for i in self.actors().aboard(){
                 self.mark(||Step::Tick(i));
                 if at%tick==0{
@@ -249,9 +249,9 @@ impl Game{
                     if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
                 }
                 if at%growth==0 && self.actors()[i].reshape.is_some(){let names=self.names().clone();self.reshape_tick(c,&names[i.0])?;}
-                if self.ledger().revision_vector()!=version{
+                if self.ledger().revision_total()!=version{
                     self.check_dependencies(c,watch,settled)?;
-                    version=self.ledger().revision_vector();
+                    version=self.ledger().revision_total();
                 }
             }
             *tick_in_progress=false;
@@ -268,7 +268,9 @@ impl Game{
         let mut settled=None;
         let mut tick_in_progress=false;
         self.post_mail(c);
-        let result=guarded(||{
+        self.trace_open();
+        // 工作线程至多活到这次推进结束。
+        let result=guarded(||std::thread::scope(|scope|{
             let tick=c.parameters.tick;
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
             let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
@@ -315,7 +317,7 @@ impl Game{
                 return Ok(());
             }
             // 每个分量一只外壳，簇与簇互不相见，同刻的先后与分片无关。
-            let mut crew=Crew::berth(self,c);
+            let mut crew=crew(self,c,watch,scope);
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
@@ -326,6 +328,7 @@ impl Game{
                 self.minute=at;
                 // 信已取出，送到一半出错就不可提交。
                 tick_in_progress=true;
+                self.trace_mail();
                 self.deliver_mail(c,watch,&mut settled)?;
                 tick_in_progress=false;
                 if at%c.day==0{
@@ -336,7 +339,8 @@ impl Game{
                     self.check_dependencies(c,watch,&mut settled)?;
                 }
                 // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
-                crew.pass_minute(self,c,at%tick==0||at%growth==0,watch,&mut settled,&mut tick_in_progress).map_err(|fault|fault.cause)?;
+                crew.pass_minute(self,c,at%tick==0||at%growth==0,&mut settled).map_err(|trouble|{tick_in_progress|=trouble.fatal;trouble.fault.cause})?;
+                self.trace_minute(c);
                 let peer=if teammate_alarm==Some(at){
                     teammate.map(|i|self.actors().name(i).to_owned())
                 }else if shared{
@@ -364,7 +368,7 @@ impl Game{
                 }
             }
             Ok(())
-        });
+        }));
         if !matches!(result,Err("Panic")){self.post_mail(c);}
         if let Err(cause)=result{
             self.panicked|=tick_in_progress||cause=="Panic";

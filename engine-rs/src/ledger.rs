@@ -391,8 +391,10 @@ impl Ledger {
     pub(crate) fn lend(&mut self,out:&mut Self,shards:&[ShardId]){
         out.units=self.units.clone();
         out.packed.get_mut().clear();
-        let sites:Vec<_>=shards.iter().flat_map(|&s|self.shards.map().sites_in(s)).copied().collect();
-        out.ids=self.ids.take_local_slice(&sites);
+        // 绝大多数外壳只借一片，直接用它那份升序的地点表。
+        let map=self.shards.map();
+        out.ids=if let &[s]=shards{self.ids.take_local_slice(map.sites_in(s))}
+            else{self.ids.take_local_slice(&shards.iter().map(|&s|map.sites_in(s)).collect::<Vec<_>>().concat())};
         out.owners=self.owners.lend();
         self.shards.lend(&mut out.shards,shards);
     }
@@ -400,17 +402,16 @@ impl Ledger {
     pub(crate) fn drop_base(&mut self){self.owners.drop_base();}
     pub(crate) fn recall(&mut self){self.owners.recall();}
     pub(crate) fn reclaim(&mut self,shell:&mut Self,shards:&[ShardId]){
-        let (touched,renamed)=self.owners.absorb(shell.owners.changes(),self.shards.map(),shards);
+        // 外壳里算好的装载留给原主，这一户若随后又被别的外壳动过，照样作废。
+        let packed=self.packed.get_mut();
+        let renamed=self.owners.absorb(shell.owners.changes(),self.shards.map(),shards,|name|{packed.remove(name);});
+        for (owner,rows) in shell.packed.get_mut().drain(){packed.entry(owner).or_default().extend(rows);}
         // 外壳里新开的户在这里可能排在另一号，各片的行跟着改号。
         for shard in shell.shards.iter_mut(){
             shard.rows.renumber(&renamed);
             shard.issued.renumber(&renamed);
             shard.watchers.renumber(&renamed);
         }
-        // 外壳里算好的装载留给原主，这一户若随后又被别的外壳动过，照样作废。
-        let packed=self.packed.get_mut();
-        for owner in touched{packed.remove(self.owners.name(owner));}
-        for (owner,rows) in shell.packed.get_mut().drain(){packed.entry(owner).or_default().extend(rows);}
         self.shards.reclaim(&mut shell.shards);
         self.ids.merge_local_slice(std::mem::take(&mut shell.ids));
     }
@@ -615,6 +616,8 @@ impl Ledger {
         }
         all
     }
+    // 只看不取。诊断用。
+    pub(crate) fn pending(&self)->BTreeSet<Person>{self.shards.iter().flat_map(|s|&s.pending).copied().collect()}
     // 已收工的不再放回。
     pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){
         for shard in self.shards.iter_mut(){shard.pending.extend(rest.iter().copied().filter(|i|shard.watching.contains_key(i)));}
@@ -680,15 +683,10 @@ impl Ledger {
     // 全县合计。
     #[cfg(test)]
     pub(crate) fn revision(&self)->u64{self.shards.iter().map(|s|s.revision).fold(0,u64::wrapping_add)}
-    // 手上各片的修订数，前后比较即知这一步有没有动过账。做工者只取随身与脚下的货，
-    // 本人所在的片和他关注的各户在此地的货都在手，不在手的片改了账与他无关。
-    pub(crate) fn revision_vector(&self)->Revisions{
-        let mut out=Revisions{near:[0;16],far:vec![]};
-        for (i,shard) in self.shards.iter().enumerate(){
-            if let Some(row)=out.near.get_mut(i){*row=shard.revision;}else{out.far.push(shard.revision);}
-        }
-        out
-    }
+    // 手上各片的修订数之和，前后比较即知这一步有没有动过账。各片的修订数只增不减，和不变即每片都没变，
+    // 前提是两次之间手上的片没有换。做工者只取随身与脚下的货，本人所在的片和他关注的各户在此地的货都在手，
+    // 不在手的片改了账与他无关。
+    pub(crate) fn revision_total(&self)->u64{self.shards.iter().map(|shard|shard.revision).sum()}
 
     pub(crate) fn restore_indexes(&mut self,c:&County){self.restore_owners(c,&[]);}
     // 已开的户保留编号，只清修订数。新读入的账本没有旧编号，全部按名升序开户。
@@ -1442,10 +1440,6 @@ impl Ledger {
     }
 }
 fn note(at:&mut Vec<ShardId>,s:ShardId){if !at.contains(&s){at.push(s);}}
-
-// 按片号升序逐片记。常见的片数放在栈上，超出的另开数组。
-#[derive(Debug,PartialEq)]
-pub(crate) struct Revisions{near:[u64;16],far:Vec<u64>}
 
 #[derive(Clone, Serialize,serde::Deserialize)]
 pub enum Source {

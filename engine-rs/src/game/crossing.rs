@@ -86,9 +86,9 @@ impl Game{
     // 零刻送达，先于零点事务与节拍。
     pub(crate) fn deliver_mail(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<crate::scheduler::Outcome>)->Result<(),Refusal>{
         if self.mail.next_due().is_none_or(|t|t>self.minute){return Ok(());}
-        let version=self.ledger.revision_vector();
+        let version=self.ledger.revision_total();
         for msg in self.mail.take_due(self.minute){self.receive(c,msg)?;}
-        if self.ledger.revision_vector()!=version{self.check_dependencies(c,watch,settled)?;}
+        if self.ledger.revision_total()!=version{self.check_dependencies(c,watch,settled)?;}
         self.post_mail(c);
         Ok(())
     }

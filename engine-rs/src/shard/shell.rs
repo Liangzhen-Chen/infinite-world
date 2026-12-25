@@ -1,9 +1,9 @@
 //! 局部外壳。把一个执行分量的片连同片上的人整片移进轻量的局部世界，原有结算与决策照常在上面跑，
 //! 做完按固定次序并回。移交只动所有权，不复制人物与货物。
 use super::ShardId;
-use crate::{cluster::{compute_exec_components,ClusterId},data::County,game::{Agreement,Game},index::Person,metrics::Counts,scheduler::{Fault,Outcome}};
+use crate::{cluster::{compute_exec_components,ClusterId},data::County,game::{Agreement,Game},index::Person,metrics::Counts,exec::pool::ClusterPool,scheduler::{guarded,Fault,Outcome}};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::{cmp::Reverse,thread::Scope};
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
 pub(crate) struct ExecComponentId(pub u32);
@@ -40,8 +40,16 @@ impl Diary{
 #[derive(Default)]
 pub(crate) struct Returns{pub agreed:bool,pub events:Vec<(Mark,Value)>,pub closed:Vec<(Mark,Agreement)>}
 
+// 一处故障，以及出在哪一簇。fatal 是节拍半途出错或 panic，整个世界作废。
+#[derive(Debug)]
+pub(crate) struct Trouble{pub fatal:bool,pub cluster:u32,pub fault:Fault}
+impl AsRef<Step> for Fault{fn as_ref(&self)->&Step{&self.step}}
+impl AsRef<Step> for Trouble{fn as_ref(&self)->&Step{&self.fault.step}}
+
 // busy 是这一分钟有事的簇，空着就不必借片。
-pub(crate) struct LocalGameShell{pub component:ExecComponentId,pub game:Game,owned_shards:Vec<ShardId>,cluster:u32,clusters:Vec<u32>,busy:Vec<u32>,away:bool}
+// settled 与 troubles 是这只外壳这一分钟的结果，各壳各记，到齐后归并。
+pub(crate) struct LocalGameShell{pub component:ExecComponentId,pub game:Game,owned_shards:Vec<ShardId>,cluster:u32,clusters:Vec<u32>,busy:Vec<u32>,away:bool,
+    settled:Option<Outcome>,troubles:Vec<Trouble>}
 const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<LocalGameShell>();};
 
 impl LocalGameShell{
@@ -49,7 +57,8 @@ impl LocalGameShell{
     pub(crate) fn berth(parent:&Game,comp:&ExecComponent,shards:usize)->Self{
         assert!(comp.shards.windows(2).all(|w|w[0]<w[1])&&comp.shards.last().is_none_or(|s|(s.0 as usize)<shards),"component shards");
         Self{component:comp.id,game:parent.berth(),owned_shards:comp.shards.clone(),
-            cluster:comp.clusters.iter().copied().min().unwrap_or(0),clusters:comp.clusters.clone(),busy:vec![],away:false}
+            cluster:comp.clusters.iter().copied().min().unwrap_or(0),clusters:comp.clusters.clone(),busy:vec![],away:false,
+            settled:None,troubles:vec![]}
     }
     fn board(&mut self,parent:&mut Game,strict_isolation:bool){
         parent.lend(&mut self.game,&self.owned_shards,strict_isolation);
@@ -58,65 +67,81 @@ impl LocalGameShell{
         self.away=true;
     }
     // 有事的各簇按簇号依次走完这一分钟。每次只看得见、动得了当前这一簇。
-    fn pass_minute(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Fault>{
-        let mut done=Ok(());
-        for &k in &self.busy{
-            self.game.activate(c.clusters.mask(ClusterId(k)));
-            self.game.diary_mut().cluster=k;
-            match self.game.pass_minute(c,watch,settled,tick_in_progress){
+    fn pass_minute(&mut self,c:&County,watch:Option<&str>){
+        let Self{game,busy,settled,troubles,..}=self;
+        for &k in &*busy{
+            let mut tick_in_progress=false;
+            // panic 不出外壳，别的外壳照常走完这一分钟，各片才都还得回去。
+            let out=guarded(||{
+                game.activate(c.clusters.mask(ClusterId(k)));
+                game.diary_mut().cluster=k;
+                Ok(game.pass_minute(c,watch,settled,&mut tick_in_progress))
+            }).unwrap_or_else(|cause|Err(Fault{step:game.step_now(),cause}));
+            if let Err(fault)=out{
+                let fatal=tick_in_progress||fault.cause=="Panic";
+                troubles.push(Trouble{fatal,cluster:k,fault});
                 // 节拍半途出错或 panic 的世界整个作废，不必再走。
-                Err(fault) if *tick_in_progress||fault.cause=="Panic"=>return Err(fault),
-                Err(fault)=>done=first_fault(done,fault),
-                Ok(())=>{}
+                if fatal{break;}
             }
         }
-        self.game.confine(None);
-        done
+        game.confine(None);
     }
 }
-// 同刻几处出错，只报步骤最早的一处。
-fn first_fault(done:Result<(),Fault>,fault:Fault)->Result<(),Fault>{
-    match done{Err(old) if old.step<=fault.step=>Err(old),_=>Err(fault)}
+// 同刻几处出错，只报步骤最早的一处，步骤相同报先来的。
+fn first_fault<T:AsRef<Step>>(done:Result<(),T>,fault:T)->Result<(),T>{
+    match done{Err(old) if old.as_ref()<=fault.as_ref()=>Err(old),_=>Err(fault)}
+}
+// 各簇的故障只报一处，与谁先做完无关。有致命的只看致命的，再取步骤最早的，步骤相同取簇号最小的。
+fn worst(mut troubles:Vec<Trouble>)->Result<(),Trouble>{
+    let fatal=troubles.iter().any(|t|t.fatal);
+    troubles.retain(|t|t.fatal==fatal);
+    troubles.sort_unstable_by_key(|t|t.cluster);
+    troubles.into_iter().fold(Ok(()),first_fault)
 }
 
 // 全县的外壳，每个分量一只，一次推进里反复用。
-pub(crate) struct Crew{shells:Vec<LocalGameShell>}
-impl Crew{
-    pub(crate) fn berth(parent:&Game,c:&County)->Self{
-        Self{shells:compute_exec_components(&c.clusters,&c.shard_map).iter().map(|comp|LocalGameShell::berth(parent,comp,c.shard_map.len())).collect()}
-    }
+// stirring 按簇号记这一分钟谁有事，只作暂存。
+pub(crate) struct Crew<'scope,'env,F>{shells:Vec<LocalGameShell>,stirring:Vec<bool>,pool:ClusterPool<'scope,'env,LocalGameShell,F>,watch:Option<&'env str>}
+pub(crate) fn crew<'scope,'env>(parent:&Game,c:&'env County,watch:Option<&'env str>,scope:&'scope Scope<'scope,'env>)->Crew<'scope,'env,impl Fn(&mut LocalGameShell)+Clone+Send+'scope>{
+    Crew{shells:compute_exec_components(&c.clusters,&c.shard_map).iter().map(|comp|LocalGameShell::berth(parent,comp,c.shard_map.len())).collect(),
+        stirring:vec![false;c.clusters.len()],pool:ClusterPool::new(scope,parent.exec_config().threads,move |shell:&mut LocalGameShell|shell.pass_minute(c,watch)),watch}
+}
+impl<'scope,F:Fn(&mut LocalGameShell)+Clone+Send+'scope> Crew<'scope,'_,F>{
     // 一个分钟屏障：借出有事的分量，各走各的，再一并收回。没事的分量原样留在原主手里。
-    pub(crate) fn pass_minute(&mut self,parent:&mut Game,c:&County,beat:bool,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Fault>{
-        let astir:BTreeSet<u32>=parent.astir(beat).into_iter().map(|site|c.clusters.of(site).0).collect();
+    pub(crate) fn pass_minute(&mut self,parent:&mut Game,c:&County,beat:bool,settled:&mut Option<Outcome>)->Result<(),Trouble>{
+        self.stirring.fill(false);
+        for site in parent.astir(beat){self.stirring[c.clusters.of(site).0 as usize]=true;}
+        // 受控席位的结果只会由他所在的外壳改写。收信时已经有的，随他带进去。
+        let host=self.watch.map(|id|parent.actors().shard_of(parent.actors().id(id)));
         for shell in &mut self.shells{
             shell.busy.clear();
-            shell.busy.extend(shell.clusters.iter().filter(|&k|astir.contains(k)));
+            shell.busy.extend(shell.clusters.iter().filter(|&&k|self.stirring[k as usize]));
+            if !shell.busy.is_empty()&&host.is_some_and(|s|shell.owned_shards.contains(&s)){shell.settled=settled.take();}
         }
         let out=Muster::call(parent,c,&mut self.shells,|shell|!shell.busy.is_empty());
-        let mut done=Ok(());
+        // 在场的人多的先做，平手按分量号。先后只影响快慢。
+        self.pool.run(out.shells,|shell|shell.away,|shell|(Reverse(shell.game.headcount()),shell.component));
+        let mut troubles=vec![];
         for shell in out.shells.iter_mut().filter(|shell|shell.away){
-            match shell.pass_minute(c,watch,settled,tick_in_progress){
-                Err(fault) if *tick_in_progress||fault.cause=="Panic"=>return Err(fault),
-                Err(fault)=>done=first_fault(done,fault),
-                Ok(())=>{}
-            }
+            if let Some(got)=shell.settled.take(){*settled=Some(got);}
+            troubles.append(&mut shell.troubles);
         }
         drop(out);
-        done
+        worst(troubles)
     }
 }
 
 // 在外的外壳由它看着。出错、提前返回或 panic，离开作用域时都把各片还回去。
-struct Muster<'a>{parent:&'a mut Game,c:&'a County,shells:&'a mut [LocalGameShell]}
-impl<'a> Muster<'a>{
+struct Muster<'a,S:AsMut<[LocalGameShell]>>{parent:&'a mut Game,c:&'a County,shells:&'a mut S}
+impl<'a,S:AsMut<[LocalGameShell]>> Muster<'a,S>{
     // 要用的先全部借出，谁都看不到别人这一分钟里的改动。
-    fn call(parent:&'a mut Game,c:&'a County,shells:&'a mut [LocalGameShell],wanted:impl Fn(&LocalGameShell)->bool)->Self{
-        for shell in shells.iter_mut().filter(|shell|wanted(shell)){shell.board(parent,true);}
+    fn call(parent:&'a mut Game,c:&'a County,shells:&'a mut S,wanted:impl Fn(&LocalGameShell)->bool)->Self{
+        for shell in shells.as_mut().iter_mut().filter(|shell|wanted(shell)){shell.board(parent,true);}
         Self{parent,c,shells}
     }
 }
-impl Drop for Muster<'_>{
-    fn drop(&mut self){return_component_shells(self.parent,self.c,self.shells);}
+impl<S:AsMut<[LocalGameShell]>> Drop for Muster<'_,S>{
+    fn drop(&mut self){return_component_shells(self.parent,self.c,self.shells.as_mut());}
 }
 
 // 归还的次序不看完工先后：片按分量号归还，事件与关约按 (步骤, 簇号, 局部次序) 并入，再统一裁窗。壳留空待用。
@@ -170,22 +195,24 @@ fn absorb(into:&mut Counts,from:Counts){
 
 // 只借一只外壳的守卫，直接当局部世界用。
 #[cfg(test)]
-pub(crate) struct ShellReturnGuard<'a>(Muster<'a>);
+pub(crate) struct ShellReturnGuard<'a>(Muster<'a,LocalGameShell>);
+#[cfg(test)]
+impl AsMut<[Self]> for LocalGameShell{fn as_mut(&mut self)->&mut [Self]{std::slice::from_mut(self)}}
 #[cfg(test)]
 impl<'a> ShellReturnGuard<'a>{
     pub(crate) fn take(parent:&'a mut Game,c:&'a County,shell:&'a mut LocalGameShell,strict_isolation:bool)->Self{
         assert!(strict_isolation,"production shells are strict");
-        Self(Muster::call(parent,c,std::slice::from_mut(shell),|_|true))
+        Self(Muster::call(parent,c,shell,|_|true))
     }
 }
 #[cfg(test)]
 impl std::ops::Deref for ShellReturnGuard<'_>{
     type Target=Game;
-    fn deref(&self)->&Game{&self.0.shells[0].game}
+    fn deref(&self)->&Game{&self.0.shells.game}
 }
 #[cfg(test)]
 impl std::ops::DerefMut for ShellReturnGuard<'_>{
-    fn deref_mut(&mut self)->&mut Game{&mut self.0.shells[0].game}
+    fn deref_mut(&mut self)->&mut Game{&mut self.0.shells.game}
 }
 
 #[cfg(test)]
@@ -226,6 +253,24 @@ mod tests{
             let done=order.into_iter().fold(Ok(()),|done,k|{let (step,cause)=faults[k].clone();first_fault(done,Fault{step,cause})});
             assert_eq!(done.unwrap_err().cause,"first");
         }
+    }
+
+    // 致命的压过普通的，步骤相同取簇号小的，谁先交回来都一样。
+    #[test]
+    fn faults_of_the_same_step_go_by_cluster(){
+        let trouble=|(fatal,cluster,step,cause):(bool,u32,Step,Refusal)|Trouble{fatal,cluster,fault:Fault{step,cause}};
+        let rows=[(false,1,Step::Open,"plain"),(true,7,Step::Open,"far"),(true,3,Step::Open,"near"),(true,0,Step::Embark,"late")];
+        for turn in 0..4{
+            for flip in [false,true]{
+                let mut order=rows.clone();
+                order.rotate_left(turn);
+                if flip{order.reverse();}
+                let found=worst(order.into_iter().map(trouble).collect()).unwrap_err();
+                assert_eq!((found.fatal,found.cluster,found.fault.cause),(true,3,"near"));
+            }
+        }
+        assert_eq!(worst(vec![trouble(rows[0].clone())]).unwrap_err().fault.cause,"plain");
+        assert!(worst(vec![]).is_ok());
     }
 
     #[test]

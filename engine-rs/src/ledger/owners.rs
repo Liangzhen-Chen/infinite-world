@@ -12,7 +12,9 @@ pub struct Owner(pub(super) u32);
 #[derive(Clone)]
 pub(super) struct Account{pub version:u64,pub site:Site,pub spread:Spread,
     // 这一分钟里在外壳中收过空行，或搬空了仍要留户。归还后随即清掉。
-    pub swept:bool,pub kept:bool}
+    pub swept:bool,pub kept:bool,
+    // 归还途中已有外壳动过，与 touched 里的一项对应。
+    touched:bool}
 #[derive(Default)]
 struct Directory{
     names:Vec<String>,
@@ -26,8 +28,8 @@ pub(super) struct Owners{
     // 外壳动过的账户，按户号存。新开的户排在底本之后，户名依次记在 fresh。
     edits:BTreeMap<u32,Account>,
     fresh:Vec<String>,
-    // 归还途中，各只外壳动过的户。
-    touched:BTreeSet<u32>,
+    // 归还途中，各只外壳动过的户，每户一项。
+    touched:Vec<u32>,
 }
 // 一只外壳归还的账户变动。
 pub(super) struct Changes{edits:BTreeMap<u32,Account>,fresh:Vec<String>}
@@ -53,7 +55,7 @@ impl Owners{
         self.edits.entry(owner.0).or_insert_with(||base.rows[owner.0 as usize].clone())
     }
     pub(super) fn open(&mut self,name:&str,site:Site)->Owner{
-        let account=Account{version:0,site,spread:Spread::default(),swept:false,kept:false};
+        let account=Account{version:0,site,spread:Spread::default(),swept:false,kept:false,touched:false};
         let slot=|n:usize|u32::try_from(n).expect("too many accounts");
         if let Some(base)=self.base.get(){
             let i=slot(base.names.len()+self.fresh.len());
@@ -91,14 +93,20 @@ impl Owners{
     pub(super) fn changes(&mut self)->Changes{
         Changes{edits:std::mem::take(&mut self.edits),fresh:std::mem::take(&mut self.fresh)}
     }
-    pub(super) fn take_touched(&mut self)->impl Iterator<Item=Owner>+use<>{std::mem::take(&mut self.touched).into_iter().map(Owner)}
+    // 取走动过的户，按户号升序。
+    pub(super) fn take_touched(&mut self)->Vec<Owner>{
+        let mut all:Vec<_>=self.touched.drain(..).map(Owner).collect();
+        all.sort_unstable_by_key(|owner|owner.0);
+        for &owner in &all{self.at_mut(owner).touched=false;}
+        all
+    }
     // 补入一只外壳的变动。同一户可能在几只外壳里都动过，货的分布只认这只外壳借走的几片，
-    // 持有人的去处只认他所在的那只。返回动过的户，以及外壳里的户号与正式户号不同的那些。
-    pub(super) fn absorb(&mut self,changes:Changes,map:&ShardMap,shards:&[ShardId])->(Vec<Owner>,Vec<(Owner,Owner)>){
+    // 持有人的去处只认他所在的那只。每户补入后按户名知会 changed，返回外壳里的户号与正式户号不同的那些。
+    pub(super) fn absorb(&mut self,changes:Changes,map:&ShardMap,shards:&[ShardId],mut changed:impl FnMut(&str))->Vec<(Owner,Owner)>{
         let Changes{edits,fresh}=changes;
         // 新开的户必在 edits 里，且号数最大。
         let first=edits.len()-fresh.len();
-        let (mut touched,mut renamed)=(vec![],vec![]);
+        let mut renamed=vec![];
         for (k,(i,account)) in edits.into_iter().enumerate(){
             let mut owner=Owner(i);
             if k>=first{
@@ -107,8 +115,8 @@ impl Owners{
                 if formal!=owner{renamed.push((owner,formal));}
                 owner=formal;
             }
-            let again=!self.touched.insert(owner.0);
             let row=self.at_mut(owner);
+            let again=std::mem::replace(&mut row.touched,true);
             for &s in shards{
                 match (row.spread.has(s),account.spread.has(s)){
                     (false,true)=>row.spread.raise(s),
@@ -121,8 +129,9 @@ impl Owners{
             row.kept|=account.kept;
             // 只有一只外壳动过，就沿用它的修订数，它据此记下的核验结果仍然有效。几只都动过的，须与哪一只都不同。
             row.version=row.version.max(account.version)+u64::from(again);
-            touched.push(owner);
+            if !again{self.touched.push(owner.0);}
+            changed(self.name(owner));
         }
-        (touched,renamed)
+        renamed
     }
 }

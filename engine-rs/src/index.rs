@@ -114,7 +114,9 @@ pub struct Population{
     // 开启后，片内也只许动用当前簇所辖地点上的人与物。
     strict_isolation:bool,
     // 只读户籍表，按人物编号排。各外壳共看，只在全员在手的分钟屏障上更新，看不见的人一律以它为准。
-    register:Arc<Vec<Residence>>,
+    register:Arc<[Residence]>,
+    // 外壳出借期间，它自己那份空的人名表与反查表收在这里，归还时换回，不必每分钟新建。
+    idle:Option<(Arc<Vec<String>>,Arc<PopulationIndex>)>,
     // 户籍有变、表上还没更新的人。
     moved_house:Vec<Person>,
 }
@@ -213,9 +215,9 @@ impl Population{
         let known=self.register.len();
         if known==self.len()&&self.moved_house.is_empty(){return;}
         let mut rows=std::mem::take(&mut self.register);
-        let all=Arc::make_mut(&mut rows);
         // 新来的人也可能在头一道屏障之前就变了户籍或去世，先添行再改。
-        all.extend((known..self.len()).map(|i|Residence::of(&self[Person(i)])));
+        if known<self.len(){rows=rows.iter().cloned().chain((known..self.len()).map(|i|Residence::of(&self[Person(i)]))).collect();}
+        let all=Arc::make_mut(&mut rows);
         for i in std::mem::take(&mut self.moved_house){all[i.0]=Residence::of(&self[i]);}
         self.register=rows;
     }
@@ -226,29 +228,42 @@ impl Population{
     }
     pub(crate) fn is_lost(&self,i:Person)->bool{self.nearby(i).map_or_else(||self.register[i.0].lost,|a|a.lost)}
 
-    pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
+    // 外壳里的空表，一个人也没有。
+    pub(crate) fn berth(&self)->Self{Self{shards:Shards::hollow(self.shards.map().clone()),shell:true,..Self::default()}}
+    // 把几片的人装进备好的空表。表在一次推进里反复用，每分钟不必新建。
+    pub(crate) fn dispatch(&mut self,out:&mut Self,shards:&[ShardId],strict:bool){
         // 头一只外壳借走之前全员还在手，此刻即分钟屏障。
         if self.all_home(){self.update_register();}
-        let mut near=Shards::hollow(self.shards.map().clone());
-        self.shards.lend(&mut near,shards);
-        Self{names:self.names.clone(),index:self.index.clone(),seats:self.seats.clone(),register:self.register.clone(),shards:near,
-            shell:true,strict_isolation:strict,local_shard_moves:vec![],moved_house:vec![]}
+        self.shards.lend(&mut out.shards,shards);
+        out.idle=Some((std::mem::replace(&mut out.names,self.names.clone()),std::mem::replace(&mut out.index,self.index.clone())));
+        (out.seats,out.register,out.strict_isolation)=(self.seats.clone(),self.register.clone(),strict);
     }
-    // 只有换过人的片需要重新登记行号。
-    pub(crate) fn reclaim(&mut self,shell:Self,shards:&[ShardId]){
-        let Self{seats,shards:mut held,local_shard_moves,moved_house,..}=shell;
-        drop(seats);
-        for &s in shards{self.shards.restore(s,held.take(s));}
-        self.moved_house.extend(moved_house);
-        if local_shard_moves.is_empty(){return;}
+    // 收回几片的人，表留空待用。共看的各表随即松手，两分钟之间原主照样可以加人、改表。只有换过人的片需要重新登记行号。
+    pub(crate) fn recover(&mut self,shell:&mut Self){
+        (shell.names,shell.index)=shell.idle.take().expect("shell is out");
+        (shell.seats,shell.register)=Default::default();
+        self.shards.reclaim(&mut shell.shards);
+        self.moved_house.append(&mut shell.moved_house);
+        if shell.local_shard_moves.is_empty(){return;}
         let seats=Arc::make_mut(&mut self.seats);
-        for shard in local_shard_moves.iter().flat_map(|m|[m.1,m.2]).collect::<std::collections::BTreeSet<_>>(){
+        for shard in shell.local_shard_moves.drain(..).flat_map(|m|[m.1,m.2]).collect::<std::collections::BTreeSet<_>>(){
             for (row,i) in self.shards.at(shard).people().iter().enumerate(){seats[i.0]=Seat{shard,row:row as u32};}
         }
     }
     pub(crate) fn all_home(&self)->bool{self.shards.all_home()}
     pub(crate) fn is_strict(&self)->bool{self.strict_isolation}
     pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){self.shards.confine(sites);}
+    #[cfg(test)]
+    pub(crate) fn lend(&mut self,shards:&[ShardId],strict:bool)->Self{
+        let mut out=self.berth();
+        self.dispatch(&mut out,shards,strict);
+        out
+    }
+    #[cfg(test)]
+    pub(crate) fn reclaim(&mut self,mut shell:Self,shards:&[ShardId]){
+        assert!(shell.shards.held().eq(shards.iter().copied()));
+        self.recover(&mut shell);
+    }
     #[cfg(test)]
     pub(crate) fn moves(&self)->&[(Person,ShardId,ShardId)]{&self.local_shard_moves}
 }
