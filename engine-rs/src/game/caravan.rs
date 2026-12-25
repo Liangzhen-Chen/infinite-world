@@ -131,9 +131,9 @@ pub(super) struct Visit{
     // 离境时正睡着，这一觉该醒的时刻。零点结算只是记账，不把人叫醒。
     #[serde(default,skip_serializing_if="Option::is_none")]
     rest:Option<i64>,
-    // 这一趟动身时清点的外埠存量：外仓、外埠那一户和全队名下的在售货、收购货与现钱。集上叫价只凭这份清点。
+    // 这一趟动身时清点的外埠存量与期初水位：外仓、外埠那一户和全队名下的在售货、收购货与现钱。集上叫价只凭这份清点。
     #[serde(default,skip_serializing_if="Table::is_empty")]
-    depot:Table<i64>,
+    depot:Table<[i64;2]>,
 }
 // 离境的人下一段时间做什么。
 enum Chore{
@@ -209,31 +209,36 @@ impl Game{
             .flat_map(|h|self.ledger.held(h)).filter(|(_,l)|l.resource==good).map(|(_,l)|l.qty).sum()
     }
 
-    fn take_stock(&self,r:&Route)->Option<Table<i64>>{
-        r.supply.keys().chain(r.demand.keys()).chain([&r.currency])
-            .map(|k|Some((k.clone(),i64::try_from(self.route_stock(r,k)).ok()?))).collect()
+    // 期初水位取外仓与外埠那一户开局的实物，与 verify_routes 同一口径。
+    fn take_stock(&self,c:&County,r:&Route)->Option<Table<[i64;2]>>{
+        let mut depot:Table<[i64;2]>=r.supply.keys().chain(r.demand.keys()).chain([&r.currency])
+            .map(|k|Some((k.clone(),[i64::try_from(self.route_stock(r,k)).ok()?,r.warehouse.get(k).copied().unwrap_or(0)]))).collect::<Option<_>>()?;
+        for l in c.inventory.iter().filter(|l|l.owner==r.settlement.household){
+            if let Some(n)=depot.get_mut(&l.resource){n[1]=n[1].checked_add(i64::try_from(l.qty).ok()?)?;}
+        }
+        Some(depot)
     }
 
     // 叫卖、收购、雇脚夫和吃单共用的唯一估值。外埠价目是期初水位上的价，存量取本人动身时的清点。
     pub(crate) fn caravan_quote(&self,c:&County,id:&str,r:&Route,good:&str)->Option<CaravanQuote>{
         let depot=&self.actors.find(id)?.visit.as_ref()?.depot;
-        let count=|k:&str|i128::from(depot.get(k).copied().unwrap_or(0));
+        let count=|k:&str|depot.get(k).map_or([0,0],|n|n.map(i128::from));
         self.quote_with(c,id,r,good,count(good),count(&r.currency))
     }
 
-    fn quote_with(&self,c:&County,id:&str,r:&Route,good:&str,held:i128,cash:i128)->Option<CaravanQuote>{
+    // 在售或收购的货与现钱各给 [此刻存量, 期初水位]。
+    fn quote_with(&self,c:&County,id:&str,r:&Route,good:&str,[held,base]:[i128;2],[cash,fund]:[i128;2])->Option<CaravanQuote>{
         let &[p,n]=r.supply.get(good).or_else(||r.demand.get(good))?;
         let u=i128::from(UNIT);
         let Pricing{markup_per_day:[mn,md],depth:[dn,dd],recall:[rn,rd]}=r.pricing;
-        // 期初水位上为一，见底时升到 1+1/depth，囤得越多越低。期初没有存的货不论多寡。
-        let scarce=|held:i128,base:Option<&i64>|->Option<i128>{
-            let Some(&base)=base.filter(|b|**b>0) else{return Some(u)};
-            let base=i128::from(base);
+        // 在期初水位上为一，见底时升到 1+1/depth，囤得越多越低。期初没有存的货不论多寡。
+        let scarce=|held:i128,base:i128|->Option<i128>{
+            if base<=0{return Some(u)};
             base.checked_mul(i128::from(dn+dd))?.checked_mul(u)?.checked_div(held.max(0).checked_mul(dd.into())?.checked_add(base*i128::from(dn))?)
         };
         // 货越缺越贵；现钱越紧，卖价越肯让、收价越压得低。
-        let model=i128::from(p).checked_mul(u)?.checked_mul(scarce(held,r.warehouse.get(good))?)?
-            .checked_div(i128::from(n).checked_mul(scarce(cash,r.warehouse.get(&r.currency))?)?)?;
+        let model=i128::from(p).checked_mul(u)?.checked_mul(scarce(held,base)?)?
+            .checked_div(i128::from(n).checked_mul(scarce(cash,fund)?)?)?;
         let spread=u.checked_add(i128::from(r.journey_days).checked_mul(i128::from(mn))?.checked_mul(u)?/i128::from(md))?;
         let recent=self.actors.find(id).and_then(|a|a.recall.deals.iter().rev()
             .find(|d|d.item==good&&d.currency==r.currency&&d.pieces>0&&d.fresh(&c.parameters,self.minute)));
@@ -484,7 +489,7 @@ impl Game{
                 if !existing{deferred+=1;}
                 continue;
             }
-            let depot=self.take_stock(r).ok_or(UNKNOWN)?;
+            let depot=self.take_stock(c,r).ok_or(UNKNOWN)?;
             self.actors.get_mut(id).ok_or(UNKNOWN)?.visit.as_mut().ok_or(UNKNOWN)?.depot=depot;
             self.enter(self.actors.id(id));
             self.wake(id,self.minute);
@@ -644,6 +649,7 @@ impl Game{
                     ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-v.first)/interval
                     ||(v.trips==1)!=(v.entered==v.first)
                     ||v.rest.is_some_and(|due|v.departed.is_none()||due<=a.settled)
+                    ||v.depot.values().any(|n|n.iter().any(|q|*q<0))
                     ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate
                         ||a.activity.is_some()||a.wake.is_some()||self.ledger.held(id).next().is_some()
                         ||self.posted(self.actors.id(id)).next().is_some()){return Err(format!("invalid crossing {id}"));}

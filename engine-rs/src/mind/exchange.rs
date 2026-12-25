@@ -267,6 +267,15 @@ impl Belief<'_>{
     }
 
     fn buy_back(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
+        let back=self.rebuy(name,coin,qty);
+        if self.wallet(coin)>0&&back.is_some(){
+            if let Some(glut)=self.glut(name,coin,qty){return back.map(|b|b.min(glut));}
+        }
+        back
+    }
+
+    // 按自家钱包估的回购价：卖了这些，日后照现钱买回自留所需要花多少。
+    fn rebuy(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
         let wallet=self.wallet(coin);
         if wallet==0{
             return (self.recall.currencies.contains(&self.products.id[coin])||
@@ -281,9 +290,6 @@ impl Belief<'_>{
             let purse=self.allowance(i,name,count,coin,wallet);
             Some(bid_total(purse,qty,count.max(qty),None,UNIT))
         }).max();
-        if let Some(back)=highest{
-            if let Some(glut)=self.glut(name,coin,qty){return Some(back.min(glut));}
-        }
         highest.or_else(||{
             let count=self.owned(name).max(ceil(self.recall.buffer?.into(),UNIT.into()));
             Some(bid_total(wallet,qty,count.max(qty),None,UNIT))
@@ -293,6 +299,8 @@ impl Belief<'_>{
     // 只卖自留之外的余粮余盐时，底价不随自家钱包涨：照买方此刻的最高公开出价，没有就照本人近来的成交价，
     // 再按余货比自留多出几成往下压，最低一枚最小币。没有可参照的价时返回空，仍按回购价守。
     fn glut(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
+        let b=&self.view.body;
+        if !b.needs.iter().any(|n|self.items[name].supply[&b.species].get(&n.id).is_some_and(|&u|u>0)){return None;}
         let surplus=self.surplus(name);
         if surplus<qty||qty<=0{return None;}
         let keep=(self.owned(name)-surplus).max(0);
@@ -676,6 +684,9 @@ mod engine_hardening_013a;
 
 #[cfg(test)]
 mod lazy_payment_020;
+
+#[cfg(test)]
+mod wholesale_025a2;
 
 mod ordered_022;
 #[cfg(test)]
