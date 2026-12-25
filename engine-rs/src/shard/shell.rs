@@ -1,41 +1,138 @@
 //! 局部外壳。把一个执行分量的片连同片上的人整片移进轻量的局部世界，原有结算与决策照常在上面跑，
 //! 做完按固定次序并回。移交只动所有权，不复制人物与货物。
 use super::ShardId;
-use crate::{data::County,game::Game,metrics::Counts};
+use crate::{cluster::{compute_exec_components,ClusterId},data::County,game::{Agreement,Game},index::Person,metrics::Counts,scheduler::{Fault,Outcome}};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Copy,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Debug)]
 pub(crate) struct ExecComponentId(pub u32);
 // 互不相交的一组片，以及落在这些片上的耦合簇。片号升序不重。
 pub(crate) struct ExecComponent{pub id:ExecComponentId,pub shards:Vec<ShardId>,pub clusters:Vec<u32>}
+#[cfg(test)]
 impl ExecComponent{
-    // 几个分量并作一个推进。
-    pub(crate) fn join(parts:Vec<Self>)->Self{
-        let mut out=Self{id:ExecComponentId(0),shards:vec![],clusters:vec![]};
-        for part in parts{out.shards.extend(part.shards);out.clusters.extend(part.clusters);}
-        out.shards.sort_unstable();
-        out.clusters.sort_unstable();
-        out
-    }
-    #[cfg(test)]
     pub(crate) fn whole(shards:usize)->Self{
         Self{id:ExecComponentId(0),shards:(0..shards as u32).map(ShardId).collect(),clusters:vec![0]}
     }
 }
 
-pub(crate) struct LocalGameShell{pub component:ExecComponentId,pub game:Game,owned_shards:Vec<ShardId>,cluster:u32}
+// 一分钟里的步骤，按全县只有一处推进时的先后排。结算与决策里再按各人的同刻抽签，到期的约按约号。
+#[derive(Clone,Default,PartialEq,Eq,PartialOrd,Ord,Debug)]
+pub(crate) enum Step{#[default] Open,Tick(Person),Settle([u8;32]),Expire(String),Decide([u8;32]),Embark}
+// 并回的次序只看步骤与簇号，与怎样分片、谁先做完无关。
+pub(crate) type Mark=(Step,u32);
+// 外壳里的随手记。事件与新关的约各带一枚步骤戳，closed 与约簿里新关的约逐份对应。
+#[derive(Default)]
+pub(crate) struct Diary{
+    pub step:Step,
+    pub cluster:u32,
+    pub events:Vec<(Mark,Value)>,
+    pub closed:Vec<Mark>,
+    // 抹去见闻的死者，归还时原主的事件窗照样抹去。
+    pub cleared:Vec<String>,
+}
+impl Diary{
+    fn stamp(&self)->Mark{(self.step.clone(),self.cluster)}
+    pub(crate) fn log(&mut self,event:Value){self.events.push((self.stamp(),event));}
+    pub(crate) fn close(&mut self){self.closed.push(self.stamp());}
+}
+// 各只外壳交回的事件与关约，到齐后一并排序。
+#[derive(Default)]
+pub(crate) struct Returns{pub agreed:bool,pub events:Vec<(Mark,Value)>,pub closed:Vec<(Mark,Agreement)>}
+
+// busy 是这一分钟有事的簇，空着就不必借片。
+pub(crate) struct LocalGameShell{pub component:ExecComponentId,pub game:Game,owned_shards:Vec<ShardId>,cluster:u32,clusters:Vec<u32>,busy:Vec<u32>,away:bool}
 const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<LocalGameShell>();};
 
 impl LocalGameShell{
     // 备一个空壳。壳在一次推进里反复用，每分钟只换内容。
     pub(crate) fn berth(parent:&Game,comp:&ExecComponent,shards:usize)->Self{
-        assert!(comp.shards.windows(2).all(|w|w[0]<w[1]),"component shards");
-        Self{component:comp.id,game:parent.berth(comp.shards.len()==shards),owned_shards:comp.shards.clone(),
-            cluster:comp.clusters.iter().copied().min().unwrap_or(0)}
+        assert!(comp.shards.windows(2).all(|w|w[0]<w[1])&&comp.shards.last().is_none_or(|s|(s.0 as usize)<shards),"component shards");
+        Self{component:comp.id,game:parent.berth(),owned_shards:comp.shards.clone(),
+            cluster:comp.clusters.iter().copied().min().unwrap_or(0),clusters:comp.clusters.clone(),busy:vec![],away:false}
     }
     fn board(&mut self,parent:&mut Game,strict_isolation:bool){
         parent.lend(&mut self.game,&self.owned_shards,strict_isolation);
-        if self.game.is_partial(){self.game.metrics=switches(&parent.metrics);}
+        self.game.metrics=switches(&parent.metrics);
+        self.game.diary_mut().cluster=self.cluster;
+        self.away=true;
     }
+    // 有事的各簇按簇号依次走完这一分钟。每次只看得见、动得了当前这一簇。
+    fn pass_minute(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Fault>{
+        let mut done=Ok(());
+        for &k in &self.busy{
+            self.game.activate(c.clusters.mask(ClusterId(k)));
+            self.game.diary_mut().cluster=k;
+            match self.game.pass_minute(c,watch,settled,tick_in_progress){
+                // 节拍半途出错或 panic 的世界整个作废，不必再走。
+                Err(fault) if *tick_in_progress||fault.cause=="Panic"=>return Err(fault),
+                Err(fault)=>done=first_fault(done,fault),
+                Ok(())=>{}
+            }
+        }
+        self.game.confine(None);
+        done
+    }
+}
+// 同刻几处出错，只报步骤最早的一处。
+fn first_fault(done:Result<(),Fault>,fault:Fault)->Result<(),Fault>{
+    match done{Err(old) if old.step<=fault.step=>Err(old),_=>Err(fault)}
+}
+
+// 全县的外壳，每个分量一只，一次推进里反复用。
+pub(crate) struct Crew{shells:Vec<LocalGameShell>}
+impl Crew{
+    pub(crate) fn berth(parent:&Game,c:&County)->Self{
+        Self{shells:compute_exec_components(&c.clusters,&c.shard_map).iter().map(|comp|LocalGameShell::berth(parent,comp,c.shard_map.len())).collect()}
+    }
+    // 一个分钟屏障：借出有事的分量，各走各的，再一并收回。没事的分量原样留在原主手里。
+    pub(crate) fn pass_minute(&mut self,parent:&mut Game,c:&County,beat:bool,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Fault>{
+        let astir:BTreeSet<u32>=parent.astir(beat).into_iter().map(|site|c.clusters.of(site).0).collect();
+        for shell in &mut self.shells{
+            shell.busy.clear();
+            shell.busy.extend(shell.clusters.iter().filter(|&k|astir.contains(k)));
+        }
+        let out=Muster::call(parent,c,&mut self.shells,|shell|!shell.busy.is_empty());
+        let mut done=Ok(());
+        for shell in out.shells.iter_mut().filter(|shell|shell.away){
+            match shell.pass_minute(c,watch,settled,tick_in_progress){
+                Err(fault) if *tick_in_progress||fault.cause=="Panic"=>return Err(fault),
+                Err(fault)=>done=first_fault(done,fault),
+                Ok(())=>{}
+            }
+        }
+        drop(out);
+        done
+    }
+}
+
+// 在外的外壳由它看着。出错、提前返回或 panic，离开作用域时都把各片还回去。
+struct Muster<'a>{parent:&'a mut Game,c:&'a County,shells:&'a mut [LocalGameShell]}
+impl<'a> Muster<'a>{
+    // 要用的先全部借出，谁都看不到别人这一分钟里的改动。
+    fn call(parent:&'a mut Game,c:&'a County,shells:&'a mut [LocalGameShell],wanted:impl Fn(&LocalGameShell)->bool)->Self{
+        for shell in shells.iter_mut().filter(|shell|wanted(shell)){shell.board(parent,true);}
+        Self{parent,c,shells}
+    }
+}
+impl Drop for Muster<'_>{
+    fn drop(&mut self){return_component_shells(self.parent,self.c,self.shells);}
+}
+
+// 归还的次序不看完工先后：片按分量号归还，事件与关约按 (步骤, 簇号, 局部次序) 并入，再统一裁窗。壳留空待用。
+pub(crate) fn return_component_shells(parent:&mut Game,c:&County,shells:&mut [LocalGameShell]){
+    shells.sort_unstable_by_key(|s|s.component);
+    for shell in shells.iter_mut().filter(|s|s.away){shell.game.drop_base();}
+    parent.recall();
+    let mut due=Returns::default();
+    for LocalGameShell{game,owned_shards,away,..} in shells.iter_mut().filter(|s|s.away){
+        absorb(&mut parent.metrics,std::mem::take(&mut game.metrics));
+        parent.reclaim(game,owned_shards,&mut due);
+        *away=false;
+    }
+    assert!(parent.all_home(),"shard still on loan");
+    parent.conclude(c,due);
+    parent.post_mail(c);
 }
 
 #[cfg(test)]
@@ -45,37 +142,14 @@ pub(crate) fn take_component_shell(parent:&mut Game,c:&County,comp:&ExecComponen
     shell
 }
 
-// 归还的次序不看完工先后：片按分量号归还，事件按 (簇号, 局部次序) 并入后统一裁窗。壳留空待用。
-pub(crate) fn return_component_shells(parent:&mut Game,c:&County,shells:&mut [LocalGameShell]){
-    shells.sort_unstable_by_key(|s|s.component);
-    for shell in shells.iter_mut(){shell.game.drop_base();}
-    parent.recall();
-    let mut logs=vec![];
-    let mut agreed=false;
-    for LocalGameShell{game,owned_shards,cluster,..} in shells{
-        if game.is_partial(){
-            logs.push((*cluster,std::mem::take(&mut game.events)));
-            absorb(&mut parent.metrics,std::mem::take(&mut game.metrics));
-        }
-        agreed|=parent.reclaim(game,owned_shards);
-    }
-    logs.sort_by_key(|row|row.0);
-    for (_,mut log) in logs{
-        for row in std::mem::take(&mut *log){parent.events.log(row,c.day as usize);}
-    }
-    assert!(parent.all_home(),"shard still on loan");
-    if agreed{parent.trim_agreements(c);}
-    parent.post_mail(c);
-}
-
 // 诊断开关随外壳走，计数从零记起。
 fn switches(m:&Counts)->Counts{
     Counts{flow:m.flow,focus:m.focus.clone(),trace:m.trace.as_ref().map(|_|vec![]),storage:m.storage.as_ref().map(|_|vec![]),..Counts::default()}
 }
-// 计数相加，峰值取大，最近完成取最晚的一条。新增字段时这里编译不过，逼着决定怎样并。
+// 计数相加，最近完成取最晚的一条。挂单峰值要看全县，外壳里数的不算，归还后另记。新增字段时这里编译不过，逼着决定怎样并。
 fn absorb(into:&mut Counts,from:Counts){
     macro_rules! merge{(sum[$($sum:ident),*] list[$($list:ident),*] test_list[$($test:ident),*])=>{
-        let Counts{$($sum,)* $($list,)* last_completed,peak_open,flow:_,focus:_,
+        let Counts{$($sum,)* $($list,)* last_completed,peak_open:_,flow:_,focus:_,
             $(#[cfg(test)] $test,)* #[cfg(test)] market_deals,#[cfg(test)] losses}=from;
         $(into.$sum+=$sum;)*
         $(if let (Some(all),Some(rows))=(&mut into.$list,$list){all.extend(rows);})*
@@ -86,7 +160,6 @@ fn absorb(into:&mut Counts,from:Counts){
             for (name,n) in losses{*into.losses.entry(name).or_default()+=n;}
         }
         into.last_completed=into.last_completed.max(last_completed);
-        into.peak_open=into.peak_open.max(peak_open);
     }}
     merge!(sum[work,worn,broken,spilled,take_vessel,take_solid,take_posted,craft_posted,fires,repairs,dressed,used_tools,craft_interrupted,
             craft_rechecks,craft,post,counter,accept,expired,renew,away,cancelled,decisions,at_market,with_orders,with_job,woke_early,alarm,heard,
@@ -95,23 +168,24 @@ fn absorb(into:&mut Counts,from:Counts){
         test_list[combustion,moves,at_stall,lost_pieces,transformed,sales,eaten]);
 }
 
-// 持壳期间出错、提前返回或 panic，离开作用域时都把各片还回去。
-pub(crate) struct ShellReturnGuard<'a>{parent:&'a mut Game,c:&'a County,shell:&'a mut LocalGameShell}
+// 只借一只外壳的守卫，直接当局部世界用。
+#[cfg(test)]
+pub(crate) struct ShellReturnGuard<'a>(Muster<'a>);
+#[cfg(test)]
 impl<'a> ShellReturnGuard<'a>{
     pub(crate) fn take(parent:&'a mut Game,c:&'a County,shell:&'a mut LocalGameShell,strict_isolation:bool)->Self{
-        shell.board(parent,strict_isolation);
-        Self{parent,c,shell}
+        assert!(strict_isolation,"production shells are strict");
+        Self(Muster::call(parent,c,std::slice::from_mut(shell),|_|true))
     }
 }
+#[cfg(test)]
 impl std::ops::Deref for ShellReturnGuard<'_>{
     type Target=Game;
-    fn deref(&self)->&Game{&self.shell.game}
+    fn deref(&self)->&Game{&self.0.shells[0].game}
 }
+#[cfg(test)]
 impl std::ops::DerefMut for ShellReturnGuard<'_>{
-    fn deref_mut(&mut self)->&mut Game{&mut self.shell.game}
-}
-impl Drop for ShellReturnGuard<'_>{
-    fn drop(&mut self){return_component_shells(self.parent,self.c,std::slice::from_mut(self.shell));}
+    fn deref_mut(&mut self)->&mut Game{&mut self.0.shells[0].game}
 }
 
 #[cfg(test)]
@@ -143,6 +217,16 @@ mod tests{
         }
     }
     fn addresses(g:&Game)->Vec<*const crate::game::Actor>{g.actors().ids().map(|i|std::ptr::from_ref(&g.actors()[i])).collect()}
+
+    // 同一分钟几簇各自出错，报哪一处只看步骤，与先走哪一簇无关。
+    #[test]
+    fn the_earliest_fault_is_reported_in_any_order(){
+        let faults=[(Step::Decide([1;32]),"later"),(Step::Settle([9;32]),"first"),(Step::Embark,"last")];
+        for order in [[0,1,2],[2,1,0],[1,0,2],[2,0,1]]{
+            let done=order.into_iter().fold(Ok(()),|done,k|{let (step,cause)=faults[k].clone();first_fault(done,Fault{step,cause})});
+            assert_eq!(done.unwrap_err().cause,"first");
+        }
+    }
 
     #[test]
     fn take_and_return_shell_o1_zero_actor_or_created_clone(){

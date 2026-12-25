@@ -1,6 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
-use crate::{cluster::compute_exec_components,shard::shell::{ExecComponent,LocalGameShell,ShellReturnGuard}};
+use crate::shard::shell::{Crew,Step};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -11,10 +11,16 @@ impl From<Refusal> for Rejection{
     fn from(reason:Refusal)->Self{Self(reason,Value::Null)}
 }
 pub(crate) type Outcome=Result<Value,Rejection>;
+// 一分钟里最早出的一处错，以及出在哪一步。
+#[derive(Debug)]
+pub(crate) struct Fault{pub step:Step,pub cause:Refusal}
 
 pub(crate) fn guarded<T>(f:impl FnOnce()->Result<T,Refusal>)->Result<T,Refusal>{
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(Err("Panic"))
 }
+
+// 同刻各人的先后由各自的摘要抽定。
+type Tie=[u8;32];
 
 impl Game{
     // 只跟踪正在进行且依赖共享物资的活动。每次完整过账后按当前可达的替代原料和工具重算，
@@ -143,24 +149,25 @@ impl Game{
             if self.seats.contains(id){self.remember_replies(c,id);}
         }
         order.extend(hearing.iter().copied());
-        let sort_order=|order:&mut Vec<Person>|{
-            if order.len()<2{return;}
+        // 原始摘要字节与小写十六进制字符串排序一致。摘要留作步骤戳，归还外壳时据此并出全县的先后。
+        let prefix=Sha256::new().chain_update(format!("{}|activity|",c.seed));
+        let tail=format!("|{now}|activity_tie");
+        let sort_order=|order:Vec<Person>|{
+            let mut order:Vec<(Tie,Person)>=order.into_iter().map(|i|(prefix.clone().chain_update(&names[i.0]).chain_update(&tail).finalize().into(),i)).collect();
             order.sort_unstable();
             order.dedup();
-            // 原始摘要字节与小写十六进制字符串排序一致。
-            let prefix=Sha256::new().chain_update(format!("{}|activity|",c.seed));
-            let tail=format!("|{now}|activity_tie");
-            order.sort_by_cached_key(|i|prefix.clone().chain_update(&names[i.0]).chain_update(&tail).finalize());
+            order
         };
-        sort_order(&mut order);
+        let mut order=sort_order(order);
         drop(sort);
-        let mut faults=Vec::new();
+        let mut faults:Vec<(String,Step,Refusal)>=Vec::new();
         let mut ended=vec![false;order.len()];
         let mut handing=false;
         for phase in ["settle","decide"]{
             // 恰在截止分钟做完的先交工，再关闭到期的约。随后决策的人看到的是关闭后的约和退回的报酬。
             if phase=="decide"{self.expire_agreements(c)?;}
-            for (k,&i) in order.iter().enumerate(){
+            for (k,&(tie,i)) in order.iter().enumerate(){
+                self.mark(||if phase=="settle"{Step::Settle(tie)}else{Step::Decide(tie)});
                 let id=&names[i.0];
                 let a=&self.actors()[i];
                 if phase=="settle"{
@@ -169,7 +176,7 @@ impl Game{
                     ended[k]=true;
                 }else if a.activity().is_some() || a.lost || a.autonomous.is_none()
                     || !(ended[k]||hearing.contains(&i)||a.alarm_time().is_some_and(|w|w<=now))
-                    || faults.iter().any(|(who,_)|who==id){continue;}
+                    || faults.iter().any(|(who,..)|who==id){continue;}
                 if phase=="decide"{
                     if ended[k]{self.metrics.due+=1;}
                     else if a.alarm_time().is_some_and(|w|w<=now){self.metrics.alarm+=1;}
@@ -183,7 +190,7 @@ impl Game{
                         if cause=="Panic"{return Err(cause);}
                         // 玩家结算失败也要把同刻已完成的居民交给决策阶段，否则其到期记录已移走，后续不会再醒。
                         self.release(c,id,watch,settled)?;
-                        faults.push((id.clone(),cause));
+                        faults.push((id.clone(),self.step_now(),cause));
                     }
                     _=>{
                         if let Err(reason)=out{
@@ -199,26 +206,36 @@ impl Game{
             }
             // 先落完同刻的账再决定谁能看到交货。新增醒者与原有到期者共用排序。
             if phase=="settle"&&handing{
-                let added:Vec<_>=self.due_at(now).iter().copied().filter(|i|!order.contains(i)).collect();
+                let added:Vec<_>=self.due_at(now).iter().copied().filter(|i|!order.iter().any(|(_,x)|x==i)).collect();
                 if !added.is_empty(){
-                    let finished:std::collections::BTreeSet<_>=order.iter().copied().zip(ended)
-                        .filter_map(|(i,done)|done.then_some(i)).collect();
-                    order.extend(added);
-                    sort_order(&mut order);
-                    ended=order.iter().map(|i|finished.contains(i)).collect();
+                    let finished:std::collections::BTreeSet<_>=order.iter().zip(ended)
+                        .filter_map(|(&(_,i),done)|done.then_some(i)).collect();
+                    order=sort_order(order.into_iter().map(|(_,i)|i).chain(added).collect());
+                    ended=order.iter().map(|(_,i)|finished.contains(i)).collect();
                 }
             }
         }
         // 仅撤掉故障者当前唤醒。保留自主起点，之后仍能由交易、消息或复生唤醒，不安排定时重试。
-        for (id,_) in &faults {self.cancel_wake(self.actors().id(id));}
-        if let Some((_,cause))=faults.first(){return Err(*cause);}
-        Ok(())
+        for (id,..) in &faults {self.cancel_wake(self.actors().id(id));}
+        // 报最早的一处，步骤也停回那一处。
+        let Some((_,step,cause))=faults.into_iter().next() else{return Ok(())};
+        self.mark(||step);
+        Err(cause)
     }
 
-    // 外壳里的一分钟：先撤过期的单，再逐人过节拍，最后同刻结算与决策。只推进在手的人。
-    pub(crate) fn pass_minute(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Refusal>{
+    // 外壳里的一分钟：先撤过期的单，再逐人过节拍，最后同刻结算与决策。只推进在手且在当前簇的人。
+    pub(crate) fn pass_minute(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Fault>{
+        self.tick(c,watch,settled,tick_in_progress).map_err(|cause|Fault{step:self.step_now(),cause})?;
+        let done=self.round(c,watch,settled).map_err(|cause|Fault{step:self.step_now(),cause});
+        // 有人结算出错，同刻该动身的人照样动身。
+        self.mark(||Step::Embark);
+        if done.as_ref().err().is_none_or(|fault|fault.cause!="Panic"){self.embark(c);}
+        done
+    }
+    fn tick(&mut self,c:&County,watch:Option<&str>,settled:&mut Option<Outcome>,tick_in_progress:&mut bool)->Result<(),Refusal>{
         let (at,tick)=(self.minute,c.parameters.tick);
         let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
+        self.mark(||Step::Open);
         self.expire();
         if at%tick==0 || at%growth==0{
             let _span=crate::phases::Phase::Tick.start();
@@ -226,6 +243,7 @@ impl Game{
             *tick_in_progress=true;
             let mut version=self.ledger().revision_vector();
             for i in self.actors().aboard(){
+                self.mark(||Step::Tick(i));
                 if at%tick==0{
                     let halted=self.checkup(c,i,watch)?;
                     if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
@@ -238,10 +256,7 @@ impl Game{
             }
             *tick_in_progress=false;
         }
-        let done=self.round(c,watch,settled);
-        // 有人结算出错，同刻该动身的人照样动身。
-        if done!=Err("Panic"){self.embark(c);}
-        done
+        Ok(())
     }
 
     pub fn advance(&mut self,c:&County,end:i64,watch:Option<&str>)->Result<Value,Refusal>{
@@ -299,9 +314,8 @@ impl Game{
                 if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
                 return Ok(());
             }
-            // 各分量眼下并作一个推进，同刻的先后与分片无关。
-            let county=ExecComponent::join(compute_exec_components(&c.clusters,&c.shard_map));
-            let mut county=LocalGameShell::berth(self,&county,c.shard_map.len());
+            // 每个分量一只外壳，簇与簇互不相见，同刻的先后与分片无关。
+            let mut crew=Crew::berth(self,c);
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
@@ -322,9 +336,7 @@ impl Game{
                     self.check_dependencies(c,watch,&mut settled)?;
                 }
                 // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
-                let mut shell=ShellReturnGuard::take(self,c,&mut county,false);
-                shell.pass_minute(c,watch,&mut settled,&mut tick_in_progress)?;
-                drop(shell);
+                crew.pass_minute(self,c,at%tick==0||at%growth==0,watch,&mut settled,&mut tick_in_progress).map_err(|fault|fault.cause)?;
                 let peer=if teammate_alarm==Some(at){
                     teammate.map(|i|self.actors().name(i).to_owned())
                 }else if shared{

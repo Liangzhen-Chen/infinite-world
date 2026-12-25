@@ -20,7 +20,7 @@ mod scale_bench;
 pub(crate) use obligation::ShardObligations;
 
 use crate::index::{Person,Population,Site,Whom};
-use crate::shard::{Loan,ShardId,ShardState,Shards,AFLOAT,CROSS_CLUSTER_VIOLATION};
+use crate::shard::{shell::{Diary,Returns,Step},Loan,ShardId,ShardState,Shards,AFLOAT,CROSS_CLUSTER_VIOLATION};
 use crate::cluster::{ClusterOutbox,Mailbox};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
@@ -278,15 +278,13 @@ pub struct Game {
     pub events: event_log::EventLog,
     pub halt: Option<Value>,
     pub panicked:bool,
-    // 只装了一部分片的外壳。
-    partial:bool,
+    // 外壳才有。本分钟的事件与关约先记在这里，归还时按步骤并回。
+    diary:Option<Diary>,
     // 借出期间共看的火塘与无主户底本，外壳新添的记在自己的 hearths 与 abandoned。
     folio:Loan<Folio>,
     // 未送达的跨簇消息，与本分钟刚发出、还没入箱的。
     mail:Mailbox,
     outbox:ClusterOutbox,
-    // 外壳里抹去见闻的死者，归还时原主的事件窗照样抹去。
-    cleared:Vec<String>,
     #[cfg(test)]
     pub fail_exchange:bool,
     #[cfg(test)]
@@ -312,29 +310,24 @@ impl Game {
     fn vacant(minute:i64)->Self{
         Self {minute, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Default::default(), seats:BTreeSet::new(), created:Default::default(),
             abandoned:Sealed::new(BTreeSet::new()),ledger:Ledger::default(),hearths:Table::new(),fields_day:0, obligations:Default::default(), offers:Default::default(), events:Default::default(), halt:None,
-            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,partial:false,folio:Default::default(),mail:Default::default(),outbox:Default::default(),cleared:vec![],
+            shards:Default::default(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,diary:None,folio:Default::default(),mail:Default::default(),outbox:Default::default(),
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
     // 空的局部世界，只由 shard::shell 备好，可反复装卸。世界不加人时席位与来历表不变，备一次即可。
-    pub(crate) fn berth(&self,whole:bool)->Self{
-        Self{seats:self.seats.clone(),created:self.created.clone(),partial:!whole,..Self::vacant(self.minute)}
+    pub(crate) fn berth(&self)->Self{
+        Self{seats:self.seats.clone(),created:self.created.clone(),diary:Some(Diary::default()),..Self::vacant(self.minute)}
     }
-    // 把几片连同片上的人移进局部世界。片都在手时，各门面连同全县目录、名册、事件窗与备忘录
-    // 一并对调，结算与不移交时逐字相同。只有一部分片时，全县目录作底本共看，改动记在外壳里，归还时并回。
+    // 把几片连同片上的人移进局部世界。全县目录作底本共看，改动记在外壳里，归还时并回。
     pub(crate) fn lend(&mut self,shell:&mut Self,shards:&[ShardId],strict:bool){
         shell.minute=self.minute;
         shell.offset=self.seq();
-        if !shell.partial{
-            self.trade_places(shell);
-            shell.actors.enclose(strict);
-            return;
-        }
+        shell.stopped=false;
         shell.actors=self.actors.lend(shards,strict);
-        shell.shards=self.shards.lend(shards);
-        shell.ledger=self.ledger.lend(shards);
-        shell.offers=self.offers.lend(shards);
-        shell.obligations=self.obligations.lend(shards);
+        self.shards.lend(&mut shell.shards,shards);
+        self.ledger.lend(&mut shell.ledger,shards);
+        self.offers.lend(&mut shell.offers,shards);
+        self.obligations.lend(&mut shell.obligations,shards);
         let folio=(&mut self.hearths,&mut self.abandoned);
         shell.folio=self.folio.lend(||(std::mem::take(folio.0),std::mem::replace(folio.1,Sealed::new(BTreeSet::new()))));
         shell.birth.clone_from(&self.birth);
@@ -351,47 +344,60 @@ impl Game {
         self.obligations.recall();
         if let Some((hearths,abandoned))=self.folio.recall(){(self.hearths,self.abandoned)=(hearths,abandoned);}
     }
-    // 归还外壳。局部的事件与计数由 shard::shell 先行并回。返回外壳里有没有动过约。
-    pub(crate) fn reclaim(&mut self,shell:&mut Self,shards:&[ShardId])->bool{
-        if !shell.partial{
-            shell.confine(None);
-            shell.actors.disclose();
-            self.trade_places(shell);
-            return false;
-        }
-        self.shards.reclaim(std::mem::take(&mut shell.shards));
-        self.ledger.reclaim(std::mem::take(&mut shell.ledger),shards);
+    // 归还外壳。计数由 shard::shell 先行并回，事件与新关的约交给它排好先后。
+    pub(crate) fn reclaim(&mut self,shell:&mut Self,shards:&[ShardId],due:&mut Returns){
+        self.shards.reclaim(&mut shell.shards);
+        self.ledger.reclaim(&mut shell.ledger,shards);
         for key in shell.offers.withdrawn(){self.scratch.forget(key);}
-        self.offers.reclaim(std::mem::take(&mut shell.offers));
-        let agreed=self.obligations.reclaim(std::mem::take(&mut shell.obligations));
+        self.offers.reclaim(&mut shell.offers);
+        let Diary{events,closed,cleared,..}=std::mem::take(shell.diary.as_mut().expect("shell"));
+        let (agreed,rows)=self.obligations.reclaim(&mut shell.obligations);
+        due.agreed|=agreed;
+        due.closed.extend(closed.into_iter().zip(rows));
+        due.events.extend(events);
         self.hearths.append(&mut shell.hearths);
         self.adopt_abandoned(&mut shell.abandoned);
         self.outbox.append(&mut shell.outbox);
-        for id in std::mem::take(&mut shell.cleared){self.clear_audience(&id);}
-        shell.scratch.clear();
+        for id in cleared{self.clear_audience(&id);}
         self.panicked|=shell.panicked;
         self.stopped|=shell.stopped;
         self.actors.reclaim(std::mem::take(&mut shell.actors),shards);
-        agreed
+    }
+    // 各只外壳都已归还，收拾两边都动过的账，再按步骤补记这一分钟的关约与事件。
+    pub(crate) fn conclude(&mut self,c:&County,mut due:Returns){
+        self.ledger.close_accounts();
+        // 键相同的只在同一簇之内，保持当时的先后。
+        due.closed.sort_by(|a,b|a.0.cmp(&b.0));
+        for (_,row) in due.closed{self.obligations.push_history(row);}
+        due.events.sort_by(|a,b|a.0.cmp(&b.0));
+        for (_,row) in due.events{self.events.log(row,c.day as usize);}
+        if due.agreed{self.trim_agreements(c);}
+        self.metrics.peak_open=self.metrics.peak_open.max(self.offers.len());
+    }
+    // 换到同一外壳里的下一簇。没有要求严格隔离的外壳不划界。
+    pub(crate) fn activate(&mut self,sites:Arc<[bool]>){if self.actors.is_strict(){self.confine(Some(sites));}}
+    // 此后记下的事件与关约都算在这一步里。
+    pub(crate) fn mark(&mut self,step:impl FnOnce()->Step){if let Some(diary)=&mut self.diary{diary.step=step();}}
+    pub(crate) fn step_now(&self)->Step{self.diary.as_ref().map_or(Step::Open,|d|d.step.clone())}
+    pub(crate) fn diary_mut(&mut self)->&mut Diary{self.diary.as_mut().expect("shell")}
+    // 这一分钟有事的各处：到点的人，该出件的人，到期的单与约，该听见的话。节拍那一分钟凡有人处都有事。
+    pub(crate) fn astir(&self,beat:bool)->BTreeSet<Site>{
+        let now=self.minute;
+        let leaving=self.shards.iter().flat_map(|s|s.departures().range((now,Person(0))..(now+1,Person(0)))).map(|r|r.1);
+        let everyone=self.actors.ids().filter(|&i|beat&&!self.actors.is_afloat(i));
+        self.due_until(now).chain(leaving).chain(everyone).map(|i|self.actors[i].location)
+            .chain(self.offers.astir(now)).chain(self.obligations.astir(now)).collect()
     }
     // 人、账、单、约同守一条界。
-    fn confine(&mut self,sites:Option<Arc<[bool]>>){
+    pub(crate) fn confine(&mut self,sites:Option<Arc<[bool]>>){
         self.actors.confine(sites.clone());
         self.ledger.confine(sites.clone());
         self.offers.confine(sites.clone());
         self.obligations.confine(sites);
     }
-    // 新增字段时这里编译不过，逼着决定它随外壳走，还是留在原处。
-    fn trade_places(&mut self,other:&mut Self){
-        let Self{minute:_,inputs:_,offset:_,seats:_,created:_,partial:_,folio:_,cleared:_,
-            actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,mail,outbox,travel,weather,scratch,
-            #[cfg(test)] fail_exchange,#[cfg(test)] checkpoint}=self;
-        macro_rules! swap{($($field:ident),*)=>{$(std::mem::swap($field,&mut other.$field);)*}}
-        swap!(actors,birth,metrics,ledger,hearths,fields_day,abandoned,obligations,offers,events,halt,panicked,stopped,watch_seat,shards,mail,outbox,travel,weather,scratch);
-        #[cfg(test)]
-        swap!(fail_exchange,checkpoint);
-    }
-    pub(crate) fn is_partial(&self)->bool{self.partial}
+    // 借来的不是全县各片。
+    #[cfg(test)]
+    pub(crate) fn is_partial(&self)->bool{self.shards.held().count()<self.shards.map().len()}
     pub(crate) fn all_home(&self)->bool{self.shards.all_home()&&self.actors.all_home()&&self.ledger.ids().all_home()}
     // 不归自己管的片一律拒绝。
     #[allow(dead_code)]
@@ -436,7 +442,10 @@ impl Game {
     }
     pub fn log_event(&mut self,c:&County,event:Value){
         self.metrics.event_count+=1;
-        self.events.log(event,c.day as usize);
+        match &mut self.diary{
+            Some(diary)=>diary.log(event),
+            None=>self.events.log(event,c.day as usize),
+        }
     }
 
     pub(crate) fn event_capacity_valid(&self,c:&County)->bool{
@@ -520,14 +529,17 @@ impl Game {
         let batches=||self.shards.iter().filter(|s|s.soonest().is_some_and(|t|t<=now))
             .flat_map(|s|s.due().iter().take_while(|(&at,_)|at<=now).map(|(_,batch)|batch));
         let mut all=Vec::with_capacity(batches().map(Vec::len).sum());
-        for batch in batches(){all.extend_from_slice(batch);}
+        for batch in batches(){all.extend(batch.iter().copied().filter(|&i|self.actors.nearby(i).is_some()));}
         all.into_iter()
     }
-    pub(crate) fn due_at(&self,now:i64)->Vec<Person>{self.shards.iter().filter_map(|s|s.due().get(&now)).flatten().copied().collect()}
-    pub fn dependent(&self)->BTreeSet<&Person>{self.shards.iter().flat_map(|s|s.dependent()).collect()}
+    pub(crate) fn due_at(&self,now:i64)->Vec<Person>{self.shards.iter().filter_map(|s|s.due().get(&now)).flatten().copied().filter(|&i|self.actors.nearby(i).is_some()).collect()}
+    pub fn dependent(&self)->BTreeSet<&Person>{self.shards.iter().flat_map(|s|s.dependent()).filter(|&&i|self.actors.nearby(i).is_some()).collect()}
     // 取走待核的做工者。登记撤下后残留的人不再核。
     pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{
         let mut pending=self.ledger.take_pending();
+        // 别簇的人留给他自己的簇核。
+        let others:BTreeSet<_>=pending.extract_if(..,|&i|self.actors.nearby(i).is_none()).collect();
+        if !others.is_empty(){self.requeue(others);}
         pending.retain(|&i|self.shards.at(self.shard_of(i)).dependent().contains(&i));
         pending
     }
@@ -857,7 +869,8 @@ impl Game {
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
             self.notice(c,&id,"notice_broken",&name,1);
-            if let Some(a)=self.actors.get_mut(&owner){a.body.detach(&instance);}
+            // 随身的才在身上登记。物主不在眼前，坏的就是他放在这里的那件，没有登记可撤。
+            if let Some(i)=owner.seek(&self.actors).map(|who|who.i()).filter(|&i|self.actors.nearby(i).is_some()){self.actors[i].body.detach(&instance);}
             #[cfg(test)]
             {*self.metrics.losses.entry(name.clone()).or_default()+=1;self.metrics.lost_pieces.push((owner,name.clone()));}
             let target=self.known_count(c,&id,&name)+1;
@@ -935,10 +948,9 @@ impl Game {
         if self.actors[id].activity.is_some(){return Ok(facts);}
         if self.metrics.flow&&!self.actors[id].visiting(){self.trace_estate(c,id);}
         self.terminate_agreements(c,id)?;
-        let (i,here)=(self.actors.id(id),self.actors[id].location);
-        for site in self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?{
-            self.send(here,self.minute+1,crate::cluster::CrossClusterMsg::EstateReassign{owner:i,corpse:corpse.clone(),site});
-        }
+        self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
+        // 外壳里看不清他在别处还有没有货，交回后由父侧查。
+        if self.diary.is_some()||!self.ledger.estate_sites(c,id).is_empty(){self.outbox.bequeath(self.actors.id(id),corpse.clone());}
         self.cancel_wake(self.actors.id(id));
         self.abandon(corpse);
         // 已离境的人不在场，没有占位可撤。
@@ -959,11 +971,16 @@ impl Game {
     }
 
     fn clear_audience(&mut self,id:&str){
-        if self.partial{self.cleared.push(id.to_owned());}
-        for row in &mut self.events{
-            if let Some(record)=row.get_mut("audience").and_then(Value::as_object_mut){record.remove(id);}
+        let forget=|row:&mut Value|if let Some(record)=row.get_mut("audience").and_then(Value::as_object_mut){record.remove(id);};
+        let kept=|row:&Value|row["audience"].as_object().is_none_or(|a|!a.is_empty());
+        if let Some(diary)=&mut self.diary{
+            diary.cleared.push(id.to_owned());
+            for (_,row) in &mut diary.events{forget(row);}
+            diary.events.retain(|(_,row)|kept(row));
+            return;
         }
-        self.events.retain(|row|row["audience"].as_object().is_none_or(|a|!a.is_empty()));
+        for row in &mut self.events{forget(row);}
+        self.events.retain(kept);
     }
 
     pub(crate) fn apply_reshape(&mut self,c:&County,id:&str,legs:&[Leg],r:Reshape,balances:[i64;2],revived:bool,clear:bool)->Result<(),Refusal>{
@@ -1268,8 +1285,6 @@ impl Game{
         self.ledger.corrupt_reserve(unit,stock);
     }
     pub(crate) fn corrupt_quantity(&mut self){self.ledger.corrupt_quantity();}
-    // 换到同一外壳里的下一簇。没有要求严格隔离的外壳不划界。
-    pub(crate) fn activate(&mut self,sites:Arc<[bool]>){if self.actors.is_strict(){self.confine(Some(sites));}}
     pub(crate) fn shard(&self,s:ShardId)->&ShardState{self.shards.at(s)}
     pub(crate) fn revisions(&self,s:ShardId)->[&crate::shard::SiteRevisions;3]{[self.ledger.revisions(s),self.offers.book().revisions(s),self.obligations.revisions(s)]}
     fn home_shard(&mut self,i:Person)->&mut ShardState{let s=self.shard_of(i);self.shards.at_mut(s)}
