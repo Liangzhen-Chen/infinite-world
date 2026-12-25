@@ -772,16 +772,16 @@ impl Belief<'_>{
             intent.goal=step.goal;
             return Some(step.plan);
         }
+        // 家里等着用的货先送回去，柴、盐和口粮同一条规则。人在集上，正开市或记得有人收、有人卖，
+        // 就先做完眼前的买卖。捡柴、备料要离开集市，仍排在送货后面。
+        let mut homeward=None;
         if !felt&&self.recall.job().is_none(){
-            // 家里等着用的货先送回去，柴、盐和口粮同一条规则。集市正开着时先做完买卖。
-            let trading=at_market&&self.hours.1.is_some();
-            if v.site!=self.home&&!trading&&self.homebound(false){
+            if v.site!=self.home&&self.homebound(false){
                 if !self.routes_ready{return None;}
-                if let Some(t)=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)){
-                    return Some(Plan::Start(Action::Walk{place:self.home.into(),landing:t.landing.clone()},t.minutes));
-                }
+                homeward=self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)).map(Self::go);
+                if homeward.is_some()&&!(at_market&&self.market_active){return homeward;}
             }
-            if let Some(step)=self.replenish(){return Some(step);}
+            if homeward.is_none(){if let Some(step)=self.replenish(){return Some(step);}}
         }
         let (_,close)=self.hours;
         if self.recall.job().is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
@@ -800,7 +800,7 @@ impl Belief<'_>{
                     !o.mine&&!o.reply&&!o.busy&&!o.goods.wants_money&&
                     v.lots.iter().any(|(k,l)|self.sale_lot(k,l)&&l.good==Some(o.goods.want)&&l.qty>=o.want_qty.into())
                     &&self.ready_to_sell(o.goods.want)>=o.want_qty.into());
-                if !waiting&&!serving{
+                if !waiting&&!serving&&homeward.is_none(){
                     if let Some(step)=self.supply().filter(safe){return Some(step);}
                 }
             }

@@ -401,7 +401,7 @@ impl<'a> Belief<'a>{
     }
 
     // 人在外，手里的货值不值得专程送回家。柴没有逐日用量，有就送。
-    // 吃用的货看记得的家仓：撑不到这一集散场（不在集期则看下一集），就先送回去再办别的事。
+    // 吃用的货看记得的家仓：不够家人再吃一天，就先送回去再办别的事。
     // 没有别的事可做时（idle）不必等到告急，但离家后家里吃掉的那点零头不算，免得守着集市的卖家来回空跑。
     pub(super) fn homebound(&self,idle:bool)->bool{
         let rows:Vec<_>=self.deliveries().filter_map(|(_,l,qty)|Some((l.good?,l.qty,qty))).collect();
@@ -412,13 +412,8 @@ impl<'a> Belief<'a>{
         let seen=v.recalled.iter().find(|(place,_)|Some(*place)==self.residence).map(|&(_,o)|o);
         let mut home=Vec::new();
         if let Some(o)=seen{crate::view::SubjectiveView::pantry_left(self.county,v.minute,o,&v.body,self.kin(),|g,q|home.push((g,q)));}
-        let market=&self.parameters.market;
-        let (open,close)=self.hours;
-        let until=i128::from(close.unwrap_or(open+market.close_minute-market.open_minute)-v.minute);
-        let runs_out=|i:usize|{
-            let others=i128::from(self.daily(i)-v.body.needs[i].awake);
-            home.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>()*day<others*until
-        };
+        let runs_out=|i:usize|home.iter().map(|&(g,q)|self.piece(g,i)*q).sum::<i128>()
+            <i128::from(self.daily(i)-v.body.needs[i].awake);
         rows.iter().any(|&(g,carried,qty)|self.margin(g).any(|(i,_)|runs_out(i))||
             idle&&(qty==carried||seen.is_none_or(|o|self.margin(g).all(|(i,p)|
                 p*(qty-1)*day>i128::from(self.daily(i))*i128::from(v.minute-o.minute)))))
@@ -451,7 +446,7 @@ impl<'a> Belief<'a>{
         None
     }
 
-    fn go(t:&Trip<'_>)->Plan{
+    pub(super) fn go(t:&Trip<'_>)->Plan{
         Plan::Start(Action::Walk{place:t.place.into(),landing:t.landing.clone()},t.minutes)
     }
     fn carried(&self,name:&str)->i128{

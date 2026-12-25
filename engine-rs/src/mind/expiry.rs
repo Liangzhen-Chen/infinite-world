@@ -509,15 +509,15 @@ fn only_what_the_family_will_run_short_of_is_worth_a_trip_home(){
     let market=&p.c.parameters.market;
     let (open,close)=market.hours(now,p.c.day);
     assert!(close.is_none()&&nibble>1&&open-now>2*p.c.day);
-    // 到下一集散场还要吃这么多，留用量比它宽。
-    let until=p.eaten(s.need,open+market.close_minute-market.open_minute-now)/s.unit;
-    assert!(until+day+nibble<full-day);
+    // 离下一集不止两天。够吃一天的家仓不因集期远近而算告急。
+    assert!(day>4&&3*day+nibble<full-day);
     for (label,home,carried,sent,urgent,idle) in [
         ("家里足够",full*3,10,0,false,false),
         ("离家后只吃掉零头，余货照旧等卖",full,nibble+10,nibble,false,false),
         ("手里全是家里要用的",full,nibble,nibble,false,true),
-        ("留用不足，还撑得过下一集",full-day,day+nibble+10,day+nibble,false,true),
-        ("撑不到下一集散场",until/2+nibble,10,10,true,true),
+        ("留用不足，还够吃许多天",full-day,day+nibble+10,day+nibble,false,true),
+        ("够吃一天多，撑不到下一集",day+nibble+1,10,10,false,true),
+        ("不够再吃一天",day/2+nibble,10,10,true,true),
         ("家里已经空了",0,10,10,true,true),
     ]{
         let (mut p,s)=base();
@@ -608,8 +608,18 @@ fn a_short_pantry_comes_before_trade_and_a_full_one_does_not(){
     let p=scene(&market,full,&[(&s.name,nibble+10),(&goods,5)]);
     assert!(p.at(later).projected(c,&p.id).unwrap().deliver().is_some());
     assert!(!p.heads_home(&p.choice(later).0));
-    // 正开市时先把余货摆给人看，没有买卖可做才回去。
-    let p=scene(&market,0,&[(&s.name,10),(&goods,5)]);
-    let (plan,intent)=p.choice(open+1);
-    assert!(p.heads_home(&plan)&&intent.stall.iter().any(|&(g,_)|g==plenty));
+    // 正开市，或不在集期但记得有人收，都先把余货摆给人看，没有买卖可做才回去。
+    // 本人缺柴也不先离开集市去捡，家里等着用的货排在前面。
+    let wood=c.products.id[&fuel];
+    for minute in [open+1,now]{
+        let mut p=scene(&market,0,&[(&s.name,10),(&goods,5)]);
+        p.edit(|a|a["recall"]["wants"]=json!([[wood,1]]));
+        let (plan,intent)=p.choice(minute);
+        assert!(p.heads_home(&plan)&&intent.stall.iter().any(|&(g,_)|g==plenty),"minute {minute}");
+    }
+    // 没人收也没人卖的空场子留不住人。
+    let mut p=scene(&market,0,&[(&s.name,10),(&goods,5)]);
+    p.edit(|a|a["recall"]["markets"]=json!([]));
+    let (plan,intent)=p.choice(now);
+    assert!(p.heads_home(&plan)&&intent.stall.is_empty());
 }
