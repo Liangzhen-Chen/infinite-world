@@ -24,7 +24,8 @@ impl Game{
     // 下一分钟就到的人，这一分钟末出件。
     pub(crate) fn embark(&mut self,c:&County){
         let now=self.minute;
-        let ready:Vec<_>=self.shards.iter().flat_map(|s|s.departures().range((now,Person(0))..(now+1,Person(0)))).map(|r|r.1).collect();
+        let ready:Vec<_>=self.shards.iter().flat_map(|s|s.departures().range((now,Person(0))..(now+1,Person(0)))).map(|r|r.1)
+            .filter(|&i|self.actors.nearby(i).is_some()).collect();
         for i in ready{self.set_off(c,i);}
     }
     pub(super) fn set_off(&mut self,c:&County,i:Person){
@@ -51,6 +52,12 @@ impl Game{
 
     // 分钟过完，各片都已归位，把这一分钟发出的消息收进邮箱。出发的人连同随身货移进在途槽。
     pub(crate) fn post_mail(&mut self,c:&County){
+        for (owner,corpse) in self.outbox.take_estates(){
+            let here=self.actors[owner].location;
+            for site in self.ledger.estate_sites(c,self.actors.name(owner)){
+                self.send(here,self.minute+1,Msg::EstateReassign{owner,corpse:corpse.clone(),site});
+            }
+        }
         for (key,msg) in self.outbox.take(){
             if let Msg::Arrival{who,..}=&msg{self.take_terms(c,*who);self.board(*who);}
             self.mail.put(key,msg);

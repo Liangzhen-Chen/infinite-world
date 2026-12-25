@@ -143,12 +143,10 @@ impl Offers{
     pub(crate) fn open(map:ShardMap)->Self{
         Self{book:OfferIndex{shards:Shards::open(map),spread:vec![]},..Default::default()}
     }
-    pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
-        Self{book:OfferIndex{shards:self.book.shards.lend(shards),spread:vec![]},..Default::default()}
-    }
-    pub(crate) fn reclaim(&mut self,shell:Self){
-        self.book.shards.reclaim(shell.book.shards);
-        for row in shell.filed{self.file(row);}
+    pub(crate) fn lend(&mut self,out:&mut Self,shards:&[ShardId]){self.book.shards.lend(&mut out.book.shards,shards);}
+    pub(crate) fn reclaim(&mut self,shell:&mut Self){
+        self.book.shards.reclaim(&mut shell.book.shards);
+        for row in shell.filed.drain(..){self.file(row);}
     }
     pub(crate) fn confine(&mut self,sites:Option<std::sync::Arc<[bool]>>){self.book.shards.confine(sites);}
     fn file(&mut self,row:Filing){
@@ -203,7 +201,13 @@ impl Offers{
 
     // 此刻到期、将由 expire 撤下的单号。
     pub(crate) fn lapsed(&self,now:i64)->impl Iterator<Item=&String>{
-        self.book.shards.iter().flat_map(move |s|s.book.until.range(..=now)).flat_map(|(_,keys)|keys)
+        self.book.shards.iter().flat_map(move |s|s.book.until.range(..=now).flat_map(|(_,keys)|self.book.listed(s,Some(keys))))
+    }
+    // 有单到期或有话该听见的各处。
+    pub(crate) fn astir(&self,now:i64)->impl Iterator<Item=crate::index::Site>+use<'_>{
+        let shards=&self.book.shards;
+        shards.iter().flat_map(move |s|s.book.until.range(..=now).chain(s.book.hearing.range(..=now)).flat_map(|(_,keys)|keys).map(|k|&s.rows[k]))
+            .filter_map(|o|shards.map().site(&o.place))
     }
     pub(crate) fn expire(&mut self,people:&Population,now:i64)->u64{
         let gone:Vec<_>=self.lapsed(now).cloned().collect();
@@ -734,8 +738,8 @@ impl Game {
     }
     fn face_to_face(&self,c:Option<&County>,id:Person,peer:Person)->Result<(),Refusal>{
         let me=&self.actors()[id];
-        let other=&self.actors()[peer];
         if id==peer{return Err("why_not_same_place");}
+        let Some(other)=self.actors().nearby(peer) else{return Err("why_maker_away")};
         if !other.visible_at(me.site()){return Err("why_maker_away");}
         if me.busy(){return Err("E-ACT-BUSY");}
         if other.busy(){return Err("why_maker_busy");}
