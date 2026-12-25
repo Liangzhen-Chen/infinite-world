@@ -144,7 +144,7 @@ impl Belief<'_>{
             }
         };
         compare(None);
-        if !options.iter().any(|&(..,draw,_)|draw){return best;}
+        if !options.iter().any(|&(..,draw,_)|draw){return best.map(|b|b.urgent(critical(n)));}
         for &(key,l) in &v.lots{
             if l.place.is_none(){continue;}
             if !l.good.is_some_and(|g|self.products.container[g.0]){continue;}
@@ -152,7 +152,7 @@ impl Belief<'_>{
             let taken=self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>();
             if taken<l.qty{compare(Some((key,l,it)));}
         }
-        best
+        best.map(|b|b.urgent(critical(n)))
     }
 
     pub(super) fn affords(&self,minutes:i64)->bool{self.round_trip(minutes,&[])}
@@ -180,19 +180,23 @@ impl Belief<'_>{
             self.picking.iter().filter(|(owner,k,_)|*owner==l.owner&&*k==key.as_str()).map(|(_,_,q)|q).sum::<i128>()<l.qty
     }
 
-    pub(super) fn pack_for(n:&Need,trip:i64,day:i64)->Option<i64>{
+    // span 是离开补给处的全程：往返路上，加上在集上停留的工夫。
+    pub(super) fn pack_for(n:&Need,span:i64,day:i64)->Option<i64>{
         n.lethal?;
         let feel=n.feel?;
         let until=if n.severity>=feel{0}else if n.awake>0{
             ceiling((feel-n.severity) as i128*day as i128,n.awake)
         }else{return None;};
-        (until<=2*trip).then_some(until)
+        (until<=span).then_some(until)
     }
 
     // 与 fillFirst 相同，只在往返途中会感到缺乏、且行囊撑不到回来时准备。
     pub(super) fn depart(&self,market:&Trip<'_>,shopping:&[(usize,i64)])->Option<Plan>{
         let trip=market.minutes;
         if !self.round_trip(trip,shopping){return None;}
+        // 开着市时，到了集上还要待到收市。
+        let stay=self.hours.1.map_or(0,|close|(close-self.view.minute-trip).max(0));
+        let span=2*trip+stay;
         let v=&self.view;
         let go=|t:&Trip<'_>|Plan::Start(Action::Walk{place:t.place.into(),landing:t.landing.clone()},t.minutes);
         let pick=|i:usize|{
@@ -200,13 +204,13 @@ impl Belief<'_>{
             Plan::Start(Action::Stow{direction:Direction::Pick,owner:l.owner.clone(),key:key.clone(),qty:1,to:None},self.parameters.stow_minutes)
         };
         for (idx,n) in v.body.needs.iter().enumerate(){
-            let Some(until)=Self::pack_for(n,trip,self.day) else{continue;};
+            let Some(until)=Self::pack_for(n,span,self.day) else{continue;};
             let piece=|name:&str|{
                 let s=self.nutrition_at(idx,name);
                 if s>0{ratio(s,UNIT,n.reserve)}else{0}
             };
             let have=v.lots.iter().filter(|(_,l)|l.place.is_none()).map(|(_,l)|piece(&l.resource) as i128*l.qty).sum::<i128>();
-            if n.awake>0&&have>0&&ceiling(have*self.day as i128,n.awake)>=2*trip-until{continue;}
+            if n.awake>0&&have>0&&ceiling(have*self.day as i128,n.awake)>=span-until{continue;}
             if let Some(&(i,_))=match self.filled(){Ok(rows)=>rows,Err(_)=>return None}.iter().find(|&&(i,g)|self.available_vessel(i)&&piece(self.products.name(g))>0){
                 return Some(pick(i));
             }
@@ -244,7 +248,7 @@ impl Belief<'_>{
             let mut keep=0;
             if self.items[&l.resource].trade{
                 let spare=self.surplus(&l.resource);
-                if spare>0&&l.for_home(v.id,&v.body,self.items,self.products){return None;}
+                if spare>0&&l.for_home(v.id,&v.body,self.items,self.products)&&self.storing(g).is_none(){return None;}
                 let order=self.order_qty(g);
                 if order>0&&spare>0&&!self.stalled(g,spare)&&self.sale_lot(key,l){
                     let remaining=left.entry(g).or_insert(order.min(spare));
@@ -258,5 +262,29 @@ impl Belief<'_>{
         intent.extra.extend(lots);
         let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key,qty,to:v.body.household.first().cloned()};
         Some(Plan::Start(put,self.parameters.stow_minutes*(1+intent.extra.len() as i64)))
+    }
+
+    // 致死的缺口无处可补、背的货又压慢了脚步时，就地放下最重的一批不救命的货。
+    // 盛器和能补这些缺口的东西留着；放完其余仍走不动，才放下钱。放下的仍归本人。
+    pub(super) fn shed(&self,needs:&[usize])->Option<Plan>{
+        let v=&self.view;
+        let (p,points)=(self.parameters,&self.parameters.speed);
+        let load=self.carried_mass();
+        let speed=v.motion.speed(points,self.scale,load);
+        if speed>=v.motion.speed(points,self.scale,0){return None;}
+        let helps=|name:&str|needs.iter().any(|&i|self.nutrition_at(i,name)>0);
+        let mut money=None;
+        let mut best:Option<(&String,i128,i128)>=None;
+        for &(key,l) in &v.lots{
+            let Some(g)=l.good else{continue};
+            if !l.can_put(v.id,p,self.products)||self.products.container[g.0]||helps(&l.resource){continue;}
+            let mass=l.qty*i128::from(self.products.mass[g.0]);
+            if mass<=0{continue;}
+            let slot=if self.products.medium[g.0]{&mut money}else{&mut best};
+            if slot.is_none_or(|(_,_,m)|mass>m){*slot=Some((key,l.qty,mass));}
+        }
+        let (key,qty,_)=best.or(money.filter(|_|speed<=0))?;
+        let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key:key.clone(),qty:i64::try_from(qty).ok()?,to:None};
+        Some(Plan::Start(put,p.stow_minutes))
     }
 }

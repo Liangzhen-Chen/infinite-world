@@ -1,0 +1,229 @@
+//! FIX-030B：井边快渴死先喝、超重自救卸货、外地人认得脚下聚落的公井、饿着剩几文也能挣钱。
+use super::*;
+use crate::{body::Body,day0::Day0,data::Direction,ledger::Leg};
+use std::path::Path;
+
+fn county()->County{
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    for r in c.residents.values_mut(){for n in &mut r.body.needs{n.severity=0;}}
+    c
+}
+fn open(c:&County,id:&str)->Game{
+    let mut g=Game::new(c);
+    g.resident_start(c,std::collections::BTreeSet::from([id.to_owned()])).unwrap();
+    g
+}
+fn level(c:&mut County,id:&str,need:usize,severity:i64){
+    c.residents.get_mut(id).unwrap().body.needs[need].severity=severity;
+}
+fn put(c:&County,g:&mut Game,id:&str,place:&str){
+    let a=&g.actors()[id];
+    let (_,landing)=c.walk(a.site(),a.pos(),place,g.minute,a.body.speed).unwrap();
+    g.land(c,id,place.into(),landing,None);
+}
+fn live(c:&County,g:&mut Game,id:&str,days:i64){
+    let end=g.minute+days*c.day;
+    while g.minute<end&&!g.actors()[id].lost{
+        if !g.actors()[id].busy(){g.decide(c,id).unwrap();}
+        let a=&g.actors()[id];
+        let next=a.activity().as_ref().map(|x|x.due).or(a.alarm_time()).unwrap_or(end).clamp(g.minute+1,end);
+        g.advance(c,next,Some(id)).unwrap();
+    }
+}
+fn plan(c:&County,g:&Game,id:&str)->Plan{
+    let mut b=g.projected(c,id).unwrap();
+    b.choose_plan(&mut work::Intent::default(),None).unwrap().unwrap()
+}
+fn town_of(c:&County,place:&str)->Option<String>{c.places[place].town.clone()}
+// 能当场喝的公共水井、它解的需要，以及解渴那项的最后一道非致死线。
+fn wells(c:&County,species:&str)->Vec<(String,String,usize)>{
+    let r=c.residents.values().find(|r|r.body.species==species).unwrap();
+    c.sources.iter().filter_map(|(place,rows)|{
+        let row=rows.iter().find(|s|s.facility&&c.products.needs_vessel(&s.product))?;
+        let need=r.body.needs.iter().position(|n|c.items[&row.product].supply[species].get(&n.id).is_some_and(|&q|q>0))?;
+        Some((place.clone(),row.product.clone(),need))
+    }).collect()
+}
+fn worst(b:&Body,need:usize)->i64{
+    let n=&b.needs[need];
+    n.marks.iter().copied().filter(|&m|m<n.lethal.unwrap()).next_back().unwrap()
+}
+// 有家、家所在聚落有公井的一位居民，及那口井。
+fn dweller(c:&County)->(String,String,String,usize){
+    c.residents.iter().filter(|(_,r)|r.home.is_some()).find_map(|(id,r)|{
+        let town=town_of(c,r.home.as_ref().unwrap());
+        let (place,product,need)=wells(c,&r.body.species).into_iter().find(|(p,..)|town_of(c,p)==town)?;
+        Some((id.clone(),place,product,need))
+    }).unwrap()
+}
+
+// 快渴死的人站在井边，手里一只空罐，又困得快过一道困倦线。先当场喝，不先睡、不先灌罐。
+// 同一人只是渴得没那么急时，比的就是效率：要么先睡，要么先灌罐。
+#[test]
+fn a_parched_drinker_at_the_well_drinks_before_sleeping_or_filling_a_pot(){
+    let scene=|severity:fn(&Body,usize)->i64|{
+        let mut c=county();
+        let (id,place,product,need)=dweller(&c);
+        let body=c.residents[&id].body.clone();
+        let rest=body.needs.iter().position(|n|n.asleep<0).unwrap();
+        level(&mut c,&id,rest,body.needs[rest].marks[1]-1);
+        level(&mut c,&id,need,severity(&body,need));
+        let mut g=open(&c,&id);
+        let pot=c.residents.keys().flat_map(|h|g.ledger().held(h).map(move |(k,l)|(h,k,l))).find(|(h,k,l)|l.place.is_some()&&l.spendable&&
+            vessel::holds(&c.items[&l.resource],&product)>0&&g.ledger().contents(&c,h,k,1).unwrap().is_empty())
+            .map(|(h,k,l)|(h.clone(),k.clone(),l.resource.clone())).unwrap();
+        g.post(&c,&[Leg{from:Source::Lot(pot.0,pot.1),resource:pot.2,qty:1,to:Some((id.clone(),None))}]).unwrap();
+        put(&c,&mut g,&id,&place);
+        plan(&c,&g,&id)
+    };
+    let urgent=scene(|b,need|worst(b,need)+(b.needs[need].lethal.unwrap()-worst(b,need))/2);
+    assert!(matches!(urgent,Plan::Start(Action::Ingest{from:Source::Field(..),..},_)),"must drink first: {:?}",urgent_name(&urgent));
+    let mild=scene(|b,need|b.needs[need].feel.unwrap());
+    assert!(matches!(mild,Plan::Start(Action::Sleep|Action::Work{..},_)),"mild thirst compares by pace: {:?}",urgent_name(&mild));
+}
+fn urgent_name(p:&Plan)->String{
+    match p{Plan::Start(a,dt)=>format!("{} {dt}",serde_json::to_value(a).unwrap()),Plan::Idle(t)=>format!("idle {t:?}"),Plan::Negotiate(op,_)=>op.to_string()}
+}
+
+// 背着一大批货、步子慢下来的人渴得快不行了。按眼下步速走不到井，空手走得到：先就地放下货，再去喝，活下来。
+#[test]
+fn a_slowed_dying_carrier_puts_cargo_down_and_reaches_water(){
+    let mut c=county();
+    let (id,well,_,need)=dweller(&c);
+    let town=town_of(&c,c.residents[&id].home.as_ref().unwrap());
+    let homes:std::collections::BTreeSet<_>=c.residents.values().filter_map(|r|r.home.clone()).collect();
+    // 同一聚落里没有水、不是谁家的一处地方。
+    let spot=c.places.keys().find(|p|town_of(&c,p)==town&&!homes.contains(*p)&&*p!=&well
+        &&!c.sources.get(*p).is_some_and(|rows|rows.iter().any(|s|c.products.needs_vessel(&s.product)))).unwrap().clone();
+    let mut probe=open(&c,&id);
+    put(&c,&mut probe,&id,&spot);
+    let (base,cap)={let b=probe.projected(&c,&id).unwrap();(b.view.motion.speed(&c.parameters.speed,c.scale,0),i128::from(b.view.motion.capacity))};
+    // 货取自别人家里真有的整批实物，凑到步速剩一半左右。
+    let mut cargo=Vec::new();
+    let mut mass=0i128;
+    for h in c.residents.keys(){
+        for (k,l) in probe.ledger().held(h){
+            let Some(g)=l.good else{continue};
+            if l.place.is_none()||!l.spendable||c.products.container[g.0]||c.products.vessel[g.0]||c.products.medium[g.0]||l.instance.is_some(){continue;}
+            let piece=i128::from(c.products.mass[g.0]);
+            if piece<=0||c.items[&l.resource].supply.values().any(|m|m.contains_key(&c.residents[&id].body.needs[need].id)){continue;}
+            let target=cap*3/2;
+            if mass>=target{break;}
+            let qty=l.qty.min((target-mass)/piece+1);
+            mass+=qty*piece;
+            cargo.push(Leg{from:Source::Lot(h.clone(),k.clone()),resource:l.resource.clone(),qty,to:Some((id.clone(),None))});
+        }
+    }
+    let speed=|g:&Game|{let b=g.projected(&c,&id).unwrap();b.view.motion.speed(&c.parameters.speed,c.scale,b.carried_mass())};
+    probe.post(&c,&cargo).unwrap();
+    let slow=speed(&probe);
+    assert!(0<slow&&slow<base,"cargo must slow but not stop: {slow} of {base}");
+    let a=&probe.actors()[&id];
+    let fast=c.walk(a.site(),a.pos(),&well,probe.minute,base).unwrap().0;
+    let crawl=c.walk(a.site(),a.pos(),&well,probe.minute,slow).unwrap().0;
+    // 渴到背着货差一分钟走不到，空手走过去还来得及放货和喝上几口。
+    let life=crawl-1;
+    assert!(life>fast+2*c.parameters.stow_minutes+10,"{fast} vs {crawl}");
+    let body=c.residents[&id].body.clone();
+    let sev=(worst(&body,need)..body.needs[need].lethal.unwrap()).rev().find(|&s|{
+        let mut b=body.clone();b.needs[need].severity=s;b.lifetime(c.day,false).is_some_and(|t|t>=life)
+    }).unwrap();
+    level(&mut c,&id,need,sev);
+    let mut g=open(&c,&id);
+    g.post(&c,&cargo).unwrap();
+    put(&c,&mut g,&id,&spot);
+    let Plan::Start(Action::Stow{direction:Direction::Put,to:None,..},_)=plan(&c,&g,&id) else{panic!("did not put cargo down")};
+    live(&c,&mut g,&id,1);
+    assert!(!g.actors()[&id].lost,"crawled to death with the cargo");
+    g.verify_invariants(&c).unwrap();
+}
+
+// 外村人到了有公井的聚落，就认得脚下这处聚落的公井；没去过的别处聚落，照样不知道那里的井。
+#[test]
+fn a_visitor_knows_the_public_well_where_they_stand_and_nowhere_else(){
+    let mut c=county();
+    let (id,..)=dweller(&c);
+    let species=c.residents[&id].body.species.clone();
+    let home_town=town_of(&c,c.residents[&id].home.as_ref().unwrap());
+    let (well,_,need)=wells(&c,&species).into_iter().find(|(p,..)|town_of(&c,p).is_some()&&town_of(&c,p)!=home_town).unwrap();
+    let town=town_of(&c,&well);
+    // 在那处聚落里另找一处没有水的公共地方站着。
+    let spot=c.places.keys().find(|p|town_of(&c,p)==town&&*p!=&well&&c.places[*p].landmark
+        &&!c.sources.get(*p).is_some_and(|rows|rows.iter().any(|s|c.products.needs_vessel(&s.product)))).unwrap().clone();
+    let feel=c.residents[&id].body.needs[need].feel.unwrap();
+    level(&mut c,&id,need,feel);
+    let mut g=open(&c,&id);
+    put(&c,&mut g,&id,&spot);
+    let mut b=g.projected(&c,&id).unwrap();
+    g.routes(&c,&id,&mut b);
+    let here=c.geo.town[b.location.0];
+    let trip=b.trips.iter().find(|t|t.place==well).expect("the local well is a place to go");
+    assert!(trip.common&&b.known_at(trip,need).is_some(),"a visitor may drink at the public well where they stand");
+    let familiar=&g.actors()[&id].familiar;
+    for t in b.trips.iter().filter(|t|t.common&&familiar.binary_search(&t.site).is_err()){
+        assert_eq!(t.town,here,"{} in a town the visitor is not in",t.place);
+    }
+    let goes=matches!(plan(&c,&g,&id),Plan::Start(Action::Walk{ref place,..},_) if *place==well);
+    assert!(goes,"thirsty visitor walks to the local well");
+}
+
+// 饿着、身上只剩几文、眼前买不到吃的：照样可以挣钱。眼前有买得起的吃的就不算。
+#[test]
+fn hunger_with_a_few_coins_still_earns_unless_food_is_affordable_here(){
+    let mut c=county();
+    let probe=open(&c,c.residents.keys().next().unwrap());
+    let id=c.residents.iter().filter(|(_,r)|r.home.is_some()).map(|(id,_)|id.clone()).find(|id|
+        probe.ledger().held(id).any(|(_,l)|l.place.is_none()&&l.spendable&&c.items[&l.resource].medium)).unwrap();
+    drop(probe);
+    // 吃干粮能补、会饿死的那一项。
+    let body=&c.residents[&id].body;
+    // 吃干粮才补、喝水补不了的那一项。
+    let gives=|n:&crate::body::Need,liquid:bool|c.items.iter().any(|(k,it)|c.products.needs_vessel(k)==liquid
+        &&it.supply.get(&body.species).is_some_and(|m|m.get(&n.id).is_some_and(|&q|q>0)));
+    let food=body.needs.iter().position(|n|n.feel.is_some()&&gives(n,false)&&!gives(n,true)).unwrap();
+    let feel=c.residents[&id].body.needs[food].feel.unwrap();
+    level(&mut c,&id,food,feel);
+    let g=open(&c,&id);
+    let market=g.actors()[&id].recall.market.map(|m|c.geo.name(m).to_owned()).unwrap();
+    let mut g=g;
+    put(&c,&mut g,&id,&market);
+    let b=g.projected(&c,&id).unwrap();
+    assert!(!critical(&b.view.body.needs[food]));
+    let unmet=[(food,feel)];
+    assert!(b.cannot_buy_here(&unmet,true),"no food offered here");
+    drop(b);
+    // 一位带着吃食的人在集上挂出一份要价不超过本人钱袋的卖单。
+    let wallet=g.ledger().held(&id).filter(|(_,l)|l.place.is_none()&&l.spendable&&c.items[&l.resource].medium).map(|(_,l)|(l.resource.clone(),l.qty)).next().unwrap();
+    // 卖家从某户家仓里取出两份能吃的干粮带在身上。
+    let species=c.residents[&id].body.species.clone();
+    let nid=c.residents[&id].body.needs[food].id.clone();
+    let feeds=|r:&str|c.items[r].trade&&!c.products.needs_vessel(r)&&c.items[r].supply.get(&species).is_some_and(|m|m.get(&nid).is_some_and(|&q|q>0));
+    let seller=c.residents.keys().find(|s|**s!=id&&g.actors()[*s].able(&c)).unwrap().clone();
+    let houses:std::collections::BTreeSet<String>=c.residents.keys().flat_map(|r|g.actors()[r].body.household.clone()).collect();
+    let (owner,k,resource)=houses.iter().find_map(|h|g.ledger().held(h).find(|(_,l)|l.qty>=2&&feeds(&l.resource))
+        .map(|(k,l)|(h.clone(),k.clone(),l.resource.clone()))).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(owner,k),resource:resource.clone(),qty:2,to:Some((seller.clone(),None))}]).unwrap();
+    let held=|g:&Game|g.ledger().held(&seller).find(|(_,l)|l.place.is_none()&&l.resource==resource).map(|(k,_)|k.clone()).unwrap();
+    let key=held(&g);
+    put(&c,&mut g,&seller,&market);
+    let mut s=Selection::default();
+    s.lot=Some((seller.clone(),key));
+    s.targets.insert("want".into(),wallet.0.clone());
+    s.numbers.extend([("qty".into(),1),("wantQty".into(),wallet.1 as i64),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&seller,"offer.post",&s).unwrap();
+    let b=g.projected(&c,&id).unwrap();
+    assert!(!b.cannot_buy_here(&unmet,true),"food affordable here comes first");
+    // 要价高过钱袋时又回到能挣钱。
+    drop(b);
+    let key=g.offers().keys().next().unwrap().clone();
+    let mut w=Selection::default();
+    w.targets.insert("offer".into(),key);
+    g.trade(&c,&seller,"offer.cancel",&w).unwrap();
+    let lot=held(&g);
+    s.lot=Some((seller.clone(),lot));
+    s.numbers.insert("wantQty".into(),wallet.1 as i64+1);
+    g.trade(&c,&seller,"offer.post",&s).unwrap();
+    let b=g.projected(&c,&id).unwrap();
+    assert!(b.cannot_buy_here(&unmet,true),"food priced beyond the purse");
+}

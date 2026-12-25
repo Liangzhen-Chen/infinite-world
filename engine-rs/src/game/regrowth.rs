@@ -214,6 +214,7 @@ impl Game {
 
     fn advance_plots<'c>(&mut self,c:&'c County,day:i64,undo:&mut Vec<(&'c str,Progress)>)->Result<(),Refusal>{
         let mut credits=Vec::new();
+        let mut refilled=Vec::new();
         for (unit,p) in &c.regrowth.plots{
             if p.daily.is_empty(){continue;}
             let (season,_)=c.season(unit,day-1).ok_or(UNKNOWN)?;
@@ -221,9 +222,35 @@ impl Game {
             let state=self.field_mut(unit).ok_or(UNKNOWN)?;
             undo.push((unit,state.clone()));
             let qty=p.advance(state,p.daily[season],balance).ok_or(UNKNOWN)?;
-            if qty>0{credits.push((unit.as_str(),qty));}
+            if qty>0{
+                credits.push((unit.as_str(),qty));
+                if balance==0{refilled.push(unit.as_str());}
+            }
         }
-        self.ledger.credit_growth(c,&credits)
+        self.ledger.credit_growth(c,&credits)?;
+        self.notice_refill(c,&refilled);
+        Ok(())
+    }
+
+    // 地块由空转为有货。本地居民此刻就在本聚落的，看得见，记下新存量；
+    // 不在的只忘掉“那里是空的”这条旧见闻，不凭空知道新存量。外地人照旧凭各自见闻。
+    fn notice_refill(&mut self,c:&County,units:&[&str]){
+        if units.is_empty(){return;}
+        let now=self.minute;
+        let taps:Vec<_>=c.geo.sources.iter().enumerate().filter(|(_,(_,row))|units.contains(&row.unit.as_str()))
+            .filter_map(|(k,(site,row))|Some((crate::index::Tap(k),c.geo.town[site.0]?,self.ledger.reserves()[&row.unit][&row.stock]))).collect();
+        for i in self.actors.ids(){
+            let a=&self.actors[i];
+            let Some(home)=a.home.as_ref().and_then(|h|c.geo.by_name.get(h)).and_then(|s|c.geo.town[s.0]) else{continue};
+            let present=c.geo.town[a.location().0]==Some(home);
+            for &(tap,_,qty) in taps.iter().filter(|x|x.1==home){
+                let book=&mut self.actors[i].recall.stock;
+                if present{crate::memory::witness(book,tap,qty,now,&c.parameters,false);}
+                else if let Ok(k)=book.binary_search_by_key(&tap,|f|f.key){
+                    if book[k].value==0{book.remove(k);}
+                }
+            }
+        }
     }
 
     pub(super) fn verify_fields(&self,c:&County)->Result<(),String>{
@@ -244,6 +271,9 @@ impl Game {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod harvest_030b;
 
 #[cfg(test)]
 mod tests{

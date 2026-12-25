@@ -273,7 +273,8 @@ impl Game{
             draw.asked=r.remaining.min(max);
             let rate=c.parameters.methods[draw.method].rate;
             let dt=ceiling(i128::from(draw.asked)*i128::from(c.items[&d.resource].mass),rate);
-            return (v.minute+dt<r.deadline_minute?).then(||Step::Work(draw.into(),dt,r.id.clone()));
+            // 出工期间吃喝不了，撑不到收工就不开工。
+            return (v.minute+dt<r.deadline_minute?&&b.affords(dt)).then(||Step::Work(draw.into(),dt,r.id.clone()));
         }
         if let Some(r)=b.agreements.iter().copied().find(|r|r.issuer==id.name()){
             if let Some(due)=r.deadline_minute{

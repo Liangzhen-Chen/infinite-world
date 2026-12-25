@@ -252,7 +252,7 @@ impl Game{
         });
         drop(itinerary);
         let packing=detail(Phase::Packing);
-        if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
+        if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,2**dt+hours.1.map_or(0,|close|(close-v.minute-*dt).max(0)),c.day).is_some())){
             filled=self.ledger().project_vessels(c,&v.lots)?;
         }
         drop(packing);

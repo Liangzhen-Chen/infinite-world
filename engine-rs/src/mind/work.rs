@@ -387,7 +387,8 @@ impl<'a> Belief<'a>{
             if l.good.is_some_and(|g|self.job_uses(g)){return None;}
             let kept=v.lots[..index].iter().filter(|(_,p)|p.good==l.good&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
-            let qty=if self.fuel_for_home(self.products.id[&l.resource]){l.qty}
+            let g=self.products.id[&l.resource];
+            let qty=if self.fuel_for_home(g)||self.order_qty(g)==0&&self.storing(g).is_some(){l.qty}
                 else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
             (qty>0).then_some((key,l,qty))
         })
@@ -470,6 +471,58 @@ impl<'a> Belief<'a>{
         None
     }
 
+    // 本聚落有亲眼见过、白取的成熟主粮，家里的存量还撑不到它下一季再熟时，先收进家仓。
+    // 一季按历法的一年算，与地块生长同一份年长。返回还缺的件数。
+    pub(super) fn storing(&self,g:Good)->Option<i128>{
+        let days=self.recall.buffer?;
+        if !self.products.solid[g.0]||!self.items.at(g.0).trade||self.residence.is_none(){return None;}
+        let year=&self.parameters.year;
+        let period=i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1);
+        let short=self.margin(g).filter_map(|(i,p)|{
+            let daily=i128::from(self.daily(i));
+            let missing=daily*period-self.over(i)-i128::from(ratio(self.daily(i),days,UNIT));
+            (missing>0).then(||(missing+p-1)/p)
+        }).max()?;
+        let name=self.products.name(g);
+        let c=self.county;
+        let here=self.local_town==self.town&&self.view.here.iter().any(|s|s.available>0&&s.row.product==name&&!s.row.vessel);
+        let seen=||self.recall.stock.iter().any(|f|f.value>0&&f.time.fresh(self.parameters,self.view.minute)&&{
+            let (site,row)=&c.geo.sources[f.key.0];
+            row.product==name&&!row.vessel&&c.geo.town[site.0]==self.town
+        });
+        (here||seen()).then_some(short)
+    }
+
+    // 眼前和记得的本聚落取用点里，正该往家收的货。
+    pub(super) fn store_goods(&self)->Vec<(Good,i128)>{
+        let c=self.county;
+        let now=self.view.minute;
+        let mut rows:Vec<(Good,i128)>=Vec::new();
+        let names=self.view.here.iter().filter(|s|s.available>0).map(|s|s.row.product.as_str())
+            .chain(self.recall.stock.iter().filter(|f|f.value>0&&f.time.fresh(self.parameters,now)).map(|f|c.geo.sources[f.key.0].1.product.as_str()));
+        for name in names{
+            let g=self.products.id[name];
+            if rows.iter().any(|r|r.0==g){continue;}
+            if let Some(short)=self.storing(g){rows.push((g,short));}
+        }
+        rows
+    }
+
+    pub(super) fn wants_store(&self)->bool{!self.store_goods().is_empty()}
+
+    fn harvest_for_store(&self)->Option<Plan>{
+        let v=&self.view;
+        for (g,short) in self.store_goods(){
+            let name=self.products.name(g);
+            if self.unslowed(name,1)>0{
+                if let Some(step)=self.gather(name,short){return Some(step);}
+            }else if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good==Some(g)){
+                return self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)).map(Self::go);
+            }
+        }
+        None
+    }
+
     pub(super) fn replenish(&self)->Option<Plan>{
         let v=&self.view;
         for &(key,l) in &v.lots{
@@ -487,6 +540,7 @@ impl<'a> Belief<'a>{
                 if let Some(step)=self.gather(name,short){return Some(step);}
             }
         }
+        if self.routes_ready{return self.harvest_for_store();}
         None
     }
 
@@ -725,7 +779,8 @@ impl<'a> Belief<'a>{
     // 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，求购时再减库存。
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
-        if self.craft().is_empty()||!self.order_active||self.view.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0)){return required;}
+        // 有点饿不停买料；快不行了才只顾吃喝。
+        if self.craft().is_empty()||!self.order_active||self.view.body.needs.iter().any(super::critical){return required;}
         for &(g,n,t) in self.recall.orders(){
             if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft().iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
@@ -874,7 +929,8 @@ impl<'a> Belief<'a>{
                 let food=!it.supply[&v.body.species].is_empty();
                 if !food&&(!open||self.order_qty(g)==0){continue;}
                 let spare=self.surplus_of(g);
-                if spare<=0||self.stalled(g,spare){continue;}
+                // 正在往家里收的不拿出去卖，免得刚放下又拿起。
+                if spare<=0||self.stalled(g,spare)||self.order_qty(g)==0&&self.storing(g).is_some(){continue;}
                 let carried=v.lots.iter().any(|(k,l)|l.good==Some(g)&&self.sale_lot(k,l));
                 if carried{
                     if self.location==market{intent.stall.push((g,spare as i64));}
