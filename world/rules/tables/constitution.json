@@ -1,0 +1,5 @@
+{
+ "rows": [
+  {"key": "kinds", "value": {"constitution_fleet": {"modifiers": [{"target": "body.moving", "stage": "mul", "value": 0.1}, {"target": "body.manipulation", "stage": "mul", "value": -0.1}]}, "constitution_deft": {"modifiers": [{"target": "body.manipulation", "stage": "mul", "value": 0.1}, {"target": "body.moving", "stage": "mul", "value": -0.1}]}}, "file": "engine-rs/src/day0/compile.rs", "grade": "designed", "source": "04 号设计 B8（异体与先天生理差异接口）；总纲 §4.3.1 短板自洽；李白 A-145、A-147", "basis": "【design_spec·暂定·待试玩标定】异体种类与其永久修正，出生时写在 Body.constitution，全引擎只此一处存。每种必须同时写出长处与短处，加载时核对。两行都是设计取值：善走者手拙，手巧者步慢。眼下没有人带异体键，遗传随出生卡接上；别的列由其读者卡增补，不另建加载器"}
+ ]
+}

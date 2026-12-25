@@ -562,7 +562,8 @@ pub struct Offer{
 #[derive(Clone,Copy,PartialEq,Eq)]
 struct MobileCheck{departure:Option<i64>,location:crate::index::Site,pos:[i64;3],motion:crate::motion::Motion}
 // 挂单人名下的账户、核验时的账户版本、行商当时的脚程，以及核验结果。
-type MakerCheck=(crate::ledger::Owner,u64,Option<MobileCheck>,Result<(),Refusal>);
+// 手上拿着的单件还看挂单人当时是否闲着，散货这一项为空。
+type MakerCheck=(crate::ledger::Owner,u64,Option<MobileCheck>,Option<bool>,Result<(),Refusal>);
 // 只存可重算的核验结果，丢掉也不改变任何结算。按单号只查不遍历，撤单、到期和读档时清掉。
 #[derive(Default)]
 pub(crate) struct WorkerScratch{
@@ -773,6 +774,8 @@ impl Game {
         let mut payment=None;
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine==0||shard.book.own.get(&me).is_some_and(|own|own.len()==mine&&own.is_subset(local));
+        // 各处都没人在谈时，不必逐个去查挂单人的话头。
+        let quiet=self.book().shards.iter().all(|s|s.book.talk.is_empty());
         let mut append=|o:&'a Offer|{
             let maker=o.publisher.expect("indexed offer");
             if !o.shown_to(maker==me,&id,site,self.minute){return;}
@@ -782,8 +785,8 @@ impl Game {
             let absent=(maker!=me&&!seller.is_some_and(|a|a.visible_at(site))).then_some("why_maker_away");
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
             let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
-            let answerable=!waiting&&!busy&&face.is_ok()&&
-                !self.other_talk(incoming.iter().copied(),&id,&o.maker)&&!self.other_talk(self.talking(maker),&o.maker,&id);
+            let answerable=!waiting&&!busy&&face.is_ok()&&(quiet||
+                !self.other_talk(incoming.iter().copied(),&id,&o.maker)&&!self.other_talk(self.talking(maker),&o.maker,&id));
             let mut reason=absent.or(busy.then_some("why_maker_busy"));
             let mut cannot=OnceCell::from(None);
             let mut payer=None;
@@ -878,7 +881,8 @@ impl Game {
     // 行情和备货只读脚下别人摆出的公开单。不必为每名旁观者试算其私人付款腿。
     fn maker_side(&self,c:&County,o:&Offer)->Result<(),Refusal>{
         let cached=self.scratch.checked(&o.id);
-        let valid=cached.is_some_and(|(slot,version,_,_)|version==self.ledger().version(slot));
+        let idle=||self.actors()[o.publisher.expect("indexed offer")].activity().is_none();
+        let valid=cached.is_some_and(|(slot,version,_,hand,_)|version==self.ledger().version(slot)&&hand.is_none_or(|was|was==idle()));
         let mut extra=0;
         let state=if valid&&cached.unwrap().2.is_none(){None}else{
             if c.visitors.contains_key(&o.maker){extra=extra_mass(c,&o.give,o.qty,&o.want,o.want_qty);}
@@ -887,8 +891,8 @@ impl Game {
                 Some(MobileCheck{departure:a.departure(c),location:a.location(),pos:[p.w,p.x,p.y],motion:a.effective_motion(c,self.minute)})
             }else{None}
         };
-        // 缓存只为散货建立。先验持有人版本，再查可能已经移走的批次。
-        if let Some((_,_,previous,out))=cached{
+        // 先验持有人版本，再查可能已经移走的批次。
+        if let Some((_,_,previous,_,out))=cached{
             if valid&&previous==state{
                 #[cfg(test)]
                 {self.scratch.count(&o.id,true);
@@ -901,8 +905,8 @@ impl Game {
         self.scratch.count(&o.id,false);
         let result=self.side_lot(c,&o.maker,&o.from,lot,o.qty,&o.want,o.want_qty,true).and_then(|()|
             if let Some(state)=state{self.mobile_load(c,&o.maker,extra,true,state.motion)}else{Ok(())});
-        if let Some(slot)=self.ledger().owner(&o.maker).filter(|_|lot.loose){
-            self.scratch.remember(&o.id,(slot,self.ledger().version(slot),state,result));
+        if let Some(slot)=self.ledger().owner(&o.maker){
+            self.scratch.remember(&o.id,(slot,self.ledger().version(slot),state,(!lot.loose).then(idle),result));
         }
         result
     }
@@ -941,7 +945,10 @@ impl Game {
         }
         if lot.good.is_some_and(|g|c.products.plain[g.0]){return Ok(());}
         let item=c.items.get(&lot.resource).filter(|r|r.trade).ok_or(DENIED)?;
-        if !item.fits.is_empty()&&!self.ledger().contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
+        // 身上没有它盛得了的货，它必是空的，不必逐种排装载。
+        let filled=||lot.good.is_none_or(|g|self.ledger().in_hand(owner)
+            .any(|(_,l)|l.good.is_some_and(|k|c.products.fits[g.0].iter().any(|f|f.0==k))));
+        if !item.fits.is_empty()&&filled()&&!self.ledger().contents(c,owner,key,amount.into())?.is_empty(){return Err("why_vessel_not_empty");}
         Ok(())
     }
     pub(crate) fn can_pay(&self,c:&County,id:&str,k:&str,l:&crate::ledger::Lot)->bool{
@@ -1402,6 +1409,32 @@ mod price_ordered_021{
         let remaining=offers.len() as u64;
         assert_eq!(offers.expire(g.actors(),MAX_SAFE),remaining);
         assert!(offers.book.pairs().is_empty());
+    }
+
+    // 单件拿在手上才能交。挂单人动手做别的时账本没变，核验却必须跟着忙闲改口。
+    #[test]
+    fn a_held_piece_is_rechecked_when_its_maker_gets_busy_and_free_again(){
+        let (c,mut g,_,_)=fixture();
+        let (key,maker,from)=g.offers().values().map(|o|(o.id.clone(),o.maker.clone(),o.from.clone()))
+            .find(|(_,maker,from)|g.ledger().lot(maker,from).is_some_and(|l|!l.loose)).unwrap();
+        let check=|g:&Game|g.maker_side(&c,&g.offers()[key.as_str()]);
+        let version=|g:&Game|g.ledger().version(g.ledger().owner(&maker).unwrap());
+        assert_eq!(check(&g),Ok(()));
+        assert_eq!(check(&g),Ok(()));
+        assert_eq!(g.checked_counts(&key),(1,1));
+
+        let (before,end)=(version(&g),g.minute+1);
+        g.begin(&c,&maker,Action::Wait,end).unwrap();
+        assert_eq!(version(&g),before);
+        assert_eq!(check(&g),Err("why_maker_held_piece"));
+        assert_eq!(check(&g),Err("why_maker_held_piece"));
+        assert_eq!(g.checked_counts(&key),(2,2));
+
+        g.advance(&c,end,Some(&maker)).unwrap();
+        assert!(g.actors()[&maker].activity().is_none());
+        assert_eq!(check(&g),Ok(()));
+        assert!(g.ledger().lot(&maker,&from).is_some());
+        g.verify_invariants(&c).unwrap();
     }
 
     // 核验缓存按单号另存，单子撤下、到期或读档后必须一并清掉，否则只增不减。

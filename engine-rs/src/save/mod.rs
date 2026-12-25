@@ -28,6 +28,8 @@ const RULE_SOURCES:&[(&str,&[u8])]=&[
     ("save/manifest.rs",include_bytes!("manifest.rs")),
     ("action.rs",include_bytes!("../action.rs")),
     ("body.rs",include_bytes!("../body.rs")),
+    ("body/status.rs",include_bytes!("../body/status.rs")),
+    ("body/afflict.rs",include_bytes!("../body/afflict.rs")),
     ("wear.rs",include_bytes!("../wear.rs")),
     ("growth.rs",include_bytes!("../growth.rs")),
     ("practice.rs",include_bytes!("../practice.rs")),

@@ -1,12 +1,12 @@
 //! 例行层的日结。零点先补结刚过去的一段，再试算新的一天，撑不到底就约好在断档的那一分钟叫醒。
 //! 吃喝、采收、制作、取暖都走逐分钟细算用的同一批结算口，这里只管按计划排时刻。
-use crate::{body::{Body,UNIT,ratio},data::County,game::{Action,Activity,Game},index::Person,ledger::{precondition,Leg,Refusal,Source,UNKNOWN}};
+use crate::{body::{afflict::incapacitated,Body,UNIT,ratio},data::County,game::{Action,Activity,Game},index::Person,ledger::{precondition,Leg,Refusal,Source,UNKNOWN}};
 use crate::{shard::ShardId,tier::{AuthKind,Hardship,HardshipKind,LegKind,Plan,RoutineLeg,StayKind,Trigger},view::Selection};
 use std::collections::{BTreeMap,BTreeSet};
 
-// 某人在某一分钟断了档。
+// 某人在某一分钟过不下去了。伤病发作而倒下的没有难处可记。
 #[derive(Debug)]
-pub(crate) struct Shortfall{pub who:Person,pub minute:i64,pub hardship:Hardship}
+pub(crate) struct Shortfall{pub who:Person,pub minute:i64,pub hardship:Option<Hardship>}
 #[derive(Default,Debug)]
 pub(crate) struct RoutineReport{pub settled:usize,pub shortfalls:Vec<Shortfall>}
 
@@ -41,7 +41,7 @@ fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mu
         let (span,leg)=plan.span_at(v-day).ok_or(UNKNOWN)?;
         let asleep=span.kind==StayKind::Sleep;
         let end=day+i64::from(span.end_offset);
-        let mut miss=|minute,kind,severity_band|found.push(Shortfall{who,minute,hardship:Hardship{day:minute/c.day,kind,severity_band,cause_site:span.site}});
+        let mut miss=|minute,kind,severity_band|found.push(Shortfall{who,minute,hardship:Some(Hardship{day:minute/c.day,kind,severity_band,cause_site:span.site})});
         let trouble=|leg:&RoutineLeg|if leg.kind==LegKind::Work{HardshipKind::Source}else{HardshipKind::Input};
         if v<until&&seats[k].begun.is_none(){
             desk.arrive(c,k,v,span.site)?;
@@ -73,9 +73,13 @@ fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mu
             if next==end{seats[k].begun=None;}
         }
         seats[k].at=next;
-        // 撑到了致命的档，后面的日子不再替他过，就在这一分钟叫醒，由细算收场。
-        if let Some(i)=desk.body(k).needs.iter().position(|n|n.lethal.is_some_and(|m|n.severity>=m)){
-            miss(next,HardshipKind::Need(i as u8),desk.body(k).gravity(i) as u8);
+        // 撑到了致命的档或伤病发作倒下，后面的日子不再替他过，就在这一分钟叫醒，由细算收场。
+        let body=desk.body(k);
+        if let Some(i)=body.needs.iter().position(|n|n.lethal.is_some_and(|m|n.severity>=m)){
+            miss(next,HardshipKind::Need(i as u8),body.gravity(i) as u8);
+            seats[k].done=true;
+        }else if body.fatal()||incapacitated(c,body){
+            found.push(Shortfall{who,minute:next,hardship:None});
             seats[k].done=true;
         }
     }
@@ -237,6 +241,7 @@ impl Desk for Draft<'_>{
     fn pass(&mut self,c:&County,k:usize,from:i64,to:i64,asleep:bool){
         c.growth.apply(&mut self.bodies[k],to,Some(from),c.scale);
         self.bodies[k].settle(to-from,c.day,asleep);
+        self.bodies[k].settle_statuses(&c.statuses,to-from);
     }
     fn eat(&mut self,c:&County,k:usize,at:i64,from:Source,resource:&str,n:i64)->Result<(),Refusal>{
         *self.used.entry(slot(&from)).or_default()+=i128::from(n);
@@ -270,18 +275,19 @@ impl Game{
         for members in houses.into_values(){
             report.settled+=members.len();
             let mut short=self.catch_up_routine(c,&members)?;
-            let mut woken:BTreeMap<_,_>=short.iter().map(|x|(x.who,Trigger::Shortfall)).collect();
+            let mut woken:BTreeMap<_,_>=short.iter().map(|x|(x.who,Trigger::Incident)).collect();
             for &i in &members{
                 if woken.contains_key(&i){continue;}
                 // 没断过档也可能熬倒了，倒下的人不能照计划过下去。
-                if !self.actors()[i].able(c){woken.insert(i,Trigger::Incident);continue;}
+                if !self.actors()[i].able(c)||self.actors()[i].body.fatal(){woken.insert(i,Trigger::Incident);continue;}
                 if let Some(x)=self.keep_promises(c,i)?{
                     self.metrics.routine_leg_failures+=1;
-                    self.suffer(i,x.hardship.clone());
+                    self.suffer(i,x.hardship.clone().expect("unpaid promise"));
                     short.push(x);
                     woken.insert(i,Trigger::Shortfall);
                 }
             }
+            for x in short.iter().filter(|x|x.hardship.is_some()){woken.insert(x.who,Trigger::Shortfall);}
             for (&i,&why) in &woken{self.promote_to_f(c,i,why)?;}
             let rest:Vec<_>=members.into_iter().filter(|i|!woken.contains_key(i)).collect();
             self.foresee(c,&rest)?;
@@ -295,8 +301,11 @@ impl Game{
         let plans:Vec<_>=who.iter().map(|&i|self.actors()[i].routine().cloned().ok_or(UNKNOWN)).collect::<Result<_,_>>()?;
         let members:Vec<_>=who.iter().zip(&plans).map(|(&i,plan)|Member{who:i,plan,from:self.actors()[i].settled}).collect();
         let short=routine_day_household_core(c,&members,until,&mut Books{g:self,who:who.to_vec()})?;
-        self.metrics.routine_leg_failures+=short.len() as u64;
-        for x in &short{self.suffer(x.who,x.hardship.clone());}
+        for x in &short{
+            let Some(h)=x.hardship.clone() else{continue};
+            self.metrics.routine_leg_failures+=1;
+            self.suffer(x.who,h);
+        }
         Ok(short)
     }
     // 与某人同吃一份家底、此刻看得见的例行者，连他自己在内。
@@ -405,8 +414,8 @@ impl Game{
             match done{
                 Some(true)=>self.metrics.standing_auth_execs+=1,
                 Some(false)=>{}
-                None=>return Ok(Some(Shortfall{who:i,minute:self.minute,hardship:Hardship{day:self.minute/c.day,kind:HardshipKind::Payment,
-                    severity_band:0,cause_site:self.actors()[i].location()}})),
+                None=>return Ok(Some(Shortfall{who:i,minute:self.minute,hardship:Some(Hardship{day:self.minute/c.day,kind:HardshipKind::Payment,
+                    severity_band:0,cause_site:self.actors()[i].location()})})),
             }
         }
         Ok(None)
@@ -720,6 +729,30 @@ mod tests{
         let sipped=g.metrics.eaten.iter().filter(|r|r.1==h.id).filter_map(|r|Some(ratio(c.items[&r.2].supply[&a.body.species].get(&n.id)?*r.3,UNIT,n.reserve))).sum::<i64>();
         let level=|t:i64|n.severity+n.awake*t/c.day-sipped;
         assert!(level(at)>=n.lethal.unwrap()&&level(at-1)<n.lethal.unwrap(),"{} {}",level(at-1),level(at));
+        g.verify_invariants(c).unwrap();
+    }
+
+    // 大出血的人照例行过，倒下的那一分钟就得转回细算。吃喝不缺，不算断档。
+    #[test]
+    fn bleeding_routine_actor_wakes_when_he_falls(){
+        use crate::body::afflict::{afflict,StatusDelta};
+        let (c,mut g)=opening(first());
+        let h=homestead(c,&g);
+        provision(c,&mut g,&h,h.shop,3);
+        let named=|v:&str|serde_json::json!(v);
+        let wound=StatusDelta::Open{def:serde_json::from_value(named("status_bleeding")).unwrap(),part:Some(serde_json::from_value(0.into()).unwrap()),
+            severity:UNIT/100*99,cause:serde_json::from_value(named("test")).unwrap()};
+        afflict(c,&mut g,h.i,0,&[wound],false).unwrap();
+        // 逐分钟推进同一副身体，找出头一个倒下的分钟。
+        let mut b=g.actors()[h.i].body.clone();
+        let falls=(1..c.day).find(|_|{b.settle_statuses(&c.statuses,1);incapacitated(c,&b)||b.fatal()}).expect("bleeding out");
+        g.demote_to_d(c,h.i,Plan::compile_from_f_day(c,h.i,None,0,&[act(h.shop,0,480,Action::Sleep),meal(h.shop,480)],None).unwrap()).unwrap();
+        assert_eq!(g.actors()[h.i].alarm_time(),Some(falls));
+        g.advance(c,falls-1,None).unwrap();
+        assert!(g.actors()[h.i].routine().is_some());
+        g.advance(c,falls,None).unwrap();
+        assert_eq!((g.actors()[h.i].tier(),g.actors()[h.i].hardships()),((Tier::F,falls),&[][..]));
+        assert_eq!((g.metrics.trigger_counts,g.metrics.routine_leg_failures),([0,0,0,1,0,0,0,0],0));
         g.verify_invariants(c).unwrap();
     }
 

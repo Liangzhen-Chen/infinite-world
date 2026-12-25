@@ -1,4 +1,5 @@
 use super::{world::*, Opening,Context,Error,ensure,json as read_doc};
+use crate::body::UNIT;
 use serde_json::{json,Value};
 use std::{path::Path,collections::BTreeSet};
 
@@ -121,6 +122,159 @@ impl World<'_>{
         }
         Ok(())
     }
+    // 动态身体状态的定义表。反常识的数据在这里退回，运行时不再逐项设防。
+    fn statuses(&self,motion:&Value)->Result<Value,Error>{
+        let blood=|key:&str|self.read_rule("death","bloodLoss",|v|v.fine(key));
+        let (above,exsanguinated)=(blood("incapacitatingAbove")?,blood("lethal")?);
+        let pain=self.read_rule("health","painBands",|v|{
+            let floors=v.list("floors")?.iter().map(fine).collect::<Result<Vec<_>,Error>>().at("floors")?;
+            ensure(floors.first().is_some_and(|&n|n>0)&&floors.windows(2).all(|w|w[0]<w[1]),"floors: expected positive increasing bands")?;
+            Ok(json!({"symptom":v.text("symptom")?,"floors":floors}))
+        })?;
+        let felt=pain["floors"][0].as_i64().ok_or("health.painBands: missing floors")?;
+        let mut defs=Object::new();
+        for (id,row) in obj(self.table("status")?)?.iter().filter(|(_,r)|!r["course"].is_null()){
+            let def=self.status(row,above,exsanguinated,felt,motion).at(format_args!("status.{id}"))?;
+            defs.insert(id.clone(),def);
+        }
+        let count=|key:&str|defs.values().filter(|d|d[key]==true).count();
+        ensure(count("bloodVolume")<=1&&(count("bleeds")==0||count("bloodVolume")==1),"status: bleeding needs exactly one bloodVolume status")?;
+        let mut plans=Object::new();
+        for species in obj(motion)?.keys(){
+            let body=self.row("species",species)?.text("bodyPlan").at(format_args!("species.{species}"))?;
+            plans.insert(species.clone(),self.parts(self.row("body_plan",body)?).at(format_args!("body_plan.{body}"))?);
+        }
+        let constitutions=self.read_rule("constitution","kinds",|v|rows(v,|_,kind|{
+            let mods=self.modifiers(kind)?;
+            ensure(mods.iter().any(|m|m.1>0)&&mods.iter().any(|m|m.1<0),"modifiers: a constitution needs both a strength and a weakness")?;
+            Ok(json!(mods))
+        }))?;
+        Ok(json!({"defs":defs,"plans":plans,"constitutions":constitutions,"caps":obj(self.vocab("capability")?)?.len(),"pain":pain,
+            "lostBelow":self.read_rule("body","integrity",|v|v.fine("lostBelow"))?}))
+    }
+    fn modifiers(&self,v:&Value)->Result<Vec<(usize,i64)>,Error>{
+        v.list("modifiers")?.iter().map(|m|{
+            let target=m.text("target")?;
+            let key=target.strip_prefix("body.").ok_or_else(||format!("expected body.<capability>, found {target}"))?;
+            let (cap,_)=obj(self.vocab("capability")?)?.iter().find(|(_,c)|c["dimKey"]==key).ok_or_else(||format!("unknown capability {target}"))?;
+            ensure(m["stage"]=="mul"&&self.dim("body_plan")?["capabilities"][key]["stacking"]!="penalized",format_args!("{target}: dynamic modifiers must be unpenalized mul"))?;
+            let n=m.fixed("value")?;
+            ensure(n> -self.scale,format_args!("{target}: factor must stay positive, found {}",m["value"]))?;
+            Ok((self.capability(cap)?,n))
+        }).collect::<Result<_,Error>>().at("modifiers")
+    }
+    fn parts(&self,plan:&Value)->Result<Value,Error>{
+        let parts=plan.list("parts")?;
+        let mut sum=0;
+        let mut out:Vec<Value>=vec![];
+        for p in parts{
+            let id=p.text("id").at("parts")?;
+            let row=||{
+                let parent=if p["parent"].is_null(){None}else{Some(out.iter().position(|q|q["id"]==p["parent"]).ok_or("parent: expected an earlier part")?)};
+                let share=|key:&str|p.fine(key).and_then(|n|{ensure(n>=0,format_args!("{key}: expected nonnegative number, found {}",p[key]))?;Ok(n)});
+                Ok::<_,Error>(json!({"id":id,"parent":parent,"size":share("sizeFraction")?,"perfusion":share("perfusion")?,
+                    "sensitivity":share("sensitivity")?,"vital":p["vital"]}))
+            };
+            let row=row().at(format_args!("parts.{id}"))?;
+            sum+=row.int("size")?;
+            out.push(row);
+        }
+        ensure(sum==UNIT,format_args!("parts: sizeFraction must sum to 1, found {}",sum as f64/UNIT as f64))?;
+        Ok(json!(out))
+    }
+    fn status(&self,row:&Value,above:i64,exsanguinated:i64,felt:i64,motion:&Value)->Result<Value,Error>{
+        let course=&row["course"];
+        let flag=|key:&str|course[key].as_bool().ok_or_else(||Error::from(format!("course.{key}: expected boolean, found {}",course[key])));
+        let (singleton,bleeds,volume,perceives)=(flag("singleton")?,flag("bleeds")?,flag("bloodVolume")?,flag("perceptionOnly")?);
+        let on_part=match course.text("scope").at("course")?{
+            "part"=>true,"whole"=>false,
+            other=>return Err(format!("course.scope: expected part or whole, found {other}").into()),
+        };
+        let lethal=match row["severity"].get("lethal").ok_or("severity: missing lethal")?{
+            Value::Null=>volume.then_some(exsanguinated),
+            _ if volume=>return Err("severity.lethal: blood loss reads death.bloodLoss".into()),
+            v=>Some(fine(v).at("severity.lethal")?),
+        };
+        ensure(lethal.is_none_or(|n|(1..=UNIT).contains(&n)),"severity.lethal: expected a fraction above zero")?;
+        let rows=row.list("stages")?;
+        let mut stages:Vec<Value>=vec![];
+        // 每档的下界、净速率与流血速率。
+        let mut course_of:Vec<[i64;3]>=vec![];
+        for s in rows{
+            let mut stage=||{
+                let share=|key:&str|{
+                    let n=s.fine(key)?;
+                    ensure(n>=0,format_args!("{key}: expected nonnegative number, found {}",s[key]))?;
+                    Ok::<_,Error>(n)
+                };
+                let extra=|key:&str|if s[key].is_null(){Ok(0)}else{share(key)};
+                let (floor,rate,bleed)=(share("minSeverity")?,share("growPerDay")?/self.day-share("healPerDay")?/self.day,extra("bleedPerDay")?/self.day);
+                let (loss,hurt,mods)=(extra("partLoss")?,extra("pain")?,self.modifiers(s)?);
+                let bands=|key:&str|{
+                    let list=if s[key].is_null(){&[][..]}else{s.list(key)?};
+                    for b in list{b.text("id").at(key)?;ensure(b.int("band").at(key)?>0,format_args!("{key}: expected positive band"))?;}
+                    Ok::<_,Error>(list)
+                };
+                let (symptoms,signs)=(bands("symptoms")?,bands("signs")?);
+                let perception=if perceives{
+                    ensure(mods.is_empty()&&symptoms.is_empty(),"perceptionOnly allows no modifiers or symptoms")?;
+                    s.field("perception",|p|{
+                        let mut out=Object::new();
+                        for key in ["analgesia","fineManipulation","radius","viewCone"]{
+                            let n=p.fixed(key)?;
+                            ensure((0..=self.scale).contains(&n),format_args!("{key}: expected fraction, found {}",p[key]))?;
+                            out.insert(key.into(),json!(n));
+                        }
+                        Ok(Value::Object(out))
+                    })?
+                }else{
+                    ensure(s["perception"].is_null(),"perception: only perceptionOnly statuses have it")?;
+                    Value::Null
+                };
+                ensure(!symptoms.is_empty()||hurt>=felt||mods.is_empty()&&bleed==0&&loss==0,"a stage with effects must be felt")?;
+                course_of.push([floor,rate,bleed]);
+                stages.push(json!({"floor":floor,"rate":rate,"bleed":bleed,"loss":loss,"pain":hurt,"mods":mods,"perception":perception,
+                    "symptoms":symptoms,"signs":signs}));
+                Ok::<_,Error>(())
+            };
+            stage().at(format_args!("stages.{}",s["id"].as_str().unwrap_or("?")))?;
+        }
+        ensure(course_of.first().is_some_and(|s|s[0]==0)&&course_of.windows(2).all(|w|w[0][0]<w[1][0]),"stages: minSeverity must start at 0 and increase")?;
+        ensure(course_of.len()<=usize::from(u8::MAX),"stages: too many")?;
+        ensure(bleeds==course_of.iter().any(|s|s[2]>0),"course.bleeds: must match bleedPerDay")?;
+        ensure(!(bleeds&&volume),"course: blood loss cannot itself bleed")?;
+        for w in course_of.windows(2){
+            let ([_,low,ooze],[_,high,flow])=(w[0],w[1]);
+            ensure(!(low>0&&high<0),"stages: grows below and heals above the same boundary")?;
+            ensure(!(low>0&&flow>ooze||high<0&&ooze>flow),"stages: bleeding must not increase by itself")?;
+            ensure(!volume||high>=low,"stages: blood must not refill faster when more is lost")?;
+        }
+        let incapacitating=match &course["incapacitatingStage"]{
+            Value::Null=>None,
+            v=>Some(rows.iter().position(|s|s["id"]==*v).ok_or_else(||format!("course.incapacitatingStage: unknown stage {v}"))?),
+        };
+        if volume{
+            ensure(singleton&&!on_part&&!perceives,"course: blood loss is one row for the whole body")?;
+            let i=incapacitating.filter(|&i|i>0).ok_or("course.incapacitatingStage: blood loss needs one above the first stage")?;
+            ensure(course_of[i][0]>above&&course_of[i-1][0]<=above,"course.incapacitatingStage: must be the first stage above death.bloodLoss.incapacitatingAbove")?;
+            ensure(lethal.is_some_and(|n|n>course_of[i][0]),"death.bloodLoss.lethal: must exceed the incapacitating stage")?;
+            // 本来清醒的人，失血未到失能档时仍须清醒。
+            for (species,m) in obj(motion)?{
+                let (mind,awake)=(m.int("consciousness")? as usize,m.int("awake_min")?);
+                let cap=&m["caps"][mind];
+                for (s,name) in stages[..i].iter().zip(rows){
+                    for values in m.list("values")?{
+                        let before=int(&values[mind])?;
+                        let mut after=before;
+                        for n in s.list("mods")?.iter().filter(|n|n[0]==*cap){after=mul(after,self.scale+int(&n[1])?)?;}
+                        ensure(before<awake||after>=awake,format_args!("stages.{}: {species} would lose consciousness below the incapacitating stage",name["id"]))?;
+                    }
+                }
+            }
+        }
+        Ok(json!({"onPart":on_part,"singleton":singleton,"bleeds":bleeds,"bloodVolume":volume,"perceptionOnly":perceives,
+            "incapacitating":incapacitating,"lethal":lethal,"stages":stages}))
+    }
     pub fn compile(&self,root:&Path,registry:&Value)->Result<Opening,Error>{
         let actions=actions(root)?;
         for (id,action) in obj(&actions)?{self.primitives(id,action).at(format_args!("action {id}"))?;}
@@ -131,6 +285,7 @@ impl World<'_>{
         let bake=read_doc(&root.join("bake/grid-w0.json"))?;
         let geo=self.geography(&bake,&read_doc(&root.join("geo/biomes.json"))?,&catalog,&avatar)?;
         let pop=self.population(&geo,&catalog,&avatar,&species,&actions)?;
+        let statuses=self.statuses(&pop.motion)?;
         let get=|t:&str,k:&str|self.get(t,k);
         let ledger=|k:&str|get("economyLedger",k);
         let mut methods=Object::new();
@@ -177,9 +332,67 @@ impl World<'_>{
             "births":pop.births,"residents":pop.residents,"visitors":pop.visitors,"routes":ledger("externalMarkets")?,"inventory":pop.book.lots,"abandoned":pop.book.abandoned,
             "places":geo.places,"terrain":geo.terrain,"backdrop":geo.backdrop,"items":catalog.items,"sources":geo.sources,
             "usage":pop.usage,"regrowth":{"plots":geo.plots,"flow":get("growth","flow")?,"tick":get("growth","tickMinutes")?},
-            "growth":pop.growth,"recipes":catalog.recipes,"phases":geo.phases,"measures":catalog.measures,
+            "growth":pop.growth,"statuses":statuses,"recipes":catalog.recipes,"phases":geo.phases,"measures":catalog.measures,
             "parameters":parameters,"environment":environment,"reshape":self.reshape(root)?,"learning":self.learning(registry).at("learning")?,
             "actions":actions,"effects":self.dim("_effects")?,"seasons":self.vocab("season")?,"errors":errors});
         Ok(Opening{opening:vec![pop.menu],state,county})
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::body::Table;
+
+    // 每例只改真实定义的一处，须退回并指明出处。
+    #[test]
+    fn absurd_status_definitions_are_refused(){
+        let (_,mut rules)=super::super::load_rules(Path::new("../world")).unwrap();
+        fn check(rules:&Table<Value>,dims:Option<Table<Value>>,motion:Option<&Value>)->(Result<Value,Error>,Table<Value>,Value){
+            let mut w=World::read(Path::new("../world"),rules).unwrap();
+            let motion=motion.cloned().unwrap_or_else(||{
+                let growth=w.growth().unwrap();
+                json!(w.playable().unwrap().into_iter().map(|s|(s.to_owned(),w.motion(s,&growth).unwrap())).collect::<Object>())
+            });
+            if let Some(dims)=dims{w.dims=dims;}
+            (w.statuses(&motion),std::mem::take(&mut w.dims),motion)
+        }
+        let (sound,dims,motion)=check(&rules,None,None);
+        let sound:crate::body::Statuses=serde_json::from_value(sound.unwrap()).unwrap();
+        assert!(sound.sound());
+        let refuse=|table:&str,change:&dyn Fn(&mut Value),parts:&[&str]|{
+            let mut dims=dims.clone();
+            change(&mut dims.get_mut(table).unwrap()["rows"]);
+            let error=check(&rules,Some(dims),Some(&motion)).0.expect_err("absurd data was accepted").to_string();
+            println!("REFUSED {error}");
+            for part in parts{assert!(error.contains(part),"{error:?} does not name {part:?}");}
+        };
+        let blood="status_bloodloss";
+        refuse("status",&|r|{r["status_wound_rot"]["severity"].as_object_mut().unwrap().remove("lethal").unwrap();},&["status.status_wound_rot","missing lethal"]);
+        refuse("status",&|r|r[blood]["severity"]["lethal"]=json!(0.9),&[blood,"death.bloodLoss"]);
+        refuse("status",&|r|r["status_cut"]["stages"][0]["healPerDay"]=json!(-1),&["status_cut","stage_shallow","healPerDay","nonnegative"]);
+        refuse("status",&|r|r["status_bleeding"]["stages"][1]["bleedPerDay"]=json!(-1),&["status_bleeding","bleedPerDay"]);
+        // 三级被配成失能，或三级把清醒的人压到昏迷，都算配错。
+        refuse("status",&|r|r[blood]["course"]["incapacitatingStage"]=json!("stage_blood_3"),&[blood,"incapacitatingStage"]);
+        refuse("status",&|r|r[blood]["stages"][2]["modifiers"][0]["value"]=json!(-0.6),&[blood,"stage_blood_3","lose consciousness"]);
+        refuse("status",&|r|r[blood]["course"]["incapacitatingStage"]=Value::Null,&[blood,"incapacitatingStage"]);
+        refuse("status",&|r|r["status_cut"]["stages"][1]["pain"]=json!(0),&["status_cut","must be felt"]);
+        refuse("status",&|r|r["status_arousal"]["stages"][1]["modifiers"]=json!([{"target":"body.moving","stage":"mul","value":0.1}]),&["status_arousal","perceptionOnly"]);
+        refuse("status",&|r|r["status_bleeding"]["stages"][0]["growPerDay"]=json!(9),&["status_bleeding","stages"]);
+        refuse("status",&|r|{r.as_object_mut().unwrap().remove(blood).unwrap();},&["bloodVolume"]);
+        refuse("body_plan",&|r|r["body_humanoid"]["parts"][0]["sizeFraction"]=json!(0.5),&["body_humanoid","sizeFraction must sum to 1"]);
+        refuse("body_plan",&|r|{r["body_humanoid"]["parts"][1].as_object_mut().unwrap().remove("perfusion").unwrap();},&["bpart_head","perfusion"]);
+        // 规则表里的失血线与异体种类。
+        let mut edit=|table:&str,key:&str,value:Value,parts:&[&str]|{
+            let row=rules.get_mut(table).unwrap()["rows"].as_array_mut().unwrap().iter_mut().find(|r|r["key"]==key).unwrap();
+            let kept=std::mem::replace(&mut row["value"],value);
+            let error=check(&rules,Some(dims.clone()),Some(&motion)).0.expect_err("absurd rule was accepted").to_string();
+            for part in parts{assert!(error.contains(part),"{error:?} does not name {part:?}");}
+            rules.get_mut(table).unwrap()["rows"].as_array_mut().unwrap().iter_mut().find(|r|r["key"]==key).unwrap()["value"]=kept;
+        };
+        edit("death","bloodLoss",json!({"incapacitatingAbove":0.4}),&["death.bloodLoss","lethal"]);
+        edit("death","bloodLoss",json!({"incapacitatingAbove":0.3,"lethal":0.5}),&[blood,"incapacitatingAbove"]);
+        edit("death","bloodLoss",json!({"incapacitatingAbove":0.4,"lethal":0.4}),&[blood,"lethal"]);
+        edit("constitution","kinds",json!({"constitution_free":{"modifiers":[{"target":"body.moving","stage":"mul","value":0.1}]}}),&["constitution_free","weakness"]);
     }
 }

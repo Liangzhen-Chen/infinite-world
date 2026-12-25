@@ -1,4 +1,4 @@
-use crate::{body::{Body,Table,curve,ratio},data::County,ledger::{Refusal,UNKNOWN}};
+use crate::{body::{Body,Table,curve,ratio},data::County,motion::AbilityEvaluator,ledger::{Refusal,UNKNOWN}};
 use serde::{Deserialize,Serialize};
 
 #[derive(Serialize,Deserialize,Clone,Default)]
@@ -51,7 +51,7 @@ impl Body{
             best.max(ratio(self.rusted(c,other,minute),*fraction,c.scale)));
         let [lo,hi]=c.learning.bounds;
         let quantize=|x:i64|x.clamp(lo,hi)/c.learning.quantum*c.learning.quantum;
-        let factor=c.parameters.motion[&self.species].factor(self,anchor,name,c.scale);
+        let factor=c.parameters.motion[&self.species].skill(&AbilityEvaluator::evaluate(c,self,anchor),name,c.scale);
         (quantize(base),factor.map(|k|quantize(ratio(base,k,c.scale))))
     }
 

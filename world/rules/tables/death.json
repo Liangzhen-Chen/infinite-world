@@ -36,6 +36,14 @@
    "basis": "组织→matgroup 的映射卷文未找到（matgroup 族无组织条目），carcassOf 按材料合并给份额；尸体全部材料份额先归主体组 mgroup_body 一组，后续可细分"
   },
   {
+   "key": "bloodLoss",
+   "value": {"incapacitatingAbove": 0.4, "lethal": 0.5},
+   "file": "engine-rs/src/day0/compile.rs",
+   "grade": "designed",
+   "source": "李白 A-147；10 号裁定 Y2：失血三级不失能，超过 40% 才失能，致死线另立数据行",
+   "basis": "失血占全身血量的比例。incapacitatingAbove：ATLS 四级为超过 40%（经 StatPearls 失血条目转述，2026-12-25 只读到检索摘要，原书未核）。lethal：【暂定·待试玩标定】取一半，Osmosis《Exsanguination》称失血致死多见于失去一半到三分之二血量（同日只读到检索摘要，非同行评议），取其下界；急救与输血属后续卡"
+  },
+  {
    "key": "unbuilt",
    "value": ["corpsePurpose", "vitalLossCause"],
    "grade": "designed",

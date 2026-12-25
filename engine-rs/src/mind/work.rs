@@ -194,7 +194,9 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn sale_lot(&self,key:&str,l:&crate::ledger::Lot)->bool{
-        l.place.is_none()&&l.spendable&&l.owner==self.view.id&&!self.unavailable().contains(&key)
+        // 散装又不是盛器的货从不列入不可动用，不必为它清点整份名单。
+        l.place.is_none()&&l.spendable&&l.owner==self.view.id&&
+            (l.loose&&!l.good.is_some_and(|g|self.products.container[g.0])||!self.unavailable().contains(&key))
     }
 
     // 家户自留量只由全户的补给与工具需要决定。
@@ -693,9 +695,10 @@ impl<'a> Belief<'a>{
         // 没有明确收购消息时，家中的口粮不作为专程去外地找买家的依据。
         if product.is_none()&&r.inputs.iter().filter(|group|group.iter().all(|o|o.consumed)).any(|group|
             !group.iter().flat_map(|o|&o.items).any(|it|self.products.physical.get(it).is_some_and(|&g|self.heap(g)))){return false;}
-        r.outputs.iter().any(|o|{
+        let wanted=product.map(|g|self.products.name(g));
+        r.outputs.iter().filter(|o|wanted.is_none_or(|name|name==o.resource)).any(|o|{
             let g=self.products.id[&o.resource];
-            product.is_none_or(|p|p==g)&&self.expected(r,skill,g)&&self.ingredients(r,&mut vec![g])
+            self.expected(r,skill,g)&&self.ingredients(r,&mut vec![g])
         })
     }
 
