@@ -205,3 +205,76 @@ fn exhausted_player_can_sleep_but_waiting_does_not_repay_debt(){
     assert!(g.menu(&c,opening,Some(id)).rows.iter().any(|r|r["act"]==walk));
     g.verify_invariants(&c).unwrap();
 }
+
+#[test]
+fn a_body_that_fails_mid_craft_reports_finished_batches_and_the_cause(){
+    let root=Path::new("../world");
+    let order=crate::samples::order();
+    let field=|k:&str|order[k].as_str().unwrap();
+    let (id,house,station,name,raw)=(field("seller"),field("house"),field("station"),field("recipe"),field("resource"));
+    let each=order["pick"].as_i64().unwrap();
+    let asked=order["split"]["trips"][0]["batches"].as_i64().unwrap();
+    assert!(asked>1);
+    for dies in [false,true]{
+        let mut day=Day0::load(root,Path::new("target/day0")).unwrap();
+        let mut c=County::take(&mut day).unwrap();
+        let mut w=World::read(root,&day.rules).unwrap();
+        let tick=c.parameters.tick;
+        let beat=c.at+tick-c.at%tick;
+        // 开工前毫无亏空，首个节拍才写回亏空，此时一例失去意识，另一例已到致死线。
+        let body=&mut c.residents.get_mut(id).unwrap().body;
+        for n in &mut body.needs{n.severity=0;}
+        let species=body.species.clone();
+        let need=body.needs.iter_mut().find(|n|n.awake>0).unwrap();
+        if dies{
+            let span=crate::body::ratio(beat-c.at,crate::body::UNIT,c.day);
+            need.lethal=Some(crate::body::ratio(span,need.awake,crate::body::UNIT)-1);
+        }
+        else{
+            let family=text(&w.table("status")[&need.status]["family"]).to_owned();
+            w.dims.get_mut("_vocab").unwrap()["families"]["status_family"]["entries"][&family]["suppressesAwake"]=json!(true);
+            c.parameters.motion.insert(species.clone(),serde_json::from_value(w.motion(&species,&w.growth())).unwrap());
+        }
+        let mut g=Game::new(&c);
+        g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let qty=each*asked;
+        let key=g.ledger().held(house).find(|(_,l)|l.resource==raw&&l.qty>=qty.into()&&l.place.is_some()).unwrap().0.clone();
+        let end=g.minute+c.parameters.stow_minutes;
+        g.begin(&c,id,Action::Stow{direction:crate::data::Direction::Pick,owner:house.into(),key,qty,to:None},end).unwrap();
+        g.advance(&c,end,None).unwrap();
+        let a=&g.actors()[id];
+        let (dt,landing)=c.walk(a.site(),a.pos(),station,g.minute,g.ledger().speed(&c,id,&a.body)).unwrap();
+        let end=g.minute+dt.max(1);
+        g.begin(&c,id,Action::Walk{place:station.into(),landing},end).unwrap();
+        g.advance(&c,end,None).unwrap();
+        let minutes=g.craft_plan(&c,id,name,asked,g.minute,None).unwrap().minutes;
+        // 节拍落在工时后段，已做完至少一批而未全部完成。
+        let start=g.minute.max(beat-(minutes-1));
+        if g.minute<start{g.advance(&c,start,None).unwrap();}
+        let done=asked*(beat-start)/minutes;
+        assert!(done>0&&done<asked);
+        let ledger=|g:&Game|{
+            let sum=|t:&crate::body::Table<i128>,k:&str|t.get(k).copied().unwrap_or(0);
+            let out=&c.recipes[name].outputs[0];
+            (sum(g.ledger().production(),&out.resource),sum(g.ledger().outflow(),raw))
+        };
+        let before=ledger(&g);
+        let initial=g.ledger().opening_totals(&c).unwrap();
+        let act=c.actions.keys().find(|a|c.primitive(a).unwrap()["op"]=="craft").unwrap();
+        let reply=g.act_as(&c,&[],&json!({"payload":"act","act":act,"targets":{"recipe":name},"numbers":{"batches":asked}}),Some(id));
+        println!("BODY-STOP dies={dies} {reply}");
+        assert_eq!((&reply["result"],&reply["stoppedByWatch"],&reply["advancedMinutes"]),(&json!("ok"),&json!(true),&json!(beat-start)));
+        assert_eq!((&reply["facts"]["batches"],&reply["facts"]["asked"]),(&json!(done),&json!(asked)));
+        assert_eq!(reply["facts"]["reason"],if dies{"status_death"}else{"why_unconscious"});
+        assert!(crate::wire::valid(&day.wire,"reply-result-v1",&reply));
+        assert_eq!(g.actors()[id].lost,dies);
+        assert!(g.actors()[id].activity().is_none());
+        // 账上只有做完的批次：成品按成功批数入账，原料按做过的批数扣除。
+        let after=ledger(&g);
+        let good=done-reply["facts"]["failed"].as_i64().unwrap();
+        assert_eq!(after.0-before.0,i128::from(c.recipes[name].outputs[0].qty*good));
+        assert_eq!(after.1-before.1,i128::from(each*done));
+        assert_eq!(g.ledger().opening_totals(&c).unwrap(),initial);
+        g.verify_invariants(&c).unwrap();
+    }
+}

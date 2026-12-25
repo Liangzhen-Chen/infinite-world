@@ -57,7 +57,11 @@ impl Game{
         if self.metrics.trace.is_some(){
             eprintln!("INTERRUPT {}",json!([self.minute,id,recipe,started,due,reason]));
         }
-        self.metabolic(c,i)?;
+        let halted=self.checkup(c,i,watch)?;
+        if !halted.is_null(){
+            if Some(id.name())==watch{*settled=Some(Ok(halted));}
+            return Ok(());
+        }
         let mut facts=self.interrupt(c,id)?;
         // 中断按已过工时和仍能取用的材料结算，零整批时不扣料也不练习。
         if facts.is_null(){facts=json!({"batches":0,"asked":asked,"failed":0});}
@@ -74,12 +78,19 @@ impl Game{
         self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":false,"actor":id,"phase":phase,"cause":cause}));
     }
 
-    fn individual(&mut self,c:&County,i:Person,phase:&str)->Result<Value,Refusal>{
-        self.metabolic(c,i)?;
+    // 受控席位被身体打断时，本次推进以中途停下作答。
+    fn checkup(&mut self,c:&County,i:Person,watch:Option<&str>)->Result<Value,Refusal>{
+        let halted=self.metabolic(c,i)?;
+        if !halted.is_null()&&watch==Some(self.actors().name(i)){self.stopped=true;}
+        Ok(halted)
+    }
+
+    fn individual(&mut self,c:&County,i:Person,watch:Option<&str>,phase:&str)->Result<Value,Refusal>{
+        let halted=self.checkup(c,i,watch)?;
         let names=self.names().clone();
         let id=Who::of(&names,i);
         if phase=="settle"{
-            if self.actors()[i].activity().is_none(){return Ok(json!({}));}
+            if self.actors()[i].activity().is_none(){return Ok(if halted.is_null(){json!({})}else{halted});}
             let _span=crate::phases::Phase::Settlement.start();
             #[cfg(test)]
             let pending=self.actors()[i].activity().clone();
@@ -144,6 +155,8 @@ impl Game{
         let mut ended=vec![false;order.len()];
         let mut handing=false;
         for phase in ["settle","decide"]{
+            // 恰在截止分钟做完的先交工，再关闭到期的约。随后决策的人看到的是关闭后的约和退回的报酬。
+            if phase=="decide"{self.expire_agreements(c)?;}
             for (k,&i) in order.iter().enumerate(){
                 let id=&names[i.0];
                 let a=&self.actors()[i];
@@ -160,7 +173,7 @@ impl Game{
                     else{self.metrics.heard+=1;}
                 }
                 let version=self.ledger().revision();
-                let out=guarded(||self.individual(c,i,phase));
+                let out=guarded(||self.individual(c,i,watch,phase));
                 match out{
                     Err(cause) if !crate::ledger::precondition(cause)=>{
                         self.event(c,id,phase,cause);
@@ -244,7 +257,7 @@ impl Game{
             if end==start{
                 if let Some(id)=watch.filter(|id|self.actors()[*id].activity().as_ref()
                     .is_some_and(|x|x.due==start&&x.precise.is_some())){
-                    settled=Some(self.individual(c,self.actors().id(id),"settle").map_err(Into::into));
+                    settled=Some(self.individual(c,self.actors().id(id),watch,"settle").map_err(Into::into));
                 }
             }
             if let Some(id)=watch.filter(|_|teammate_alarm==Some(start)&&start<end){
@@ -268,14 +281,16 @@ impl Game{
                     self.check_dependencies(c,watch,&mut settled)?;
                 }
                 self.expire();
-                self.expire_agreements(c)?;
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
                     // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
                     tick_in_progress=true;
                     for i in self.actors().ids(){
                         let version=self.ledger().revision();
-                        if at%tick==0{self.metabolic(c,i)?;}
+                        if at%tick==0{
+                            let halted=self.checkup(c,i,watch)?;
+                            if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
+                        }
                         if at%growth==0 && self.actors()[i].reshape.is_some(){self.reshape_tick(c,&self.names().clone()[i.0])?;}
                         if self.ledger().revision()!=version{self.check_dependencies(c,watch,&mut settled)?;}
                     }

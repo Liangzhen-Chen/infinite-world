@@ -7,6 +7,8 @@ mod quotes;
 mod engine_hardening_013a;
 #[cfg(test)]
 mod indexes;
+#[cfg(test)]
+mod settlement;
 use crate::ledger::{Lot,Source};
 use std::collections::{HashMap,HashSet,VecDeque};
 use serde::{Deserialize,Deserializer,Serializer,ser::{SerializeSeq,SerializeStruct,SerializeTuple}};
@@ -656,9 +658,14 @@ impl Game{
     pub(super) fn terminate_agreements(&mut self,c:&County,id:&str)->Result<(),Refusal>{self.close_agreements(c,Some(id))}
 
     pub(crate) fn check_commission(&self,c:&County,key:&str,id:&str,point:&str,stock:&str,n:i128)->Result<(),Refusal>{
+        self.obligations.live.get(key).ok_or(REFUSED)?.check_time(self.minute).map_err(|_|REFUSED)?;
+        self.commission_covers(c,key,id,point,stock,n)
+    }
+    // 交工时核对。恰在截止分钟做完仍算按时，开工则须早于截止。
+    pub(crate) fn commission_covers(&self,c:&County,key:&str,id:&str,point:&str,stock:&str,n:i128)->Result<(),Refusal>{
         let r=self.obligations.live.get(key).ok_or(REFUSED)?;
         let resource=&r.deliver.resource;
-        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||r.check_time(self.minute).is_err()||
+        if r.status!="active"||r.counterparty.as_deref()!=Some(id)||r.issuer==id||self.minute>r.due()||
             r.deliver.source.as_deref()!=Some(point)||n<=0||n>i128::from(r.remaining)||
             !self.grantable(c,&r.issuer,point,resource)||!c.sources[point].iter().any(|p|p.stock==stock&&p.product==*resource){
             return Err(REFUSED);
