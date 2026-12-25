@@ -7,9 +7,15 @@ const noise = (x,y) => {
 const mix = (a,b,f) => a+(b-a)*f;
 const blend = (a,b,t) => ({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t)});
 
+// 点数随世界变大，逐个比较，不把整组点展开成函数参数。
+const extent = values => {
+  let lo=Infinity, hi=-Infinity;
+  for(const v of values){lo=Math.min(lo,v);hi=Math.max(hi,v);}
+  return [lo,hi];
+};
+
 function fit(points,w,h,pad,ratio,minSpan) {
-  const xs=points.map(p=>p.x), ys=points.map(p=>p.y);
-  const l=Math.min(...xs), r=Math.max(...xs), t=Math.max(...ys), b=Math.min(...ys);
+  const [l,r]=extent(points.map(p=>p.x)), [b,t]=extent(points.map(p=>p.y));
   return {x:(l+r)/2,y:(b+t)/2,z:Math.min((w-pad)/Math.max(r-l,minSpan),(h-pad)/(Math.max(t-b,minSpan)*ratio))};
 }
 
@@ -26,15 +32,16 @@ function surface(canvas,dpr) {
     for(const p of pts)g.lineTo(p[0],p[1]);
     g.closePath();g.fill();
   };
-  const line=(c,size,...pts)=>{
+  const trace=(c,size,pts)=>{
     g.strokeStyle=c;g.lineWidth=size;g.beginPath();
     for(const p of pts)g.lineTo(p[0],p[1]);
     g.stroke();
   };
+  const line=(c,size,...pts)=>trace(c,size,pts);
   const oval=(c,x,y,rx,ry=rx)=>{
     g.fillStyle=c;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill();
   };
-  return {g,w,h,rect,poly,line,oval};
+  return {g,w,h,rect,poly,line,trace,oval};
 }
 
 function tree({oval,line},x,y,r) {
@@ -136,7 +143,7 @@ function person({line,oval,poly},x,y,color,stride,player) {
 }
 
 export function paintMap(canvas,view,level,pose,theme,dpr) {
-  const s=surface(canvas,dpr), {g,w,h,rect,oval,line,poly}=s;
+  const s=surface(canvas,dpr), {g,w,h,rect,oval,line,trace,poly}=s;
   const {settlement:town,county,side:n}=view.spatial;
   const countyMap=level==='county', street=level==='street', mini=level==='mini';
   const tiles=countyMap?county.tiles:town.tiles;
@@ -145,7 +152,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   const bounds=countyMap?county.towns.map(t=>t.pos):core.flatMap(p=>[{x:p.x-n*.59,y:p.y-n*.6},{x:p.x+n*.59,y:p.y+n*.6}]);
   if(!countyMap&&!town.districts.length)for(const tile of tiles.filter(t=>t.cover.length))bounds.push(tile,{x:tile.x+n,y:tile.y+n});
   if(!countyMap&&pose)bounds.push(pose);
-  if(!countyMap)bounds.push(...tiles.filter(t=>t.wet));
+  if(!countyMap)for(const t of tiles)if(t.wet)bounds.push(t);
   if(!bounds.length)bounds.push(pose);
   const cam=street?{...pose,z:Math.max(8,Math.min(17,w/80,h/46))}:fit(bounds,w,h,mini?12:135,ratio,n);
   const z=cam.z, sy=z*ratio, hits=[];
@@ -160,12 +167,12 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   if(countyMap&&county.backdrop){
     const {span,relief,water}=county.backdrop;
     const height=new Map(relief.map(([x,y,a])=>[[x,y].join(),a]));
-    const min=Math.min(...height.values()),max=Math.max(...height.values());
+    const [min,max]=extent(height.values());
     const size=span*z;
-    const west=Math.min(...relief.map(p=>p[0])),top=Math.max(...relief.map(p=>p[1]));
+    const [west,far]=extent(relief.map(p=>p[0])),[low,top]=extent(relief.map(p=>p[1]));
     const paper=canvas.cloneNode(false);
-    paper.width=1+(Math.max(...relief.map(p=>p[0]))-west)/span;
-    paper.height=1+(top-Math.min(...relief.map(p=>p[1])))/span;
+    paper.width=1+(far-west)/span;
+    paper.height=1+(top-low)/span;
     const ink=paper.getContext('2d');
     for(const [u,v,a] of relief){
       const f=(a-min)/(max-min||1),sun=((height.get([u-span,v].join())??a)-a)/(max-min||1);
@@ -234,8 +241,8 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
         const f=j/24-.5,offset=Math.cos(f*Math.PI)*Math.sin(j*.53+t.x)*.012;
         return [x+a*(.5+dx*(.5+offset)+dy*f),y-b*(.5+dy*(.5+offset)+dx*f)];
       });
-      line('#cdb883',Math.max(1,z*.95),...coast);
-      line('#f7e8b5',Math.max(.5,z*.18),...coast);
+      trace('#cdb883',Math.max(1,z*.95),coast);
+      trace('#f7e8b5',Math.max(.5,z*.18),coast);
     }
     if(t.wet)for(let j=0;j<24;j++){
       const u=x+noise(j,t.x)*a,v=y-noise(j,t.y)*b;
@@ -250,7 +257,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   if(countyMap){
     for(const road of county.roads){
       const path=road.points.map(xy);
-      line('#755439',5,...path);line('#f2ddad',2,...path);
+      trace('#755439',5,path);trace('#f2ddad',2,path);
       if(county.travel?.roadTo===road.to&&county.travel.marker!=null){
         const f=county.travel.marker,j=Math.min(Math.floor(f),path.length-2);
         marker=blend(road.points[j],road.points[j+1],f-j);
@@ -277,9 +284,9 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
     const buildingAt=(x,y)=>town.buildings.some(b=>x>=b.x-2&&x<b.x+b.width+2&&y>=b.y-2&&y<b.y+b.depth+2);
     const route=(points)=>{
       const path=points.map(xy);
-      line('#60533333',Math.max(2,z*6.8),...path);
-      line('#e2c698',Math.max(1,z*6.3),...path);
-      line('#d3b58a',Math.max(1,z*4.1),...path);
+      trace('#60533333',Math.max(2,z*6.8),path);
+      trace('#e2c698',Math.max(1,z*6.3),path);
+      trace('#d3b58a',Math.max(1,z*4.1),path);
     };
     for(const d of district) {
       const p=d.pos;

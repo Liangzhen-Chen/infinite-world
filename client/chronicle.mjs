@@ -123,6 +123,11 @@ export function personLabel(labels, id, view, mine = false) {
     ? zh.memory.self : displayLabel(labels, id);
 }
 
+/** 当前场所固定备着的工具；一件也没有就不出话。 @param {Dictionary} labels @param {readonly string[]} tools @param {typeof zh} [copy] */
+export function formatTools(labels, tools, copy = zh) {
+  return tools.length ? fillCopy(copy.tools, { tools: tools.map(key => displayLabel(labels, key) ?? copy.unknown.item).join(' · ') }) : '';
+}
+
 /** @param {any} row @param {Dictionary} labels @param {any} [view] @param {typeof zh} [copy] */
 export function formatAgreement(row, labels, view, copy = zh, text = chronicleText(labels, copy, () => {})) {
   const words = copy.memory;

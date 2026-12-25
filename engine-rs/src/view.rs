@@ -228,8 +228,10 @@ impl Game {
                 }
                 let goods:Vec<_>=ground.iter().map(|((r,m),q)|json!({"resource":r,"mine":m,"qty":q.to_string()})).collect();
                 let sources:Vec<_>=v.here.iter().map(LocalStock::shown).collect();
+                // 与居民决策读同一份场所工具，只取脚下这一处。
+                let tools:std::collections::BTreeSet<_>=c.geo.tools[a.location().0].iter().collect();
                 out["spatial"]=self.spatial(c,&v);
-                out["scene"]=json!({"people":people,"goods":goods,"sources":sources,"facility":p.facility,"marketDay":c.market(self.minute)});
+                out["scene"]=json!({"people":people,"goods":goods,"sources":sources,"facility":p.facility,"tools":tools,"marketDay":c.market(self.minute)});
             }
             if travelling && !a.lost {
                 out["spatial"]=self.spatial(c,&v);
@@ -324,5 +326,56 @@ impl County {
     pub fn market(&self,minute:i64)->Value {
         let (next,close)=self.parameters.market.hours(minute,self.day);
         json!({"open":close.is_some(),"opensIn":close.is_none().then_some(next-minute),"closesIn":close.map(|t|t-minute)})
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use crate::{day0::Day0,game::Action};
+    use std::{collections::BTreeSet,path::Path};
+
+    // 期望值从世界的场所类型表取，不看引擎编出的索引。
+    #[test]
+    fn the_scene_lists_the_fixed_tools_of_this_place_and_no_other(){
+        let read=|path:&str|->Value{serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()};
+        let kinds=read("../world/ontology/dimensions/facility_type.json");
+        let wire=read("../world/schema/wire-v1.json");
+        let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let c=County::take(&mut day).unwrap();
+        let fitted=|site:&str|->BTreeSet<String>{
+            c.places[site].facility.as_ref().and_then(|k|kinds["rows"][k]["tools"].as_array()).into_iter().flatten()
+                .map(|t|t.as_str().unwrap().to_owned()).collect()
+        };
+        let mut g=Game::new(&c);
+        g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+        let look=|g:&Game,id:&str|{
+            let v=g.snapshot_as(&c,&[],&json!({}),Some(id));
+            assert!(crate::wire::valid(&wire,"reply-result-v1",&v),"{id}");
+            v
+        };
+        let workshops:Vec<_>=c.places.keys().filter(|p|!fitted(p).is_empty()).cloned().collect();
+        let mut visited=BTreeSet::new();
+        for place in &workshops{
+            let kind=c.places[place].facility.clone();
+            if !visited.insert(kind){continue;}
+            let id=c.residents.keys().find(|id|{
+                let site=g.actors()[*id].site();
+                fitted(site).is_empty()&&c.places[site].town==c.places[place].town
+            }).unwrap().clone();
+            // 同镇就有工坊，人不在那里便看不见。
+            assert_eq!(look(&g,&id)["scene"]["tools"],json!([]),"{id}");
+            let a=&g.actors()[&id];
+            let speed=g.ledger().speed(&c,&id,&a.body);
+            let (dt,landing)=c.walk(a.site(),a.pos(),place,g.minute,speed).unwrap();
+            let end=g.minute+dt.max(1);
+            g.begin(&c,&id,Action::Walk{place:place.clone(),landing},end).unwrap();
+            assert!(look(&g,&id)["scene"].is_null(),"{id}");
+            g.advance(&c,end,Some(&id)).unwrap();
+            assert_eq!(g.actors()[&id].site(),place);
+            assert_eq!(look(&g,&id)["scene"]["tools"],json!(fitted(place)),"{place}");
+        }
+        assert!(visited.len()>1);
+        println!("SCENE-TOOLS {visited:?}");
     }
 }
