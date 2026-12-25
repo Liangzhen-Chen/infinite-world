@@ -5,35 +5,42 @@ on:
 permissions:
   contents: read
 env:
-  A_SHA: 82a331849a5dc39ed37bb2f299fcdebd3b5503b6
-  B_SHA: 83f8887bfff4f36e540d69053affeaed7fbd5298
+  A_SHA: bcd10fda9300ad3e62707625d6d3438f5aeccda8
+  B_SHA: 707c17b9514b5f977f355786dc1a202e52752a44
 defaults:
   run:
     shell: bash
 jobs:
-  trace:
+  arms:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        arm: [a, b]
+        arm: [p, q]
         seed: [0, 7, 16, 18, 20]
+        ks: [23]
+        include:
+          - {arm: a, seed: 0, ks: 0}
+          - {arm: a, seed: 7, ks: 0}
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
       - uses: actions/checkout@v4
         with: {ref: "${{ matrix.arm == 'a' && env.A_SHA || env.B_SHA }}", path: w}
-      - name: 集日行商动作与成交时刻
+      - name: 第二次入境时抖动身体的独立局
         run: |
           set -euo pipefail
           cat h/.github/w7-025b/arms.rs >> w/engine-rs/src/session/health.rs
           cd w/engine-rs
-          python3 ../../h/.github/w7-025b/trace.py
+          if [ ${{ matrix.arm }} != a ]; then python3 ../../h/.github/w7-025b/arm.py ${{ matrix.arm }}; fi
           cargo build --release --locked 2>&1 | tail -1
           bin=$(cargo test --release --locked --lib --no-run 2>&1 | grep -oE 'target/release[^)]*' | tail -1)
           python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
-          EV_K=0 $bin arms_025b --nocapture 2>&1 | grep -E '^(ARM|VACT|EXTERNAL|test arms)|panicked' > ../../${{ matrix.arm }}-${{ matrix.seed }}.txt
-          wc -l ../../${{ matrix.arm }}-${{ matrix.seed }}.txt
+          mkdir ../../out
+          seq 0 ${{ matrix.ks }} | xargs -P 4 -I{} sh -c "EV_K={} $bin arms_025b --show-output > ../../out/{}.log 2>&1 || true"
+          grep -hE '^ARM|panicked' ../../out/*.log > ../../${{ matrix.arm }}-${{ matrix.seed }}.txt
+          grep -c '"day":140' ../../${{ matrix.arm }}-${{ matrix.seed }}.txt
+          grep panicked ../../${{ matrix.arm }}-${{ matrix.seed }}.txt | head -3 || true
       - uses: actions/upload-artifact@v4
-        with: {name: "trace-${{ matrix.arm }}-${{ matrix.seed }}", path: "${{ matrix.arm }}-${{ matrix.seed }}.txt", retention-days: 5}
+        with: {name: "arm-${{ matrix.arm }}-${{ matrix.seed }}", path: "${{ matrix.arm }}-${{ matrix.seed }}.txt", retention-days: 5}

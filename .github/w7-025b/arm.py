@@ -26,8 +26,8 @@ if arm=='c':
     r(live,'let _=(id,t,Self::sojourn);')
     r(leave,'a.visit.as_mut().unwrap().departed=Some(now);\n            a.anchor=None;')
 if arm=='d':
-    r('    gathered:Table<i64>,\n}','    gathered:Table<i64>,\n    #[serde(skip)]\n    frozen:Option<(i64,Body)>,\n}')
-    r('gathered:Table::new()});','gathered:Table::new(),frozen:None});')
+    r('    rest:Option<i64>,\n}','    rest:Option<i64>,\n    #[serde(skip)]\n    frozen:Option<(i64,Body)>,\n}')
+    r('rest:None});','rest:None,frozen:None});')
     r(leave,'a.visit.as_mut().unwrap().departed=Some(now);\n            a.anchor=None;\n            let kept=(a.settled,a.body.clone());\n            a.visit.as_mut().unwrap().frozen=Some(kept);')
     r('a.catch_up(c,self.minute);','if let Some(kept)=a.visit.as_mut().unwrap().frozen.take(){(a.settled,a.body)=kept;}\n            a.catch_up(c,self.minute);')
 open(p,'w',encoding='utf8',newline='\n').write(s)
