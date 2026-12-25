@@ -14,56 +14,57 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # base 基线；full 本单；nocold 本单去掉外宿受寒；coldonly 只改外宿受寒；tiny 本单但外宿只多耗 1 个最小单位
+        # base 新主线；full 新主线加本单；nocold 本单去掉外宿受寒；coldonly 只加外宿受寒；tiny 本单但外宿只多耗 1 个最小单位
         side: [base, full, nocold, coldonly, tiny]
+        seed: [0, 7]
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, path: repo}
       - name: 组出本侧代码并编译
         run: |
           set -euo pipefail
-          B=b8e380c6431c5e1f701591801dc21f14ced00451 F=50277008a
+          M=82a331849a5dc39ed37bb2f299fcdebd3b5503b6 F=50277008af1472d651db5b38bf948dcc77851683 B=b8e380c6431c5e1f701591801dc21f14ced00451
+          cp repo/.github/workflows/nudge029.py nudge.py
           cd repo
+          git checkout -q --detach $M
+          mapfile -t mine < <(git diff --name-only $B $F)
           case ${{ matrix.side }} in
-            base) git checkout -q $B -- engine-rs/src; rm -f engine-rs/src/game/obligation/settlement.rs;;
-            full) git checkout -q $F -- engine-rs/src;;
-            nocold) git checkout -q $F -- engine-rs/src; git checkout -q $B -- engine-rs/src/wear.rs;;
-            coldonly) git checkout -q $B -- engine-rs/src; rm -f engine-rs/src/game/obligation/settlement.rs; git checkout -q $F -- engine-rs/src/wear.rs engine-rs/src/environment.rs;;
-            tiny) git checkout -q $F -- engine-rs/src
-              python3 - <<'P'
+            base) ;;
+            full|tiny) git checkout -q $F -- "${mine[@]}";;
+            nocold) git checkout -q $F -- "${mine[@]}"; git checkout -q $M -- engine-rs/src/wear.rs;;
+            coldonly) git checkout -q $F -- engine-rs/src/wear.rs engine-rs/src/environment.rs;;
+          esac
+          if [ ${{ matrix.side }} = tiny ]; then python3 - <<'P'
           p='engine-rs/src/wear.rs'; s=open(p,encoding='utf8').read()
           a='            self.chill(c,id,index,extra);\n            self.notice'
           assert s.count(a)==1
           open(p,'w',encoding='utf8').write(s.replace(a,a.replace('extra','1')))
           P
-            ;;
-          esac
-          git diff --stat $F -- engine-rs/src; git diff --stat $B -- engine-rs/src
-          cd engine-rs
-          cargo build --release --locked
-          cargo test --release --locked --lib --no-run 2>&1 | tee ../../build.log
-      - name: 十个种子各跑一遍真实县体检
-        run: |
-          set -euo pipefail
-          bin=$PWD/repo/engine-rs/$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' build.log)
-          test -x "$bin"
-          county=$PWD/repo/engine-rs/target/release/county
-          mkdir -p proof runs
-          for s in 0 1 2 3 4 5 6 7 8 9; do
-            mkdir -p runs/$s/engine-rs/target; cp -r repo/world runs/$s/world
-            cp repo/engine-rs/Cargo.toml runs/$s/engine-rs/; cp -r repo/engine-rs/src runs/$s/engine-rs/src
-            python3 - $s <<'P'
+          fi
+          git diff --stat HEAD
+          python3 - ${{ matrix.seed }} <<'P'
           import re,sys
-          p=f'runs/{sys.argv[1]}/world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
+          p='world/rules/tables/worldgen.json'; s=open(p,encoding='utf8').read()
           s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
           open(p,'w',encoding='utf8').write(s)
           P
-          done
-          export bin county
-          seq 0 9 | xargs -P 4 -I{} bash -c 'cd runs/{}/engine-rs && "$county" --day0 ../world target/day0 >/dev/null && { "$bin" --nocapture --exact session::health::real_county_140_days > ../../../proof/{}.log 2>&1 || true; }'
-          for s in $(seq 0 9); do echo "SEED $s"; grep -E '^(WEEKLY_NUTRITION|HEALTH day=(45|90|140)|NUTRITION |test result|nutrition week|assertion|thread .*panicked)' proof/$s.log | cut -c1-190; done | tee proof/report.txt
-          grep -q 'WEEKLY_NUTRITION week=6' proof/report.txt
-      - run: for f in proof/[0-9].log; do grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT|SETTLE|PARTIAL) ' $f > $f.s || true; mv $f.s $f; done
+          cd engine-rs
+          python3 ../../nudge.py
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0 >/dev/null
+          cargo test --release --locked --lib --no-run 2>&1 | tee ../../build.log
+      - name: 同一种子十二种扰动各跑 140 天
+        run: |
+          set -euo pipefail
+          mkdir proof
+          cd repo/engine-rs
+          bin=$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' ../../build.log); test -x "$bin"; export bin
+          seq 0 11 | xargs -P 4 -I{} bash -c 'NUDGE={} "$bin" --nocapture --exact session::health::real_county_140_days > ../../proof/{}.log 2>&1 || true'
+          cd ../..
+          for k in $(seq 0 11); do echo "RUN $k"; grep -E -A1 '^(PERTURB|OVER|ODD|WEEKLY_NUTRITION|HEALTH day=(45|90|140)|NUTRITION |ECONOMY day=140|WAREHOUSE day=140|test result|thread .*panicked)' proof/$k.log | grep -vE '^--' | cut -c1-420 || true; done > proof/report.txt
+          test "$(grep -c '^HEALTH day=45' proof/report.txt)" = 12
+      - run: rm -f proof/*.log
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: {name: "abl-${{ matrix.side }}", path: proof/}
+        with: {name: "abl-${{ matrix.side }}-${{ matrix.seed }}", path: proof/}
