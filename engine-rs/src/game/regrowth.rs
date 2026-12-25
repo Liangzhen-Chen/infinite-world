@@ -28,16 +28,17 @@ struct Crop { floor:i64, ripe:i64 }
 
 #[derive(Clone,Copy,Deserialize,Serialize,PartialEq)]
 #[serde(rename_all="lowercase")]
-enum Stage { Dormant, Growing, Ripe }
+pub(crate) enum Stage { Dormant, Growing, Ripe }
 
 #[derive(Clone,Deserialize,Serialize,PartialEq)]
 #[serde(untagged,deny_unknown_fields)]
-enum Progress {
+pub(crate) enum Progress {
     Wild { rem:String },
     Crop { stage:Stage, milli:i64 },
 }
 
-#[derive(Default,Serialize,Deserialize,PartialEq)]
+// 开局与存档的样子。运行时日序由世界保管，各地块进度按地块归片。
+#[derive(Default,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Fields {
     day:i64,
@@ -183,15 +184,31 @@ impl Plot {
 }
 
 impl Game {
+    // 地块按规范名升序合并，与分片无关。
+    pub(super) fn fields(&self)->Fields{
+        Fields{day:self.fields_day,plots:self.shards.iter().flat_map(|s|s.fields()).map(|(unit,state)|(unit.clone(),state.clone())).collect()}
+    }
+    pub(super) fn plant_fields(&mut self,fields:Fields){
+        self.fields_day=fields.day;
+        for (unit,state) in fields.plots{
+            let s=self.shards.map().of(&unit);
+            self.shards.at_mut(s).plant(unit,state);
+        }
+    }
+    fn field_mut(&mut self,unit:&str)->Option<&mut Progress>{
+        let s=self.shards.map().of(unit);
+        self.shards.at_mut(s).field_mut(unit)
+    }
+
     pub(crate) fn grow_fields(&mut self,c:&County)->Result<(),Refusal>{
         let day=self.minute/c.day;
-        if day!=self.fields.day+1||self.minute%c.day!=0{return Err(UNKNOWN);}
+        if day!=self.fields_day+1||self.minute%c.day!=0{return Err(UNKNOWN);}
         // 地块原地推进。任何一块推进失败或入账被拒，都倒序还原，整日不留半截进度。
         let mut undo=Vec::new();
         let result=self.advance_plots(c,day,&mut undo);
         if result.is_err(){
-            for (unit,state) in undo.into_iter().rev(){*self.fields.plots.get_mut(unit).expect("advanced plot")=state;}
-        }else{self.fields.day=day;}
+            for (unit,state) in undo.into_iter().rev(){*self.field_mut(unit).expect("advanced plot")=state;}
+        }else{self.fields_day=day;}
         result
     }
 
@@ -201,7 +218,7 @@ impl Game {
             if p.daily.is_empty(){continue;}
             let (season,_)=c.season(unit,day-1).ok_or(UNKNOWN)?;
             let balance=self.ledger.reserves()[unit][&p.stock];
-            let state=self.fields.plots.get_mut(unit).ok_or(UNKNOWN)?;
+            let state=self.field_mut(unit).ok_or(UNKNOWN)?;
             undo.push((unit,state.clone()));
             let qty=p.advance(state,p.daily[season],balance).ok_or(UNKNOWN)?;
             if qty>0{credits.push((unit.as_str(),qty));}
@@ -210,16 +227,17 @@ impl Game {
     }
 
     pub(super) fn verify_fields(&self,c:&County)->Result<(),String>{
+        let plots=self.shards.iter().map(|s|s.fields().len()).sum::<usize>();
         if self.actors.is_empty(){
-            return if self.fields==Fields::default(){Ok(())}else{Err("growth before genesis".into())};
+            return if self.fields_day==0&&plots==0{Ok(())}else{Err("growth before genesis".into())};
         }
-        let fields=&self.fields;
-        if fields.day!=self.minute/c.day||fields.day<c.at/c.day||fields.plots.len()!=c.regrowth.plots.len(){
+        let day=self.fields_day;
+        if day!=self.minute/c.day||day<c.at/c.day||plots!=c.regrowth.plots.len(){
             return Err("growth day or coverage".into());
         }
         for (unit,p) in &c.regrowth.plots{
-            let state=fields.plots.get(unit).ok_or("missing growth state")?;
-            if !p.valid(state)||p.calendar(c,unit,fields.day,state,self.ledger.credited(c,unit)).is_none(){
+            let state=self.shards.at(self.shards.map().of(unit)).fields().get(unit).ok_or("missing growth state")?;
+            if !p.valid(state)||p.calendar(c,unit,day,state,self.ledger.credited(c,unit)).is_none(){
                 return Err(format!("invalid growth state {unit}"));
             }
         }
@@ -265,10 +283,10 @@ mod tests{
         let geo=std::mem::take(&mut c.geo);
         let failed=(0..year(&c)).any(|_|{
             g.minute+=c.day;
-            let fields=serde_json::to_vec(&g.fields).unwrap();
+            let fields=serde_json::to_vec(&g.fields()).unwrap();
             let ledger=serde_json::to_vec(&g.ledger).unwrap();
             let result=g.grow_fields(&c);
-            let same=serde_json::to_vec(&g.fields).unwrap()==fields;
+            let same=serde_json::to_vec(&g.fields()).unwrap()==fields;
             if result.is_ok(){assert!(!same);return false;}
             assert_eq!(result,Err(UNKNOWN));
             assert!(same&&serde_json::to_vec(&g.ledger).unwrap()==ledger);
@@ -280,10 +298,10 @@ mod tests{
         g.grow_fields(&c).unwrap();
         g.minute+=c.day;
         let last=c.regrowth.plots.iter().rfind(|(_,p)|!p.daily.is_empty()).unwrap().0;
-        g.fields.plots.remove(last).unwrap();
-        let fields=serde_json::to_vec(&g.fields).unwrap();
+        let home=g.shards.map().of(last);g.shards.at_mut(home).uproot(last).unwrap();
+        let fields=serde_json::to_vec(&g.fields()).unwrap();
         assert_eq!(g.grow_fields(&c),Err(UNKNOWN));
-        assert!(serde_json::to_vec(&g.fields).unwrap()==fields);
+        assert!(serde_json::to_vec(&g.fields()).unwrap()==fields);
     }
 
     #[test]
@@ -344,7 +362,7 @@ mod tests{
                 g.grow_fields(&c).unwrap();
                 let balance=g.ledger.reserves()[u][&p.stock];
                 assert_eq!(balance,expected,"{u} day {}",index+1);
-                assert_eq!(serde_json::to_value(&g.fields.plots[u]).unwrap(),serde_json::to_value(&progress).unwrap(),"{u} day {}",index+1);
+                assert_eq!(serde_json::to_value(&g.fields().plots[u]).unwrap(),serde_json::to_value(&progress).unwrap(),"{u} day {}",index+1);
                 expected-=i128::from(harvest);
                 if balance>previous{
                     if p.crop.is_none(){replenished+=1;}

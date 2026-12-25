@@ -24,7 +24,7 @@ fn residents_vary_payment_and_deadlines(){
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
             for post in std::mem::take(&mut g.obligations.cash_posts){
-                let r=g.obligations.live.get(&post.id).or_else(||g.obligations.history.iter().find(|r|r.id==post.id))
+                let r=g.obligations.find(&post.id).or_else(||g.obligations.history.iter().find(|r|r.id==post.id))
                     .expect("observed cash escrow missing from agreement book");
                 assert_eq!(post.minute,r.created_at_minute,"cash escrow observation time {}",r.id);
                 assert_eq!(post.minute,g.minute,"cash escrow observation delayed {}",r.id);
@@ -35,7 +35,7 @@ fn residents_vary_payment_and_deadlines(){
                 assert!(post.recent||post.visible,"cash escrow without known price {} at {}",r.id,g.minute);
                 assert!(priced.insert(r.id.clone()),"duplicate cash escrow observation {}",r.id);
             }
-            for r in g.obligations.live.values(){
+            for r in g.obligations.live(){
                 let accepted=r.deadline_minute==Some(g.minute+r.duration);
                 for who in std::iter::once(r.issuer.as_str()).chain(r.counterparty.as_deref()){
                     let actor=&g.actors()[who];
@@ -58,13 +58,13 @@ fn residents_vary_payment_and_deadlines(){
                 }
             }
         }
-        for r in g.obligations.live.values().chain(&g.obligations.history){records.insert(r.id.clone(),r.clone());}
+        for r in g.obligations.live().chain(&g.obligations.history){records.insert(r.id.clone(),r.clone());}
         if day==45||day==140{
             g.verify_invariants(&c).unwrap();
             println!("INVARIANTS day={day} verified");
         }
     }
-    assert_eq!(records.len() as u64,g.obligations.next);
+    assert_eq!(records.len() as u64,g.obligation_next());
     assert_eq!(priced.len(),records.values().filter(|r|r.reward.account.is_some()&&
         c.items[&r.reward.resource].medium&&c.residents.contains_key(&r.issuer)).count(),"cash escrow observation coverage");
     let mut split=false;
@@ -152,7 +152,7 @@ fn direct_cash_post_records_unknown_price(){
     for (key,n) in [("qty",2),("reward",1),("minutes",1),("duration",1)]{s.numbers.insert(key.into(),n);}
     let facts=g.mutate_obligation(&c,&issuer,"obligation.post",&s).unwrap();
     let id=facts["id"].as_str().unwrap();
-    let row=&g.obligations.live[id];
+    let row=g.obligations.find(id).unwrap();
     assert!(row.reward.account.is_some()&&c.items[&row.reward.resource].medium);
     assert_eq!(g.obligations.cash_posts.len(),1);
     let post=&g.obligations.cash_posts[0];
