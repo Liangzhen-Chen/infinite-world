@@ -1,5 +1,6 @@
 use crate::index::{Person,Who};
 use crate::{data::County,game::{Action,Game},ledger::{Refusal,DENIED,UNKNOWN}};
+use crate::shard::shell::{ExecComponent,LocalGameShell,ShellReturnGuard};
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
@@ -86,6 +87,7 @@ impl Game{
     }
 
     fn individual(&mut self,c:&County,i:Person,watch:Option<&str>,phase:&str)->Result<Value,Refusal>{
+        self.entire()?;
         let halted=self.checkup(c,i,watch)?;
         let names=self.names().clone();
         let id=Who::of(&names,i);
@@ -266,6 +268,9 @@ impl Game{
                 if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
                 return Ok(());
             }
+            // 眼下全县是一个分量。
+            let shards=c.shard_map.len();
+            let mut county=LocalGameShell::berth(self,&ExecComponent::whole(shards),shards);
             while self.minute<end{
                 let now=self.minute;
                 let beat=|n:i64|now+n-now%n;
@@ -280,23 +285,26 @@ impl Game{
                     self.crossings(c)?;
                     self.check_dependencies(c,watch,&mut settled)?;
                 }
-                self.expire();
+                // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
+                let mut shell=ShellReturnGuard::take(self,c,&mut county,false);
+                shell.expire();
                 if at%tick==0 || at%growth==0{
                     let _span=crate::phases::Phase::Tick.start();
                     // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
                     tick_in_progress=true;
-                    for i in self.actors().ids(){
-                        let version=self.ledger().revision();
+                    for i in shell.actors().ids(){
+                        let version=shell.ledger().revision();
                         if at%tick==0{
-                            let halted=self.checkup(c,i,watch)?;
-                            if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
+                            let halted=shell.checkup(c,i,watch)?;
+                            if !halted.is_null()&&watch==Some(shell.actors().name(i)){settled.get_or_insert(Ok(halted));}
                         }
-                        if at%growth==0 && self.actors()[i].reshape.is_some(){self.reshape_tick(c,&self.names().clone()[i.0])?;}
-                        if self.ledger().revision()!=version{self.check_dependencies(c,watch,&mut settled)?;}
+                        if at%growth==0 && shell.actors()[i].reshape.is_some(){let names=shell.names().clone();shell.reshape_tick(c,&names[i.0])?;}
+                        if shell.ledger().revision()!=version{shell.check_dependencies(c,watch,&mut settled)?;}
                     }
                     tick_in_progress=false;
                 }
-                self.round(c,watch,&mut settled)?;
+                shell.round(c,watch,&mut settled)?;
+                drop(shell);
                 let peer=if teammate_alarm==Some(at){
                     teammate.map(|i|self.actors().name(i).to_owned())
                 }else if shared{
