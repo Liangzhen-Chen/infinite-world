@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   A_SHA: 39e8bbc12840cc4a04362f4b776f79a26c738319
-  B_SHA: 7f34cf3ac0e9d25c196b33fd8d5c598f9222ce6b
+  B_SHA: ffda8c6a3025a1d7275e7c761b1b33043c546b1d
 defaults:
   run:
     shell: bash
@@ -32,7 +32,7 @@ jobs:
           if [ ${{ matrix.side }} = b ]; then
             python3 ../../h/.github/p2a1f/probe.py
             CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --release --locked --lib --no-run 2>&1 | tee probe.log | tail -1
-            cp "$(grep -oE 'target/release/deps/county-[0-9a-f]+' probe.log | tail -1)" ../../out/bin/probe
+            cp "$(grep -oE 'target/release/[^)]*county-[0-9a-f]+' probe.log | tail -1)" ../../out/bin/probe
           fi
           target/release/county --day0 ../world ../../out/day0-0
           python3 ../../h/.github/p2a1f/seed.py 7

@@ -17,9 +17,9 @@ M={
  # 过期记忆照写
  'sweep':(P,'a.forget_lapsed(p,now);','let _=(p,now);',R),
  # 不拒孤儿块
- 'orphan':(P,'blocks.len()!=2+RESERVED.len()+c.shard_map.len()||','',O),
+ 'orphan':(P,'blocks.len()!=2+RESERVED.len()+c.shard_map.len()||','',F),
  # 预留块可以有内容
- 'reserved':(P,'is_none_or(|b|!b.is_empty())','is_none()',O),
+ 'reserved':(P,'is_none_or(|b|!b.is_empty())','is_none()',F),
  # 编码换了却不换号
  'canonical':(S,'const CANONICAL:u32=2;','const CANONICAL:u32=1;','session::save_v2::writings_block_registered_and_merkle_covers_all_sigma_blocks'),
 }
