@@ -58,19 +58,19 @@ fn join<T>(all:&mut Table<T>,rows:Table<T>)->Option<()>{
 struct GameView<'a>{
     minute:i64,inputs:&'a VecDeque<Value>,offset:usize,birth:&'a Option<Table<String>>,actors:&'a Population,seats:&'a BTreeSet<String>,
     created:&'a Value,ledger:&'a Ledger,hearths:&'a Table<(i64,i64)>,fields:regrowth::Fields,abandoned:&'a Sealed<BTreeSet<String>>,
-    obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,events:&'a event_log::EventLog,halt:&'a Option<Value>,stopped:bool,
+    obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>,events:&'a event_log::EventLog,halt:&'a Option<Value>,stopped:bool,
 }
 #[derive(Deserialize)]
 struct GameRow{
     minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,actors:Population,seats:BTreeSet<String>,
     created:Value,ledger:Ledger,#[serde(default)] hearths:Table<(i64,i64)>,fields:regrowth::Fields,abandoned:Sealed<BTreeSet<String>>,
-    #[serde(default)] obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
+    #[serde(default)] obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
 }
 impl Serialize for Game{
     fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
         let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,abandoned,obligations,offers,events,halt,stopped,..}=self;
         GameView{minute:*minute,inputs,offset:*offset,birth,actors,seats,created,ledger,hearths,fields:self.fields(),abandoned,
-            obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),events,halt,stopped:*stopped}.serialize(s)
+            obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),numbers:ledger.ids().deals(),events,halt,stopped:*stopped}.serialize(s)
     }
 }
 impl<'de> Deserialize<'de> for Game{
@@ -82,8 +82,9 @@ impl<'de> Deserialize<'de> for Game{
 impl TryFrom<GameRow> for Game{
     type Error=&'static str;
     fn try_from(row:GameRow)->Result<Self,Self::Error>{
-        let GameRow{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields,abandoned,obligations,offers,offer_seq,events,halt,stopped}=row;
+        let GameRow{minute,inputs,offset,birth,actors,seats,created,mut ledger,hearths,fields,abandoned,obligations,offers,offer_seq,numbers,events,halt,stopped}=row;
         let (next,obligations)=obligations.open();
+        ledger.ids_mut().resume_deals(numbers).ok_or("duplicate site numbers")?;
         if (offer_seq,next)!=(ledger.ids().total_offer_seq(),ledger.ids().total_obligation_next()){return Err("number totals");}
         let mut g=Self{minute,inputs,offset,birth,actors,seats,created:created.into(),ledger,hearths,abandoned,obligations,offers,events,halt,stopped,
             fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,partial:false,watch_seat:None,
@@ -168,7 +169,7 @@ impl Game{
         }
         let ids=IdAuthority::resume(issued)?;
         let (offer_seq,next)=(ids.total_offer_seq(),ids.total_obligation_next());
-        let mut g:Self=GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,hearths,offer_seq,
+        let mut g:Self=GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,hearths,offer_seq,numbers:vec![],
             actors:Population::from_indexed(people),ledger:Ledger::assemble(goods,numbers,flows,ids),
             obligations:obligation::StoredBook{next,live,history},offers:Offers::from(offers.into_iter().collect::<crate::index::NameMap<_,_>>()),
             fields:Default::default()}.try_into().ok()?;

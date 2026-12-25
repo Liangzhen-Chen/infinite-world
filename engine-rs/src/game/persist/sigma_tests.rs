@@ -9,10 +9,10 @@ block!{OldCoreView,OldCore{
 }}
 block!{GroundView,Ground{fields:regrowth::Fields,hearths:Table<(i64,i64)>}}
 #[derive(Serialize)]
-struct DealsView<'a>{obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64}
+struct DealsView<'a>{obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Deals{obligations:obligation::StoredBook,offers:Offers,offer_seq:u64}
+struct Deals{obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,numbers:Vec<(Site,[u64;3])>}
 
 impl Game{
     fn everyone<'a>(&'a self,c:&'a County)->Roster<'a>{
@@ -25,7 +25,7 @@ impl Game{
         out.block("core",&OldCoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped}).unwrap();
         out.block("actors",&self.everyone(c)).unwrap();
         out.block("ledger",&self.ledger).unwrap();
-        out.block("agreements_offers",&DealsView{obligations:self.obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq()}).unwrap();
+        out.block("agreements_offers",&DealsView{obligations:self.obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),numbers:self.ledger.ids().deals()}).unwrap();
         out.block("fields_hearths",&GroundView{fields:&self.fields(),hearths}).unwrap();
         let mut blocks=out.seal();
         for name in ["encounter","mailbox"]{blocks.insert(name.into(),vec![]);}
@@ -36,11 +36,11 @@ impl Game{
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
         let OldCore{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped}=from.block("core").ok()?;
-        let Deals{obligations,offers,offer_seq}=from.block("agreements_offers").ok()?;
+        let Deals{obligations,offers,offer_seq,numbers}=from.block("agreements_offers").ok()?;
         let Ground{fields,hearths}=from.block("fields_hearths").ok()?;
         let rows=from.block::<Vec<Row>>("actors").ok()?.into_iter().map(|r|
             r.actor_key.names(&r.id).then_some((Person(r.person_slot as usize),r.id,r.actor))).collect::<Option<Vec<_>>>()?;
-        Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,fields,hearths,
+        Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,numbers,fields,hearths,
             actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?}.try_into().ok()?)
     }
     // 全部业务状态的规范样子，看不出片号与片内先后。人物取写进存档的样子，近况何时清扫不算差别。

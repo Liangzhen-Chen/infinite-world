@@ -307,21 +307,23 @@ mod tests{
             bad["actors"][&who]["recall"]["job"]=json!(crate::memory::Order{seq,site:at,expires:o.expires,give:o.goods().give,qty:o.qty,want:o.goods().want,count:o.want_qty});
             assert_eq!(load(&bad).is_ok(),ok,"{at:?} {seq}");
         }
-        let row=state["ledger"]["ids"].as_array().unwrap().iter().position(|r|r[0]==site.0).unwrap();
+        let row=|at:&str|state.pointer(at).unwrap().as_array().unwrap().iter().position(|r|r[0]==site.0).unwrap();
         // 合计对不上，或某地的数超出上限。
         let mut bad=state.clone();
         bad["offer_seq"]=json!(s.game.offer_seq()+1);
         assert_eq!(load(&bad),Err("parse"));
-        for book in [0,3]{
+        for at in [format!("/ledger/next/{}/1",row("/ledger/next")),format!("/numbers/{}/1/2",row("/numbers"))]{
             let mut bad=state.clone();
-            bad["ledger"]["ids"][row][1][book]=json!(1u64<<53);
+            *bad.pointer_mut(&at).unwrap()=json!(1u64<<53);
             assert_eq!(load(&bad),Err(CORRUPT));
         }
         // 同一地点写两行，或写了县里没有的地点。
         for (at,why) in [(site.0,"parse"),(c.geo.names.len(),CORRUPT)]{
-            let mut bad=state.clone();
-            bad["ledger"]["ids"].as_array_mut().unwrap().push(json!([at,[1,0,0,0]]));
-            assert_eq!(load(&bad),Err(why));
+            for (field,row) in [("/ledger/next",json!([at,1])),("/numbers",json!([at,[0,0,1]]))]{
+                let mut bad=state.clone();
+                bad.pointer_mut(field).unwrap().as_array_mut().unwrap().push(row);
+                assert_eq!(load(&bad),Err(why),"{field}");
+            }
         }
     }
 

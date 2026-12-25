@@ -301,6 +301,18 @@ impl IdAuthority{
         assert!(self.whole,"partial numbers");
         self.sites.iter().enumerate().map(|(i,row)|(Site(i),row.expect("numbers on loan"))).filter(|(_,row)|*row!=Issued::default())
     }
+    // 诊断用 JSON 把批次号随账本写，其余三本另写一处，挂单与立约因此不改动账本。读回时先批次后其余。
+    pub(crate) fn lots(&self)->Vec<(Site,u64)>{self.rows().map(|(site,row)|(site,row[LOT])).filter(|r|r.1>0).collect()}
+    pub(crate) fn deals(&self)->Vec<(Site,[u64;3])>{self.rows().map(|(site,row)|(site,[row[OFFER],row[OBLIGATION],row[MSG]])).filter(|r|r.1!=[0;3]).collect()}
+    pub(crate) fn resume_lots(rows:Vec<(Site,u64)>)->Option<Self>{Self::resume(rows.into_iter().map(|(site,n)|(site,[n,0,0,0])))}
+    pub(crate) fn resume_deals(&mut self,rows:Vec<(Site,[u64;3])>)->Option<()>{
+        for (site,[offer,obligation,msg]) in rows{
+            let row=self.slot(site).as_mut()?;
+            if row[OFFER..]!=[0;3]{return None;}
+            *row=[row[LOT],offer,obligation,msg];
+        }
+        Some(())
+    }
     fn slot(&mut self,site:Site)->&mut Option<Issued>{
         if self.sites.len()<=site.0{
             let blank=self.whole.then(Issued::default);

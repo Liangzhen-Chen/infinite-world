@@ -225,9 +225,9 @@ pub struct Ledger {
 impl Serialize for Ledger{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
         #[derive(Serialize)]
-        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,ids:Vec<(Site,crate::shard::Issued)>,issued:Issued<'a>}
+        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:Vec<(Site,u64)>,issued:Issued<'a>}
         let Flows{reserves,regrowth,outflow,production}=self.flows();
-        View{goods:Goods(self),reserves,regrowth,outflow,production,ids:self.ids.rows().collect(),issued:Issued(self)}.serialize(s)
+        View{goods:Goods(self),reserves,regrowth,outflow,production,next:self.ids.lots(),issued:Issued(self)}.serialize(s)
     }
 }
 // 不按片写进存档的账：各处存量、累计流入与全县流水合计。
@@ -275,9 +275,9 @@ impl Ledger{
 impl<'de> Deserialize<'de> for Ledger{
     fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
         #[derive(Deserialize)]
-        struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,ids:Vec<(Site,crate::shard::Issued)>,issued:Table<u64>}
-        let Stored{goods,reserves,regrowth,outflow,production,ids,issued}=Stored::deserialize(d)?;
-        let ids=IdAuthority::resume(ids).ok_or_else(||serde::de::Error::custom("duplicate site numbers"))?;
+        struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:Vec<(Site,u64)>,issued:Table<u64>}
+        let Stored{goods,reserves,regrowth,outflow,production,next,issued}=Stored::deserialize(d)?;
+        let ids=IdAuthority::resume_lots(next).ok_or_else(||serde::de::Error::custom("duplicate site numbers"))?;
         Ok(Self::assemble(goods,issued,Flows{reserves,regrowth,outflow,production},ids))
     }
 }
