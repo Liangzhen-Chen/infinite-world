@@ -771,10 +771,6 @@ impl Belief<'_>{
         if let Some(step)=choice{
             if matches!(step.plan,Plan::Start(Action::Sleep,_)){
                 if let Some(tidy)=self.unload(intent){return Some(tidy);}
-                if let Some(blaze)=self.hearthside(){
-                    if !self.routes_ready{return None;}
-                    if let Some(home)=self.turn_in(blaze){return Some(home);}
-                }
                 return Some(self.doze(step.plan));
             }
             intent.goal=step.goal;

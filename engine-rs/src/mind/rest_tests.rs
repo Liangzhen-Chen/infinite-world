@@ -29,10 +29,6 @@ fn act(c:&County,g:&mut Game,id:&str,a:Action,dt:i64){
     g.begin(c,id,a,end).unwrap();
     g.advance(c,end,Some(id)).unwrap();
 }
-fn choose(c:&County,g:&Game,id:&str)->Plan{
-    let mut b=g.projected(c,id).unwrap();
-    b.choose_plan(&mut work::Intent::default(),None).unwrap().unwrap()
-}
 // 照真实的醒来、盘算、做事一路过下去。
 fn live(c:&County,g:&mut Game,id:&str,days:i64){
     let end=g.minute+days*c.day;
@@ -170,10 +166,14 @@ fn a_full_stomach_does_not_sleep_through_lethal_thirst(){
     };
     act(&c,&mut g,&id,Action::Ingest{from,resource:product.clone(),qty},time);
     let (whole,plan)={
-        let b=g.projected(&c,&id).unwrap();
+        let mut b=g.projected(&c,&id).unwrap();
         assert!(b.portion(need,&c.items[&product],1).is_none(),"no room for another drop");
         let whole=b.view.body.sleep(c.day).unwrap();
-        (whole,b.doze(Plan::Start(Action::Sleep,whole)))
+        // 他不知道哪里有吃的，眼下能做的只有睡。
+        g.routes(&c,&id,&mut b);
+        b.trips.set(vec![]);
+        b.view.lots.clear();
+        (whole,b.choose_plan(&mut work::Intent::default(),None).unwrap().unwrap())
     };
     // 照原定时长一觉睡下去真的会死。
     let mut out=twin(&c,&g);
@@ -187,76 +187,4 @@ fn a_full_stomach_does_not_sleep_through_lethal_thirst(){
     live(&c,&mut g,&id,3);
     assert!(!g.actors()[&id].lost,"slept to death beside the well");
     g.verify_invariants(&c).unwrap();
-}
-
-// 一个人困了却在井边，家里有柴或没柴。
-fn sleepy(comfort:i64,wood:bool,abroad:bool)->(County,Game,String,String,i64){
-    let mut c=county();
-    let g=open(&c,c.residents.keys().next().unwrap());
-    let (id,place)=c.residents.keys().find_map(|id|{
-        let b=g.projected(&c,id).ok()?;
-        if b.residence!=Some(b.view.site){return None;}
-        let town=c.places[b.view.site].town.as_ref();
-        let (place,..)=wells(&c,&b.view.body.species).into_iter().find(|(p,..)|(c.places[p].town.as_ref()!=town)==abroad)?;
-        Some((id.clone(),place))
-    }).unwrap();
-    let rest=tired(&c.residents[&id].body);
-    let n=&c.residents[&id].body.needs[rest];
-    let severity=n.marks.iter().copied().chain(n.feel).filter(|&m|m<UNIT).max().unwrap()+UNIT/20;
-    level(&mut c,&id,rest,severity);
-    c.usage.home.comfort=comfort;
-    let home=c.residents[&id].home.clone().unwrap();
-    let mut g=open(&c,&id);
-    if wood{
-        // 从真实林地取够烧两晚的柴堆在家里，再在家待一会儿，亲眼看见。
-        let src=c.sources.values().flatten().find(|s|c.usage.home.fuels.contains_key(&s.product)).unwrap();
-        let owner=c.residents[&id].body.household.first().unwrap_or(&id).clone();
-        let qty=2*c.day/c.usage.home.minutes(&c,&src.product).unwrap()+1;
-        g.post(&c,&[crate::ledger::Leg{from:Source::Field(src.unit.clone(),src.stock.clone()),resource:src.product.clone(),
-            qty:qty.into(),to:Some((owner,Some(home.clone())))}]).unwrap();
-    }
-    act(&c,&mut g,&id,Action::Wait,1);
-    let away=put(&c,&mut g,&id,&place);
-    (c,g,id,home,away)
-}
-// 沿溢出链合计实际欠下的能量。
-fn debt(c:&County,g:&Game,id:&str)->i128{
-    let b=g.projected(c,id).unwrap();
-    let needs=&b.view.body.needs;
-    let mut link=Some(&c.usage.home.energy_need);
-    let mut sum=0;
-    while let Some(n)=link.and_then(|k|needs.iter().find(|n|n.id==*k)){
-        sum+=i128::from(n.severity)*i128::from(n.reserve)/i128::from(UNIT);
-        link=n.overflow.as_ref();
-    }
-    sum
-}
-
-#[test]
-fn a_cold_night_near_home_ends_at_the_hearth(){
-    let (c,mut g,id,home,_)=sleepy(UNIT,true,false);
-    let Plan::Start(go@Action::Walk{..},walk)=choose(&c,&g,&id) else{panic!("a warmer bed is a short walk away")};
-    assert!(matches!(&go,Action::Walk{place,..} if *place==home));
-    // 两种睡法都真的睡一遍，回家确实少欠能量。
-    let mut out=twin(&c,&g);
-    let nap=out.projected(&c,&id).unwrap().view.body.sleep(c.day).unwrap();
-    act(&c,&mut out,&id,Action::Sleep,nap);
-    act(&c,&mut g,&id,go,walk);
-    // 到家就睡，不再折返。
-    let Plan::Start(Action::Sleep,nap)=choose(&c,&g,&id) else{panic!("home at last")};
-    act(&c,&mut g,&id,Action::Sleep,nap);
-    let (inside,outside)=(debt(&c,&g,&id),debt(&c,&out,&id));
-    println!("BED walk={walk} home={inside} outside={outside}");
-    assert!(inside<outside);
-}
-
-#[test]
-fn no_one_walks_home_for_warmth_that_is_not_there(){
-    for (comfort,wood,abroad) in [(1,true,false),(UNIT,false,false),(UNIT,true,true)]{
-        let (c,g,id,home,away)=sleepy(comfort,wood,abroad);
-        let mut b=g.projected(&c,&id).unwrap();
-        g.routes(&c,&id,&mut b);
-        assert!(b.trips.iter().any(|t|t.place==home),"home stays reachable");
-        assert!(matches!(choose(&c,&g,&id),Plan::Start(Action::Sleep,_)),"comfort={comfort} wood={wood} away={away}");
-    }
 }

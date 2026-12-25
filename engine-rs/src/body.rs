@@ -206,14 +206,6 @@ impl Body {
         self.next_mark(day,asleep,true,|n,v|n.lethal.filter(|&m|m>v))
     }
 
-    // 再醒 awake 分钟才睡，要睡多久才歇得过来。
-    pub(crate) fn rest_after(&self,awake:i64,day:i64)->i64{
-        self.needs.iter().filter(|n|n.asleep<0).map(|n|{
-            let grown=i128::from(n.awake.max(0))*i128::from(awake)/i128::from(day);
-            until((i128::from(n.severity)+grown).min(UNIT.into()) as i64,-n.asleep,day)
-        }).max().unwrap_or(0)
-    }
-
     // follow 时，本条没有要等的线就沿溢出链往下级看。只认本条的感知点与登记档的是自主 nextWake。
     fn next_mark(&self,day:i64,asleep:bool,follow:bool,mark:impl Fn(&Need,i64)->Option<i64>)->Option<i64>{
         let mut alarm = None;
