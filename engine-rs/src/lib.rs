@@ -23,6 +23,7 @@ mod wear;
 mod trade;
 mod reshape;
 mod scheduler;
+mod shard;
 mod mind;
 mod index;
 mod memory;

@@ -8,13 +8,13 @@ fn compare(g:&Game,c:&County){
     g.obligations.verify_index().unwrap();
     g.verify_agreements(c).unwrap();
     let book=&g.obligations;
-    assert_eq!(g.next_agreement(),book.live.values().map(Agreement::due).min());
+    assert_eq!(g.next_agreement(),book.live().map(Agreement::due).min());
     for id in c.residents.keys(){
         let site=g.actors()[id].site();
-        assert_eq!(ids(g.personal_agreements(id)),ids(book.live.values().chain(&book.history).filter(|r|r.party(id))));
+        assert_eq!(ids(g.personal_agreements(id)),ids(book.live().chain(&book.history).filter(|r|r.party(id))));
         assert_eq!(ids(g.expired_invitations(id)),ids(book.history.iter().filter(|r|r.expired&&r.issuer!=*id&&r.place==*site)));
-        assert_eq!(ids(book.receiving(id)),ids(book.live.values().filter(|r|r.issuer==*id&&r.status=="active")));
-        assert_eq!(book.has_assignment(id),book.live.values().any(|r|r.counterparty.as_ref()==Some(id)));
+        assert_eq!(ids(book.receiving(id)),ids(book.live().filter(|r|r.issuer==*id&&r.status=="active")));
+        assert_eq!(book.has_assignment(id),book.live().any(|r|r.counterparty.as_ref()==Some(id)));
     }
 }
 
@@ -95,7 +95,7 @@ fn due_history_and_party_indexes_survive_trim_and_reload(){
         loaded=reload(&loaded,&c);
         compare(&loaded,&c);
     }
-    assert!(g.obligations.live.is_empty()&&g.next_agreement().is_none());
+    assert!(g.obligations.is_empty()&&g.next_agreement().is_none());
     g.minute=start;
     assert_eq!(refuse(&mut g,"obligation_8"),REFUSED,"trimmed agreement stayed reachable");
 }
@@ -164,7 +164,7 @@ fn agreement_lookup_growth(){
         let book=&mut g.obligations;
         for n in 0..size{
             let r=row(size+n,true);
-            book.live.insert(r.id.clone(),r);
+            book.adopt(r);
             book.history.push_back(row(n,false));
         }
         book.restore();

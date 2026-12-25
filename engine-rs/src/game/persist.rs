@@ -16,8 +16,50 @@ block!{CoreView,Core{
     minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,seats:BTreeSet<String>,created:Value,
     abandoned:Sealed<BTreeSet<String>>,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
 }}
-block!{DealsView,Deals{obligations:obligation::Book,offers:Offers,offer_seq:u64}}
 block!{GroundView,Ground{fields:regrowth::Fields,hearths:Table<(i64,i64)>}}
+#[derive(Serialize)]
+struct DealsView<'a>{obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Deals{obligations:obligation::StoredBook,offers:Offers,offer_seq:u64}
+
+// 查档与诊断用的 JSON 整份写出，字段与次序固定，看不出分片。
+#[derive(Serialize)]
+struct GameView<'a>{
+    minute:i64,inputs:&'a VecDeque<Value>,offset:usize,birth:&'a Option<Table<String>>,actors:&'a Population,seats:&'a BTreeSet<String>,
+    created:&'a Value,ledger:&'a Ledger,hearths:&'a Table<(i64,i64)>,fields:regrowth::Fields,abandoned:&'a Sealed<BTreeSet<String>>,
+    obligations:obligation::BookView<'a>,offers:&'a Offers,offer_seq:u64,events:&'a event_log::EventLog,halt:&'a Option<Value>,stopped:bool,
+}
+#[derive(Deserialize)]
+struct GameRow{
+    minute:i64,inputs:VecDeque<Value>,offset:usize,birth:Option<Table<String>>,actors:Population,seats:BTreeSet<String>,
+    created:Value,ledger:Ledger,#[serde(default)] hearths:Table<(i64,i64)>,fields:regrowth::Fields,abandoned:Sealed<BTreeSet<String>>,
+    #[serde(default)] obligations:obligation::StoredBook,offers:Offers,offer_seq:u64,events:event_log::EventLog,halt:Option<Value>,stopped:bool,
+}
+impl Serialize for Game{
+    fn serialize<S:Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
+        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,abandoned,obligations,offers,events,halt,stopped,..}=self;
+        GameView{minute:*minute,inputs,offset:*offset,birth,actors,seats,created,ledger,hearths,fields:self.fields(),abandoned,
+            obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq(),events,halt,stopped:*stopped}.serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for Game{
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{GameRow::deserialize(d).map(Self::from)}
+}
+// 读入的各份状态先都在一片，restore_indexes 再按地点归片。三种编号收回同一个发号处。
+impl From<GameRow> for Game{
+    fn from(row:GameRow)->Self{
+        let GameRow{minute,inputs,offset,birth,actors,seats,created,mut ledger,hearths,fields,abandoned,obligations,offers,offer_seq,events,halt,stopped}=row;
+        let (next,obligations)=obligations.open();
+        *ledger.ids_mut()=crate::shard::IdAuthority::resume(ledger.ids().issued()[0],offer_seq,next);
+        let mut g=Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,abandoned,obligations,offers,events,halt,stopped,
+            fields_day:0,shards:Default::default(),metrics:Default::default(),panicked:false,watch_seat:None,
+            travel:Default::default(),weather:Default::default(),scratch:Default::default(),
+            #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None};
+        g.plant_fields(fields);
+        g
+    }
+}
 
 // 人物编号随人持久化。读档按编号还原，不靠姓名或到达时刻重排。
 #[derive(Serialize,Deserialize)]
@@ -46,15 +88,15 @@ impl Actor{
 impl Game{
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
-        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields,abandoned,obligations,offers,offer_seq,
-            events,halt,stopped,metrics:_,panicked:_,watch_seat:_,occupants:_,due:_,dependent:_,travel:_,weather:_,scratch:_,
+        let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths,fields_day:_,abandoned,obligations,offers,
+            events,halt,stopped,metrics:_,panicked:_,watch_seat:_,shards:_,travel:_,weather:_,scratch:_,
             #[cfg(test)] fail_exchange:_,#[cfg(test)] checkpoint:_}=self;
         let mut out=Encoder::default();
         out.block("core",&CoreView{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped})?;
         out.block("actors",&Roster{people:actors,c,now:*minute})?;
         out.block("ledger",ledger)?;
-        out.block("agreements_offers",&DealsView{obligations,offers,offer_seq})?;
-        out.block("fields_hearths",&GroundView{fields,hearths})?;
+        out.block("agreements_offers",&DealsView{obligations:obligations.stored(self.obligation_next()),offers,offer_seq:self.offer_seq()})?;
+        out.block("fields_hearths",&GroundView{fields:&self.fields(),hearths})?;
         let mut blocks=out.seal();
         // 遭遇（含秒级游标）与消息箱的位置先占好，由 2A-2 和 S7 填。
         for name in RESERVED{blocks.insert(name.into(),vec![]);}
@@ -62,7 +104,7 @@ impl Game{
     }
 
     // 只还原权威状态。派生索引和各项核验由读档入口统一做。
-    pub(crate) fn from_blocks(c:&County,blocks:&Blocks)->Option<Self>{
+    pub(crate) fn from_blocks(_:&County,blocks:&Blocks)->Option<Self>{
         if blocks.len()!=BLOCKS||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
@@ -71,8 +113,8 @@ impl Game{
         let Ground{fields,hearths}=from.block("fields_hearths").ok()?;
         let rows=from.block::<Vec<Row>>("actors").ok()?.into_iter().map(|r|
             r.actor_key.names(&r.id).then_some((Person(r.person_slot as usize),r.id,r.actor))).collect::<Option<Vec<_>>>()?;
-        Some(Self{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,fields,hearths,
-            actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?,..Self::new(c)})
+        Some(GameRow{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,obligations,offers,offer_seq,fields,hearths,
+            actors:Population::from_indexed(rows),ledger:from.block("ledger").ok()?}.into())
     }
 }
 const RESERVED:[&str;2]=["encounter","mailbox"];

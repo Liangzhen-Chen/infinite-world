@@ -4,10 +4,10 @@ fn compare(g:&Game,c:&County){
     g.obligations.verify_index().unwrap();
     for id in c.residents.keys(){
         let a=&g.actors()[id];
-        let scan=g.obligations.live.values().filter(|r|r.check_time(g.minute).is_ok()&&
+        let scan=g.obligations.live().filter(|r|r.check_time(g.minute).is_ok()&&
             (r.party(id)||r.status=="open"&&!a.away()&&&r.place==a.site())).map(|r|r.id.as_str()).collect::<Vec<_>>();
         assert_eq!(g.known_agreements(id).map(|r|r.id.as_str()).collect::<Vec<_>>(),scan);
-        let personal=g.obligations.live.values().filter(|r|r.check_time(g.minute).is_ok()&&r.party(id))
+        let personal=g.obligations.live().filter(|r|r.check_time(g.minute).is_ok()&&r.party(id))
             .map(|r|r.id.as_str()).collect::<Vec<_>>();
         assert_eq!(g.obligations.known(id,a.site(),true,g.minute).map(|r|r.id.as_str()).collect::<Vec<_>>(),personal);
     }
@@ -37,12 +37,12 @@ fn real_agreements_preserve_order_and_rebuild_only_the_projection(){
     }
     let saved=serde_json::to_vec(&g).unwrap();
     let mut restored:Game=serde_json::from_slice(&saved).unwrap();
-    assert!(restored.obligations.lookup.parties.is_empty());
+    assert!(restored.obligations.lookup().parties.is_empty());
     assert!(restored.obligations.verify_index().is_err());
     restored.restore_indexes(&c).unwrap();
     compare(&restored,&c);
     assert_eq!(saved,serde_json::to_vec(&restored).unwrap());
-    restored.obligations.lookup.parties.get_mut(issuer).unwrap().remove(&ids[0]);
+    restored.obligations.corrupt_party(issuer,&ids[0]);
     assert!(restored.verify_invariants(&c).unwrap_err().contains("agreement index"));
     restored.restore_indexes(&c).unwrap();
     {
@@ -61,8 +61,8 @@ fn real_agreements_preserve_order_and_rebuild_only_the_projection(){
         active.minute+=c.day;
         active.expire_agreements(&c).unwrap();
         active.obligations.verify_index().unwrap();
-        assert!(active.obligations.live.is_empty());
-        assert!(active.obligations.lookup.public.is_empty()&&active.obligations.lookup.parties.is_empty());
+        assert!(active.obligations.is_empty());
+        assert!(active.obligations.lookup().public.is_empty()&&active.obligations.lookup().parties.is_empty());
         assert!(active.obligations.expiry.is_none());
     }
     for id in ids{
@@ -71,6 +71,6 @@ fn real_agreements_preserve_order_and_rebuild_only_the_projection(){
         restored.mutate_obligation(&c,issuer,"obligation.cancel",&cancel).unwrap();
         compare(&restored,&c);
     }
-    assert!(restored.obligations.lookup.parties.is_empty());
-    assert!(restored.obligations.lookup.public.is_empty());
+    assert!(restored.obligations.lookup().parties.is_empty());
+    assert!(restored.obligations.lookup().public.is_empty());
 }

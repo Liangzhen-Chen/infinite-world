@@ -1,6 +1,7 @@
 use crate::{data::County, game::Game, ledger::{Leg,Source,Refusal,DENIED,INVALID}, view::Selection};
 use serde::Serialize;
 use crate::index::{Person,Population,Good,Whom};
+use crate::shard::{IdAuthority,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
 use std::collections::{BTreeMap,BTreeSet};
 use std::{cell::OnceCell,rc::Rc};
 
@@ -70,12 +71,37 @@ impl<'a> PaymentStock<'a>{
 
 // 区域和谈话索引决定遍历次序。热路径只按单号取单，避免每次看单在全县树上反复比较共同前缀。
 // 快照和完整遍历仍按单号字典序，散列表的桶序不进入存档或决策。
-#[derive(Default,serde::Deserialize)]
-#[serde(transparent)]
+#[derive(Default)]
 pub struct Offers{
-    rows:crate::index::NameMap<String,Offer>,
-    #[serde(skip)]
     book:OfferIndex,
+    // 单号 → 所在分片。已知地点的热路径直接到那一片取单，不经这里。
+    at:crate::index::NameMap<String,ShardId>,
+}
+// 一片的挂单，按挂出地点归片。单子与它的全部索引同在一片。
+#[derive(Default)]
+pub(crate) struct ShardOffers{
+    rows:crate::index::NameMap<String,Offer>,
+    book:Listings,
+    revs:SiteRevisions,
+}
+impl ShardOffers{
+    fn of<'a>(&'a self,keys:Option<&'a BTreeSet<String>>)->impl Iterator<Item=(&'a String,&'a Offer)>+use<'a>{
+        keys.into_iter().flatten().map(|k|(k,&self.rows[k]))
+    }
+    fn index(&mut self,map:&ShardMap,people:&Population,o:&Offer){
+        self.revs.offer(map.site(&o.place),o.public_pair());
+        self.book.add(people,o,|key|&self.rows[key]);
+    }
+}
+// 读入时还不知道怎样分片，先全部装在一片，restore 再归片并重建索引。
+impl<'de> serde::Deserialize<'de> for Offers{
+    fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+        let rows=crate::index::NameMap::<String,Offer>::deserialize(d)?;
+        let mut out=Self::default();
+        out.at=rows.keys().map(|k|(k.clone(),ShardId(0))).collect();
+        out.book.shards.at_mut(ShardId(0)).rows=rows;
+        Ok(out)
+    }
 }
 
 // 只有交易准入通过后才构造变更。Game 不向其它模块借出可写的挂单、序号或索引。
@@ -87,11 +113,11 @@ enum Edit<'a>{
 }
 impl<'a> Change<'a>{
     pub(crate) fn removed(&self)->Option<&'a str>{if let Edit::Remove{key,..}=self.0{Some(key)}else{None}}
-    pub(crate) fn apply(self,orders:&mut Offers,people:&Population,seq:&mut u64){
+    pub(crate) fn apply(self,orders:&mut Offers,people:&Population,ids:&mut IdAuthority){
         match self.0{
             Edit::Publish(o)=>{
-                assert_eq!(o.seq,*seq+1);
-                *seq=o.seq;
+                let site=orders.book.shards.map().site(&o.place).expect("listed place");
+                assert_eq!(ids.offer(site),Some(o.seq));
                 orders.publish(people,o);
             }
             Edit::Remove{key,pause}=>orders.remove(people,key,pause),
@@ -102,56 +128,81 @@ impl<'a> Change<'a>{
 
 impl Offers{
     #[cfg(test)]
-    pub(crate) fn corrupt_deadline(&mut self){self.book.until.clear();}
+    pub(crate) fn corrupt_deadline(&mut self){for shard in self.book.shards.iter_mut(){shard.book.until.clear();}}
 
     pub(crate) fn book(&self)->&OfferIndex{&self.book}
 
+    pub(crate) fn open(map:ShardMap)->Self{
+        Self{book:OfferIndex{shards:Shards::open(map),spread:vec![]},..Default::default()}
+    }
+    // 整片取走与放回，供按片推进时移交所有权。
+    #[allow(dead_code)]
+    pub(crate) fn take_shard(&mut self,s:ShardId)->ShardOffers{self.book.shards.take(s)}
+    #[allow(dead_code)]
+    pub(crate) fn restore_shard(&mut self,s:ShardId,shard:ShardOffers){self.book.shards.restore(s,shard);}
+
+    fn get_mut(&mut self,key:&str)->Option<&mut Offer>{self.book.shards.at_mut(*self.at.get(key)?).rows.get_mut(key)}
     fn publish(&mut self,people:&Population,o:Offer){
-        if let Some(root)=o.thread.as_ref().and_then(|k|self.rows.get_mut(k)).filter(|root|root.maker!=o.maker){
+        if let Some(root)=o.thread.as_ref().and_then(|k|self.get_mut(k)).filter(|root|root.maker!=o.maker){
             let speaker=people.id(&o.maker);
             let word=Word{speaker,began:o.start,qty:o.qty,want:o.want_qty,paused:false};
             if let Some(w)=root.words.iter_mut().find(|w|w.speaker==speaker){*w=word;}
             else{root.words.push(word);}
         }
-        self.book.add(people,&o,|key|&self.rows[key]);
-        self.rows.insert(o.id.clone(),o);
+        self.insert(people,o);
+    }
+    fn insert(&mut self,people:&Population,o:Offer){
+        let map=self.book.shards.map().clone();
+        let s=map.of(&o.place);
+        self.book.track(people,&o,|spread|spread.raise(s));
+        let shard=self.book.shards.at_mut(s);
+        shard.index(&map,people,&o);
+        self.at.insert(o.id.clone(),s);
+        shard.rows.insert(o.id.clone(),o);
     }
 
     fn remove(&mut self,people:&Population,key:&str,pause:bool){
-        let Some(o)=self.rows.remove(key) else{return};
-        self.book.remove(people,&o);
+        let Some(s)=self.at.remove(key) else{return};
+        let site=|o:&Offer|self.book.shards.map().site(&o.place);
+        let site=site(&self.book.shards.at(s).rows[key]);
+        let shard=self.book.shards.at_mut(s);
+        let o=shard.rows.remove(key).unwrap();
+        shard.book.remove(people,&o);
+        shard.revs.offer(site,o.public_pair());
+        self.book.track(people,&o,|spread|spread.lower(s));
         if pause{
             let maker=people.id(&o.maker);
-            if let Some(root)=o.thread.as_ref().and_then(|k|self.rows.get_mut(k)){
+            if let Some(root)=o.thread.as_ref().and_then(|k|self.get_mut(k)){
                 if let Some(last)=root.words.iter_mut().find(|w|w.speaker==maker){last.paused=true;}
             }
         }
     }
 
     // 此刻到期、将由 expire 撤下的单号。
-    pub(crate) fn lapsed(&self,now:i64)->impl Iterator<Item=&String>{self.book.until.range(..=now).flat_map(|(_,keys)|keys)}
+    pub(crate) fn lapsed(&self,now:i64)->impl Iterator<Item=&String>{
+        self.book.shards.iter().flat_map(move |s|s.book.until.range(..=now)).flat_map(|(_,keys)|keys)
+    }
     pub(crate) fn expire(&mut self,people:&Population,now:i64)->u64{
-        let mut expired=0;
-        while self.book.until.first_key_value().is_some_and(|(&time,_)|time<=now){
-            let (_,keys)=self.book.until.pop_first().unwrap();
-            expired+=keys.len() as u64;
-            for key in keys{self.remove(people,&key,false);}
-        }
-        expired
+        let gone:Vec<_>=self.lapsed(now).cloned().collect();
+        for key in &gone{self.remove(people,key,false);}
+        gone.len() as u64
     }
 
     fn extend(&mut self,key:&str,expiry:i64){
-        let o=self.rows.get_mut(key).unwrap();
-        let bucket=self.book.until.get_mut(&o.expires).unwrap();
+        let shard=self.book.shards.at_mut(self.at[key]);
+        let o=shard.rows.get_mut(key).unwrap();
+        let until=&mut shard.book.until;
+        let bucket=until.get_mut(&o.expires).unwrap();
         let tag=bucket.take(key).unwrap();
-        if bucket.is_empty(){self.book.until.remove(&o.expires);}
-        self.book.until.entry(expiry).or_default().insert(tag);
+        if bucket.is_empty(){until.remove(&o.expires);}
+        until.entry(expiry).or_default().insert(tag);
         o.expires=expiry;
     }
 
     pub(crate) fn restore(&mut self,c:&County,people:&Population,names:&[String],seq:u64,now:i64)->Result<(),Refusal>{
-        self.book=OfferIndex::default();
-        for (id,o) in &mut self.rows{
+        let old=std::mem::replace(self,Self::open(c.shard_map.clone()));
+        let mut rows:Vec<_>=old.book.shards.drain().flat_map(|s|s.rows).collect();
+        for (id,o) in &mut rows{
             if id!=&o.id||o.seq>seq||o.seq==0||*id!=format!("offer_{}",o.seq)||!o.valid_numbers()||o.give==o.want||!c.items.contains_key(&o.give)
                 ||!c.items.contains_key(&o.want)||people.find(&o.maker).is_none()
                 ||o.party.as_ref().is_some_and(|x|people.find(x).is_none())
@@ -163,9 +214,7 @@ impl Offers{
             o.restore_pair(c);
             o.publisher=Some(people.id(&o.maker));
         }
-        for o in self.rows.values(){
-            self.book.add(people,o,|key|&self.rows[key]);
-        }
+        for (_,o) in rows{self.insert(people,o);}
         Ok(())
     }
 
@@ -174,14 +223,19 @@ impl Offers{
         fn has<K:Ord>(map:&BTreeMap<K,BTreeSet<String>>,k:&K,id:&str)->bool{
             map.get(k).is_some_and(|set|set.contains(id))
         }
-        let b=&self.book;
+        let shards=&self.book.shards;
         let mut indexed=BTreeSet::new();
-        for id in b.pairs.values().flat_map(|pairs|pairs.values()).flatten(){
+        for id in shards.iter().flat_map(|s|s.book.pairs.values()).flat_map(|pairs|pairs.values()).flatten(){
             if !indexed.insert(id){return Err(format!("duplicate pair index entry {id}"));}
         }
         let mut replies=0;
         let mut public=0;
-        for (id,o) in &self.rows{
+        let mut spread=vec![];
+        for (id,o) in shards.iter().flat_map(|s|&s.rows){
+            let home=shards.map().of(&o.place);
+            if self.at.get(id)!=Some(&home)||!shards.at(home).rows.contains_key(id){return Err(format!("offer shard {id}"));}
+            let b=&shards.at(home).book;
+            track(&mut spread,people,o,|row:&mut Spread|row.raise(home));
             if o.id!=*id||o.seq==0||o.seq>seq||*id!=format!("offer_{}",o.seq)||o.expires<=now||!o.valid_numbers()
                 ||!c.items.contains_key(&o.give)||!c.items.contains_key(&o.want)
                 ||o.pair!=Some(GoodsPair::new(c,&o.give,&o.want)){
@@ -204,13 +258,13 @@ impl Offers{
             }
         }
         let mut entries=0;
-        for (place,pairs) in &b.pairs{
+        for (shard,(place,pairs)) in shards.iter().flat_map(|s|s.book.pairs.iter().map(move |row|(s,row))){
             if pairs.is_empty(){return Err("empty place pair index".into());}
             for ((give,want),ids) in pairs{
                 if ids.is_empty(){return Err("empty pair index bucket".into());}
                 let mut previous:Option<&Offer>=None;
                 for id in ids{
-                    let o=self.rows.get(id).ok_or_else(||format!("extra pair index entry {id}"))?;
+                    let o=shard.rows.get(id).ok_or_else(||format!("extra pair index entry {id}"))?;
                     if o.party.is_some(){return Err(format!("private pair index entry {id}"));}
                     let goods=o.goods();
                     if &o.place!=place||goods.give!=*give||goods.want!=*want{
@@ -229,65 +283,131 @@ impl Offers{
         }
         if entries!=public{return Err("extra pair index entries".into());}
         let n=self.len();
-        if b.sizes()!=[n,n,2*replies,replies,n]||b.place.values().chain(b.own.values()).chain(b.talk.values())
-            .chain(b.hearing.values()).chain(b.until.values()).any(BTreeSet::is_empty){
+        if self.book.sizes()!=[n,n,2*replies,replies,n]||shards.iter().map(|s|&s.book).any(|b|b.place.values().chain(b.own.values()).chain(b.talk.values())
+            .chain(b.hearing.values()).chain(b.until.values()).any(BTreeSet::is_empty)){
             return Err("extra offer index entries".into());
+        }
+        if (0..spread.len().max(self.book.spread.len())).any(|i|spread.get(i).unwrap_or(&NOWHERE)!=self.book.spread.get(i).unwrap_or(&NOWHERE)){
+            return Err("offer spread".into());
         }
         Ok(())
     }
 
-    pub fn len(&self)->usize{self.rows.len()}
-    pub fn is_empty(&self)->bool{self.rows.is_empty()}
-    pub fn get(&self,k:&str)->Option<&Offer>{self.rows.get(k)}
+    pub fn len(&self)->usize{self.at.len()}
+    pub fn is_empty(&self)->bool{self.at.is_empty()}
+    pub fn get(&self,k:&str)->Option<&Offer>{self.book.shards.at(*self.at.get(k)?).rows.get(k)}
     pub fn keys(&self)->impl Iterator<Item=&String>{
-        let mut keys:Vec<_>=self.rows.keys().collect();
+        let mut keys:Vec<_>=self.at.keys().collect();
         keys.sort_unstable();
         keys.into_iter()
     }
     #[cfg(test)]
     pub fn values(&self)->impl Iterator<Item=&Offer>{
-        self.keys().map(|k|&self.rows[k])
+        self.keys().map(|k|&self[k])
     }
     #[cfg(test)]
-    pub fn contains_key(&self,k:&str)->bool{self.rows.contains_key(k)}
+    pub fn contains_key(&self,k:&str)->bool{self.at.contains_key(k)}
 }
 impl std::ops::Index<&str> for Offers{
     type Output=Offer;
-    fn index(&self,k:&str)->&Offer{&self.rows[k]}
+    fn index(&self,k:&str)->&Offer{&self.book.shards.at(self.at[k]).rows[k]}
 }
 impl Serialize for Offers{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
-        s.collect_map(self.keys().map(|k|(k,&self.rows[k])))
+        s.collect_map(self.keys().map(|k|(k,&self[k])))
     }
+}
+
+// 各片簿子合起来的只读视图。按地点问的直达一片，按人问的只看他有单子的那几片。
+#[derive(Default)]
+pub struct OfferIndex{shards:Shards<ShardOffers>,spread:Vec<Spread>}
+static NOWHERE:Spread=Spread::EMPTY;
+// 挂单人和谈话双方在这一片各添一行。
+fn track(spread:&mut Vec<Spread>,people:&Population,o:&Offer,change:impl Fn(&mut Spread)){
+    let mut at=|name:&str|{
+        let i=people.id(name).0;
+        if spread.len()<=i{spread.resize_with(i+1,Spread::default);}
+        change(&mut spread[i]);
+    };
+    at(&o.maker);
+    if let Some(to)=&o.party{at(&o.maker);at(to);}
+}
+impl OfferIndex{
+    fn track(&mut self,people:&Population,o:&Offer,change:impl Fn(&mut Spread)){track(&mut self.spread,people,o,change);}
+    fn at(&self,place:&str)->&ShardOffers{self.shards.at(self.shards.map().of(place))}
+    fn near(&self,who:Person)->impl Iterator<Item=&ShardOffers>{self.spread.get(who.0).unwrap_or(&NOWHERE).iter().map(|s|self.shards.at(s))}
+    fn owns(&self,who:Person)->bool{self.near(who).any(|s|s.book.own.contains_key(&who))}
+    // 本人最先该撤的一张。先撤自己挂的，再撤谈话中的，各按单号。
+    fn first_of(&self,who:Person)->Option<&String>{
+        self.near(who).filter_map(|s|s.book.own.get(&who)?.first()).min()
+            .or_else(||self.near(who).filter_map(|s|s.book.talk.get(&who)?.first()).min())
+    }
+
+    pub fn pair_offers(&self,place:&str,give:Good,want:Good)->&[String]{
+        self.at(place).book.pairs.get(place).and_then(|pairs|pairs.get(&(give,want))).map_or(&[],Vec::as_slice)
+    }
+
+    pub(crate) fn place_pairs(&self,place:&str)->impl Iterator<Item=(&(Good,Good),&[String])>{
+        self.at(place).book.pairs.get(place).into_iter().flat_map(|pairs|pairs.iter()).map(|(pair,ids)|(pair,ids.as_slice()))
+    }
+    pub(crate) fn sizes(&self)->[usize;5]{
+        self.shards.iter().fold([0;5],|mut sum,s|{
+            for (sum,n) in sum.iter_mut().zip(s.book.sizes()){*sum+=n;}
+            sum
+        })
+    }
+}
+#[cfg(test)]
+impl OfferIndex{
+    pub(crate) fn add<'a>(&mut self,people:&Population,o:&Offer,lookup:impl Fn(&str)->&'a Offer){
+        let s=self.shards.map().of(&o.place);
+        self.shards.at_mut(s).book.add(people,o,lookup);
+    }
+    fn whole(&self)->Listings{
+        fn join<K:Ord+Clone>(all:&mut BTreeMap<K,BTreeSet<String>>,rows:&BTreeMap<K,BTreeSet<String>>){
+            for (k,ids) in rows{all.entry(k.clone()).or_default().extend(ids.iter().cloned());}
+        }
+        self.shards.iter().fold(Listings::default(),|mut all,s|{
+            let b=&s.book;
+            join(&mut all.place,&b.place);join(&mut all.own,&b.own);join(&mut all.talk,&b.talk);
+            join(&mut all.hearing,&b.hearing);join(&mut all.until,&b.until);
+            all.pairs.extend(b.pairs.clone());
+            all
+        })
+    }
+    fn pairs(&self)->BTreeMap<String,BTreeMap<(Good,Good),Vec<String>>>{self.whole().pairs}
+    fn pairs_at(&mut self,place:&str)->&mut BTreeMap<String,BTreeMap<(Good,Good),Vec<String>>>{
+        let s=self.shards.map().of(place);
+        &mut self.shards.at_mut(s).book.pairs
+    }
+    pub(crate) fn revisions(&self,s:ShardId)->&SiteRevisions{&self.shards.at(s).revs}
+}
+#[cfg(test)]
+impl PartialEq for OfferIndex{fn eq(&self,other:&Self)->bool{self.whole()==other.whole()}}
+#[cfg(test)]
+impl std::fmt::Debug for OfferIndex{
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{self.whole().fmt(f)}
 }
 
 // 只保存未结单据的键。区域和谈话按单号，公开货对按价序，到期按时钟弹出。
 #[derive(Default,Debug,PartialEq)]
-pub struct OfferIndex{
+struct Listings{
     place:BTreeMap<String,BTreeSet<String>>,
     own:BTreeMap<Person,BTreeSet<String>>,
     talk:BTreeMap<Person,BTreeSet<String>>,
     hearing:BTreeMap<i64,BTreeSet<String>>,
     until:BTreeMap<i64,BTreeSet<String>>,
-    // 整个 book 已由 Offers 的 serde(skip) 排除；派生价序不进入存档。
+    // 派生价序不进入存档。
     pairs:BTreeMap<String,BTreeMap<(Good,Good),Vec<String>>>,
 }
 
-impl OfferIndex{
-    pub fn pair_offers(&self,place:&str,give:Good,want:Good)->&[String]{
-        self.pairs.get(place).and_then(|pairs|pairs.get(&(give,want))).map_or(&[],Vec::as_slice)
-    }
-
-    pub(crate) fn place_pairs(&self,place:&str)->impl Iterator<Item=(&(Good,Good),&[String])>{
-        self.pairs.get(place).into_iter().flat_map(|pairs|pairs.iter()).map(|(pair,ids)|(pair,ids.as_slice()))
-    }
-
-    pub(crate) fn sizes(&self)->[usize;5]{
+impl Listings{
+    fn sizes(&self)->[usize;5]{
         [self.place.values().map(BTreeSet::len).sum(),self.own.values().map(BTreeSet::len).sum(),
          self.talk.values().map(BTreeSet::len).sum(),self.hearing.values().map(BTreeSet::len).sum(),
          self.until.values().map(BTreeSet::len).sum()]
     }
-    pub(crate) fn add<'a>(&mut self,people:&Population,o:&Offer,lookup:impl Fn(&str)->&'a Offer){
+    fn add<'a>(&mut self,people:&Population,o:&Offer,lookup:impl Fn(&str)->&'a Offer){
         let maker=people.id(&o.maker);
         self.own.entry(maker).or_default().insert(o.id.clone());
         self.place.entry(o.place.clone()).or_default().insert(o.id.clone());
@@ -432,7 +552,7 @@ impl WorkerScratch{
     }
 }
 // 挂单与簿子由分片线程共读，核验缓存只能放在 WorkerScratch。混回来时，这里编不过。
-const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Offer>();assert_sync::<Offers>();};
+const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Offer>();assert_sync::<Offers>();assert_sync::<ShardOffers>();};
 fn extra_mass(c:&County,give:&str,qty:i64,take:&str,n:i64)->i128{
     let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
     mass(take)*i128::from(n)-mass(give)*i128::from(qty)
@@ -490,6 +610,7 @@ impl Offer{
     fn restore_pair(&mut self,c:&County){
         self.pair=Some(GoodsPair::new(c,&self.give,&self.want));
     }
+    fn public_pair(&self)->Option<(Good,Good)>{self.party.is_none().then(||(self.goods().give,self.goods().want))}
     pub fn goods(&self)->GoodsPair{self.pair.expect("indexed goods")}
     pub fn visible(&self,id:&str,site:&str,now:i64)->bool{
         self.shown_to(self.maker==id,id,site,now)
@@ -531,19 +652,19 @@ impl Quote<'_>{
 
 impl Game {
     pub fn posted(&self,who:Person)->impl Iterator<Item=&Offer>{
-        self.book().own.get(&who).into_iter().flatten().map(|k|&self.offers()[k])
+        Merged::of(self.book().near(who).map(move |s|s.of(s.book.own.get(&who)))).map(|(_,o)|o)
     }
     pub fn talks<'a>(&'a self,id:&str)->impl Iterator<Item=&'a Offer>+use<'a>{
-        self.book().talk.get(&self.actors().id(id)).into_iter().flatten().map(|k|&self.offers()[k])
+        let who=self.actors().id(id);
+        Merged::of(self.book().near(who).map(move |s|s.of(s.book.talk.get(&who)))).map(|(_,o)|o)
     }
     // nextHearing 是独立时钟。说话人离开或撤回时删索引，不能覆盖听者自己的闹钟。
     pub fn next_hearing(&self)->Option<i64>{
-        self.book().hearing.range(self.minute+1..).next().map(|(&at,_)|at)
+        self.book().shards.iter().filter_map(|s|s.book.hearing.range(self.minute+1..).next()).map(|(&at,_)|at).min()
     }
 
     pub fn audible(&self)->BTreeSet<Person>{
-        self.book().hearing.range(..=self.minute).flat_map(|(_,ids)|ids).filter_map(|key|{
-            let o=&self.offers()[key];
+        self.book().shards.iter().flat_map(|s|s.book.hearing.range(..=self.minute).flat_map(|(_,ids)|ids).map(|key|&s.rows[key])).filter_map(|o|{
             let to=self.actors().id(o.party.as_deref()?);
             (self.actors()[to].site()==&o.place&&self.actors()[&o.maker].site()==&o.place).then_some(to)
         }).collect()
@@ -554,10 +675,11 @@ impl Game {
     }
     fn conversing_elsewhere(&self,id:impl Whom,peer:&str)->bool{
         let id=id.whom(self.actors());
-        self.other_talk(self.book().talk.get(&id.i()),&id,peer)
+        self.other_talk(self.talking(id.i()),&id,peer)
     }
-    fn other_talk(&self,keys:Option<&BTreeSet<String>>,id:&str,peer:&str)->bool{
-        keys.into_iter().flatten().map(|k|&self.offers()[k]).any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
+    fn talking(&self,who:Person)->impl Iterator<Item=&Offer>{self.book().near(who).flat_map(move |s|s.of(s.book.talk.get(&who))).map(|(_,o)|o)}
+    fn other_talk<'a>(&self,mut talks:impl Iterator<Item=&'a Offer>,id:&str,peer:&str)->bool{
+        talks.any(|o|o.expires>self.minute&&o.party.as_deref().is_some_and(|to|
             (o.maker==id&&to!=peer)||(to==id&&o.maker!=peer)))
     }
     // 等待不占手。还价人与挂单人都必须当面、清醒且空闲，菜单和提交共用这一判断。
@@ -587,19 +709,21 @@ impl Game {
     }
     fn project_quotes<'a>(&'a self,terms:Option<(&'a County,&[(&'a String,&'a crate::ledger::Lot)])>,id:impl Whom,site:&str)->Vec<Quote<'a>>{
         let id=id.whom(self.actors());
-        let empty=BTreeSet::new();
-        let local=self.book().place.get(site).unwrap_or(&empty);
+        static EMPTY:BTreeSet<String>=BTreeSet::new();
         let me=id.i();
-        let mine=self.book().own.get(&me).unwrap_or(&empty);
-        if local.is_empty()&&mine.is_empty(){return Vec::new();}
-        let talks=&self.book().talk;
-        let incoming=talks.get(&me);
-        let waiting=incoming.is_some()&&self.waiting(&id).is_some();
-        let mut rows=Vec::with_capacity(local.len().max(mine.len()));
+        // 多半问的就是脚下，直接用本人的地点编号。
+        let a=&self.actors()[me];
+        let shard=if a.site()==site{self.book().shards.at(self.book().shards.map().at(a.location()))}else{self.book().at(site)};
+        let local=shard.book.place.get(site).unwrap_or(&EMPTY);
+        let mine=self.book().near(me).filter_map(|s|s.book.own.get(&me)).map(BTreeSet::len).sum::<usize>();
+        if local.is_empty()&&mine==0{return Vec::new();}
+        let incoming:Vec<_>=self.talking(me).collect();
+        let waiting=!incoming.is_empty()&&self.waiting(&id).is_some();
+        let mut rows=Vec::with_capacity(local.len().max(mine));
         // 一次感知按货种清点本人随身批次，报价与成交共用选批口径。
         let mut payment=None;
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
-        let here=mine.is_subset(local);
+        let here=mine==0||shard.book.own.get(&me).is_some_and(|own|own.len()==mine&&own.is_subset(local));
         let mut append=|o:&'a Offer|{
             let maker=o.publisher.expect("indexed offer");
             if !o.shown_to(maker==me,&id,site,self.minute){return;}
@@ -608,7 +732,7 @@ impl Game {
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
             let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
             let answerable=!waiting&&!busy&&face.is_ok()&&
-                !self.other_talk(incoming,&id,&o.maker)&&!self.other_talk(talks.get(&maker),&o.maker,&id);
+                !self.other_talk(incoming.iter().copied(),&id,&o.maker)&&!self.other_talk(self.talking(maker),&o.maker,&id);
             let mut reason=absent.or(busy.then_some("why_maker_busy"));
             let mut cannot=OnceCell::from(None);
             let mut payer=None;
@@ -634,8 +758,11 @@ impl Game {
                 replied:o.replied.or_else(||word.map(|w|(w.qty,w.want))),previous:o.previous,paused:word.is_some_and(|w|w.paused),
                 expires:o.expires,hear:o.hear,busy:reason.is_some(),answerable});
         };
-        if here{for k in local{append(&self.offers()[k]);}}
-        else{for k in local.union(mine){append(&self.offers()[k]);}}
+        if here{for k in local{append(&shard.rows[k]);}}
+        else{
+            let all:BTreeMap<_,_>=shard.of(Some(local)).chain(self.posted(me).map(|o|(&o.id,o))).collect();
+            for o in all.into_values(){append(o);}
+        }
         #[cfg(test)]
         lazy_payment_020::projected(&rows,site);
         rows
@@ -733,8 +860,11 @@ impl Game {
     pub fn standing<'a,W:Whom>(&'a self,c:&'a County,id:W,site:&str)->impl Iterator<Item=&'a Offer>+use<'a,W>{
         let id=id.whom(self.actors());
         let me=id.i();
-        let here=c.geo.by_name.get(site).map(|&i|c.geo.name(i));
-        self.book().place.get(site).into_iter().flatten().map(|k|&self.offers()[k]).filter(move |o|
+        let at=c.geo.by_name.get(site).copied();
+        let here=at.map(|i|c.geo.name(i));
+        let shards=&self.book().shards;
+        let shard=shards.at(at.map_or(ShardId(0),|i|shards.map().at(i)));
+        shard.of(shard.book.place.get(site)).map(|(_,o)|o).filter(move |o|
             o.party.is_none()&&o.publisher!=Some(me)&&o.expires>self.minute&&o.hear<=self.minute&&
             here.is_some_and(|site|self.actors()[o.publisher.expect("indexed offer")].visible_at(site))&&
             !self.actors()[o.publisher.expect("indexed offer")].busy()&&self.maker_side(c,o).is_ok())
@@ -788,7 +918,7 @@ impl Game {
         let id=id.whom(self.actors());
         self.expire();
         let i=id.i();
-        while let Some(key)=self.book().own.get(&i).or_else(||self.book().talk.get(&i)).and_then(|v|v.first()).cloned(){
+        while let Some(key)=self.book().first_of(i).cloned(){
             if self.metrics.flow{eprintln!("EXCHANGE {}",json!([self.minute,id,"offer.away",key]));}
             self.apply_listing(Change(Edit::Remove{key:&key,pause:true}));
             self.metrics.away+=1;
@@ -826,7 +956,7 @@ impl Game {
     pub(crate) fn reconcile_after(&mut self,c:&County,id:impl Whom,mut desired:Vec<(bool,Listing)>,next:Option<i64>,spoke:bool)->Result<(),Refusal>{
         let id=id.whom(self.actors());
         let actor=id.i();
-        if desired.is_empty()&&!self.book().own.contains_key(&actor){return Ok(());}
+        if desired.is_empty()&&!self.book().owns(actor){return Ok(());}
         let until=match next{Some(t)=>deadline(t,1)?,None=>deadline(self.minute,c.parameters.expiry)?};
         let hold=spoke||self.talks(&id).any(|o|o.party.as_deref()==Some(&id)&&o.hear<=self.minute);
         let mut changes=Vec::new();
@@ -1031,7 +1161,8 @@ impl Game {
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
         let give=lot.resource.clone();
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(&id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
-        let seq=self.offer_seq()+1;
+        let mut ids=*self.ledger().ids();
+        let seq=ids.offer(c.geo.by_name[&site]).ok_or(INVALID)?;
         let tag=format!("offer_{seq}");
         let offer=Offer{pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(id.i()),
             words:Vec::new(),seq,id:tag,place:site.clone(),maker:id.name().into(),from:key.to_owned(),give,qty,
@@ -1179,7 +1310,7 @@ mod price_ordered_021{
 
     fn restored(c:&County,g:&Game)->Offers{
         let mut offers:Offers=serde_json::from_slice(&serde_json::to_vec(g.offers()).unwrap()).unwrap();
-        assert!(offers.book.pairs.is_empty());
+        assert!(offers.book.pairs().is_empty());
         let names:Vec<_>=g.actors().ids().map(|i|g.actors().name(i).to_owned()).collect();
         offers.restore(c,g.actors(),&names,g.offer_seq(),g.minute).unwrap();
         offers
@@ -1195,18 +1326,18 @@ mod price_ordered_021{
         assert_eq!(g.book().pair_offers(&site,pair.give,pair.want),expected);
         assert!(!g.book().pair_offers(&site,pair.give,pair.want).contains(&private));
         assert!(g.book().pair_offers(&site,pair.give,pair.give).is_empty());
-        let index_before=g.book().pairs.clone();
+        let index_before=g.book().pairs().clone();
         let bytes=serde_json::to_vec(&g).unwrap();
         for _ in 0..2{assert_eq!(g.book().pair_offers(&site,pair.give,pair.want),expected);}
         assert_eq!(serde_json::to_vec(&g).unwrap(),bytes,"query must be read only");
         g.change_listing(&c,&maker,&ids[0],Some(g.offers()[ids[0].as_str()].expires+1)).unwrap();
-        assert_eq!(g.book().pairs,index_before);
+        assert_eq!(g.book().pairs(),index_before);
         g.verify_invariants(&c).unwrap();
         let saved=serde_json::to_vec(&g).unwrap();
         let mut loaded:Game=serde_json::from_slice(&saved).unwrap();
-        assert!(loaded.book().pairs.is_empty());
+        assert!(loaded.book().pairs().is_empty());
         loaded.restore_indexes(&c).unwrap();
-        assert_eq!(loaded.book().pairs,index_before);
+        assert_eq!(loaded.book().pairs(),index_before);
         assert_eq!(serde_json::to_vec(&loaded).unwrap(),saved);
         loaded.verify_invariants(&c).unwrap();
         let mut offers=restored(&c,&g);
@@ -1215,10 +1346,10 @@ mod price_ordered_021{
             assert!(!offers.book.pair_offers(&site,pair.give,pair.want).contains(id));
             offers.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap();
         }
-        assert!(!offers.book.pairs.get(site.as_str()).is_some_and(|pairs|pairs.contains_key(&key)),"last removal clears bucket");
+        assert!(!offers.book.pairs().get(site.as_str()).is_some_and(|pairs|pairs.contains_key(&key)),"last removal clears bucket");
         let remaining=offers.len() as u64;
         assert_eq!(offers.expire(g.actors(),MAX_SAFE),remaining);
-        assert!(offers.book.pairs.is_empty());
+        assert!(offers.book.pairs().is_empty());
     }
 
     // 核验缓存按单号另存，单子撤下、到期或读档后必须一并清掉，否则只增不减。
@@ -1260,8 +1391,8 @@ mod price_ordered_021{
     fn independent_pair_verify_rejects_empty_place_bucket(){
         let (c,g,_,_)=fixture();
         let mut offers=restored(&c,&g);
-        let place=c.places.keys().find(|p|!offers.book.pairs.contains_key(p.as_str())).unwrap();
-        assert!(offers.book.pairs.insert(place.clone(),BTreeMap::new()).is_none());
+        let place=c.places.keys().find(|p|!offers.book.pairs().contains_key(p.as_str())).unwrap();
+        assert!(offers.book.pairs_at(place).insert(place.clone(),BTreeMap::new()).is_none());
         assert_eq!(offers.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),"empty place pair index");
     }
 
@@ -1272,16 +1403,16 @@ mod price_ordered_021{
         let place=o.place.clone();let key=(pair.give,pair.want);
         let mut extra=restored(&c,&g);
         extra.remove(g.actors(),&ids[0],true);
-        extra.book.pairs.get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().push(ids[0].clone());
+        extra.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().push(ids[0].clone());
         assert_eq!(extra.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("extra pair index entry {}",ids[0]));
         let mut reversed=restored(&c,&g);
-        reversed.book.pairs.get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().swap(0,1);
+        reversed.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().swap(0,1);
         assert_eq!(reversed.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("pair index order {}",ids[1]));
         let mut leaked=restored(&c,&g);
-        leaked.book.pairs.get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().push(private.clone());
+        leaked.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().push(private.clone());
         assert_eq!(leaked.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("private pair index entry {private}"));
         let mut missing=restored(&c,&g);
-        missing.book.pairs.get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().retain(|id|id!=&ids[0]);
+        missing.book.pairs_at(&place).get_mut(place.as_str()).unwrap().get_mut(&key).unwrap().retain(|id|id!=&ids[0]);
         assert_eq!(missing.verify(&c,g.actors(),g.offer_seq(),g.minute).unwrap_err(),format!("pair index missing {}",ids[0]));
     }
 }
