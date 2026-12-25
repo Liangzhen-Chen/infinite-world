@@ -5,12 +5,12 @@ use std::borrow::Cow;
 impl crate::view::SubjectiveView<'_>{
     // 求购、留用、碎裂记缺和补足销账都按同一个知情范围清点。
     pub(crate) fn inventory(&self,c:&County,kin:&[std::borrow::Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
-        Self::count_inventory(c,self.minute,&self.lots,&self.recalled,&mut add);
+        Self::count_inventory(c,self.minute,&self.lots,&self.recalled,&self.body,kin,&mut add);
         for k in kin{for &(g,q) in &k.carried{add(g,q);}}
     }
 
     pub(crate) fn count_inventory(c:&County,now:i64,lots:&[(&String,&crate::ledger::Lot)],
-        recalled:&[(&str,&crate::game::Observation)],mut add:impl FnMut(Good,i128)){
+        recalled:&[(&str,&crate::game::Observation)],body:&Body,kin:&[Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
         for (_,l) in lots{
             if let Some(g)=l.good{add(g,l.qty);}
         }
@@ -20,7 +20,25 @@ impl crate::view::SubjectiveView<'_>{
                     if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
                 }
             }
-            for &(g,q) in &o.household{add(g,q);}
+            Self::pantry_left(c,now,o,body,kin,&mut add);
+        }
+    }
+
+    // 离家后家人照常吃用。记得的家仓按上次亲见至今的时长扣掉他们的日耗，扣完为止，只扣吃完的整件。
+    // 一件货能补几种需要时，按剩得最多的那种算。补不了任何需要的货原样记着。
+    pub(crate) fn pantry_left(c:&County,now:i64,o:&crate::game::Observation,body:&Body,kin:&[Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
+        let mut rows=o.household.clone();
+        merge(&mut rows);
+        let table=c.products.supply.get(&body.species).map_or(&[][..],Vec::as_slice);
+        let used:Vec<_>=body.needs.iter().enumerate().filter_map(|(i,n)|{
+            let daily=kin.iter().map(|k|i128::from(k.courses[i].daily())).sum::<i128>();
+            let (_,units)=table.iter().find(|(id,_)|daily>0&&*id==n.id)?;
+            let held=rows.iter().map(|&(g,q)|i128::from(units[g.0])*q).sum::<i128>();
+            Some((units,held,held.min(daily*i128::from(now-o.minute)/i128::from(c.day))))
+        }).collect();
+        for (g,q) in rows{
+            let gone=used.iter().filter(|(units,..)|units[g.0]>0).map(|&(_,held,eaten)|if held>0{q*eaten/held}else{0}).min();
+            add(g,q-gone.unwrap_or(0));
         }
     }
 
@@ -49,6 +67,16 @@ impl crate::view::SubjectiveView<'_>{
         }).map(|(name,_)|name).min();
         (stocked,hit)
     }
+}
+
+// 同一种货的几批合成一行，按货种编号升序。
+pub(crate) fn merge(rows:&mut Vec<(Good,i128)>){
+    rows.sort_unstable_by_key(|(g,_)|*g);
+    rows.dedup_by(|b,a|{
+        if b.0!=a.0{return false;}
+        a.1+=b.1;
+        true
+    });
 }
 
 #[derive(Serialize,Clone,Copy,Default,serde::Deserialize,PartialEq)]
@@ -88,6 +116,10 @@ impl Deal{
 #[derive(Clone,Copy,Default,Serialize,serde::Deserialize,PartialEq)]
 pub struct Reported{
     pub severity:i64,pub reserve:i64,pub awake:i64,pub felt:bool,
+}
+impl Reported{
+    // 每日耗量，单位与物品表的补给量相同，不随谁来听而变。
+    pub(crate) fn daily(&self)->i64{ratio(self.awake,self.reserve,UNIT)}
 }
 
 struct Current<'a>{row:&'a crate::body::Need,values:Reported,asleep:i64}
@@ -324,10 +356,12 @@ impl Game{
     // 销缺只用清单。与当面和离家报告共享同一来源，不重算家人的身体、出价与求购。
     pub(crate) fn known_inventory(&self,c:&County,id:&str,mut add:impl FnMut(Good,i128)){
         let (lots,recalled)=self.known_stores(c,id);
-        crate::view::SubjectiveView::count_inventory(c,self.minute,&lots,&recalled,&mut add);
         let me=self.actors().id(id);
         let present=self.housemates(me);
-        for r in self.heard_kin(c,me,&present){for &(g,q) in &r.carried{add(g,q);}}
+        // 有家人在眼前时本人就在家，家仓是亲见的，不靠记忆折减。
+        let kin:Vec<_>=self.heard_kin(c,me,&present).collect();
+        crate::view::SubjectiveView::count_inventory(c,self.minute,&lots,&recalled,&self.actors()[me].body,&kin,&mut add);
+        for r in &kin{for &(g,q) in &r.carried{add(g,q);}}
         for peer in present{self.report_stock(c,peer,&mut add);}
     }
 

@@ -94,6 +94,20 @@ impl World<'_>{
             Some(id.as_str())
         }).collect()
     }
+    // 商队按整份行装雇脚夫。席位上的人背不动，就由同一人群里的下一位应募者顶上，体格仍按人群分布抽取。
+    // 一直没有背得动的人时留下首位，由商路校验按原规则拒载。
+    fn recruit(&self,id:&str,seat:&Value,load:i128,growth:&Value,motion:&Value)->Value{
+        const APPLICANTS:usize=256;
+        let sp=text(&seat["species"]);
+        let mut trial:Growth=serde_json::from_value(growth.clone()).unwrap();
+        let moving=int(&motion[sp]["values"][0][0]);
+        let applicant=|n:usize|self.instantiate(&if n==0{id.to_owned()}else{format!("{id}|{n}")},seat,sp);
+        (0..APPLICANTS).map(applicant).find(|p|{
+            trial.people=vec![serde_json::from_value(self.profile(id,p,growth)).unwrap()];
+            let (_,capacity,_)=trial.rates(Some(0),self.at,None,self.scale,|_,_,_,_,_|{}).unwrap();
+            load<=i128::from(mul(capacity,moving))
+        }).unwrap_or_else(||applicant(0))
+    }
     pub fn population(&self,geo:&Geography,c:&Catalog,avatar:&str,species:&BTreeSet<&str>,actions:&Value)->Population{
         let playable=self.playable();
         let origins=self.origins();
@@ -129,9 +143,12 @@ impl World<'_>{
         let routes=list(self.get("economyLedger","externalMarkets"));
         let mut outsiders=Table::new();
         for route in routes{
+            let spec:crate::game::caravan::Route=serde_json::from_value(route.clone()).expect("external market");
+            let load:i128=spec.loadout().expect("cargo quantity").iter()
+                .map(|(name,&n)|i128::from(int(&c.items[name]["mass"]))*i128::from(n)).sum();
             for passenger in list(&route["party"]){
                 let id=text(&passenger["id"]);
-                let p=self.instantiate(id,passenger,text(&passenger["species"]));
+                let p=self.recruit(id,passenger,load,&growth,&motion);
                 assert!(self.table("person").get(id).is_none()&&id!=avatar&&self.adult(&p));
                 assert!(outsiders.insert(id.to_owned(),p).is_none(),"duplicate traveller");
             }
@@ -284,6 +301,7 @@ impl World<'_>{
         }
         for (unit,stock) in reserve{book.reserve(self,&unit,text(&unissued["residentLot"]),stock);}
         let mut visitors=json!({});
+        let mut rations=Table::<(&str,Stock)>::new();
         for (k,route) in routes.iter().enumerate(){
             let node=text(&route["node"]);
             assert!(self.table("org").get(node).is_none()&&self.table("person").get(node).is_none()&&book.lots.iter().all(|l|l["owner"]!=node));
@@ -303,10 +321,21 @@ impl World<'_>{
                 let p=&outsiders[id];
                 let sp=text(&p["species"]);
                 let i=people.len()+outsiders.keys().position(|key|key==id).unwrap();
-                let (body,_,_)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+                let (body,rates,_)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+                rations.insert(id.to_owned(),(sp,rates));
                 usage["stems"][id]=json!(self.stem(id));
                 visitors[id]=json!({"profile":profiles[i],"route":k,"place":gate,"pos":land(self.seed,id,self.at,&geo.places[gate]),"body":body,
                     "market":market,"known":[gate,dest,market],"wants":[],"memory":{},"buffer":self.buffer(p),"since":self.at});
+            }
+        }
+        // 外埠每路按一户村民计开局余粮，与县内农户同一条天数和日需口径。
+        for route in routes{
+            let home=&route["settlement"];
+            let holder=text(&home["household"]);
+            assert!(self.table("org").get(holder).is_none()&&self.table("person").get(holder).is_none()&&book.lots.iter().all(|l|l["owner"]!=holder));
+            let members:Vec<_>=list(&route["party"]).iter().map(|v|{let (sp,rates)=&rations[text(&v["id"])];(*sp,rates)}).collect();
+            for (res,n) in self.stores(c,holder,home["orgKind"].as_str(),&members,false){
+                book.grant(self,holder,&outfit["purpose"],&res,n,None,None);
             }
         }
         usage["aged"]=Value::Object(std::mem::take(&mut book.aged));

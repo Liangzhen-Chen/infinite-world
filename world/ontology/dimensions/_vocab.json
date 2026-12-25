@@ -2062,6 +2062,10 @@
      "material": "mat_potter_clay",
      "matter": "matter_solid"
     },
+    "res_mat_halite": {
+     "material": "mat_halite",
+     "matter": "matter_solid"
+    },
     "res_mat_oak": {
      "material": "mat_oak",
      "matter": "matter_solid"

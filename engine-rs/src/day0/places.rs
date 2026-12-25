@@ -40,6 +40,7 @@ impl World<'_>{
             let spec=&plant["byMaterial"][stock];
             let kg=val(&self.table("item")[text(&catalog.items[&pair.product]["item"])]["massKg"]);
             let cap=(val(&source["targetAreaM2"])/10000.*val(&spec["yieldKgPerHa"])/(pair.count as f64*kg)).floor() as i64;
+            assert!(cap>0,"crop plot below one stock unit {source}");
             let floor=int(&spec["activeMinGdd"])*1000;
             plot["cap"]=json!(cap);
             plot["crop"]=json!({"floor":floor,"ripe":int(&spec["maturityGdd"])*1000});
@@ -61,6 +62,22 @@ impl World<'_>{
             plot["initial"]=json!({"rem":"0"});
         }
         Some(plot)
+    }
+    // 一处存量单元在一种取法下的取用行与地块。县内地点与外埠聚落共用。
+    fn deposit(&self,kind:&str,spec:&Value,unit:(&str,&Value),scheme:&Value,catalog:&Catalog,facility:bool,owners:&[&str])->Option<(Value,Option<Value>)>{
+        let (id,row)=unit;
+        let stock=row[text(&spec["unitField"])].as_str()?;
+        let pair=catalog.pairs.get(stock)?;
+        let vessel=self.vocab("matter")[text(&spec["matter"])]["needsContainer"]==true;
+        if vessel&&!facility{return None;}
+        let field=spec["amountField"].as_str().or_else(||vessel.then(||text(&self.get("economyLedger","stockOpening")["amountDimension"])));
+        let amount=field.map_or(0,|key|{
+            let unit_from=text(&self.dims["place"]["dimensions"][key]["unit"]);
+            ratio(int(&row[key]),self.si(unit_from),self.si(&pair.unit))
+        });
+        let plot=self.growth_plot(kind,stock,row,scheme,catalog,amount);
+        Some((json!({"unit":id,"kind":kind,"owners":owners,"facility":facility,"stock":stock,
+            "product":pair.product,"vessel":vessel,"qty":(amount*pair.count).to_string()}),plot))
     }
     pub fn geography(&self,bake:&Value,biomes:&Value,catalog:&Catalog,avatar:&str)->Geography{
         let p=self.table("place");
@@ -116,20 +133,11 @@ impl World<'_>{
             let access=r["accessStock"].as_str();
             let unit=access.unwrap_or(id);
             let mut products=vec![];
-            for (kind,spec) in obj(self.vocab("stock_kind")){
-                let Some(stock)=p[unit][text(&spec["unitField"])].as_str() else{continue};
-                let Some(pair)=catalog.pairs.get(stock) else{continue};
-                let vessel=self.vocab("matter")[text(&spec["matter"])]["needsContainer"]==true;
-                if access.is_none()&&(vessel||!self.has(id,"roleTract")){continue;}
-                let field=spec["amountField"].as_str().or_else(||vessel.then(||text(&self.get("economyLedger","stockOpening")["amountDimension"])));
-                let amount=field.map_or(0,|key|{
-                    let unit_from=text(&self.dims["place"]["dimensions"][key]["unit"]);
-                    ratio(int(&p[unit][key]),self.si(unit_from),self.si(&pair.unit))
-                });
-                if let Some(plot)=self.growth_plot(kind,stock,&p[unit],&local["seasonScheme"],catalog,amount){plots[unit]=plot;}
-                let owners:Vec<_>=governor(unit).filter(|_|restricted).map(|s|&orgs[s]).into_iter().collect();
-                products.push(json!({"unit":unit,"kind":kind,"owners":owners,"facility":access.is_some(),"stock":stock,
-                    "product":pair.product,"vessel":vessel,"qty":(amount*pair.count).to_string()}));
+            let owners:Vec<_>=governor(unit).filter(|_|restricted).map(|s|orgs[s].as_str()).into_iter().collect();
+            for (kind,spec) in obj(self.vocab("stock_kind")).iter().filter(|_|access.is_some()||self.has(id,"roleTract")){
+                let Some((row,plot))=self.deposit(kind,spec,(unit,&p[unit]),&local["seasonScheme"],catalog,access.is_some(),&owners) else{continue};
+                if let Some(plot)=plot{plots[unit]=plot;}
+                products.push(row);
             }
             products.sort_by(|a,b|text(&a["stock"]).cmp(text(&b["stock"])));
             if !products.is_empty(){sources[id]=json!(products);}
@@ -191,8 +199,14 @@ impl World<'_>{
             terrain.push(json!({"w":w,"x":rx*side,"y":ry*side,"z":h as f64/self.scale as f64,
                 "owner":owner,"class":class.map(|p|p.0),"wet":wet,"cover":cover,"origin":p[owner]["originSite"]}));
             if let Some(place)=places.get_mut(owner){
-                let z=grid.ground([x,y]);
-                if !footprints.contains_key(&[x,y,z]){
+                // 格心地面被建筑占住时，落到同格内离格心最近、上下都没有建筑的空地。井台与地面是否同层随地形起伏而变。
+                let open=if footprints.contains_key(&[x,y,grid.ground([x,y])]){
+                    (0..side*side).map(|k|[rx*side+k%side,ry*side+k/side])
+                        .filter(|&[a,b]|footprints.range([a,b,i64::MIN]..=[a,b,i64::MAX]).next().is_none())
+                        .min_by_key(|&[a,b]|((a-x).pow(2)+(b-y).pow(2),b,a))
+                }else{Some([x,y])};
+                if let Some([x,y])=open{
+                    let z=grid.ground([x,y]);
                     place["targets"].as_array_mut().unwrap().push(json!([{"w":w,"x":x,"y":y,"z":z,"coarse":true},format!("[{w},{rx},{ry}]")]));
                 }
                 if class.is_some()&&!wet{place["dry"].as_array_mut().unwrap().push(json!([w,rx,ry]));}
@@ -204,6 +218,31 @@ impl World<'_>{
                 bounds.insert(["x","y"].map(|key|int(&place["anchor"][key]).div_euclid(side)));
             }
             if homes.values().any(|v|v.contains(id)){place["landing"]=land(self.seed,avatar,self.at,place);}
+        }
+        // 外埠聚落的取用点不进县内路网、名册和视野，只借口岸所在格的季节。没有落脚格，谁也走不到。
+        for route in list(self.get("economyLedger","externalMarkets")){
+            let gate=text(&route["gate"]);
+            let local=&p[self.chain(gate).into_iter().find(|&v|p[v]["seasonScheme"].is_string()).expect("missing climate")];
+            for plot in list(&route["settlement"]["plots"]){
+                let id=text(&plot["id"]);
+                assert!(p.get(id).is_none()&&places.get(id).is_none(),"duplicate outpost {id}");
+                let mut row=plot.clone();
+                row["parent"]=json!(gate);
+                let mut products=vec![];
+                for (kind,spec) in obj(self.vocab("stock_kind")){
+                    let vessel=self.vocab("matter")[text(&spec["matter"])]["needsContainer"]==true;
+                    let Some((source,plot))=self.deposit(kind,spec,(id,&row),&local["seasonScheme"],catalog,vessel,&[text(&route["node"])]) else{continue};
+                    if let Some(plot)=plot{
+                        plots[id]=plot;
+                        phases[id]=json!({"known":true,"gaps":[],"value":local["phaseOffset"]});
+                    }
+                    products.push(source);
+                }
+                assert!(!products.is_empty(),"empty outpost {id}");
+                sources[id]=json!(products);
+                places[id]=json!({"chain":[id],"town":null,"points":[id],"landmark":false,"facility":null,"tools":[],"cell":null,
+                    "scheme":local["seasonScheme"],"anchor":null,"landing":null,"structure":null,"cells":[],"targets":[],"dry":[],"blocked":[]});
+            }
         }
         let [left,bottom]=[0,1].map(|i|bounds.iter().map(|p|p[i]).min().unwrap());
         let [right,top]=[0,1].map(|i|bounds.iter().map(|p|p[i]).max().unwrap());
