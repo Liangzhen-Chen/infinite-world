@@ -38,6 +38,39 @@ impl Belief<'_>{
             .map_or(due,|t|due.min(now+t.max(1)))
     }
 
+    // 双方已当面，交割只差对方醒来的一刻。撑不到例行复核时把等候折短，
+    // 等完仍须够单程走到最近补给点；连这点余量都没有，仍照原时刻判为等不起。
+    fn handoff_at(&self,due:i64)->i64{
+        let now=self.view.minute;
+        let usual=self.revisit_at(due);
+        if self.affords(usual-now){return usual;}
+        // affords 按往返两倍计，单程因此折半。
+        let road=self.view.body.needs.iter().enumerate().filter(|(_,n)|n.lethal.is_some()&&n.awake>0).filter_map(|(i,_)|
+            self.trips.iter().filter(|t|!t.hidden&&self.known_at(t,i).is_some()).map(|t|t.minutes).min()).max().unwrap_or(0);
+        std::iter::successors(Some((usual-now)/2),|&dt|Some(dt/2)).take_while(|&dt|dt>0)
+            .find(|&dt|self.affords(dt.max((dt+road+1)/2))).map_or(usual,|dt|now+dt)
+    }
+
+    // 远道来到补给点，喝饱一肚子却仍觉得渴，就歇到胃里腾得出解渴的量再喝一次。
+    // 只在比回场后再跑一趟省时、且来得及返场时才歇，不带着渴意空跑。
+    fn refill(&self,c:&County,pos:&Cell,place:&str,due:i64)->Option<Step>{
+        let v=&self.view;
+        let now=v.minute;
+        let wait=v.body.needs.iter().filter(|n|n.lethal.is_some()&&n.feel.is_some_and(|f|n.severity>=f)).filter_map(|n|{
+            let item=v.here.iter().filter(|s|s.row.facility&&s.available>0).map(|s|&self.items[&s.row.product])
+                .find(|it|it.supply[&v.body.species].get(&n.id).is_some_and(|&q|q>0))?;
+            let piece=ratio(item.supply[&v.body.species][&n.id],UNIT,n.reserve);
+            if piece<=0{return None;}
+            let qty=ceiling(i128::from(n.severity-n.feel?+1),piece);
+            let room=(qty*item.volumes.values().sum::<i64>()).min(v.body.stomach);
+            let back=self.return_time(c,v.site,pos,place,0,0)?;
+            let drink=ceiling(i128::from(qty)*i128::from(item.mass),self.parameters.pace[item.volumes.keys().next()?]);
+            let last=(2*back).min(due-now-back-drink);
+            (1..last).find(|&t|v.body.room(now+t,&self.parameters.emptying)>=room)
+        }).min()?;
+        self.affords(wait).then_some(Step::Meet(now+wait))
+    }
+
     // 去交割地途中或等人期间，只绕行本人已知、能直接摄入且来得及回场的补给点。
     fn meeting_break(&self,c:&County,place:&str,due:i64)->Option<Step>{
         let v=&self.view;
@@ -56,9 +89,10 @@ impl Belief<'_>{
                 let Ok((back,_))=c.walk_in(self.cap.travel(),t.place,&t.landing,place,v.minute+t.minutes+time,v.speed) else{continue};
                 let cost=t.minutes+time+back.max(1);
                 if cost>=due-v.minute{continue;}
-                // 已返场且到第一档前仍来得及往返，先在交接点候场。急需、途中及到井后优先补给。
-                if v.site==place&&n.marks.first().is_some_and(|&m|n.severity<m)&&self.left(n)>cost&&self.affords(cost){
-                    wait_until=wait_until.min(v.minute+self.left(n)-cost);
+                // 已返场且未到第一档，先候场，到档再去补给。远处的补给点刚用过也赶不及在档前再往返，
+                // 不能一有感觉就走，否则双方总在路上错过。急需、途中及到井后优先补给。
+                if v.site==place&&n.marks.first().is_some_and(|&m|n.severity<m)&&self.affords(self.left(n)+cost){
+                    wait_until=wait_until.min(v.minute+self.left(n));
                     continue;
                 }
                 Choice::select(&mut best,gain.into(),i128::from(cost)*i128::from(self.left(n)),||{
@@ -214,15 +248,17 @@ impl Game{
                 let due=r.deadline_minute?;
                 if let Some(meal)=b.meal_before_return(Some((key,r.transfer_qty()))){return Some(meal);}
                 if v.site!=r.place{
+                    if let Some(step)=b.refill(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                     let (a,t)=trip(&r.place)?;
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
-                let retry=b.revisit_at(due);
                 if self.delivery_ready(c,&id,r).is_err(){
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
+                    let retry=b.revisit_at(due);
                     return b.affords(retry-v.minute).then_some(Step::Meet(retry));
                 }
+                let retry=b.handoff_at(due);
                 let mut s=Selection::default();
                 s.targets.insert("id".into(),r.id.clone());
                 s.lot=Some((id.name().to_owned(),(*key).clone()));
@@ -252,14 +288,16 @@ impl Game{
                     return (ready+back.max(1)<due).then_some(Step::Go(a,t));
                 }
                 if v.site!=r.place{
+                    if let Some(step)=b.refill(c,self.actors()[id].pos(),&r.place,due){return Some(step);}
                     let (a,t)=trip(&r.place)?;
                     return (v.minute+t<due).then_some(Step::Go(a,t));
                 }
                 let worker=&self.actors()[r.counterparty.as_deref()?];
-                if worker.site()!=&r.place||worker.away(){
+                let met=worker.site()==&r.place&&!worker.away();
+                if !met{
                     if let Some(step)=b.meeting_break(c,&r.place,due){return Some(step);}
                 }
-                let retry=b.revisit_at(due);
+                let retry=if met&&r.remaining==0{b.handoff_at(due)}else{b.revisit_at(due)};
                 return b.affords(retry-v.minute).then_some(Step::Meet(retry));
             }
             let due=r.expires_at_minute;
@@ -370,3 +408,5 @@ impl Game{
 
 #[cfg(test)]
 mod engine_hardening_013a;
+#[cfg(test)]
+mod obligation_1791;
