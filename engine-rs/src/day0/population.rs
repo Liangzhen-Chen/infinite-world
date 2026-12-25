@@ -284,6 +284,7 @@ impl World<'_>{
         }
         for (unit,stock) in reserve{book.reserve(self,&unit,text(&unissued["residentLot"]),stock);}
         let mut visitors=json!({});
+        let mut rations=Table::<(&str,Stock)>::new();
         for (k,route) in routes.iter().enumerate(){
             let node=text(&route["node"]);
             assert!(self.table("org").get(node).is_none()&&self.table("person").get(node).is_none()&&book.lots.iter().all(|l|l["owner"]!=node));
@@ -303,10 +304,21 @@ impl World<'_>{
                 let p=&outsiders[id];
                 let sp=text(&p["species"]);
                 let i=people.len()+outsiders.keys().position(|key|key==id).unwrap();
-                let (body,_,_)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+                let (body,rates,_)=self.anatomy(id,p,&g,i,&profiles[i],&motion[sp]);
+                rations.insert(id.to_owned(),(sp,rates));
                 usage["stems"][id]=json!(self.stem(id));
                 visitors[id]=json!({"profile":profiles[i],"route":k,"place":gate,"pos":land(self.seed,id,self.at,&geo.places[gate]),"body":body,
                     "market":market,"known":[gate,dest,market],"wants":[],"memory":{},"buffer":self.buffer(p),"since":self.at});
+            }
+        }
+        // 外埠每路按一户村民计开局余粮，与县内农户同一条天数和日需口径。
+        for route in routes{
+            let home=&route["settlement"];
+            let holder=text(&home["household"]);
+            assert!(self.table("org").get(holder).is_none()&&self.table("person").get(holder).is_none()&&book.lots.iter().all(|l|l["owner"]!=holder));
+            let members:Vec<_>=list(&route["party"]).iter().map(|v|{let (sp,rates)=&rations[text(&v["id"])];(*sp,rates)}).collect();
+            for (res,n) in self.stores(c,holder,home["orgKind"].as_str(),&members,false){
+                book.grant(self,holder,&outfit["purpose"],&res,n,None,None);
             }
         }
         usage["aged"]=Value::Object(std::mem::take(&mut book.aged));

@@ -1,7 +1,7 @@
 //! 过境节点与县内使用同一本实物账。铺开九省三十一郡后，用相邻县郡的仓户
-//! 代替开局外仓，过界交接、行脚、挂牌、约定与成交仍然走这里的接口。
+//! 代替开局外仓与外埠聚落，过界交接、行脚、挂牌、约定与成交仍然走这里的接口。
 use super::*;
-use crate::{ledger::Source,trade::Listing};
+use crate::{body::{ratio,UNIT},ledger::Source,trade::Listing};
 use serde::Deserialize;
 #[cfg(test)]
 mod baishi_town_013b;
@@ -9,8 +9,14 @@ mod baishi_town_013b;
 #[derive(Deserialize)]
 pub(crate) struct Member{pub(crate) id:String,wage:Option<String>}
 #[derive(Deserialize)]
+struct Plot{id:String}
+// 外埠最小聚落：队员这一户，以及只有他们用得到的井、田、盐坑。邻郡接通后换成当地村镇。
+#[derive(Deserialize)]
+struct Settlement{household:String,plots:Vec<Plot>}
+#[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) struct Route{
+    settlement:Settlement,
     node:String,gate:String,currency:String,pub(crate) journey_days:i64,recruit_share:[i64;2],
     warehouse:Table<i64>,equipment:Table<i64>,pub(crate) party:Vec<Member>,
     loads:Table<i64>,pub(crate) supply:Table<[i64;2]>,demand:Table<[i64;2]>,
@@ -43,7 +49,8 @@ impl County{
         let mut nodes=BTreeSet::new();
         for (i,r) in self.routes.iter().enumerate(){
             let [part,total]=r.recruit_share;
-            if part<=0||part>=total||!nodes.insert(&r.node)||self.visitors.contains_key(&r.node)||self.residents.contains_key(&r.node)
+            if part<=0||part>=total||!nodes.insert(&r.node)||!nodes.insert(&r.settlement.household)
+                ||r.settlement.plots.iter().any(|p|!self.sources.contains_key(&p.id))||self.visitors.contains_key(&r.node)||self.residents.contains_key(&r.node)
                 ||!self.places.contains_key(&r.gate)||r.journey_days<=0||r.equipment.contains_key(&r.currency)
                 ||!self.items.get(&r.currency).is_some_and(|it|it.medium)||r.party.is_empty()
                 ||r.party.iter().any(|p|self.visitors.get(&p.id).and_then(|v|v.route)!=Some(i))
@@ -85,6 +92,21 @@ impl County{
 pub(super) struct Visit{
     first:i64,entered:i64,departed:Option<i64>,
     hired:bool,trips:i64,imports:Table<i64>,exports:Table<i64>,
+    // 离境期间从外仓与家中余粮实耗的，以及从外埠地块收进来的。
+    #[serde(default,skip_serializing_if="Table::is_empty")]
+    eaten:Table<i64>,
+    #[serde(default,skip_serializing_if="Table::is_empty")]
+    gathered:Table<i64>,
+    // 离境时正睡着，这一觉该醒的时刻。零点结算只是记账，不把人叫醒。
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    rest:Option<i64>,
+}
+// 离境的人下一段时间做什么。
+enum Chore{
+    Eat{from:Source,resource:String,qty:i64},
+    Gather{leg:Leg,minutes:i64},
+    Sleep(i64),
+    Idle(i64),
 }
 impl Actor{
     pub(crate) fn departure(&self,c:&County)->Option<i64>{self.visit.as_ref().map(|v|v.entered+c.parameters.market.close_minute)}
@@ -234,7 +256,121 @@ impl Game{
         Ok(true)
     }
 
+    // 离境的人照样饿、渴、困。每日零点从上次结算处逐段推进到此刻，身体和账本都走县内那一套。
+    // 没有吃喝就照常亏空，跨过致死线按死亡登记，不再入境。
+    fn sojourn(&mut self,c:&County,id:&str,r:&Route)->Result<(),Refusal>{
+        let i=self.actors.id(id);
+        loop{
+            if self.actors[i].body.fatal(){return self.terminate(c,id).map(drop);}
+            let now=self.actors[i].settled;
+            let left=self.minute-now;
+            if left<=0{return Ok(());}
+            let rest=self.actors[i].visit.as_mut().ok_or(UNKNOWN)?.rest.take().map(|due|Chore::Sleep(due-now));
+            let (minutes,asleep)=match rest.map_or_else(||self.chore(c,id,r,now,left),Ok)?{
+                Chore::Eat{from,resource,qty}=>{
+                    let item=&c.items[&resource];
+                    let pace=item.volumes.keys().next().and_then(|k|c.parameters.pace.get(k)).ok_or(UNKNOWN)?;
+                    let stored=matches!(from,Source::Lot(..));
+                    self.post(c,&[Leg{from,resource:resource.clone(),qty:qty.into(),to:None}])?;
+                    let a=&mut self.actors[i];
+                    a.body.consume(now,qty,&item.supply[&a.body.species],item,&c.parameters.emptying);
+                    if stored{*a.visit.as_mut().ok_or(UNKNOWN)?.eaten.entry(resource).or_default()+=qty;}
+                    ((item.mass.checked_mul(qty).ok_or(UNKNOWN)?-1)/pace+1,false)
+                }
+                Chore::Gather{leg,minutes}=>{
+                    let (resource,qty)=(leg.resource.clone(),leg.qty as i64);
+                    self.post(c,&[leg])?;
+                    *self.actors[i].visit.as_mut().ok_or(UNKNOWN)?.gathered.entry(resource).or_default()+=qty;
+                    (minutes,false)
+                }
+                Chore::Sleep(minutes)=>(minutes,true),
+                Chore::Idle(minutes)=>(minutes,false),
+            };
+            let a=&mut self.actors[i];
+            a.project_body(c,now+minutes.clamp(1,left),asleep,true);
+            if asleep&&minutes>left{a.visit.as_mut().ok_or(UNKNOWN)?.rest=Some(now+minutes);}
+        }
+    }
+
+    // 有感先吃喝：先吃家里的，再用外仓里超出下一趟行装的，然后就着井喝。都没有就去地里取，
+    // 地里也没有才动行装。困了便睡，闲下来补下一趟行装的缺口。
+    fn chore(&self,c:&County,id:&str,r:&Route,now:i64,left:i64)->Result<Chore,Refusal>{
+        let b=&self.actors[id].body;
+        let emptying=&c.parameters.emptying;
+        let party=r.party.iter().filter(|m|self.actors.find(&m.id).is_none_or(|a|!a.lost)).count() as i128;
+        let load=r.loadout().ok_or(UNKNOWN)?;
+        let held=|good:&str|self.ledger.held(&r.node).filter(|(_,l)|l.resource==good).map(|(_,l)|l.qty).sum::<i128>();
+        let packed=|good:&str|load.get(good).map_or(0,|&n|i128::from(n)*party);
+        let mut pause=left.min(b.alarm(c.day,false,true).unwrap_or(left));
+        let mut felt:Vec<_>=b.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.feel.is_some_and(|f|n.severity>=f)).collect();
+        felt.sort_by_key(|&(i,n)|(-n.severity,i));
+        let room=b.room(now,emptying);
+        for &(index,n) in &felt{
+            let supply=|good:&str|c.items.get(good).and_then(|it|it.supply[&b.species].get(&n.id)).copied();
+            let mut choices=vec![];
+            for (tier,holder) in [(0,&r.settlement.household),(1,&r.node)]{
+                for (key,l) in self.ledger.held(holder).filter(|(_,l)|l.spendable&&supply(&l.resource).is_some()){
+                    let from=Source::Lot(holder.clone(),key.clone());
+                    if tier==1{
+                        choices.push((1,from.clone(),&l.resource,l.qty.min(held(&l.resource)-packed(&l.resource))));
+                        choices.push((3,from,&l.resource,l.qty));
+                    }else{choices.push((0,from,&l.resource,l.qty));}
+                }
+            }
+            let taps=||r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]).filter(|s|supply(&s.product).is_some());
+            for s in taps().filter(|s|s.facility){
+                choices.push((2,Source::Field(s.unit.clone(),s.stock.clone()),&s.product,self.ledger.reserves()[&s.unit][&s.stock]));
+            }
+            choices.retain(|(_,_,_,have)|*have>0);
+            // 手头只剩行装或什么都没有，先去地里取。取不到才往下动行装。
+            if choices.iter().all(|(tier,..)|*tier==3){
+                for s in taps(){
+                    if let Some(job)=self.gather(c,id,s,&r.settlement.household,i128::MAX,pause)?{return Ok(job);}
+                }
+            }
+            let meal=choices.iter().filter_map(|(tier,from,good,have)|{
+                let (qty,gain)=b.serving(index,&c.items[*good],*have,room)?;
+                Some(((*tier,-gain),from,*good,qty))
+            }).min_by_key(|(rank,..)|*rank);
+            if let Some((_,from,good,qty))=meal{return Ok(Chore::Eat{from:from.clone(),resource:good.clone(),qty});}
+            for (_,_,good,_) in &choices{
+                let piece=ratio(supply(good).ok_or(UNKNOWN)?,UNIT,n.reserve);
+                if let Some(t)=b.usable_in(index,piece,c.day,now,emptying){pause=pause.min(t);}
+            }
+        }
+        if felt.iter().any(|(_,n)|n.asleep<0){
+            if let Some(t)=b.sleep(c.day){return Ok(Chore::Sleep(t));}
+        }
+        for s in r.settlement.plots.iter().flat_map(|p|&c.sources[&p.id]){
+            let short=packed(&s.product)-held(&s.product);
+            if let Some(job)=self.gather(c,id,s,&r.node,short,pause)?{return Ok(job);}
+        }
+        Ok(Chore::Idle(pause))
+    }
+
+    // 一趟采收。工效取采收方法，一趟背得动多少看本人体能，水另受存处罐子的余量限制。
+    fn gather(&self,c:&County,id:&str,s:&crate::data::Source,to:&str,wanted:i128,span:i64)->Result<Option<Chore>,Refusal>{
+        let mut most=wanted.min(self.ledger.reserves()[&s.unit][&s.stock]);
+        if s.vessel{most=most.min(self.ledger.room(c,to,&s.product,None)?);}
+        if most<=0{return Ok(None);}
+        let a=&self.actors[id];
+        let mass=c.items[&s.product].mass;
+        most=a.motion(c,&a.body).unslowed(&c.parameters.speed,c.scale,0,mass,most);
+        let rate=c.parameters.methods.values().find(|m|m.kinds.contains(&s.kind)).ok_or(UNKNOWN)?.rate;
+        let made=|minutes:i64|i128::from(minutes)*i128::from(rate)/i128::from(mass);
+        let need=(most*i128::from(mass)+i128::from(rate)-1)/i128::from(rate);
+        let minutes=need.min(span.min(c.parameters.work_limit).into()) as i64;
+        let qty=most.min(made(minutes));
+        if qty<=0{return Ok(None);}
+        Ok(Some(Chore::Gather{minutes,leg:Leg{from:Source::Field(s.unit.clone(),s.stock.clone()),
+            resource:s.product.clone(),qty,to:Some((to.to_owned(),None))}}))
+    }
+
     pub(crate) fn crossings(&mut self,c:&County)->Result<(),Refusal>{
+        // 先让离境的人都过完昨天，再论谁今天入境。
+        for (id,t) in &c.visitors{
+            if self.actors.find(id).is_some_and(|a|!a.lost&&a.outside()){self.sojourn(c,id,&c.routes[t.route.ok_or(UNKNOWN)?])?;}
+        }
         let mut deferred=0;
         for (id,t) in &c.visitors{
             let r=&c.routes[t.route.ok_or(UNKNOWN)?];
@@ -254,7 +390,7 @@ impl Game{
             let existing=self.actors.find(id).is_some();
             let mut a=if existing{self.actors[id].clone()}else{
                 let mut a=Actor::from_entry(c,t)?;
-                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new()});
+                a.visit=Some(Visit{first:self.minute,entered:self.minute,departed:None,hired:false,trips:0,imports:Table::new(),exports:Table::new(),eaten:Table::new(),gathered:Table::new(),rest:None});
                 a
             };
             a.catch_up(c,self.minute);
@@ -263,6 +399,7 @@ impl Game{
             v.trips+=1;
             v.hired=false;
             v.departed=None;
+            v.rest=None;
             if !self.border(c,id,r,true,Some(ActorSpec{id:id.clone(),actor:a}))?{
                 if !existing{deferred+=1;}
                 continue;
@@ -332,8 +469,8 @@ impl Game{
             let i=self.actors.id(id);
             self.cancel_wake(i);
             let a=&mut self.actors[i];
+            a.project_body(c,now,false,true);
             a.visit.as_mut().unwrap().departed=Some(now);
-            a.anchor=None;
             self.leave(i);
             return Ok(());
         }
@@ -405,6 +542,7 @@ impl Game{
         if c.visitors.keys().any(|id|self.actors.find(id).is_some_and(|a|!a.visiting())){return Err("visitor identity".into());}
         for r in &c.routes{
             let mut remaining:Table<i128>=r.warehouse.iter().map(|(k,n)|(k.clone(),i128::from(*n))).collect();
+            for l in c.inventory.iter().filter(|l|l.owner==r.settlement.household){*remaining.entry(l.resource.clone()).or_default()+=l.qty;}
             let first=r.arrival(c,c.at);
             for m in &r.party{
                 let id=&m.id;
@@ -415,17 +553,18 @@ impl Game{
                     ||v.entered<v.first||v.entered>self.minute||v.trips<1
                     ||v.entered%(c.parameters.market.period_days*c.day)!=0||v.trips>1+(v.entered-v.first)/interval
                     ||(v.trips==1)!=(v.entered==v.first)
+                    ||v.rest.is_some_and(|due|v.departed.is_none()||due<=a.settled)
                     ||v.departed.is_some_and(|at|at<v.entered||at>self.minute||a.site()!=&r.gate
                         ||a.activity.is_some()||a.wake.is_some()||self.ledger.held(id).next().is_some()
                         ||self.posted(self.actors.id(id)).next().is_some()){return Err(format!("invalid crossing {id}"));}
-                for (table,sign) in [(&v.imports,-1),(&v.exports,1)]{
+                for (table,sign) in [(&v.imports,-1),(&v.exports,1),(&v.eaten,-1),(&v.gathered,1)]{
                     for (k,q) in table{
                         if *q<=0||!c.items.contains_key(k){return Err("invalid manifest".into());}
                         *remaining.entry(k.clone()).or_default()+=i128::from(*q)*sign;
                     }
                 }
             }
-            for l in self.ledger.carried(&r.node){*remaining.entry(l.resource.clone()).or_default()-=l.qty;}
+            for l in [&r.node,&r.settlement.household].into_iter().flat_map(|h|self.ledger.carried(h)){*remaining.entry(l.resource.clone()).or_default()-=l.qty;}
             if remaining.values().any(|n|*n!=0){return Err(format!("unbalanced node {}",r.node));}
         }
         Ok(())

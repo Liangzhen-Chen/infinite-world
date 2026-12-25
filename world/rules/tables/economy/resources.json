@@ -5400,6 +5400,25 @@
    "basis": "design_spec。陶土的有限堆：开局一次入账，没有补给，只会越取越少；其余各栏同水源行 res_mat_water。暂定·待试玩标定"
   },
   {
+   "key": "res_mat_halite",
+   "value": {
+    "counterpartRX": null,
+    "countsAsWealth": false,
+    "family": "resfam_stock",
+    "issuerBacked": false,
+    "onTerminate": "successor",
+    "salvageFraction": 0,
+    "sinks": ["sink_take"],
+    "sources": ["src_genesis"],
+    "transferable": "tr_free",
+    "unit": "stock_m3",
+    "unitOfAccount": false
+   },
+   "source": "总纲 §1.3.3；李白 12-24 裁定 A-101",
+   "grade": "designed",
+   "basis": "design_spec。岩盐的有限堆：开局一次入账，没有补给，只会越取越少；与 res_salt 成对取用。县内没有岩盐取用点，只有外埠聚落列出。其余各栏同陶土行 res_mat_potter_clay。暂定·待试玩标定"
+  },
+  {
    "key": "res_mat_oak",
    "value": {
     "counterpartRX": null,
@@ -7445,7 +7464,7 @@
     "onTerminate": "successor",
     "salvageFraction": 0,
     "sinks": ["sink_boundary", "sink_consume", "sink_decay", "sink_depart", "sink_loss", "sink_seized", "sink_transform"],
-    "sources": ["src_boundary", "src_genesis", "src_transform"],
+    "sources": ["src_boundary", "src_genesis", "src_take", "src_transform"],
     "transferable": "tr_free",
     "unit": "piece",
     "unitOfAccount": false

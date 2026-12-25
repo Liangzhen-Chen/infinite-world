@@ -780,7 +780,8 @@ impl Game {
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
         self.cancel_wake(self.actors.id(id));
         self.abandon(corpse);
-        self.leave(self.actors.id(id));
+        // 已离境的人不在场，没有占位可撤。
+        if !self.actors[id].outside(){self.leave(self.actors.id(id));}
         let a=self.actors.get_mut(id).unwrap();
         a.reshape=reshape;
         a.walk_fraction=None;
