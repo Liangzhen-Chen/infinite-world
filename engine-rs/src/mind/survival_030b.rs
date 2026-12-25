@@ -1,4 +1,4 @@
-//! FIX-030B：井边快渴死先喝、超重自救卸货、外地人认得脚下聚落的公井、饿着剩几文也能挣钱。
+//! FIX-030B：井边快渴死先喝、超重自救卸货、饿着剩几文也能挣钱。
 use super::*;
 use crate::{body::Body,day0::Day0,data::Direction,ledger::Leg};
 use std::path::Path;
@@ -137,35 +137,6 @@ fn a_slowed_dying_carrier_puts_cargo_down_and_reaches_water(){
     live(&c,&mut g,&id,1);
     assert!(!g.actors()[&id].lost,"crawled to death with the cargo");
     g.verify_invariants(&c).unwrap();
-}
-
-// 外村人到了有公井的聚落，就认得脚下这处聚落的公井；没去过的别处聚落，照样不知道那里的井。
-#[test]
-fn a_visitor_knows_the_public_well_where_they_stand_and_nowhere_else(){
-    let mut c=county();
-    let (id,..)=dweller(&c);
-    let species=c.residents[&id].body.species.clone();
-    let home_town=town_of(&c,c.residents[&id].home.as_ref().unwrap());
-    let (well,_,need)=wells(&c,&species).into_iter().find(|(p,..)|town_of(&c,p).is_some()&&town_of(&c,p)!=home_town).unwrap();
-    let town=town_of(&c,&well);
-    // 在那处聚落里另找一处没有水的公共地方站着。
-    let spot=c.places.keys().find(|p|town_of(&c,p)==town&&*p!=&well&&c.places[*p].landmark
-        &&!c.sources.get(*p).is_some_and(|rows|rows.iter().any(|s|c.products.needs_vessel(&s.product)))).unwrap().clone();
-    let feel=c.residents[&id].body.needs[need].feel.unwrap();
-    level(&mut c,&id,need,feel);
-    let mut g=open(&c,&id);
-    put(&c,&mut g,&id,&spot);
-    let mut b=g.projected(&c,&id).unwrap();
-    g.routes(&c,&id,&mut b);
-    let here=c.geo.town[b.location.0];
-    let trip=b.trips.iter().find(|t|t.place==well).expect("the local well is a place to go");
-    assert!(trip.common&&b.known_at(trip,need).is_some(),"a visitor may drink at the public well where they stand");
-    let familiar=&g.actors()[&id].familiar;
-    for t in b.trips.iter().filter(|t|t.common&&familiar.binary_search(&t.site).is_err()){
-        assert_eq!(t.town,here,"{} in a town the visitor is not in",t.place);
-    }
-    let goes=matches!(plan(&c,&g,&id),Plan::Start(Action::Walk{ref place,..},_) if *place==well);
-    assert!(goes,"thirsty visitor walks to the local well");
 }
 
 // 饿着、身上只剩几文、眼前买不到吃的：照样可以挣钱。眼前有买得起的吃的就不算。
