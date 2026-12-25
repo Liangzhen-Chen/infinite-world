@@ -18,7 +18,7 @@ for l in open(path,encoding='utf8',errors='replace'):
         d=re.search(r'day=(\d+) alive=(\d+)/.*trades=(\d+) market=(\d+).*mean_s=([\d.]+)',v)
         if d: r['alive'+d[1]]=int(d[2]);r['trades'+d[1]]=int(d[3]);r['mean'+d[1]]=float(d[5])
     elif l.startswith('test result'): r['result']=l.strip()[:60]
-r['soft']=dict(soft)
+r['soft']=dict(soft); r['state']=[json.loads(l[6:]) for l in open(path,encoding='utf8',errors='replace') if l.startswith('STATE ')]
 people=[d for d in deaths if d[2]]
 for end in(45,90,140):
     x=[d for d in people if d[0]<=end*D]

@@ -54,3 +54,26 @@ k=t.index('if day==15{assert!'); t=t[:k]+t[k:].replace('assert!(','soft!(')
 s=s[:i]+t
 s=s.replace('type PersonDays=','macro_rules! soft{($e:expr $(,$($t:tt)*)?)=>{if !$e{println!("SOFT line={} {}",line!(),stringify!($e));}}}\ntype PersonDays=',1)
 open(p,'w',encoding='utf8',newline='\n').write(s)
+# 各聚落的钱粮存量
+s=open(p,encoding='utf8').read()
+a='''        if matches!(day,10|30|45|90|140){
+            let mut census'''
+assert s.count(a)==1
+s=s.replace(a,'''        if day%15==0||day==140{
+            let mut rows=BTreeMap::<bool,[i128;7]>::new();
+            let mut kin=BTreeMap::<&String,Vec<&String>>::new();
+            for (id,h) in &houses{kin.entry(h).or_default().push(id);}
+            for (h,ids) in kin{
+                let town=c.places[&c.residents[ids[0]].place].town.as_deref()==Some("loc_bs");
+                let sum=|good:&str|std::iter::once(h).chain(ids.iter().copied().filter(|id|*id!=h)).flat_map(|k|g.ledger().held(k))
+                    .filter(|(_,l)|l.resource==good).map(|(_,l)|l.qty).sum::<i128>();
+                let alive=ids.iter().filter(|id|!g.actors()[id.as_str()].lost).count() as i128;
+                let (coin,oats)=(sum("res_coin_civic"),sum("res_oats"));
+                let r=rows.entry(town).or_default();
+                r[0]+=1;r[1]+=i128::from(alive>0);r[2]+=alive;r[3]+=coin;r[4]+=oats/1000;
+                if alive>0{r[5]+=i128::from(coin==0);r[6]+=i128::from(coin==0&&oats<alive*700);}
+            }
+            println!("STATE {}",json!([day,rows[&true],rows[&false]]));
+        }
+'''+a)
+open(p,'w',encoding='utf8',newline='\n').write(s)

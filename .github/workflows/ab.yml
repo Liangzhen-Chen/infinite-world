@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [base, fix]
-        seeds: ['0 1 2 3 4', '5 6 7 8 9']
+        side: [base, fix, rich, baserich, cheap, well, nofirst, norestock]
+        seeds: ['0 1 2 3 4 5 6 7']
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -24,8 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           cp -r .github/workflows ../tools
-          [ ${{ matrix.side }} = base ] && git checkout -q --detach $BASE || git checkout -q --detach $FIX
-          cd engine-rs; python3 ../../tools/probe030.py
+          [[ ${{ matrix.side }} = base* ]] && git checkout -q --detach $BASE || git checkout -q --detach $FIX
+          cd engine-rs; python3 ../../tools/probe030.py; python3 ../../tools/arm030.py ${{ matrix.side }}
           cargo build --release --locked & cargo test --release --locked --lib --no-run --target-dir target-test > ../build.log 2>&1 || { cat ../build.log; exit 1; }
           wait %1
           cd ..
@@ -44,61 +44,28 @@ jobs:
           set -euo pipefail
           mkdir proof
           bin="$PWD/engine-rs/$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' build.log)"; test -x "$bin"; export bin P="$PWD/proof" S=${{ matrix.side }} T="$PWD/../tools"
-          for k in 0 1; do for seed in ${{ matrix.seeds }}; do echo "$seed $k"; done; done |
+          for k in 0; do for seed in ${{ matrix.seeds }}; do echo "$seed $k"; done; done |
             xargs -P 4 -L1 bash -c 'cd ../w/$0/engine-rs; NUDGE=$1 "$bin" --nocapture --exact session::health::real_county_140_days > "$P/$0-$1.log" 2>"$P/$0-$1.err" || true; python3 "$T/sum030.py" $S $0 $1 "$P/$0-$1.log" "$P/$0-$1.err" > "$P/$0-$1.json"'
           cat proof/*.json > proof/rows.jsonl; rm proof/*.json proof/*.err; gzip proof/*.log; ls -l proof
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: {name: "${{ matrix.side }}-${{ strategy.job-index }}", path: proof/}
-  pace:
+  longtests:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - name: 同机交替测速
+      - name: 两条 140 天约单断言的完整输出
         run: |
           set -euo pipefail
-          cp -r .github/workflows ../tools
-          for side in base fix; do
-            [ $side = base ] && sha=$BASE || sha=$FIX
-            mkdir -p ../w/$side; git archive $sha engine-rs world | tar x -C ../w/$side
-            (cd ../w/$side/engine-rs; python3 ../../../tools/probe030.py; cargo test --release --locked --lib --no-run > ../build.log 2>&1 || { cat ../build.log; exit 1; }) &
-          done
-          wait %1; wait %2
-          cd ../w/base/engine-rs; cargo build --release --locked
-          for side in base fix; do (cd ../../$side/engine-rs; mkdir -p target; ../../base/engine-rs/target/release/county --day0 ../world target/day0 >/dev/null); done
-          for i in 1 2 3; do for side in base fix; do
-            (cd ../../$side/engine-rs; bin=$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' ../build.log); test -x "$bin"
-             NUDGE=0 "$bin" --nocapture --exact session::health::real_county_140_days > ../run.log 2>/dev/null || true
-             echo "$side $i $(grep -aE '^HEALTH day=(45|90|140)' ../run.log | grep -oE 'day=[0-9]+|alive=[0-9]+|mean_s=[0-9.]+' | tr '\n' ' ')")
-          done; done | tee $GITHUB_WORKSPACE/pace.txt
+          git checkout -q --detach $FIX; cd engine-rs
+          cargo build --release --locked; target/release/county --day0 ../world target/day0 >/dev/null
+          mkdir ../proof
+          cargo test --release --locked --lib --no-run
+          for t in game::obligation::quotes::residents_vary_payment_and_deadlines game::obligation::evidence::actual_recalled_sources_and_completed_deliveries; do
+            cargo test --release --locked --lib -- --nocapture --exact $t > ../proof/${t##*::}.log 2>&1 &
+          done; wait
+          cd ../proof; for f in *.log; do echo "== $f"; grep -anE 'panicked|^BREACH|assert|test result' -A3 $f | cut -c1-1500 | tail -60; done; gzip *.log
       - uses: actions/upload-artifact@v4
-        with: {name: pace, path: pace.txt}
-  suite:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - name: 原样全测
-        run: |
-          set -euo pipefail
-          git checkout -q --detach $FIX; cd engine-rs
-          cargo build --release --locked; target/release/county --day0 ../world target/day0 >/dev/null
-          cargo test --release --locked --no-fail-fast 2>&1 | grep -avE '^(EXTERNAL|test .* ok$)' | tail -400 | cut -c1-600
-  mutate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env: {CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '64', CARGO_PROFILE_RELEASE_OPT_LEVEL: '1', CARGO_PROFILE_RELEASE_INCREMENTAL: 'true'}
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - name: 逐项拆机制，单测须红
-        run: |
-          set -euo pipefail
-          cp -r .github/workflows ../tools
-          git checkout -q --detach $FIX; cd engine-rs
-          cargo build --release --locked; target/release/county --day0 ../world target/day0 >/dev/null
-          cargo test --release --locked --lib survival_030a:: 2>&1 | tail -12
-          python3 ../../tools/mutate030.py
+        with: {name: longtests, path: proof/}
