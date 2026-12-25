@@ -56,11 +56,12 @@ fn face_to_face_counter_and_settlement(){
     g.trade(&c,&a,"offer.post",&post).unwrap();
     let root=g.quotes(&b,g.actors()[&b].site()).iter().find(|o|!o.mine&&o.give==x).unwrap().id.to_owned();
     // 场景里每人的挂单 = 本地报价中挂单人是他的那些，按报价次序。期望值照这条定义直接从挂单簿数。
-    let scene=g.snapshot_as(&c,&opening,&json!({}),Some(&b));
+    // 乙不是控制席位，取不了整屏快照；这里照场景投影的同一串调用，从乙的视野投影在场的人。
     let v=g.perceive(&c,&b);
-    let people=scene["scene"]["people"].as_array().unwrap();
+    let listings=g.listings_here(&v);
+    let people:Vec<_>=g.visible_projections(v.id,v.site).map(|other|g.visible_person(&other,&listings)).collect();
     assert!(people.iter().any(|p|p["id"]==a.as_str()));
-    for p in people{
+    for p in &people{
         let who=p["id"].as_str().unwrap();
         let direct:Vec<_>=v.offers.iter().filter(|q|q.place==v.site&&g.offers().get(q.id).is_some_and(|o|o.maker==who))
             .map(|q|q.id.to_owned()).collect();
