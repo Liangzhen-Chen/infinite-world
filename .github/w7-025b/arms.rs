@@ -23,7 +23,7 @@ fn arms_025b(){
     let (mut sold,mut bought,mut resold,mut stall)=([0i64;2],0i64,[0i64;2],0usize);
     let mut buys=BTreeMap::<String,i64>::new();
     for day in 1..=140usize{
-        if day==2&&k>0{
+        if day==2&&k>0&&std::env::var("EV_SALT").is_ok(){
             let holders=c.residents.keys().filter_map(|id|g.ledger().held(id).find(|(_,l)|l.resource=="res_salt"&&l.spendable&&l.loose&&l.qty>1)
                 .map(|(key,_)|(id.clone(),key.clone()))).collect::<Vec<_>>();
             for (id,key) in holders.into_iter().skip(k-1).step_by(23){
@@ -31,7 +31,20 @@ fn arms_025b(){
             }
         }
         g.metrics=Default::default();
-        assert_eq!(g.step(c,c.day)["result"],"ok","day {day}");
+        // 集日拆成三段看开市时与开市一小时后的商队在做什么。
+        if g.actors().find("npc_road_luo").is_some()&&c.visitors.keys().any(|id|g.actors().find(id).is_some_and(|a|!a.outside())){
+            let open=c.parameters.market.open_minute;
+            let levels=c.visitors.keys().map(|id|{let b=g.actors()[id.as_str()].body_at(c,g.minute);b.needs.iter().map(|n|n.severity/1_000_000).collect::<Vec<_>>()}).collect::<Vec<_>>();
+            let doing=|g:&Game|c.visitors.keys().map(|id|{let a=&g.actors()[id.as_str()];
+                let act=json!(a.activity());let act=act["action"].as_str().map(str::to_owned).or_else(||act["action"].as_object().and_then(|o|o.keys().next().cloned())).unwrap_or("-".into());
+                format!("{}:{act}",u8::from(Some(a.site())==c.visitors[id].market.as_ref()))}).collect::<Vec<_>>();
+            assert_eq!(g.step(c,open)["result"],"ok");
+            let at_open=doing(g);
+            assert_eq!(g.step(c,60)["result"],"ok");
+            let early=g.metrics.sales.iter().filter(|v|c.visitors.contains_key(&v.0)&&v.2=="res_salt").map(|v|v.3).sum::<i64>();
+            println!("ARM_FAIR {}",json!({"k":k,"day":day,"levels":levels,"open":at_open,"later":doing(g),"early":early}));
+            assert_eq!(g.step(c,c.day-open-60)["result"],"ok");
+        }else{assert_eq!(g.step(c,c.day)["result"],"ok","day {day}");}
         for id in c.residents.keys(){
             let a=&g.actors()[id.as_str()];
             if a.lost{

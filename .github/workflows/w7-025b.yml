@@ -17,18 +17,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [a, b, d]
+        arm: [p, q]
         seed: [0, 7, 16, 18, 20]
         ks: [23]
-        include:
-          - {arm: c, seed: 0, ks: 3}
-          - {arm: c, seed: 7, ks: 3}
     steps:
       - uses: actions/checkout@v4
         with: {path: h}
       - uses: actions/checkout@v4
         with: {ref: "${{ matrix.arm == 'a' && env.A_SHA || env.B_SHA }}", path: w}
-      - name: 第二天起岔开的独立局
+      - name: 第二次入境时抖动身体的独立局
         run: |
           set -euo pipefail
           cat h/.github/w7-025b/arms.rs >> w/engine-rs/src/session/health.rs
