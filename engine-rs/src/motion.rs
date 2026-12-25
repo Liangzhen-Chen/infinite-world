@@ -1,6 +1,7 @@
 //! 负重在每次取用或出行时重新称量。路网只缓存距离，人物状态档与行囊均不进路线缓存。
-use crate::{body::{Body,Table,curve,ratio},data::County,game::Actor};
+use crate::{body::{ArousalPerceptionMod,Body,Table,curve,ratio,afflict},data::County,game::Actor};
 use serde::Deserialize;
+use std::borrow::Cow;
 
 #[derive(Deserialize)]
 struct Axis {
@@ -20,6 +21,10 @@ pub struct Profile {
     all_awake:bool,
     sleep_blocks:bool,
     blocking:Vec<usize>,
+    // 各读数列对应的能力序号、部位贡献（部位序号与权重）与上下限，供动态行与异体叠加。
+    caps:Vec<usize>,
+    shares:Vec<Vec<(usize,i64)>>,
+    bounds:Vec<[i64;2]>,
 }
 
 impl Profile {
@@ -36,6 +41,7 @@ impl Profile {
             && (0..=scale).contains(&self.awake_min)
             && self.values.iter().all(|row|self.consciousness<row.len())
             && self.all_awake==self.values.iter().all(|v|v[self.consciousness]>=self.awake_min)
+            && self.values.iter().all(|row|[self.caps.len(),self.shares.len(),self.bounds.len()]==[row.len();3])
             && self.skills.keys().eq(b.opening_factors.keys())
             && b.opening_factors.iter().all(|(k,&v)|v==self.factor(b,None,k,scale))
     }
@@ -54,12 +60,29 @@ impl Profile {
     }
 
     pub(crate) fn factor(&self,b:&Body,anchor:Option<&[i64]>,name:&str,scale:i64)->Option<i64>{
+        self.skill(self.readings(b,anchor),name,scale)
+    }
+    pub(crate) fn skill(&self,values:&[i64],name:&str,scale:i64)->Option<i64>{
         let terms=self.skills.get(name)?;
         if terms.is_empty(){return Some(scale);}
-        let values=self.readings(b,anchor);
         Some(terms.iter().map(|&(i,w)|ratio(values[i],w,scale)).sum::<i64>().max(self.floor))
     }
 }
+
+// 身体能力的唯一读数口。没有动态行也不是异体时就是现行查表，不复制。
+pub(crate) struct AbilityEvaluator;
+impl AbilityEvaluator{
+    pub(crate) fn evaluate<'a>(c:&'a County,b:&Body,anchor:Option<&[i64]>)->Cow<'a,[i64]>{
+        let p=&c.parameters.motion[&b.species];
+        let values=p.readings(b,anchor);
+        if b.is_plain(){return Cow::Borrowed(values);}
+        Cow::Owned(afflict::adjust(c,b,values,&p.caps,&p.shares,&p.bounds))
+    }
+}
+
+// 应激对感知与精细动作的削减。感知半径与视锥的读者随 S7-2b 接上，不进能力读数，也不进效用。
+#[allow(dead_code)]
+pub(crate) fn arousal(c:&County,b:&Body)->ArousalPerceptionMod{afflict::arousal(c,b)}
 
 // M-2 与 M-4 分别在最后一个能力因子处应用状态档。不能先将两项比例合并后取整。
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
@@ -85,6 +108,7 @@ impl Actor {
     // 只投影运动所需的数值，成长和亏空溢出仍调用身体的权威计算；不复制Body。
     pub(crate) fn effective_motion(&self,c:&County,now:i64)->Motion{
         if self.settled==now||self.lost||self.outside(){return self.motion(c,&self.body);}
+        if !self.body.is_plain(){return self.motion(c,&self.body_at(c,now));}
         let profile=&c.parameters.motion[&self.body.species];
         let mut capacity=self.body.capacity;
         let values=if let Some((_,levels))=&self.anchor{
@@ -123,10 +147,12 @@ impl Actor {
         let committed=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());
         let level=|i:usize|committed.map_or(self.body.needs[i].severity,|v|v[i]);
         if p.blocking.iter().any(|&i|level(i)>0){return Some("why_unconscious");}
-        if p.all_awake||p.readings(&self.body,committed)[p.consciousness]>=p.awake_min{return None;}
+        if afflict::incapacitated(c,&self.body){return Some("why_unconscious");}
+        let awake=|levels|AbilityEvaluator::evaluate(c,&self.body,levels)[p.consciousness]>=p.awake_min;
+        if p.all_awake&&self.body.is_plain()||awake(committed){return None;}
         // 只在清掉可由睡眠恢复的亏空即可过线时，才允许当事人主动歇息。
         let rested:Vec<_>=self.body.needs.iter().enumerate().map(|(i,n)|if n.asleep<0{0}else{level(i)}).collect();
-        Some(if p.readings(&self.body,Some(&rested))[p.consciousness]>=p.awake_min{"why_exhausted"}else{"why_unconscious"})
+        Some(if awake(Some(&rested)){"why_exhausted"}else{"why_unconscious"})
     }
 
     // statusStageModifiers 读取已经写回的状态实例。两拍之间 needCourses 预判的
@@ -142,9 +168,7 @@ impl Actor {
 
 impl Body {
     pub fn motion(&self,c:&County,anchor:Option<&[i64]>)->Motion{
-        let profile=&c.parameters.motion[&self.species];
-        let values=profile.readings(self,anchor);
-        Motion::from_readings(self.capacity,self.speed,values,c.scale)
+        Motion::from_readings(self.capacity,self.speed,&AbilityEvaluator::evaluate(c,self,anchor),c.scale)
     }
 }
 

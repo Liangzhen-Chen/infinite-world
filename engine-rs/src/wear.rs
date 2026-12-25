@@ -258,7 +258,7 @@ impl Game{
         let extra=h.extra(rate,warmth,dressed,elapsed,c.day).ok_or(UNKNOWN)?;
         if extra<=0{return Ok(());}
         if a.home.as_ref()!=Some(a.site()){
-            self.chill(c,id,index,extra);
+            self.chill(c,id,index,extra)?;
             self.notice(c,id,"notice_cold","",0);
             return Ok(());
         }
@@ -307,7 +307,7 @@ impl Game{
             let names=self.names().clone();
             self.replacement(c,&names[buyer.0],name,i128::from((elapsed*c.parameters.market.period_days+unit-1)/unit));
             let offset=crate::body::ratio(extra,elapsed-left,elapsed).clamp(0,extra);
-            self.chill(c,id,index,extra-offset);
+            self.chill(c,id,index,extra-offset)?;
             self.notice(c,id,"notice_cold","",0);
         }
         Ok(())

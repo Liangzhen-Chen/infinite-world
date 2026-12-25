@@ -10,7 +10,7 @@ import {c,opening} from './browser.mjs';
 const root=mkdtempSync(join(tmpdir(),'county-panic-'));
 const crate=join(root,'engine-rs');
 mkdirSync(crate);
-for(const file of ['src','Cargo.toml','Cargo.lock','bridge.mjs'])cpSync(file,join(crate,file),{recursive:true});
+for(const file of ['src','benches','Cargo.toml','Cargo.lock','bridge.mjs'])cpSync(file,join(crate,file),{recursive:true});
 cpSync('../tools/host',join(root,'tools/host'),{recursive:true});
 for(const name of ['world','client'])symlinkSync(resolve('..',name),join(root,name),'dir');
 const menu=join(crate,'src/menu.rs');

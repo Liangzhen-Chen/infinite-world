@@ -25,7 +25,7 @@ use crate::cluster::{ClusterOutbox,Mailbox};
 use crate::exec::{diag::Trace,Exec,ExecConfig};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
-use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
+use crate::{body::{afflict::{afflict,StatusDelta}, Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
 use std::{collections::{BTreeSet,BTreeMap},sync::Arc};
@@ -240,6 +240,7 @@ impl Actor {
             }
             c.growth.apply(&mut self.body,at,Some(self.settled),c.scale);
             self.body.settle(at-start,c.day,sleeping);
+            self.body.settle_statuses(&c.statuses,at-self.settled);
             self.settled=at;
         }
         if commit{self.anchor=None;}
@@ -251,6 +252,7 @@ impl Actor {
             let start=Self::rewind(&mut body,self.settled,&self.anchor);
             c.growth.apply(&mut body,now,Some(self.settled),c.scale);
             body.settle(now-start,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
+            body.settle_statuses(&c.statuses,now-self.settled);
         }
         body
     }
@@ -934,11 +936,11 @@ impl Game {
     pub(crate) fn hearth(&self,owner:&str)->Option<(i64,i64)>{self.hearths.get(owner).or_else(||self.folio.get()?.0.get(owner)).copied()}
     pub(crate) fn ownerless(&self,holder:&str)->bool{self.abandoned.contains(holder)||self.folio.get().is_some_and(|f|f.1.contains(holder))}
     pub(crate) fn heated(&mut self,owner:String,span:(i64,i64)){self.hearths.insert(owner,span);}
-    pub(crate) fn chill(&mut self,c:&County,id:impl Whom,index:usize,extra:i64){
-        let id=id.whom(&self.actors);
-        let a=&mut self.actors[id];
-        a.project_body(c,self.minute,true,true);
-        crate::body::add_need(&mut a.body.needs,index,extra);
+    pub(crate) fn chill(&mut self,c:&County,id:impl Whom,index:usize,extra:i64)->Result<(),Refusal>{
+        let i=id.whom(&self.actors).i();
+        // 受寒的是刚睡过的这一段，活动此时已取下，先按睡着结算。冻到致死仍由下一次身体结算了结。
+        self.actors[i].project_body(c,self.minute,true,true);
+        afflict(c,self,i,self.minute,&[StatusDelta::Need{index,by:extra}],false).map(drop)
     }
     pub(crate) fn consume(&mut self,c:&County,id:impl Whom,resource:&str,n:i64){
         let id=id.whom(&self.actors);
@@ -1005,8 +1007,9 @@ impl Game {
         a.lost=false;
         c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
         a.settled=self.minute;
-        for n in &mut a.body.needs{n.severity=n.revive.unwrap_or(0);}
-        self.actors.note_house(self.actors.id(id));
+        let i=self.actors.id(id);
+        afflict(c,self,i,self.minute,&[StatusDelta::Rebuild],false)?;
+        self.actors.note_house(i);
         self.enter(self.actors.id(id));
         if clear{self.clear_audience(id);}
         self.remember(c,id,Event::Reshape);

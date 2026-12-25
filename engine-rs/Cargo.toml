@@ -9,6 +9,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.10"
 
+[[bench]]
+name = "body_profile"
+harness = false
+
 [profile.release]
 overflow-checks = true
 lto = "fat"
