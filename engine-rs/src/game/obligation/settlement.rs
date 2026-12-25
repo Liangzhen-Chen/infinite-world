@@ -71,20 +71,20 @@ fn work_finished_on_the_deadline_is_credited_before_the_agreement_closes(){
     let mut early=working(1);
     early.run(early.end);
     early.delivered(2);
-    assert_eq!(early.g.obligations.live[&early.key].remaining,0);
+    assert_eq!(early.g.obligations.find(&early.key).unwrap().remaining,0);
 
     // 恰在截止分钟结算，仍记入约定份额。同一刻不能再凭此约开工。
     let mut exact=working(0);
     exact.g.minute=exact.end;
     assert!(exact.g.check_commission(&exact.c,&exact.key,&exact.worker,&exact.point,&exact.stock,1).is_err());
     exact.g.settle(&exact.c,&exact.worker).unwrap();
-    assert_eq!(exact.g.obligations.live[&exact.key].remaining,0);
+    assert_eq!(exact.g.obligations.find(&exact.key).unwrap().remaining,0);
 
     // 正常推进到同一分钟：货归本人。采完已来不及当面交付，约仍按未交付关闭并退回报酬。
     let mut whole=working(0);
     whole.run(whole.end);
     whole.delivered(2);
-    assert!(!whole.g.obligations.live.contains_key(&whole.key));
+    assert!(whole.g.obligations.find(&whole.key).is_none());
     assert_eq!(whole.g.obligations.history_by_id(&whole.key).unwrap().status,"breached");
     assert_eq!(whole.money(),whole.money);
 }
@@ -101,7 +101,7 @@ fn goods_gathered_under_a_lapsed_agreement_stay_with_the_worker(){
     let mut orphan=working(1000);
     orphan.run(orphan.end-1);
     orphan.g.terminate(&orphan.c,&orphan.issuer).unwrap();
-    assert!(!orphan.g.obligations.live.contains_key(&orphan.key));
+    assert!(orphan.g.obligations.find(&orphan.key).is_none());
     orphan.run(orphan.end);
     orphan.delivered(2);
 

@@ -159,8 +159,16 @@ impl Game{
                 agenda.insert(i,t);
             }
         }
+        if self.shards.iter().enumerate().any(|(k,s)|{
+            let away=|site:Option<Site>|site.is_none_or(|site|self.shards.map().at(site)!=ShardId(k as u32));
+            s.occupants().keys().chain(s.fields().keys()).any(|name|away(self.shards.map().site(name)))
+                ||s.due().values().flatten().chain(s.dependent()).any(|&i|away(Some(self.actors[i].location)))
+        }){return Err("state shards".into());}
+        if let Some(i)=self.actors.ids().find(|&i|!self.ledger.stands_at(self.actors.name(i),self.actors[i].location)){
+            return Err(format!("carrier shard {}",self.actors.name(i)));
+        }
         if !occupants.iter().eq(self.presence()){return Err("occupants".into());}
-        if dependent!=self.dependent{return Err("dependent crafts".into());}
+        if !dependent.iter().eq(self.dependent()){return Err("dependent crafts".into());}
         // 登记的户必须等于当刻取料的户，做工期间同户关系、住处或地点一旦改变就在这里报出。
         if !self.ledger.watches(dependent.iter().map(|&i|(i,self.craft_accounts(i))).collect()){return Err("craft watchers".into());}
         for (at,ids) in self.agenda(){
@@ -170,7 +178,7 @@ impl Game{
             }
         }
         if !agenda.is_empty(){return Err(format!("missing due {agenda:?}"));}
-        self.offers.verify(c,&self.actors,self.offer_seq,self.minute)
+        self.offers.verify(c,&self.actors,self.offer_seq(),self.minute)
     }
 }
 
@@ -251,15 +259,15 @@ mod tests{
         let due=game.minute+c.parameters.turn;
         game.begin(&c,buyer,Action::Wait,due).unwrap();
         game.verify_invariants(&c).unwrap();
-        game.due.get_mut(&due).unwrap().push(i);
+        game.home_shard(i).corrupt_due(due).push(i);
         assert!(game.verify_invariants(&c).unwrap_err().contains("unexpected due"));
-        assert_eq!(game.due.get_mut(&due).unwrap().pop(),Some(i));
-        game.dependent.insert(i);
+        assert_eq!(game.home_shard(i).corrupt_due(due).pop(),Some(i));
+        game.home_shard(i).depend(i);
         assert_eq!(game.verify_invariants(&c).unwrap_err(),"dependent crafts");
-        assert!(game.dependent.remove(&i));
-        game.occupants.get_mut(&site).unwrap().remove(buyer);
+        assert!(game.home_shard(i).release(i));
+        game.home_shard(i).leave(&site,buyer);
         assert_eq!(game.verify_invariants(&c).unwrap_err(),"occupants");
-        game.occupants.get_mut(&site).unwrap().insert(buyer.into());
+        game.home_shard(i).enter(&site,buyer);
         game.actors[i].lost=true;
         assert!(game.verify_invariants(&c).unwrap_err().contains("inactive actor"));
         game.actors[i].lost=false;

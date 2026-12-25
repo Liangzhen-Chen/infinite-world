@@ -33,13 +33,13 @@ fn estate_disappears_only_after_the_last_piece(){
             let leg=Leg{from:Source::Lot(id.clone(),key.clone()),resource,qty:1,to:Some((recipient.clone(),Some(r.place.clone())))};
             b.post(&c,std::slice::from_ref(&leg)).unwrap();
             assert!(b.post(&c,&[leg]).is_err());
-            let received=&b.goods[recipient][&key];
+            let received=&b.goods()[recipient][&key];
             assert_eq!((&received.owner,received.instance.as_ref(),received.qty),(recipient,Some(&piece),1));
             assert_eq!(received.place.as_ref(),Some(&r.place));
             assert!(b.held(id).all(|(_,l)|l.instance.as_ref()!=Some(&piece)));
         }
         assert_eq!(b.held(id).count(),1);
-        assert_eq!(serde_json::to_value(&b.goods[id][&batch]).unwrap(),balance);
+        assert_eq!(serde_json::to_value(&b.goods()[id][&batch]).unwrap(),balance);
         let corpse=format!("{id}@{}",c.at);
         b.leave_estate(&c,id,&corpse,&r.place).unwrap();
         let (k,l)=b.held(&corpse).next().unwrap();
@@ -47,11 +47,11 @@ fn estate_disappears_only_after_the_last_piece(){
         let leg=|qty|Leg{from:Source::Lot(corpse.clone(),key.clone()),resource:resource.clone(),qty,
             to:(!consume).then(||(id.clone(),None))};
         b.post(&c,&[leg(n-1)]).unwrap();
-        assert_eq!(b.goods[&corpse][&key].qty,1);
+        assert_eq!(b.goods()[&corpse][&key].qty,1);
         assert!(b.post(&c,&[leg(2)]).is_err());
-        assert_eq!(b.goods[&corpse][&key].qty,1);
+        assert_eq!(b.goods()[&corpse][&key].qty,1);
         b.post(&c,&[leg(1)]).unwrap();
-        assert!(b.goods.get(&corpse).is_none());
+        assert!(b.goods().get(&corpse).is_none());
         b.verify(&c,&[]).unwrap();
         verify(&b);
     }
@@ -60,8 +60,8 @@ fn estate_disappears_only_after_the_last_piece(){
 fn verify(book:&Ledger){
     let mut built:Ledger=serde_json::from_slice(&serde_json::to_vec(book).unwrap()).unwrap();
     built.reindex();
-    for site in book.ground.keys().chain(built.ground.keys()){
-        assert!(book.ground.get(site).into_iter().flatten().eq(built.ground.get(site).into_iter().flatten()));
+    for site in book.ground().keys().chain(built.ground().keys()){
+        assert!(book.ground().get(site).into_iter().flatten().eq(built.ground().get(site).into_iter().flatten()));
     }
 }
 
@@ -84,13 +84,13 @@ fn ground_tracks_partial_merged_failed_and_complete_moves(){
     assert_eq!(before,serde_json::to_vec(&book).unwrap());
     verify(&book);
     book.post(&c,&[ground(1)]).unwrap();
-    assert_eq!(book.goods[&l.owner][&key].qty,l.qty-1);
+    assert_eq!(book.goods()[&l.owner][&key].qty,l.qty-1);
     verify(&book);
     book.post(&c,&[put(&book,1)]).unwrap();
-    assert_eq!(book.goods[&l.owner][&key].qty,l.qty);
+    assert_eq!(book.goods()[&l.owner][&key].qty,l.qty);
     verify(&book);
     book.post(&c,&[ground(l.qty)]).unwrap();
-    assert!(!book.goods[&l.owner].contains_key(&key));
+    assert!(!book.goods()[&l.owner].contains_key(&key));
     verify(&book);
     book.post(&c,&[put(&book,l.qty)]).unwrap();
     verify(&book);

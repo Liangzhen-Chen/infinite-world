@@ -15,8 +15,11 @@ pub(crate) use custody::Sealed;
 mod event_log;
 #[cfg(test)]
 mod scale_bench;
+#[cfg(test)]
+pub(crate) use obligation::ShardObligations;
 
 use crate::index::{Person,Population,Site,Whom};
+use crate::shard::{Merged,ShardId,ShardState,Shards};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::{body::{Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
@@ -252,51 +255,35 @@ impl Actor {
     }
 }
 
-#[derive(Serialize,serde::Deserialize)]
 pub struct Game {
     pub minute: i64,
     pub inputs: std::collections::VecDeque<Value>,
     pub offset: usize,
     pub birth: Option<Table<String>>,
-    #[serde(skip)]
     pub metrics:crate::metrics::Counts,
     actors: Population,
     pub(crate) seats: BTreeSet<String>,
     pub created: Value,
     ledger: Ledger,
-    #[serde(default)]
     hearths:Table<(i64,i64)>,
-    fields:regrowth::Fields,
+    fields_day:i64,
     pub abandoned:Sealed<BTreeSet<String>>,
-    #[serde(default)]
     obligations:obligation::Book,
     offers: Offers,
-    offer_seq: u64,
     pub events: event_log::EventLog,
     pub halt: Option<Value>,
-    #[serde(skip)]
     pub panicked:bool,
     #[cfg(test)]
-    #[serde(skip)]
     pub fail_exchange:bool,
-    #[serde(skip)]
     #[cfg(test)]
     pub checkpoint: Option<String>,
     pub stopped:bool,
-    #[serde(skip)]
     pub(crate) watch_seat:Option<String>,
-    #[serde(skip)]
-    occupants: Table<BTreeSet<String>>,
-    #[serde(skip)]
-    due: BTreeMap<i64,Vec<Person>>,
-    #[serde(skip)]
-    dependent:BTreeSet<Person>,
+    // 日程、在场名单、做工者和地块进度，按人物所在地点或地块归片。
+    shards:Shards<ShardState>,
     // 行程与天气备忘录，只存可重算的结果。
-    #[serde(skip)]
     pub(crate) travel:crate::travel::TravelMemo,
-    #[serde(skip)]
     pub(crate) weather:crate::environment::WeatherMemo,
-    #[serde(skip)]
     pub(crate) scratch:crate::trade::WorkerScratch,
 }
 // 整个世界可以移交给另一个线程，但不能共享，行程等备忘录只供一个线程用。
@@ -305,8 +292,8 @@ const _:fn()=||{fn assert_send<T:Send>(){} assert_send::<Game>();};
 impl Game {
     pub fn new(c: &County) -> Self {
         Self {minute:c.at, inputs:Default::default(), offset:0, birth:None, metrics:Default::default(), actors:Population::default(), seats:BTreeSet::new(), created:Value::Null,
-            abandoned:Sealed::new(c.abandoned.clone()),ledger:Ledger::default(),hearths:Table::new(),fields:Default::default(), obligations:Default::default(), offers:Offers::default(), offer_seq:0, events:Default::default(), halt:None,
-            occupants:Table::new(), due:BTreeMap::new(),dependent:BTreeSet::new(),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,
+            abandoned:Sealed::new(c.abandoned.clone()),ledger:Ledger::default(),hearths:Table::new(),fields_day:0, obligations:obligation::Book::open(c.shard_map.clone()), offers:Offers::open(c.shard_map.clone()), events:Default::default(), halt:None,
+            shards:Shards::open(c.shard_map.clone()),travel:Default::default(),weather:Default::default(),scratch:Default::default(),stopped:false,watch_seat:None,panicked:false,
             #[cfg(test)] fail_exchange:false,#[cfg(test)] checkpoint:None}
     }
 
@@ -373,32 +360,52 @@ impl Game {
     pub fn actors(&self)->&Population{&self.actors}
     pub fn ledger(&self)->&Ledger{&self.ledger}
     #[cfg(test)]
-    pub fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
+    pub fn occupants(&self)->Table<BTreeSet<String>>{self.presence().map(|(site,here)|(site.clone(),here.clone())).collect()}
     #[cfg(test)]
-    pub fn due(&self)->&BTreeMap<i64,Vec<Person>>{&self.due}
+    pub fn due(&self)->BTreeMap<i64,Vec<Person>>{
+        let mut all=BTreeMap::<_,Vec<_>>::new();
+        for (at,batch) in self.agenda(){all.entry(at).or_default().extend(batch);}
+        all
+    }
+    fn shard_of(&self,i:Person)->ShardId{self.shards.map().at(self.actors[i].location)}
     // 在场名单按人名升序，不按人物编号。
-    pub(crate) fn people_at<'a>(&'a self,site:&str)->impl Iterator<Item=&'a String>+use<'a>{self.occupants.get(site).into_iter().flatten()}
-    fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{self.occupants.iter()}
-    // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。
+    pub(crate) fn people_at<'a>(&'a self,site:&str)->impl Iterator<Item=&'a String>+use<'a>{
+        self.shards.at(self.shards.map().of(site)).occupants().get(site).into_iter().flatten()
+    }
+    fn presence(&self)->impl Iterator<Item=(&String,&BTreeSet<String>)>{Merged::of(self.shards.iter().map(|s|s.occupants().iter()))}
+    // 进出场的地点一律取自本人。挪地方须先离场，改完地点再进场。进场时随身货跟到所在的片。
     fn enter(&mut self,i:Person){
-        self.occupants.entry(self.actors[i].site.clone()).or_default().insert(self.actors.name(i).to_owned());
+        let (s,a)=(self.shard_of(i),&self.actors[i]);
+        self.shards.at_mut(s).enter(&a.site,self.actors.name(i));
+        self.ledger.transfer_carrier_lots(self.actors.name(i),a.location);
     }
     fn leave(&mut self,i:Person){
-        let site=&self.actors[i].site;
-        let here=self.occupants.get_mut(site).unwrap();
-        here.remove(self.actors.name(i));
-        if here.is_empty(){self.occupants.remove(site);}
+        let s=self.shard_of(i);
+        self.shards.at_mut(s).leave(&self.actors[i].site,self.actors.name(i));
     }
-    // 日程按时刻升序，同刻各人的先后由调度另排。
-    pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.due.iter().map(|(&at,batch)|(at,batch.as_slice()))}
-    pub(crate) fn next_due(&self)->Option<i64>{self.due.keys().next().copied()}
-    pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+'_{self.due.range(..=now).flat_map(|(_,batch)|batch.iter().copied())}
-    pub(crate) fn due_at(&self,now:i64)->&[Person]{self.due.get(&now).map_or(&[],Vec::as_slice)}
-    pub fn dependent(&self)->&BTreeSet<Person>{&self.dependent}
+    // 跨片落位时，已登记的日程与做工登记一起搬走。
+    fn migrate(&mut self,i:Person,to:ShardId){
+        let from=self.shard_of(i);
+        if from==to{return;}
+        let a=&self.actors[i];
+        if let Some(at)=a.activity.as_ref().map(|x|x.due).or(a.wake){
+            self.shards.at_mut(from).unschedule(i,at);
+            self.shards.at_mut(to).schedule(i,at);
+        }
+        if self.shards.at_mut(from).release(i){self.shards.at_mut(to).depend(i);}
+    }
+    // 各片的日程，片内按时刻升序。同刻各人的先后由调度另排。
+    pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.shards.iter().flat_map(|s|s.due().iter()).map(|(&at,batch)|(at,batch.as_slice()))}
+    pub(crate) fn next_due(&self)->Option<i64>{self.shards.iter().filter_map(|s|s.due().keys().next().copied()).min()}
+    pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+'_{
+        self.shards.iter().flat_map(move |s|s.due().range(..=now)).flat_map(|(_,batch)|batch.iter().copied())
+    }
+    pub(crate) fn due_at(&self,now:i64)->Vec<Person>{self.shards.iter().filter_map(|s|s.due().get(&now)).flatten().copied().collect()}
+    pub fn dependent(&self)->BTreeSet<&Person>{self.shards.iter().flat_map(|s|s.dependent()).collect()}
     // 取走待核的做工者。登记撤下后残留的人不再核。
     pub(crate) fn take_pending(&mut self)->BTreeSet<Person>{
         let mut pending=self.ledger.take_pending();
-        pending.retain(|i|self.dependent.contains(i));
+        pending.retain(|&i|self.shards.at(self.shard_of(i)).dependent().contains(&i));
         pending
     }
     pub(crate) fn requeue(&mut self,rest:BTreeSet<Person>){self.ledger.requeue(rest);}
@@ -406,7 +413,7 @@ impl Game {
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
         if let Some(key)=change.removed(){self.scratch.forget(key);}
-        change.apply(&mut self.offers,&self.actors,&mut self.offer_seq);
+        change.apply(&mut self.offers,&self.actors,self.ledger.ids_mut());
     }
 
     pub fn expire(&mut self){
@@ -416,13 +423,17 @@ impl Game {
 
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
         self.ledger.restore_owners(c,self.actors.names());
+        let fields=self.fields();
+        self.shards=Shards::open(c.shard_map.clone());
+        self.plant_fields(fields);
         for i in self.actors.ids(){self.actors[i].restore_names(c);}
-        self.restore_agreements();
+        self.restore_agreements(c);
         self.index_actors(c);
         self.scratch.clear();
-        self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq,self.minute)
+        self.offers.restore(c,&self.actors,self.actors.names(),self.offer_seq(),self.minute)
     }
-    pub fn offer_seq(&self)->u64{self.offer_seq}
+    pub fn offer_seq(&self)->u64{self.ledger.ids().issued()[1]}
+    fn obligation_next(&self)->u64{self.ledger.ids().issued()[2]}
 
     pub(crate) fn choice_metrics(&mut self,id:impl Whom)->(&Actor,&mut crate::metrics::Counts){
         let id=id.whom(&self.actors);
@@ -430,15 +441,16 @@ impl Game {
     }
 
     fn track(&mut self,i:Person){
+        let s=self.shard_of(i);
         let a=&self.actors[i];
         if let Some(x)=&a.activity{
             if matches!(x.action,Action::Craft{..}){
-                self.dependent.insert(i);
+                self.shards.at_mut(s).depend(i);
                 self.ledger.watch(i,self.craft_accounts(i));
             }
-            self.due.entry(x.due).or_default().push(i);
+            self.shards.at_mut(s).schedule(i,x.due);
         }else if let Some(at)=a.wake{
-            self.due.entry(at).or_default().push(i);
+            self.shards.at_mut(s).schedule(i,at);
         }
     }
 
@@ -450,10 +462,8 @@ impl Game {
     }
 
     fn untrack(&mut self,i:Person,at:i64){
-        let batch=self.due.get_mut(&at).expect("scheduled time");
-        let k=batch.iter().position(|&other|other==i).expect("scheduled actor");
-        batch.swap_remove(k);
-        if batch.is_empty(){self.due.remove(&at);}
+        let s=self.shard_of(i);
+        self.shards.at_mut(s).unschedule(i,at);
     }
 
     pub(crate) fn cancel_wake(&mut self,i:Person){
@@ -476,7 +486,7 @@ impl Game {
         let i=id.i();
         let x=self.actors[i].activity.take()?;
         self.untrack(i,x.due);
-        if matches!(x.action,Action::Craft{..}){self.dependent.remove(&i);self.ledger.unwatch(i);}
+        if matches!(x.action,Action::Craft{..}){let s=self.shard_of(i);self.shards.at_mut(s).release(i);self.ledger.unwatch(i);}
         Some(x)
     }
 
@@ -641,6 +651,7 @@ impl Game {
         let location=c.geo.by_name[&place];
         let i=id.i();
         self.leave(i);
+        self.migrate(i,self.shards.map().at(location));
         let a=&mut self.actors[i];
         let moved=a.location!=location;
         a.location=location;
@@ -821,11 +832,13 @@ impl Game {
 
     fn index_actors(&mut self,c:&County){
         self.index_families(c);
-        self.occupants.clear();
-        self.due.clear();
-        self.dependent.clear();
+        for shard in self.shards.iter_mut(){shard.clear_people();}
         self.ledger.clear_watch();
-        for i in self.actors.ids(){self.index_actor(i);}
+        // 不在场的人也有随身货，先逐人对准所在地点再登记。
+        for i in self.actors.ids(){
+            self.ledger.transfer_carrier_lots(self.actors.name(i),self.actors[i].location);
+            self.index_actor(i);
+        }
     }
 
     fn residents(c:&County)->Result<Table<Actor>,Refusal>{
@@ -905,7 +918,7 @@ impl Game {
         // 建人要在账本里开户，须先换上新账本。
         self.ledger = ledger;
         for (id,actor) in actors{self.instantiate(c,ActorSpec{id,actor})?;}
-        self.fields=c.regrowth.open(c);
+        self.plant_fields(c.regrowth.open(c));
         // 开局在登记自主资格之后让同住者互报近况。
         for i in self.actors.ids(){self.meet(c,&self.names().clone()[i.0]);}
         self.seats = seats;
@@ -1094,6 +1107,9 @@ impl Game{
         self.ledger.corrupt_reserve(unit,stock);
     }
     pub(crate) fn corrupt_quantity(&mut self){self.ledger.corrupt_quantity();}
+    pub(crate) fn shard(&self,s:ShardId)->&ShardState{self.shards.at(s)}
+    pub(crate) fn revisions(&self,s:ShardId)->[&crate::shard::SiteRevisions;3]{[self.ledger.revisions(s),self.offers.book().revisions(s),self.obligations.revisions(s)]}
+    fn home_shard(&mut self,i:Person)->&mut ShardState{let s=self.shard_of(i);self.shards.at_mut(s)}
     pub(crate) fn remove_home(&mut self,id:&str){self.actors.get_mut(id).unwrap().home=None;}
     pub(crate) fn resume_resident(&mut self,id:&str,since:i64,seat:&str){
         let actor=self.actors.get_mut(id).unwrap();
