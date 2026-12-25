@@ -4,6 +4,7 @@
   "agreementDuration": "预计耗时{duration}。",
   "quantity": "{amount}{item}",
   "location": "这件事发生在{place}。",
+  "tools": "这里有现成的工具可用：{tools}。",
   "events": {
     "arrive": "{actor}来到了{place}。",
     "wait": "{actor}等了一会儿。",

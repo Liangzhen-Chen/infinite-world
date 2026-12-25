@@ -104,7 +104,7 @@ impl Drop for ShellReturnGuard<'_>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::{index::Person,ledger::Refusal,shard::{tests::world,CROSS_CLUSTER_VIOLATION}};
+    use crate::{index::{Person,Population},ledger::Refusal,shard::{tests::world,CROSS_CLUSTER_VIOLATION}};
     use serde_json::json;
     use std::{collections::BTreeSet,panic::{catch_unwind,AssertUnwindSafe},sync::{Arc,Barrier}};
 
@@ -288,5 +288,29 @@ mod tests{
         assert!(g.actors().moves().is_empty()&&home(&c,&g)&&everyone(&g)==others);
         assert_eq!((g.actors().shard_of(me),g.actors()[me].site()),(to,&site));
         g.verify_invariants(&c).unwrap();
+
+        // 只借出一部分片时，外壳改的是自己那份登记，归还后原名册也要对得上。
+        let print=|p:&Population,i:Person|serde_json::to_string(&p[i]).unwrap();
+        let rows=g.actors().ids().map(|i|(i,g.actors().name(i).to_owned(),Clone::clone(&g.actors()[i]))).collect();
+        let mut people=Population::from_indexed(rows);
+        people.settle(c.shard_map.clone());
+        let [near,far]=halves(&c,&g);
+        let from=near.shards.iter().copied().find(|&s|people.ids().filter(|&i|people.shard_of(i)==s).count()>1).unwrap();
+        let to=near.shards.iter().copied().find(|&s|s!=from).unwrap();
+        // 取片内头一个人，搬走后末尾那人必定换行。
+        let me=people.ids().find(|&i|people.shard_of(i)==from).unwrap();
+        let before:Vec<_>=people.ids().map(|i|(people.shard_of(i),print(&people,i))).collect();
+        let mut held=people.lend(&near.shards,true);
+        let rest=people.lend(&far.shards,true);
+        held.move_actor_shard(me,from,to);
+        assert_eq!((held.moves(),held.shard_of(me)),(&[(me,from,to)][..],to));
+        for i in held.ids().filter(|&i|near.shards.contains(&held.shard_of(i))){assert!(print(&held,i)==before[i.0].1);}
+        people.reclaim(held,&near.shards);
+        people.reclaim(rest,&far.shards);
+        assert!(people.all_home()&&people.moves().is_empty());
+        for i in people.ids(){
+            assert_eq!(people.shard_of(i),if i==me{to}else{before[i.0].0});
+            assert!(print(&people,i)==before[i.0].1);
+        }
     }
 }
