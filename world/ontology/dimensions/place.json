@@ -328875,6 +328875,8 @@
     "x": 32820,
     "y": -6580
    },
+   "crop": "mat_oat",
+   "ledgerHolder": true,
    "originSite": "loc_bs_weiting",
    "parent": "loc_county_xichui_longqu",
    "targetAreaM2": 450000,
