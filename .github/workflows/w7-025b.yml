@@ -5,8 +5,8 @@ on:
 permissions:
   contents: read
 env:
-  A_SHA: f20c9777732690c452c33d64cf739c5d19f4f3ec
-  B_SHA: c482d2d7c587c566483cac037cadaa106a608ac2
+  A_SHA: 82a331849a5dc39ed37bb2f299fcdebd3b5503b6
+  B_SHA: 83f8887bfff4f36e540d69053affeaed7fbd5298
 defaults:
   run:
     shell: bash
@@ -34,3 +34,49 @@ jobs:
           ls -la ../../${{ matrix.side }}.log
       - uses: actions/upload-artifact@v4
         with: {name: "probe-${{ matrix.side }}", path: "${{ matrix.side }}.log", retention-days: 3}
+  long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+        side: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: w}
+      - name: 二百天真实日程
+        run: |
+          set -euo pipefail
+          cat h/.github/w7-025b/evidence.rs >> w/engine-rs/src/session/health.rs
+          cd w/engine-rs
+          cargo build --release --locked 2>&1 | tail -1
+          python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
+          cargo test --release --locked evidence_025b -- --show-output | grep -E '^EV|^SAVE|panicked|day |test |error'
+  pairs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7, 16, 18, 20]
+        side: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: w}
+      - name: 六种一克盐扰动各跑满 140 天，检查只记录
+        run: |
+          set -euo pipefail
+          cd w/engine-rs
+          python3 ../../h/.github/w7-025b/observe.py
+          cargo build --release --locked 2>&1 | tail -1
+          bin=$(cargo test --release --locked --lib --no-run 2>&1 | grep -oE 'target/release[^)]*' | tail -1)
+          python3 ../../h/.github/w7-025b/seed.py ${{ matrix.seed }}
+          seq 0 5 | xargs -P 3 -I{} sh -c "EV_LODGE={} $bin real_county_140_days --show-output > ../../{}.log 2>&1 || true"
+          for k in 0 1 2 3 4 5; do
+            grep -E '^WEEKLY_NUTRITION week=[1-6] |^HEALTH day=(45|90|140)|^PERTURB|^BREACH|panicked|^SAVE' ../../$k.log | cut -c1-260 | sed "s/^/${{ matrix.side }} seed=$(( ${{ matrix.seed }} * 100 + k )) /"
+          done
