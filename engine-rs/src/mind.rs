@@ -818,6 +818,13 @@ impl Belief<'_>{
 }
 
 impl<'a> Belief<'a>{
+    // 与报价页标记挂单人此刻不能交割的写法相同。
+    fn set_aside(&mut self,refused:&[(String,Refusal)]){
+        for o in &mut self.view.offers{
+            if let Some(&(_,why))=refused.iter().find(|(key,_)|key==o.id){(o.reason,o.busy)=(Some(why),true);}
+        }
+    }
+
     fn choose_plan(&mut self,intent:&mut work::Intent,after:Option<&AfterSale>)->Result<Option<Plan>,Refusal>{
         use crate::phases::Phase;
         let (cap,c)=(self.cap,self.county);
@@ -1099,6 +1106,8 @@ impl Decision<'_>{
         drop(memory);
         let mut remember=true;
         let mut sold=None;
+        // 本次盘算里当面谈过、对方或自己接不下的单，连同拒因。
+        let mut refused=Vec::<(String,Refusal)>::new();
         loop{
             use crate::phases::Phase;
             let project=Phase::Projection.start();
@@ -1106,6 +1115,7 @@ impl Decision<'_>{
             #[cfg(test)]
             pending.assert_flushed();
             let mut belief=game.projected(c,id)?;
+            belief.set_aside(&refused);
             drop(project);
             // 订单只重建信念；成交、签约后仍重建核心。覆盖层不会跨决定保留。
             if remember{
@@ -1163,6 +1173,7 @@ impl Decision<'_>{
                     }
                 }
                 belief=game.projected(c,id)?;
+                belief.set_aside(&refused);
             }
             if let Some(close)=game.actors()[id].departure(c){
                 let mut best=None;
@@ -1365,6 +1376,8 @@ impl Decision<'_>{
                     let selling=op=="offer.accept"&&!game.offers()[&s.targets["offer"]].goods().wants_money;
                     match write!(trade(c,id,op,&s)){
                         Ok(_) if op=="offer.accept"=>{
+                            // 钱货一动，先前接不下的也许又接得下。
+                            refused.clear();
                             if selling{
                                 write!(recall_mut(id)).stall.clear();
                                 sold=intent.sold;
@@ -1375,7 +1388,11 @@ impl Decision<'_>{
                             continue;
                         }
                         Ok(_)=>{},
-                        Err(e) if crate::ledger::precondition(e)=>{},
+                        // 谈不成就放下这一单，接着安排吃喝和别的事，不守着它干等。
+                        Err(e) if crate::ledger::precondition(e)=>if let Some(key)=s.targets.get("offer").filter(|k|!refused.iter().any(|(r,_)|r==*k)){
+                            refused.push((key.clone(),e));
+                            continue;
+                        },
                         Err(e)=>return Err(e)
                     }
                     if let Some(by)=game.waiting(&id){write!(hold_listings(c,id,by))?;}

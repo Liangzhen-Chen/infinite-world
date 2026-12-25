@@ -659,3 +659,67 @@ fn relatives_at_home_never_claim_the_same_spare_goods_twice(){
     // 拿在自己手里的仍是余货，不会一转身又放回去。
     assert_eq!(spare(&after,&peer),theirs);
 }
+
+// 对方背不动了，这笔买卖当面才知道做不成。被拒的人照样吃饭，不守着那张单挨饿。
+#[test]
+fn a_refused_deal_does_not_keep_a_hungry_seller_from_eating(){
+    let mut p=Parting::empty_handed();
+    let s=p.staple();
+    let (me,market,full)=(p.me(),p.market.clone(),p.reserve(&s));
+    let species=p.g.actors()[me].body.species.clone();
+    let (food,hungry)=p.c.items.iter().find_map(|(name,it)|{
+        let &g=p.c.products.id.get(name)?;
+        (it.trade&&!it.medium&&p.raw(name,s.need)==0&&!it.supply[&species].is_empty()&&!p.c.products.vessel[g.0]&&
+            !p.c.products.container[g.0]&&!p.c.products.fuel[g.0]&&p.pool(name)>20)
+            .then(||(name.clone(),(0..p.g.actors()[me].body.needs.len()).find(|&n|p.raw(name,n)>0).unwrap()))
+    }).expect("另一种口粮");
+    let coin=p.c.items.iter().find(|(_,it)|it.medium&&it.trade).unwrap().0.clone();
+    let kin=family(&p.g,me);
+    let maker=p.c.residents.keys().find(|id|**id!=p.id&&!kin.contains(&p.g.actors().id(id))&&p.g.actors()[*id].able(&p.c)&&
+        p.g.payment(id,&coin,3).is_some()).expect("手里有钱的邻人").clone();
+    p.go(&market,&[(s.good,full*3)]);
+    let (left,site)=(p.left,p.c.geo.by_name[&market]);
+    p.edit(|a|a["recall"]["deals"]=json!([crate::memory::Deal{site,minute:left,sold:true,item:s.name.clone(),pieces:50,currency:coin.clone(),amount:1}]));
+    p.give(&s.name,100);
+    p.give(&food,20);
+    // 那位邻人在集市上出高价收这样东西，身上已经重得迈不开步。
+    let pos=p.g.actors()[&p.id].pos().clone();
+    p.g.land(&p.c,&maker,market.clone(),pos,None);
+    let now=p.left+1;
+    let stuck=|p:&Parting|p.g.actors()[&maker].effective_motion(&p.c,p.g.minute).load(&p.c.parameters.speed,p.c.scale,p.g.ledger().mass(&p.c,&maker)).1<=0;
+    let solids:Vec<_>=p.c.items.keys().filter(|k|**k!=s.name&&**k!=food&&p.c.products.solid[p.c.products.id[*k].0]).cloned().collect();
+    for name in solids{
+        if stuck(&p){break;}
+        let qty=p.pool(&name);
+        if qty>0{p.send(&name,qty,(maker.clone(),None));}
+    }
+    assert!(stuck(&p));
+    let mut v=serde_json::to_value(p.at(now)).unwrap();
+    for id in [&p.id,&maker]{
+        let a=&mut v["actors"][id];
+        for (n,need) in a["body"]["needs"].as_array_mut().unwrap().iter_mut().enumerate(){
+            need["severity"]=json!(if *id==p.id&&n==hungry{UNIT*9/10}else{0});
+        }
+        a["settled"]=json!(now);
+        a["activity"]=Value::Null;
+        a.as_object_mut().unwrap().remove("anchor");
+    }
+    let mut g:Game=serde_json::from_value(v).unwrap();
+    g.restore_indexes(&p.c).unwrap();
+    let mut post=Selection::default();
+    post.lot=Some((maker.clone(),g.payment(&maker,&coin,3).unwrap()));
+    post.targets.insert("want".into(),s.name.clone());
+    post.numbers.extend([("qty".into(),3),("wantQty".into(),50),("minutes".into(),p.c.day)]);
+    g.trade(&p.c,&maker,"offer.post",&post).unwrap();
+    let offer=g.offers().values().find(|o|o.maker==maker&&o.want==s.name).unwrap().id.clone();
+    // 本人确实先想做这笔买卖，也确实做不成。
+    let mut b=g.projected(&p.c,&p.id).unwrap();
+    let Some(Plan::Negotiate("offer.accept",take))=b.choose_plan(&mut work::Intent::default(),None).unwrap() else{panic!("the offer did not appeal")};
+    drop(b);
+    assert_eq!(take.targets["offer"],offer);
+    assert_eq!(g.trade(&p.c,&p.id,"offer.accept",&take).err(),Some("why_maker_too_heavy"));
+    g.decide(&p.c,&p.id).unwrap();
+    assert!(g.offers().contains_key(&offer));
+    let doing=g.actors()[&p.id].activity().as_ref().map(|a|&a.action);
+    assert!(matches!(doing,Some(Action::Ingest{resource,..}) if *resource==food),"{}",json!(doing));
+}
