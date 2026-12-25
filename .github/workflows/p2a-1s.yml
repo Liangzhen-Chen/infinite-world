@@ -1,0 +1,102 @@
+name: 2A-1 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/2a-1-shards-1']
+permissions:
+  contents: read
+env:
+  A_SHA: bcd10fda9300ad3e62707625d6d3438f5aeccda8
+  B_SHA: 175eb38dedd4f64ce2feff3f63ec4558770404b1
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        side: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: "${{ matrix.side == 'a' && env.A_SHA || env.B_SHA }}", path: s}
+      - name: 构建，两个种子各创世一次
+        run: |
+          set -euo pipefail
+          git -C s rev-parse HEAD
+          mkdir -p out/bin out/day0-0 out/day0-7
+          cd s/engine-rs
+          cargo build --release --locked 2>&1 | tail -1
+          cp target/release/county ../../out/bin/
+          target/release/county --day0 ../world ../../out/day0-0
+          python3 ../../h/.github/p2a1s/seed.py 7
+          target/release/county --grid ../world --write
+          target/release/county --day0 ../world ../../out/day0-7
+          cp -r ../world ../../out/world-7
+          sha256sum ../../out/bin/county ../../out/day0-*/state.json
+      - uses: actions/upload-artifact@v4
+        with: {name: 'side-${{ matrix.side }}', path: out/, retention-days: 3}
+
+  windows:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+        days: [30]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/download-artifact@v4
+        with: {path: art}
+      - name: 同机两侧同窗对照
+        run: |
+          set -euo pipefail
+          mkdir proof
+          bash h/.github/p2a1s/place.sh ${{ matrix.seed }}
+          cmp a/engine-rs/target/day0/state.json b/engine-rs/target/day0/state.json
+          pids=()
+          for s in a b; do (cd $s/engine-rs; COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days ${{ matrix.days }}) > proof/$s.log 2>&1 & pids+=($!); done
+          for p in "${pids[@]}"; do wait $p || { tail -n 12 proof/*.log; exit 1; }; done
+          lscpu | grep 'Model name'
+          python3 h/.github/p2a1s/report.py windows ${{ matrix.seed }} ${{ matrix.days }}
+
+  speed:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        take: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.A_SHA }}', path: a}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ env.B_SHA }}', path: b}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - uses: actions/download-artifact@v4
+        with: {path: art}
+      - name: 同机轮换计时
+        run: |
+          set -euo pipefail
+          mkdir proof
+          bash h/.github/p2a1s/place.sh 0
+          i=0
+          for order in 'a b' 'b a' 'a b' 'b a'; do
+            i=$((i+1))
+            for s in $order; do (cd $s/engine-rs; node offline/cloud.mjs --days ${{ matrix.take > 4 && 140 || 90 }}) > proof/$s$i.log 2>&1 || { tail -n 12 proof/$s$i.log; exit 1; }; done
+          done
+          lscpu | grep 'Model name'
+          python3 h/.github/p2a1s/report.py speed
+
