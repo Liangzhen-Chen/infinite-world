@@ -1,0 +1,49 @@
+name: 028-34 长局同机对比（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/028-34-1']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [0, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, path: candidate}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 准备两版，只在临时副本里换种子、加只读探针
+        run: |
+          set -euo pipefail
+          git -C candidate worktree add --detach ../base bcd10fda9
+          mkdir proof
+          p=()
+          for side in base candidate; do
+            python3 candidate/.github/workflows/patch028.py $side ${{ matrix.seed }}
+            (cd $side/engine-rs && cargo build --release --locked && target/release/county --day0 ../world target/day0 && cargo test --release --locked --lib --no-run) > proof/build-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          test $ok = 0 || { grep -E '^error' -A12 proof/build-*.log | head -80; exit 1; }
+      - name: 140 日体检
+        run: |
+          set -euo pipefail
+          p=()
+          for side in base candidate; do
+            (cd $side/engine-rs && cargo test --release --locked --lib -- --nocapture --exact session::health::real_county_140_days) > proof/test-$side.log 2>&1 & p+=($!)
+          done
+          ok=0; for q in "${p[@]}"; do wait "$q" || ok=1; done
+          python3 candidate/.github/workflows/report028.py | tee proof/report.txt
+          test $ok = 0
+      - if: ${{ !cancelled() }}
+        run: grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT) ' proof/test-base.log > proof/b.log; grep -vhE '^(HOME|NEED-BID|BID|ESTATE|CREDIT) ' proof/test-candidate.log > proof/c.log; rm proof/test-*.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "028-34-${{ matrix.seed }}", path: proof/}
