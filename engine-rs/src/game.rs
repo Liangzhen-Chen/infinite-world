@@ -406,10 +406,10 @@ impl Game {
     pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.shards.iter().flat_map(|s|s.due().iter()).map(|(&at,batch)|(at,batch.as_slice()))}
     pub(crate) fn next_due(&self)->Option<i64>{self.shards.iter().filter_map(|s|s.soonest()).min()}
     pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+use<>{
-        let mut all=Vec::new();
-        for s in self.shards.iter().filter(|s|s.soonest().is_some_and(|t|t<=now)){
-            for (_,batch) in s.due().iter().take_while(|(&at,_)|at<=now){all.extend_from_slice(batch);}
-        }
+        let batches=||self.shards.iter().filter(|s|s.soonest().is_some_and(|t|t<=now))
+            .flat_map(|s|s.due().iter().take_while(|(&at,_)|at<=now).map(|(_,batch)|batch));
+        let mut all=Vec::with_capacity(batches().map(Vec::len).sum());
+        for batch in batches(){all.extend_from_slice(batch);}
         all.into_iter()
     }
     pub(crate) fn due_at(&self,now:i64)->Vec<Person>{self.shards.iter().filter_map(|s|s.due().get(&now)).flatten().copied().collect()}

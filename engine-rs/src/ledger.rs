@@ -220,8 +220,8 @@ pub struct Ledger {
     owners:OwnerIndex,
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     packed:std::cell::RefCell<crate::index::NameMap<String,Table<Vec<crate::index::Good>>>>,
-    // 户名 → 正从该户取料做工的人。只按户名查，不遍历。
-    watchers:crate::index::NameMap<String,BTreeSet<Person>>,
+    // 正从各户取料做工的人，按户号存。
+    watchers:Rows<BTreeSet<Person>>,
     // 人 → 登记过的各户，收工时据此撤登记。
     watching:std::collections::BTreeMap<Person,Vec<String>>,
 }
@@ -253,10 +253,25 @@ impl<'de> Deserialize<'de> for Ledger{
 // 单笔事务内保留原有批次的字典序，仅复制被改的批次。空位留到提交时再删。
 struct Batch<'a>{
     key:Cow<'a,str>,
-    lot:Option<Cow<'a,Lot>>,
+    lot:Option<Held<'a>>,
 }
+// 没改过的只借用，改过的另放一处，暂存表里每行都很小。
+enum Held<'a>{Old(&'a Lot),New(Box<Lot>)}
+impl std::ops::Deref for Held<'_>{
+    type Target=Lot;
+    fn deref(&self)->&Lot{match self{Self::Old(l)=>l,Self::New(l)=>l}}
+}
+impl Held<'_>{
+    fn edit(&mut self)->&mut Lot{
+        if let Self::Old(l)=self{*self=Self::New(Box::new(l.clone()));}
+        let Self::New(l)=self else{unreachable!()};
+        l
+    }
+    fn own(self)->Lot{match self{Self::Old(l)=>l.clone(),Self::New(l)=>*l}}
+}
+fn row_key(purpose:&str,resource:&str,key:&str)->String{[purpose,"/",resource,"/",key].concat()}
 fn stage(row:Row<'_>)->Vec<Batch<'_>>{
-    row.iter().map(|(key,l)|Batch{key:Cow::Borrowed(key),lot:Some(Cow::Borrowed(l))}).collect()
+    row.iter().map(|(key,l)|Batch{key:Cow::Borrowed(key),lot:Some(Held::Old(l))}).collect()
 }
 
 impl Ledger {
@@ -343,7 +358,7 @@ impl Ledger {
         self.shards.iter().all(|s|s.rows.iter().next().is_none()&&s.reserves.is_empty()&&s.regrowth.is_empty()&&s.outflow.is_empty()&&s.production.is_empty()
             &&s.issued.iter().next().is_none()&&s.ground.is_empty()&&s.revision==0&&s.pending.is_empty()&&s.pending_remote_broadcasts.is_empty())
             &&self.ids.issued()==[0;3]&&self.units.is_empty()&&self.owners.names.is_empty()&&self.owners.rows.is_empty()
-            &&self.packed.borrow().is_empty()&&self.watchers.is_empty()&&self.watching.is_empty()
+            &&self.packed.borrow().is_empty()&&self.watchers.iter().next().is_none()&&self.watching.is_empty()
     }
 
     // 整片取走与放回，供按片推进时移交所有权。
@@ -451,17 +466,10 @@ impl Ledger {
         let (from,to)=(self.shards.map().at(old),self.shards.map().at(site));
         if from==to{return;}
         if let Some(n)=self.shards.at_mut(from).issued.remove(owner){self.shards.at_mut(to).issued.insert(owner,n);}
-        let Some(row)=self.shards.at_mut(from).rows.remove(owner) else{return};
-        // 多数人的账户里只有随身货，整张表搬走，不逐批重建。
-        if self.shards.at(to).rows.get(owner).is_none()&&row.values().all(|l|l.place.is_none()){
-            self.shards.at_mut(to).rows.insert(owner,row);
-            let spread=&mut self.owners.rows[owner.0 as usize].spread;
-            spread.lower(from);
-            spread.raise(to);
-            return;
-        }
-        let (mut carried,left):(Table<_>,Table<_>)=row.into_iter().partition(|(_,l)|l.place.is_none());
-        self.shards.at_mut(from).rows.insert(owner,left);
+        let Some(row)=self.shards.at_mut(from).rows.get_mut(owner) else{return};
+        // 只有随身货的账户整张表搬走，还有货放在原地的只抽走随身的几批。
+        let mut carried=if row.values().all(|l|l.place.is_none()){std::mem::take(row)}
+            else{row.extract_if(..,|_,l|l.place.is_none()).collect()};
         if !carried.is_empty(){
             self.open_row(owner,to);
             self.shards.at_mut(to).rows.get_mut(owner).unwrap().append(&mut carried);
@@ -476,21 +484,25 @@ impl Ledger {
     }
     // 新登记者一律待核，开工和读档后的首次重核都会查到他。
     pub(crate) fn watch(&mut self,i:Person,accounts:Vec<String>){
-        for owner in &accounts{self.watchers.entry(owner.clone()).or_default().insert(i);}
+        for name in &accounts{
+            let owner=self.ensure_owner(name);
+            if let Some(readers)=self.watchers.get_mut(owner){readers.insert(i);}else{self.watchers.insert(owner,BTreeSet::from([i]));}
+        }
         let s=accounts.first().map_or(ShardId(0),|owner|self.base_shard(owner));
         self.watching.insert(i,accounts);
         self.shards.at_mut(s).pending.insert(i);
     }
     pub(crate) fn unwatch(&mut self,i:Person){
-        for owner in self.watching.remove(&i).into_iter().flatten(){
-            if let Some(readers)=self.watchers.get_mut(&owner){
+        for name in self.watching.remove(&i).into_iter().flatten(){
+            let owner=self.owner(&name).expect("watched account");
+            if let Some(readers)=self.watchers.get_mut(owner){
                 readers.remove(&i);
-                if readers.is_empty(){self.watchers.remove(&owner);}
+                if readers.is_empty(){self.watchers.remove(owner);}
             }
         }
     }
     pub(crate) fn clear_watch(&mut self){
-        self.watchers.clear();
+        self.watchers=Rows::default();
         self.watching.clear();
         for shard in self.shards.iter_mut(){shard.pending.clear();}
     }
@@ -509,18 +521,19 @@ impl Ledger {
     }
     // 正反两张登记表都须与按当刻状态重建的结果相同。
     pub(crate) fn watches(&self,expected:std::collections::BTreeMap<Person,Vec<String>>)->bool{
-        let mut readers=crate::index::NameMap::<String,BTreeSet<Person>>::default();
+        let mut readers=Table::<BTreeSet<Person>>::new();
         for (&i,owners) in &expected{
             for owner in owners{readers.entry(owner.clone()).or_default().insert(i);}
         }
-        self.watching==expected&&self.watchers==readers
+        self.watching==expected&&self.watchers.iter().count()==readers.len()
+            &&readers.iter().all(|(name,row)|self.owner(name).and_then(|owner|self.watchers.get(owner))==Some(row))
     }
     // 一户有变动：知会正从该户取料的人，涉及的各片修订数递增，装载缓存失效。每个改动货物的写口都走到这里。
     fn stir(&mut self,owner:Owner,at:&[ShardId],packing:bool){
         let name=&self.owners.names[owner.0 as usize];
         let base=[self.shards.map().at(self.owners.rows[owner.0 as usize].site)];
         let at=if at.is_empty(){&base[..]}else{at};
-        if let Some(readers)=self.watchers.get(name){self.shards.at_mut(at[0]).pending.extend(readers.iter().copied());}
+        if let Some(readers)=self.watchers.get(owner){self.shards.at_mut(at[0]).pending.extend(readers.iter().copied());}
         for &s in at{self.shards.at_mut(s).revision+=1;}
         if packing{self.packed.get_mut().remove(name);}
     }
@@ -1170,10 +1183,10 @@ impl Ledger {
                         return Err(DENIED);
                     }
                     if lot.qty==leg.qty{
-                        slot.take().unwrap().into_owned()
+                        slot.take().unwrap().own()
                     }else{
                         let part=lot.clone();
-                        slot.as_mut().unwrap().to_mut().qty-=leg.qty;
+                        slot.as_mut().unwrap().edit().qty-=leg.qty;
                         part
                     }
                 }
@@ -1214,10 +1227,10 @@ impl Ledger {
                         let mut one=piece.clone();
                         one.qty=1;one.loose=false;one.key=lot_key;one.instance=Some(instance);
                         one.holding=if place.is_none(){Some(c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?.into())}else{None};
-                        let key=format!("{}/{}/{}",one.purpose,one.resource,one.key);
+                        let key=row_key(&one.purpose,&one.resource,&one.key);
                         match row.binary_search_by(|b|b.key.as_ref().cmp(&key)){
                             Ok(_)=>return Err(INVALID),
-                            Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Cow::Owned(one))}),
+                            Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Held::New(Box::new(one)))}),
                         }
                     }
                     continue;
@@ -1225,18 +1238,18 @@ impl Ledger {
                 let locked=partition.as_ref().is_some_and(|change|change.apply(c,leg,&mut piece));
                 if piece.loose && !locked {
                     if let Some(lot)=row.iter_mut().filter_map(|b|b.lot.as_mut()).find(|l|l.loose&&l.resource==*good&&l.purpose==piece.purpose&&l.place==*place){
-                        let lot=lot.to_mut();
+                        let lot=lot.edit();
                         lot.qty = lot.qty.checked_add(piece.qty).ok_or(INVALID)?;
                         continue;
                     }
                     let next=ids.lot(site()).ok_or(INVALID)?;
                     piece.key = format!("batch_{next}");
                 }
-                let key = format!("{}/{}/{}", piece.purpose, piece.resource, piece.key);
+                let key = row_key(&piece.purpose,&piece.resource,&piece.key);
                 match row.binary_search_by(|b|b.key.as_ref().cmp(&key)){
                     Ok(i) if row[i].lot.is_some()=>return Err("E-LEDGER-UNBALANCED"),
-                    Ok(i)=>row[i].lot=Some(Cow::Owned(piece)),
-                    Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Cow::Owned(piece))}),
+                    Ok(i)=>row[i].lot=Some(Held::New(Box::new(piece))),
+                    Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Held::New(Box::new(piece)))}),
                 }
             } else {
                 let s=match &leg.from{
@@ -1260,8 +1273,8 @@ impl Ledger {
         let packing=legs.iter().any(|leg|c.products.id.get(&leg.resource).is_none_or(|g|c.products.packing_input[g.0]));
         let changes:Vec<_>=staged.into_iter().map(|(owner,row)|{
             let edits:Vec<_>=row.into_iter().filter_map(|b|match b.lot{
-                Some(Cow::Borrowed(_))=>None,
-                Some(Cow::Owned(l))=>Some((b.key.into_owned(),Some(l))),
+                Some(Held::Old(_))=>None,
+                Some(Held::New(l))=>Some((b.key.into_owned(),Some(l))),
                 None=>Some((b.key.into_owned(),None)),
             }).collect();
             (owner,edits)
@@ -1269,7 +1282,7 @@ impl Ledger {
         for (owner,edits) in changes {
             let slot=self.ensure_owner(owner);
             let mut at=Vec::new();
-            for (key,change) in edits{self.replace(slot,key,change,&mut at);}
+            for (key,change) in edits{self.replace(slot,key,change.map(|l|*l),&mut at);}
             self.tidy(slot,false);
             self.changed(slot,&at,packing);
         }
