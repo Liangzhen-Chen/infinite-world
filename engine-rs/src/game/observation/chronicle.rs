@@ -171,7 +171,7 @@ impl Game {
         let a=&self.actors[id];
         if a.away(){return;}
         let replies=self.talks(id).filter(|o|o.hear==self.minute&&o.party.as_deref()==Some(id)&&
-            o.visible(id,a.site(),self.minute)&&self.actors[&o.maker].visible_at(a.site()))
+            o.visible(id,a.site(),self.minute)&&self.actors.nearby(self.actors.id(&o.maker)).is_some_and(|b|b.visible_at(a.site())))
             .map(|o|(o.maker.clone(),o.place.clone(),Event::Heard{give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty}))
             .collect::<Vec<_>>();
         for (speaker,place,event) in replies{
@@ -194,7 +194,7 @@ impl Game {
         let Some(action)=change else{return};
         let actor=r.counterparty.as_ref().unwrap_or(&r.issuer);
         let place=matches!(action,Change::PostAgreement|Change::AcceptAgreement|Change::FulfillAgreement).then(||r.place.clone());
-        let witnessed=place.is_some()&&!self.actors[&r.issuer].away()&&self.actors[&r.issuer].visible_at(&r.place);
+        let witnessed=place.is_some()&&self.actors.nearby(self.actors.id(&r.issuer)).is_some_and(|a|!a.away()&&a.visible_at(&r.place));
         // 过期事实在 refund 成功过账之后写入。分成约定未托管报酬，不声称退款。
         let refund=if matches!(action,Change::ExpireAgreement){r.expired_refund()}else{None};
         self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed,refund},audience);

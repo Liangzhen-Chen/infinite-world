@@ -10,7 +10,7 @@ mod indexes;
 #[cfg(test)]
 mod settlement;
 use crate::ledger::{Lot,Source};
-use crate::shard::{number_of,numbered,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
+use crate::shard::{number_of,numbered,Loan,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
 use std::collections::{HashMap,HashSet,VecDeque};
 use serde::{Deserialize,Deserializer,Serializer,ser::{SerializeSeq,SerializeStruct,SerializeTuple}};
 
@@ -105,9 +105,15 @@ pub(super) struct Book {
     // 约号 → 所在分片；当事人 → 有约的各片。只查不遍历。
     at:crate::index::NameMap<String,ShardId>,
     parties:crate::index::NameMap<String,Spread>,
+    // 片借出期间，历史连同索引收作共看的底本。外壳新关的约排在底本之后，仍记在自己的 history 与 past。
+    elder:Loan<(History,HistoryIndex)>,
+    // 外壳没有约号表与当事人分布，查找只问手上几片。立约与撤簿依次记在这里，归还时在原表上照做。
+    filed:Vec<Filing>,
     #[cfg(test)]
     cash_posts:Vec<CashPost>,
 }
+// 一份活约入簿或离簿。
+struct Filing{id:String,shard:ShardId,parties:[Option<String>;2],add:bool}
 #[derive(Default)]
 pub(crate) struct ShardObligations{live:Table<Agreement>,lookup:AgreementIndex,revs:SiteRevisions}
 const _:fn()=||{fn assert_sync<T:Sync+Send>(){} assert_sync::<ShardObligations>();};
@@ -310,11 +316,40 @@ impl HistoryIndex{
 }
 impl Book {
     pub(super) fn open(map:ShardMap)->Self{Self{shards:Shards::open(map),..Self::default()}}
-    // 整片取走与放回，供按片推进时移交所有权。
-    #[allow(dead_code)]
-    pub(crate) fn take_shard(&mut self,s:ShardId)->ShardObligations{self.shards.take(s)}
-    #[allow(dead_code)]
-    pub(crate) fn restore_shard(&mut self,s:ShardId,shard:ShardObligations){self.shards.restore(s,shard);}
+    pub(super) fn lend(&mut self,shards:&[ShardId])->Self{
+        let (history,past)=(&mut self.history,&mut self.past);
+        let mut out=Self{elder:self.elder.lend(||(std::mem::take(history),std::mem::take(past))),shards:self.shards.lend(shards),..Self::default()};
+        let (old,index)=out.elder.get().unwrap();
+        out.past.base=index.base+old.len() as u64;
+        out.expiry=out.next_due();
+        out
+    }
+    pub(super) fn drop_base(&mut self){self.elder.drop_copy();}
+    pub(super) fn recall(&mut self){if let Some((history,past))=self.elder.recall(){(self.history,self.past)=(history,past);}}
+    // 返回外壳里有没有动过约。
+    pub(super) fn reclaim(&mut self,shell:Self)->bool{
+        let stored=!shell.filed.is_empty();
+        self.shards.reclaim(shell.shards);
+        for row in shell.filed{self.file(row);}
+        for row in shell.history.rows{self.push_history(row);}
+        #[cfg(test)]
+        self.cash_posts.extend(shell.cash_posts);
+        if self.shards.all_home(){self.expiry=self.next_due();}
+        stored
+    }
+    pub(super) fn confine(&mut self,sites:Option<std::sync::Arc<[bool]>>){self.shards.confine(sites);}
+    fn file(&mut self,row:Filing){
+        if self.shards.is_part(){self.filed.push(row);return;}
+        let Filing{id,shard,parties,add}=row;
+        track(&mut self.parties,parties.iter().flatten(),shard,add);
+        if add{self.at.insert(id,shard);}else{self.at.remove(&id);}
+    }
+    fn locate(&self,id:&str)->Option<ShardId>{
+        if !self.shards.is_part(){return self.at.get(id).copied();}
+        self.shards.held().find(|&s|self.shards.at(s).live.contains_key(id))
+    }
+    // 当前簇以外的约看不见。
+    fn covers(&self,r:&Agreement)->bool{!self.shards.is_confined()||self.shards.map().site(&r.place).is_none_or(|site|self.shards.covers(site))}
 
     pub(super) fn stored(&self,next:u64)->BookView<'_>{BookView{next,live:Live(self),history:&self.history}}
     pub(super) fn in_shard(&self,s:ShardId)->&Table<Agreement>{&self.shards.at(s).live}
@@ -325,6 +360,7 @@ impl Book {
         self.at.insert(id.clone(),s);
         self.shards.at_mut(s).live.insert(id,row);
     }
+    #[cfg(test)]
     fn adopt(&mut self,row:Agreement){self.place(row.id.clone(),row);}
     fn partition(&mut self,map:ShardMap){
         self.at.clear();
@@ -336,7 +372,7 @@ impl Book {
         self.parties.clear();
         for (i,shard) in self.shards.iter_mut().enumerate(){
             shard.lookup=AgreementIndex::from_live(&shard.live);
-            for r in shard.live.values(){track(&mut self.parties,r,ShardId(i as u32),true);}
+            for r in shard.live.values(){track(&mut self.parties,r.parties(),ShardId(i as u32),true);}
         }
         self.past=HistoryIndex::from_rows(0,&self.history);
         self.expiry=self.next_due();
@@ -349,7 +385,7 @@ impl Book {
             let here=ShardId(i as u32);
             for (id,r) in &shard.live{
                 if self.at.get(id)!=Some(&here)||self.shards.map().of(&r.place)!=here{return Err(format!("agreement shard {id}"));}
-                track(&mut parties,r,here,true);
+                track(&mut parties,r.parties(),here,true);
             }
         }
         if self.shards.iter().any(|s|s.lookup!=AgreementIndex::from_live(&s.live))||
@@ -360,9 +396,13 @@ impl Book {
     // 活约按约号升序。
     fn rows(&self)->impl Iterator<Item=(&String,&Agreement)>{Merged::of(self.shards.iter().map(|s|s.live.iter()))}
     fn live(&self)->impl Iterator<Item=&Agreement>{self.rows().map(|(_,r)|r)}
-    fn is_empty(&self)->bool{self.at.is_empty()}
-    fn find(&self,id:&str)->Option<&Agreement>{self.shards.at(*self.at.get(id)?).live.get(id)}
-    fn near(&self,id:&str)->impl Iterator<Item=ShardId>+use<'_>{self.parties.get(id).into_iter().flat_map(Spread::iter)}
+    fn is_empty(&self)->bool{if self.shards.is_part(){self.shards.iter().all(|s|s.live.is_empty())}else{self.at.is_empty()}}
+    fn find(&self,id:&str)->Option<&Agreement>{self.shards.at(self.locate(id)?).live.get(id).filter(|r|self.covers(r))}
+    // 有这人约的各片。外壳里手上几片都要问。
+    fn near(&self,id:&str)->impl Iterator<Item=ShardId>+use<'_>{
+        let part=self.shards.is_part();
+        self.parties.get(id).into_iter().flat_map(Spread::iter).chain(self.shards.held().filter(move |_|part))
+    }
     #[cfg(test)]
     fn lookup(&self)->AgreementIndex{
         let mut all=AgreementIndex::default();
@@ -390,20 +430,25 @@ impl Book {
         self.past.pop(&row);
         Some(row)
     }
-    fn history_at(&self,at:u64)->&Agreement{&self.history[(at-self.past.base) as usize]}
+    fn history_at(&self,at:u64)->&Agreement{
+        if let Some((old,index))=self.elder.get().filter(|_|at<self.past.base){return &old[(at-index.base) as usize];}
+        &self.history[(at-self.past.base) as usize]
+    }
+    // 底本在前，外壳新关的在后。
+    fn pasts(&self)->[Option<&HistoryIndex>;2]{[self.elder.get().map(|old|&old.1),Some(&self.past)]}
     fn history_of<'a>(&'a self,id:&str)->impl DoubleEndedIterator<Item=&'a Agreement>{
-        self.past.party.get(id).into_iter().flatten().map(|&at|self.history_at(at))
+        self.pasts().map(|past|past?.party.get(id)).into_iter().flatten().flatten().map(|&at|self.history_at(at))
     }
     fn expired_history_at<'a>(&'a self,place:&str)->impl Iterator<Item=&'a Agreement>{
-        self.past.expired_at.get(place).into_iter().flatten().map(|&at|self.history_at(at))
+        self.pasts().map(|past|past?.expired_at.get(place)).into_iter().flatten().flatten().map(|&at|self.history_at(at))
     }
-    fn history_by_id(&self,id:&str)->Option<&Agreement>{self.past.id.get(id).map(|&at|self.history_at(at))}
+    fn history_by_id(&self,id:&str)->Option<&Agreement>{self.pasts().into_iter().flatten().find_map(|past|past.id.get(id)).map(|&at|self.history_at(at))}
     // 按约号升序，与 live 的键序一致。
     fn live_of<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         Merged::of(self.near(id).map(move |s|{
             let shard=self.shards.at(s);
             shard.lookup.parties.get(id).into_iter().flatten().filter_map(|k|shard.live.get_key_value(k))
-        })).map(|(_,r)|r)
+        })).map(|(_,r)|r).filter(|r|self.covers(r))
     }
     // 到期先后不同的约仍按约号升序关闭。
     fn overdue(&self,now:i64)->Table<Agreement>{
@@ -412,22 +457,31 @@ impl Book {
     }
 
     fn record(&mut self,row:Agreement,live:bool){
-        if let Some(s)=self.at.remove(&row.id){
+        if let Some(s)=self.locate(&row.id){
             let shard=self.shards.at_mut(s);
             let previous=shard.live.remove(&row.id).unwrap();
             shard.lookup.update(&previous,false);
-            track(&mut self.parties,&previous,s,false);
+            self.file(Filing::of(&previous,s,false));
         }
         let map=self.shards.map();
         let (s,site)=(map.of(&row.place),map.site(&row.place));
+        self.shards.admit(site).expect("agreement place in hand");
         let shard=self.shards.at_mut(s);
         shard.revs.obligation(site);
         if live{
             shard.lookup.update(&row,true);
-            track(&mut self.parties,&row,s,true);
-            self.adopt(row);
+            self.file(Filing::of(&row,s,true));
+            self.shards.at_mut(s).live.insert(row.id.clone(),row);
         }else{self.push_history(row);}
         self.expiry=self.next_due();
+    }
+    fn draw(&mut self,key:&str,n:i64)->i64{
+        let s=self.locate(key).expect("checked commission");
+        let (map,shard)=self.shards.with_map(s);
+        let row=shard.live.get_mut(key).unwrap();
+        row.remaining-=n;
+        shard.revs.obligation(map.site(&row.place));
+        row.remaining
     }
 
     #[cfg(test)]
@@ -442,7 +496,7 @@ impl Book {
             let public=if away||s!=here{&EMPTY}else{shard.lookup.public.get(site).unwrap_or(&EMPTY)};
             personal.union(public).filter_map(|k|shard.live.get_key_value(k))
         })).map(|(_,r)|r).filter(move |r|r.check_time(now).is_ok()&&
-            (r.party(id)||r.status=="open"&&!away&&r.place==site))
+            (r.party(id)||r.status=="open"&&!away&&r.place==site)&&self.covers(r))
     }
 
     pub(super) fn has_assignment(&self,id:&str)->bool{self.live_of(id).any(|row|row.counterparty.as_deref()==Some(id))}
@@ -450,8 +504,11 @@ impl Book {
         self.live_of(id).filter(move |row|row.issuer==id&&row.status=="active")
     }
 }
-fn track(parties:&mut crate::index::NameMap<String,Spread>,r:&Agreement,s:ShardId,add:bool){
-    for id in std::iter::once(&r.issuer).chain(&r.counterparty){
+impl Filing{
+    fn of(r:&Agreement,shard:ShardId,add:bool)->Self{Self{id:r.id.clone(),shard,parties:[Some(r.issuer.clone()),r.counterparty.clone()],add}}
+}
+fn track<'a>(parties:&mut crate::index::NameMap<String,Spread>,who:impl Iterator<Item=&'a String>,s:ShardId,add:bool){
+    for id in who{
         let spread=parties.entry(id.clone()).or_default();
         if add{spread.raise(s);}else{spread.lower(s);}
         if spread.is_empty(){parties.remove(id);}
@@ -496,6 +553,7 @@ impl Agreement {
         v.as_object_mut().unwrap().remove("closedAtMinute");
         v
     }
+    fn parties(&self)->impl Iterator<Item=&String>{std::iter::once(&self.issuer).chain(&self.counterparty)}
     fn party(&self,id:&str)->bool{self.issuer==id||self.counterparty.as_deref()==Some(id)}
     pub(super) fn memory(&self,now:i64)->Value{
         json!({"id":self.id,"issuer":self.issuer,"counterparty":self.counterparty,"place":self.place,
@@ -617,9 +675,8 @@ impl Game{
         let worker=&self.actors[id];
         if worker.away()||worker.busy()||!worker.able(c){return Err(REFUSED);}
         if worker.site()!=&r.place{return Err("why_delivery_return");}
-        let maker=&self.actors[&r.issuer];
         // 缺席只说明现场看不到人。不得透露异地活动、去向、病情或预计醒来的时刻。
-        if !maker.visible_at(&r.place){return Err("why_delivery_absent");}
+        let Some(maker)=self.actors.nearby(self.actors.id(&r.issuer)).filter(|a|a.visible_at(&r.place)) else{return Err("why_delivery_absent")};
         if maker.activity().as_ref().is_some_and(|a|matches!(a.action,Action::Sleep)){return Err("why_delivery_asleep");}
         if maker.away()||maker.busy(){return Err("why_delivery_busy");}
         if !maker.able(c){return Err("why_delivery_unavailable");}
@@ -687,6 +744,11 @@ impl Game{
         }
         if self.metrics.flow{eprintln!("OBLIGATION {}",json!([self.minute,&row]));}
         book.record(row,live);
+        self.trim_agreements(c);
+    }
+    // 外壳只新增，不裁剪。过期的旧约由原主归并后裁掉，所有人的留底一并撤下。
+    pub(crate) fn trim_agreements(&mut self,c:&County){
+        if self.partial{return;}
         while self.obligations.history.front().is_some_and(|r|r.closed_at_minute.is_some_and(|m|m<self.minute-c.parameters.history)){
             let old=self.obligations.pop_history().unwrap();
             self.forget_terms(&old.id);
@@ -787,13 +849,8 @@ impl Game{
         Ok(())
     }
     pub(crate) fn record_draw(&mut self,key:String,n:i64){
-        let book=&mut self.obligations;
-        let map=book.shards.map().clone();
-        let shard=book.shards.at_mut(*book.at.get(&key).expect("checked commission"));
-        let row=shard.live.get_mut(&key).unwrap();
-        row.remaining-=n;
-        shard.revs.obligation(map.site(&row.place));
-        if self.metrics.flow{eprintln!("DRAW {}",json!([self.minute,key,n,row.remaining]));}
+        let left=self.obligations.draw(&key,n);
+        if self.metrics.flow{eprintln!("DRAW {}",json!([self.minute,key,n,left]));}
     }
     pub(super) fn verify_agreements(&self,c:&County)->Result<(),String>{
         let mut locks=BTreeMap::new();

@@ -1,4 +1,7 @@
-use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{numbered,IdAuthority,LotDraft,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread}};
+use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{numbered,IdAuthority,LotDraft,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread,CROSS_CLUSTER_VIOLATION}};
+mod owners;
+pub use owners::Owner;
+use owners::Owners;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap,BTreeSet};
 use std::borrow::Cow;
@@ -50,17 +53,17 @@ mod quantity {
     }
 }
 
-// 一户的全部批次，按批次键升序。首片的表直接借来，货分在几片时才逐片归并。
+// 一户在手的批次，按批次键升序。首片的表直接借来，货分在几片时才逐片归并。
 #[derive(Clone,Copy)]
 pub struct Row<'a>{first:Option<&'a Table<Lot>>,rest:Option<Rest<'a>>}
 #[derive(Clone,Copy)]
 struct Rest<'a>{book:&'a Ledger,owner:Owner,shards:&'a [(ShardId,usize)]}
 impl<'a> Rest<'a>{
-    fn tables(self)->impl Iterator<Item=&'a Table<Lot>>+use<'a>{self.shards.iter().map(move |r|&self.book.shards.at(r.0).rows[self.owner])}
+    fn tables(self)->impl Iterator<Item=&'a Table<Lot>>+use<'a>{self.shards.iter().filter_map(move |r|self.book.shards.get(r.0)?.rows.get(self.owner))}
 }
 impl<'a> Row<'a>{
     pub fn get(&self,key:&str)->Option<&'a Lot>{
-        self.first?.get(key).or_else(||self.rest?.tables().find_map(|row|row.get(key)))
+        self.first.and_then(|row|row.get(key)).or_else(||self.rest?.tables().find_map(|row|row.get(key)))
     }
     pub(crate) fn iter(&self)->Merged<std::collections::btree_map::Iter<'a,String,Lot>>{
         let first=self.first.map(|row|row.iter()).unwrap_or_default();
@@ -96,7 +99,7 @@ pub(crate) struct Issued<'a>(&'a Ledger);
 impl<'a> Issued<'a>{
     pub(crate) fn get(&self,id:&str)->Option<&'a u64>{let owner=self.0.owner(id)?;self.0.shards.at(self.0.base(owner)).issued.get(owner)}
     pub(crate) fn iter(&self)->impl Iterator<Item=(&'a String,&'a u64)>+use<'a>{
-        let mut rows:Vec<_>=self.0.shards.iter().flat_map(|s|s.issued.iter()).map(|(owner,n)|(&self.0.owners.names[owner.0 as usize],n)).collect();
+        let mut rows:Vec<_>=self.0.shards.iter().flat_map(|s|s.issued.iter()).map(|(owner,n)|(self.0.owners.name(owner),n)).collect();
         rows.sort_unstable();
         rows.into_iter()
     }
@@ -104,20 +107,6 @@ impl<'a> Issued<'a>{
 impl Serialize for Issued<'_>{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_map(self.iter())}
 }
-
-// 户名只在账本内换成编号，用来取修订数。只按名查，不遍历，也不进入存档。
-// 编号按开户先后发，读档时按户名重发。用它排序会使连续运行与读档续跑次序不同，所以不给 Ord。
-#[derive(Copy,Clone,PartialEq,Eq,Hash,Debug)]
-pub struct Owner(u32);
-#[derive(Default)]
-struct OwnerIndex{
-    names:Vec<String>,
-    by_name:crate::index::NameMap<String,u32>,
-    rows:Vec<Account>,
-}
-// 挂单的交货腿只依赖挂单人的账户，每次变动递增 version。
-// site 是持有人所在地点，随身货跟它归片。已放下的货按落点归片，spread 记着这一户的货分在哪几片。
-struct Account{version:u64,site:Site,spread:Spread}
 
 // 各户在一片里的批次，按户号直接取，不必再算散列。
 struct Rows<T>(Vec<Option<T>>);
@@ -133,6 +122,10 @@ impl<T> Rows<T>{
     fn remove(&mut self,owner:Owner)->Option<T>{self.0.get_mut(owner.0 as usize)?.take()}
     fn iter(&self)->impl Iterator<Item=(Owner,&T)>{self.0.iter().enumerate().filter_map(|(i,row)|Some((Owner(i as u32),row.as_ref()?)))}
     fn values_mut(&mut self)->impl Iterator<Item=&mut T>{self.0.iter_mut().flatten()}
+    fn renumber(&mut self,changed:&[(Owner,Owner)]){
+        let rows:Vec<_>=changed.iter().filter_map(|&(from,to)|Some((to,self.remove(from)?))).collect();
+        for (owner,row) in rows{self.insert(owner,row);}
+    }
     fn drain(self)->impl Iterator<Item=(Owner,T)>{self.0.into_iter().enumerate().filter_map(|(i,row)|Some((Owner(i as u32),row?)))}
 }
 impl<T> std::ops::Index<Owner> for Rows<T>{
@@ -211,10 +204,10 @@ impl ShardLedger{
 pub struct Ledger {
     shards:Shards<ShardLedger>,
     // 存量单元 → 所在分片与片内行号。
-    units:crate::index::NameMap<String,(ShardId,usize)>,
+    units:std::sync::Arc<crate::index::NameMap<String,(ShardId,usize)>>,
     // 批次、挂单与约定都从这里取号。
     ids:IdAuthority,
-    owners:OwnerIndex,
+    owners:Owners,
     // 仅缓存放在脚下的器具拿起一件时会带出的货种。器具和可盛物的每次变动都失效。
     packed:std::cell::RefCell<crate::index::NameMap<String,Table<Vec<crate::index::Good>>>>,
     // 正从各户取料做工的人，按户号存。
@@ -251,7 +244,7 @@ impl Ledger{
         let mut out:Vec<_>=self.shards.iter().map(|_|Slice::default()).collect();
         for (k,shard) in self.shards.iter().enumerate(){
             for (owner,row) in shard.rows.iter(){
-                let name=self.owners.names[owner.0 as usize].as_str();
+                let name=self.owners.name(owner).as_str();
                 let mut at=k;
                 if row.is_empty(){
                     if self.held(name).next().is_some(){continue;}
@@ -259,7 +252,7 @@ impl Ledger{
                 }
                 out[at].goods.insert(name,row);
             }
-            for (owner,&n) in shard.issued.iter(){out[k].issued.insert(&self.owners.names[owner.0 as usize],n);}
+            for (owner,&n) in shard.issued.iter(){out[k].issued.insert(self.owners.name(owner),n);}
         }
         out
     }
@@ -389,28 +382,80 @@ impl Ledger {
     pub(crate) fn is_pristine(&self)->bool{
         self.shards.iter().all(|s|s.rows.iter().next().is_none()&&s.reserves.is_empty()&&s.regrowth.is_empty()&&s.outflow.is_empty()&&s.production.is_empty()
             &&s.issued.iter().next().is_none()&&s.ground.is_empty()&&s.revision==0&&s.pending.is_empty()&&s.pending_remote_broadcasts.is_empty())
-            &&self.ids.is_fresh()&&self.units.is_empty()&&self.owners.names.is_empty()&&self.owners.rows.is_empty()
+            &&self.ids.is_fresh()&&self.units.is_empty()&&self.owners.is_empty()
             &&self.packed.borrow().is_empty()&&self.watchers.iter().next().is_none()&&self.watching.is_empty()
     }
 
-    // 整片取走与放回，供按片推进时移交所有权。
-    #[allow(dead_code)]
-    pub(crate) fn take_shard(&mut self,s:ShardId)->ShardLedger{self.shards.take(s)}
-    #[allow(dead_code)]
-    pub(crate) fn restore_shard(&mut self,s:ShardId,shard:ShardLedger){self.shards.restore(s,shard);}
+    // 借出几片，连同正在这几片做工的人的登记。户主目录与存量目录共看，装载缓存各自重算。
+    pub(crate) fn lend(&mut self,shards:&[ShardId])->Self{
+        let mut out=Self{units:self.units.clone(),..Self::default()};
+        let crafting:Vec<_>=self.watching.iter().filter(|(_,owners)|owners.first().is_some_and(|o|shards.contains(&self.base_shard(o)))).map(|(&i,_)|i).collect();
+        let crafting:Vec<_>=crafting.into_iter().map(|i|(i,self.unwatch(i))).collect();
+        let sites:Vec<_>=shards.iter().flat_map(|&s|self.shards.map().sites_in(s)).copied().collect();
+        out.ids=self.ids.take_local_slice(&sites);
+        out.owners=self.owners.lend();
+        out.shards=self.shards.lend(shards);
+        for (i,owners) in crafting{out.enlist(i,owners);}
+        out
+    }
+    pub(crate) fn confine(&mut self,sites:Option<std::sync::Arc<[bool]>>){self.shards.confine(sites);}
+    pub(crate) fn drop_base(&mut self){self.owners.drop_base();}
+    pub(crate) fn recall(&mut self){self.owners.recall();}
+    pub(crate) fn reclaim(&mut self,mut shell:Self,shards:&[ShardId]){
+        let (touched,renamed)=self.owners.absorb(shell.owners.changes(),self.shards.map(),shards);
+        // 外壳里新开的户在这里可能排在另一号，各片的行跟着改号。
+        for shard in shell.shards.iter_mut(){
+            shard.rows.renumber(&renamed);
+            shard.issued.renumber(&renamed);
+        }
+        for owner in touched{self.packed.get_mut().remove(self.owners.name(owner));}
+        self.shards.reclaim(shell.shards);
+        self.ids.merge_local_slice(shell.ids);
+        for (i,owners) in shell.watching{self.enlist(i,owners);}
+    }
 
     fn row(&self,name:&str)->Row<'_>{
         let Some(owner)=self.owner(name) else{return Row{first:None,rest:None}};
-        let (first,shards)=self.owners.rows[owner.0 as usize].spread.split();
-        Row{first:first.map(|s|&self.shards.at(s).rows[owner]),rest:(!shards.is_empty()).then_some(Rest{book:self,owner,shards})}
+        let (first,shards)=self.owners.at(owner).spread.split();
+        Row{first:first.and_then(|s|self.shards.get(s)?.rows.get(owner)),rest:(!shards.is_empty()).then_some(Rest{book:self,owner,shards})}
+    }
+    // 整户的货都在手、都在当前簇，才许按整户读。
+    fn whole(&self,owner:Owner)->bool{
+        !self.shards.is_part()||self.owners.at(owner).spread.iter().all(|s|self.shards.get(s).is_some())
+    }
+    // 这一批放在哪里，随身的看持有人。
+    fn stand(&self,owner:&str,place:Option<&String>)->Option<Site>{
+        place.map_or_else(||Some(self.seat(owner)),|p|self.shards.map().site(p))
+    }
+    fn covers(&self,l:&Lot)->bool{
+        !self.shards.is_confined()||self.stand(&l.owner,l.place.as_ref()).is_none_or(|site|self.shards.covers(site))
+    }
+    // 过账前逐腿核对落点与出处。不在手的片、当前簇以外的地点一律拒绝，不当成没有货。
+    fn admit(&self,legs:&[Leg])->Result<(),Refusal>{
+        for leg in legs{
+            match &leg.from{
+                Source::Lot(name,key)=>if let Some(l)=self.peek(name,key){
+                    self.shards.admit(self.stand(name,l.place.as_ref()))?;
+                }else if self.owner(name).is_some_and(|o|!self.whole(o)){
+                    debug_assert!(false,"{CROSS_CLUSTER_VIOLATION} {name}/{key}");
+                    return Err(CROSS_CLUSTER_VIOLATION);
+                },
+                Source::Field(unit,_)=>self.shards.admit(self.shards.map().spot(unit))?,
+                Source::Craft=>{}
+            }
+            if let Some((name,place))=&leg.to{self.shards.admit(self.stand(name,place.as_ref()))?;}
+        }
+        Ok(())
     }
     // 随身货只在持有人所在的一片，同一落点的货只在落点那一片。只问这些时不必归并整户。
     fn on_person(&self,name:&str)->Option<&Table<Lot>>{
         let owner=self.owner(name)?;
-        self.shards.at(self.base(owner)).rows.get(owner)
+        let site=self.owners.at(owner).site;
+        assert!(self.shards.covers(site),"{CROSS_CLUSTER_VIOLATION} {name}");
+        self.shards.at(self.shards.map().at(site)).rows.get(owner)
     }
     fn beside(&self,owner:Owner,key:&str)->Option<&Table<Lot>>{Some(&self.shards.at(self.find(owner,key)?).rows[owner])}
-    fn stocks(&self,unit:&str)->Option<&Table<i128>>{self.units.get(unit).map(|&(s,i)|&self.shards.at(s).reserves[i].1)}
+    fn stocks(&self,unit:&str)->Option<&Table<i128>>{self.units.get(unit).map(|&(_,i)|&self.shards.here(unit).reserves[i].1)}
     fn stock_mut(&mut self,unit:&str,stock:&str)->Option<(ShardId,&mut i128)>{
         let &(s,i)=self.units.get(unit)?;
         Some((s,self.shards.at_mut(s).reserves[i].1.get_mut(stock)?))
@@ -427,10 +472,10 @@ impl Ledger {
     }
     // 持有人所在地点，未开户的先按名册推。边界货仓没有对应人物，先认它挂靠的关口。
     fn seat(&self,name:&str)->Site{
-        self.owner(name).map_or_else(||self.shards.map().anchor(name).unwrap_or(Site(0)),|o|self.owners.rows[o.0 as usize].site)
+        self.owner(name).map_or_else(||self.shards.map().anchor(name).unwrap_or(Site(0)),|o|self.owners.at(o).site)
     }
     pub(crate) fn base_shard(&self,name:&str)->ShardId{self.shards.map().at(self.seat(name))}
-    fn base(&self,owner:Owner)->ShardId{self.shards.map().at(self.owners.rows[owner.0 as usize].site)}
+    fn base(&self,owner:Owner)->ShardId{self.shards.map().at(self.owners.at(owner).site)}
     // 一批货的归属：放下的看落点，随身的看持有人。
     fn home(&self,owner:&str,place:Option<&String>)->(ShardId,Option<Site>){
         place.map_or_else(||(self.base_shard(owner),None),|p|self.spot(p))
@@ -442,10 +487,10 @@ impl Ledger {
     }
     // 这一批若在账上，只会在哪一片。全户只在一片时不先探，由取用处判断有没有。
     fn find(&self,owner:Owner,key:&str)->Option<ShardId>{
-        let spread=&self.owners.rows[owner.0 as usize].spread;
+        let spread=&self.owners.at(owner).spread;
         let (first,rest)=spread.split();
-        if rest.is_empty(){return first;}
-        spread.iter().find(|&s|self.shards.at(s).rows[owner].contains_key(key))
+        if rest.is_empty(){return first.filter(|&s|self.shards.get(s).is_some());}
+        spread.iter().find(|&s|self.shards.get(s).is_some_and(|shard|shard.rows[owner].contains_key(key)))
     }
     fn lot_mut(&mut self,name:&str,key:&str)->Option<(ShardId,&mut Lot)>{
         let owner=self.owner(name)?;
@@ -462,7 +507,7 @@ impl Ledger {
                 shard.site_revs.goods(old.place.as_ref().and_then(|p|map.site(p)));
                 if let Some(new)=lot.take_if(|new|new.place==old.place){*old=new;return;}
                 let old=row.remove(&key).unwrap();
-                shard.lift(&self.owners.names[owner.0 as usize],&key,&old);
+                shard.lift(self.owners.name(owner),&key,&old);
             }
         }
         let Some(lot)=lot else{return};
@@ -471,30 +516,30 @@ impl Ledger {
         self.open_row(owner,s);
         let shard=self.shards.at_mut(s);
         shard.site_revs.goods(site);
-        shard.lay(&self.owners.names[owner.0 as usize],&key,&lot);
+        shard.lay(self.owners.name(owner),&key,&lot);
         shard.rows.get_mut(owner).unwrap().insert(key,lot);
     }
     fn open_row(&mut self,owner:Owner,s:ShardId){
         let rows=&mut self.shards.at_mut(s).rows;
         if rows.get(owner).is_none(){
             rows.insert(owner,Table::new());
-            self.owners.rows[owner.0 as usize].spread.raise(s);
+            self.owners.at_mut(owner).spread.raise(s);
         }
     }
     // 收掉各片空行。keep 为真时至少留一行，账户本身不因搬空而销户。
     fn tidy(&mut self,owner:Owner,keep:bool){
-        let spread=&mut self.owners.rows[owner.0 as usize].spread;
-        let empty:Vec<_>=spread.iter().filter(|&s|self.shards.at(s).rows[owner].is_empty()).collect();
+        let spread=&self.owners.at(owner).spread;
+        let empty:Vec<_>=spread.iter().filter(|&s|self.shards.get(s).is_some_and(|shard|shard.rows[owner].is_empty())).collect();
         let spare=usize::from(keep&&empty.len()==spread.iter().count());
         for &s in empty.iter().skip(spare){
             self.shards.at_mut(s).rows.remove(owner);
-            spread.lower(s);
+            self.owners.at_mut(owner).spread.lower(s);
         }
     }
     // 持有人落到新地点。跨片时随身货与已发件号一起带走，放下的货留在原片。账目没有变动，不动修订数。
     pub(crate) fn transfer_carrier_lots(&mut self,name:&str,site:Site){
         let owner=self.ensure_owner(name);
-        let old=std::mem::replace(&mut self.owners.rows[owner.0 as usize].site,site);
+        let old=std::mem::replace(&mut self.owners.at_mut(owner).site,site);
         let (from,to)=(self.shards.map().at(old),self.shards.map().at(site));
         if from==to{return;}
         if let Some(n)=self.shards.at_mut(from).issued.remove(owner){self.shards.at_mut(to).issued.insert(owner,n);}
@@ -516,22 +561,28 @@ impl Ledger {
     }
     // 新登记者一律待核，开工和读档后的首次重核都会查到他。
     pub(crate) fn watch(&mut self,i:Person,accounts:Vec<String>){
+        let s=accounts.first().map_or(ShardId(0),|owner|self.base_shard(owner));
+        self.enlist(i,accounts);
+        self.shards.at_mut(s).pending.insert(i);
+    }
+    fn enlist(&mut self,i:Person,accounts:Vec<String>){
         for name in &accounts{
             let owner=self.ensure_owner(name);
             if let Some(readers)=self.watchers.get_mut(owner){readers.insert(i);}else{self.watchers.insert(owner,BTreeSet::from([i]));}
         }
-        let s=accounts.first().map_or(ShardId(0),|owner|self.base_shard(owner));
         self.watching.insert(i,accounts);
-        self.shards.at_mut(s).pending.insert(i);
     }
-    pub(crate) fn unwatch(&mut self,i:Person){
-        for name in self.watching.remove(&i).into_iter().flatten(){
-            let owner=self.owner(&name).expect("watched account");
+    // 返回原先登记的各户。
+    pub(crate) fn unwatch(&mut self,i:Person)->Vec<String>{
+        let accounts=self.watching.remove(&i).unwrap_or_default();
+        for name in &accounts{
+            let owner=self.owner(name).expect("watched account");
             if let Some(readers)=self.watchers.get_mut(owner){
                 readers.remove(&i);
                 if readers.is_empty(){self.watchers.remove(owner);}
             }
         }
+        accounts
     }
     pub(crate) fn clear_watch(&mut self){
         self.watchers=Rows::default();
@@ -562,33 +613,39 @@ impl Ledger {
     }
     // 一户有变动：知会正从该户取料的人，涉及的各片修订数递增，装载缓存失效。每个改动货物的写口都走到这里。
     fn stir(&mut self,owner:Owner,at:&[ShardId],packing:bool){
-        let name=&self.owners.names[owner.0 as usize];
-        let base=[self.shards.map().at(self.owners.rows[owner.0 as usize].site)];
+        let base=[self.nearest(owner)];
         let at=if at.is_empty(){&base[..]}else{at};
         if let Some(readers)=self.watchers.get(owner){self.shards.at_mut(at[0]).pending.extend(readers.iter().copied());}
         for &s in at{self.shards.at_mut(s).revision+=1;}
-        if packing{self.packed.get_mut().remove(name);}
+        if packing{self.packed.get_mut().remove(self.owners.name(owner));}
     }
     fn changed(&mut self,owner:Owner,at:&[ShardId],packing:bool){
         self.stir(owner,at,packing);
-        self.owners.rows[owner.0 as usize].version+=1;
+        self.owners.at_mut(owner).version+=1;
+    }
+    // 持有人所在的片。家户、遗物与无主物没有所在地点，外壳里就记在手上头一片，合计不变。
+    fn nearest(&self,owner:Owner)->ShardId{
+        let base=self.base(owner);
+        if self.shards.get(base).is_some(){base}else{self.shards.held().next().expect("a shard in hand")}
     }
     // 整户搬动前，先知会一遍读这户的人。
     fn broadcast(&mut self,owner:Owner){
-        let s=self.shards.map().at(self.owners.rows[owner.0 as usize].site);
+        let s=self.nearest(owner);
         self.shards.at_mut(s).pending_remote_broadcasts.push(owner);
         for owner in std::mem::take(&mut self.shards.at_mut(s).pending_remote_broadcasts){self.stir(owner,&[s],true);}
     }
 
     // 一户的货逐批读走 held。整张表不外借，日后按地点分开存放时调用处不用改。
-    pub(crate) fn lot(&self,owner:&str,key:&str)->Option<&Lot>{
+    // 不在手的片与当前簇以外的批次看不见。
+    pub(crate) fn lot(&self,owner:&str,key:&str)->Option<&Lot>{self.peek(owner,key).filter(|l|self.covers(l))}
+    fn peek(&self,owner:&str,key:&str)->Option<&Lot>{
         let owner=self.owner(owner)?;
-        self.owners.rows[owner.0 as usize].spread.iter().find_map(|s|self.shards.at(s).rows[owner].get(key))
+        self.owners.at(owner).spread.iter().find_map(|s|self.shards.get(s)?.rows[owner].get(key))
     }
-    pub(crate) fn has_account(&self,owner:&str)->bool{self.owner(owner).is_some_and(|o|!self.owners.rows[o.0 as usize].spread.is_empty())}
+    pub(crate) fn has_account(&self,owner:&str)->bool{self.owner(owner).is_some_and(|o|!self.owners.at(o).spread.is_empty())}
     // 账上各户，按户名升序。
     pub(crate) fn accounts(&self)->impl Iterator<Item=&String>{
-        let mut names:Vec<_>=self.owners.names.iter().zip(&self.owners.rows).filter(|(_,a)|!a.spread.is_empty()).map(|(name,_)|name).collect();
+        let mut names:Vec<_>=self.owners.iter().filter(|(_,a)|!a.spread.is_empty()).map(|(name,_)|name).collect();
         names.sort_unstable();
         names.into_iter()
     }
@@ -599,15 +656,15 @@ impl Ledger {
         self.shards.at(self.shards.map().of(unit)).regrowth.get(c.regrowth.source()).and_then(|r|r.get(unit)).copied().unwrap_or(0)
     }
     pub(crate) fn issued(&self)->Issued<'_>{Issued(self)}
-    // 全县合计，只用来判断有没有变过。
+    // 全县合计。
+    #[cfg(test)]
     pub(crate) fn revision(&self)->u64{self.shards.iter().map(|s|s.revision).fold(0,u64::wrapping_add)}
-    // 只取所涉各片的修订数。常见的几片放在栈上，超出的另开数组。
-    #[allow(dead_code)]
-    pub(crate) fn revision_vector(&self,shards:&[ShardId])->Revisions{
-        let mut out=Revisions{near:[(ShardId(0),0);8],len:shards.len().min(8),far:vec![]};
-        for (i,&s) in shards.iter().enumerate(){
-            let row=(s,self.shards.at(s).revision);
-            if i<8{out.near[i]=row;}else{out.far.push(row);}
+    // 手上各片的修订数，前后比较即知这一步有没有动过账。做工者只取随身与脚下的货，
+    // 本人所在的片和他关注的各户在此地的货都在手，不在手的片改了账与他无关。
+    pub(crate) fn revision_vector(&self)->Revisions{
+        let mut out=Revisions{near:[0;16],far:vec![]};
+        for (i,shard) in self.shards.iter().enumerate(){
+            if let Some(row)=out.near.get_mut(i){*row=shard.revision;}else{out.far.push(shard.revision);}
         }
         out
     }
@@ -621,25 +678,25 @@ impl Ledger {
         }
         let names:BTreeSet<_>=people.iter().collect();
         for name in names{self.ensure_owner(name);}
-        for a in &mut self.owners.rows{a.version=0;}
+        for (_,a) in self.owners.iter_mut(){a.version=0;}
         self.reindex();
     }
     // 照县里的划分重新归片。换过划分的账本不认旧地点，持有人先按名册就位，再由人物索引校准。
     fn partition(&mut self,c:&County){
         let old=std::mem::replace(&mut self.shards,Shards::open(c.shard_map.clone()));
         let moved=!old.map().same(&c.shard_map);
-        for (name,a) in self.owners.names.iter().zip(&mut self.owners.rows){
+        for (name,a) in self.owners.iter_mut(){
             a.spread=Spread::default();
             if moved{
                 a.site=c.shard_map.anchor(name).or_else(||c.residents.get(name).or_else(||c.visitors.get(name)).and_then(|r|c.shard_map.site(&r.place)))
                     .unwrap_or(Site(0));
             }
         }
-        self.units.clear();
+        let mut units=crate::index::NameMap::default();
         for shard in old.drain(){
             let ShardLedger{rows,ground:_,reserves,regrowth,outflow,production,issued,revision,pending,pending_remote_broadcasts:_,site_revs:_}=shard;
             for (owner,row) in rows.drain(){
-                let name=self.owners.names[owner.0 as usize].clone();
+                let name=self.owners.name(owner).clone();
                 // 空账户也是账户，在本人所在的片留一行。
                 if row.is_empty(){let s=self.base_shard(&name);self.open_row(owner,s);}
                 for (key,lot) in row{
@@ -652,7 +709,7 @@ impl Ledger {
             for (unit,row) in reserves{
                 let s=c.shard_map.of(&unit);
                 let rows=&mut self.shards.at_mut(s).reserves;
-                self.units.insert(unit.clone(),(s,rows.len()));
+                units.insert(unit.clone(),(s,rows.len()));
                 rows.push((unit,row));
             }
             for (source,rows) in regrowth{
@@ -666,11 +723,12 @@ impl Ledger {
             first.revision+=revision;
             first.pending.extend(pending);
         }
+        self.units=units.into();
     }
     // 全部装进首片。只用于刚读入或刚开局、还没有归片的账本。
     fn load(&mut self,goods:Table<Table<Lot>>,issued:Table<u64>,shard:ShardLedger){
         let first=ShardId(0);
-        self.units=shard.reserves.iter().enumerate().map(|(i,(unit,_))|(unit.clone(),(first,i))).collect();
+        self.units=shard.reserves.iter().enumerate().map(|(i,(unit,_))|(unit.clone(),(first,i))).collect::<crate::index::NameMap<_,_>>().into();
         *self.shards.at_mut(first)=shard;
         for (name,row) in goods{
             let owner=self.ensure_owner(&name);
@@ -679,20 +737,10 @@ impl Ledger {
         }
         for (name,n) in issued{let owner=self.ensure_owner(&name);self.shards.at_mut(first).issued.insert(owner,n);}
     }
-    pub(crate) fn owner(&self,name:&str)->Option<Owner>{self.owners.by_name.get(name).copied().map(Owner)}
+    pub(crate) fn owner(&self,name:&str)->Option<Owner>{self.owners.find(name)}
     pub(crate) fn ensure_owner(&mut self,name:&str)->Owner{
         if let Some(owner)=self.owner(name){return owner;}
-        let slot=u32::try_from(self.owners.names.len()).expect("too many accounts");
-        self.owners.names.push(name.to_owned());
-        let site=self.shards.map().anchor(name).unwrap_or(Site(0));
-        self.owners.by_name.insert(name.to_owned(),slot);
-        self.owners.rows.push(Account{version:0,site,spread:Spread::default()});
-        Owner(slot)
-    }
-    fn verify_owners(&self)->bool{
-        let o=&self.owners;
-        o.rows.len()==o.names.len()&&o.by_name.len()==o.names.len()
-            &&o.names.iter().enumerate().all(|(i,name)|o.by_name.get(name).is_some_and(|&n|n as usize==i))
+        self.owners.open(name,self.shards.map().anchor(name).unwrap_or(Site(0)))
     }
     // 每批货、每份存量与流入只在它该在的那一片，各户的分布表与实际所在一致。
     fn verify_shards(&self)->bool{
@@ -705,20 +753,20 @@ impl Ledger {
             rows+=s.rows.iter().count();
             let placed=|owner:Owner,l:&Lot|match &l.place{
                 Some(p)=>map.of(p)==here,
-                None=>map.at(self.owners.rows[owner.0 as usize].site)==here,
+                None=>self.base(owner)==here,
             };
-            if !s.pending_remote_broadcasts.is_empty()||s.rows.iter().any(|(owner,row)|!self.owners.rows[owner.0 as usize].spread.iter().any(|x|x==here)
+            if !s.pending_remote_broadcasts.is_empty()||s.rows.iter().any(|(owner,row)|!self.owners.at(owner).spread.has(here)
                     ||!row.values().all(|l|placed(owner,l)))
                 ||s.ground.keys().any(|p|map.of(p)!=here)
                 ||s.reserves.iter().enumerate().any(|(k,(unit,_))|map.of(unit)!=here||self.units.get(unit)!=Some(&(here,k)))
                 ||s.regrowth.values().flat_map(|r|r.keys()).any(|unit|map.of(unit)!=here)
                 ||s.issued.iter().any(|(owner,_)|self.base(owner)!=here){return false;}
         }
-        units==self.units.len()&&rows==self.owners.rows.iter().map(|a|a.spread.iter().count()).sum::<usize>()
-            &&self.owners.names.iter().zip(&self.owners.rows).all(|(name,a)|map.anchor(name).is_none_or(|site|site==a.site))
+        units==self.units.len()&&rows==self.owners.iter().map(|(_,a)|a.spread.iter().count()).sum::<usize>()
+            &&self.owners.iter().all(|(name,a)|map.anchor(name).is_none_or(|site|site==a.site))
     }
     // 人物所在地点与账上记的一致，随身货才跟对了片。
-    pub(crate) fn stands_at(&self,name:&str,site:Site)->bool{self.owner(name).is_some_and(|o|self.owners.rows[o.0 as usize].site==site)}
+    pub(crate) fn stands_at(&self,name:&str,site:Site)->bool{self.owner(name).is_some_and(|o|self.owners.at(o).site==site)}
 
     // 开局侧直接按创世批次和唯一源单元加总，不用过账或重建索引推测初值。
     // 每种资源分别核对，等重异物和不同币种不能抵销。
@@ -745,7 +793,7 @@ impl Ledger {
             let name=expected.keys().chain(actual.keys()).find(|k|expected.get(*k)!=actual.get(*k)).unwrap();
             return Err(format!("balance {name}: {:?} != {:?}",actual.get(name),expected.get(name)));
         }
-        if !self.verify_owners(){return Err("ledger versions".into());}
+        if !self.owners.verify(){return Err("ledger versions".into());}
         if !self.verify_shards(){return Err("ledger shards".into());}
         let mut repairs=Table::<i128>::new();
         let mut placed=0;
@@ -805,7 +853,7 @@ impl Ledger {
     pub(crate) fn ground_counts(&self)->(usize,usize,usize){
         self.shards.iter().flat_map(|s|s.ground.values()).fold((0,0,0),|(sites,empty,entries),here|(sites+1,empty+usize::from(here.is_empty()),entries+here.len()))
     }
-    pub(crate) fn version(&self,owner:Owner)->u64{self.owners.rows[owner.0 as usize].version}
+    pub(crate) fn version(&self,owner:Owner)->u64{self.owners.at(owner).version}
     pub(crate) fn set_holding(&mut self,_:&County,owner:&str,key:&str,held:Option<String>)->Result<(),Refusal>{
         let (s,lot)=self.lot_mut(owner,key).ok_or(UNKNOWN)?;
         lot.holding=held;
@@ -865,7 +913,7 @@ impl Ledger {
     }
 
     pub fn ground_at<'a>(&'a self,site:&str)->impl Iterator<Item=(&'a String,&'a Lot)>+use<'a>{
-        let shard=self.shards.at(self.shards.map().of(site));
+        let shard=self.shards.here(site);
         // 同一户的货相邻，换户时才再查一次。
         let mut last:Option<(&String,&Table<Lot>)>=None;
         shard.ground.get(site).into_iter().flatten().map(move |(owner,key)|{
@@ -880,12 +928,12 @@ impl Ledger {
 
     fn reindex(&mut self){
         self.packed.get_mut().clear();
-        let names=&self.owners.names;
+        let owners=&self.owners;
         for shard in self.shards.iter_mut(){
             let mut ground=Table::<BTreeSet<_>>::new();
             for (owner,row) in shard.rows.iter(){
                 for (key,l) in row{
-                    if let Some(site)=&l.place{ground.entry(site.clone()).or_default().insert((names[owner.0 as usize].clone(),key.clone()));}
+                    if let Some(site)=&l.place{ground.entry(site.clone()).or_default().insert((owners.name(owner).clone(),key.clone()));}
                 }
             }
             shard.ground=ground;
@@ -1034,7 +1082,7 @@ impl Ledger {
 
     // 盛量仍按原始容器顺序计算。各容器从同一张扣余表取货，不能重复使用前批。
     pub(crate) fn contents_batch(&self,c:&County,holder:&str,containers:&[(&str,i128)])->Result<Vec<Leg>,Refusal>{
-        let owner=self.owner(holder).filter(|o|!self.owners.rows[o.0 as usize].spread.is_empty()).ok_or(DENIED)?;
+        let owner=self.owner(holder).filter(|&o|!self.owners.at(o).spread.is_empty()).ok_or(DENIED)?;
         let mut moves=vec![];
         let mut remaining=std::collections::BTreeMap::new();
         for &(key,count) in containers{
@@ -1095,13 +1143,26 @@ impl Ledger {
         Ok(book)
     }
 
+    // 整户的货。只看随身或脚下的改用 within，家人在别处放着的货不必都在手。
     pub fn held(&self, owner: &str) -> impl Iterator<Item=(&String, &Lot)> {
-        self.row(owner).iter()
+        assert!(self.owner(owner).is_none_or(|o|self.whole(o)),"{CROSS_CLUSTER_VIOLATION} {owner}");
+        self.row(owner).iter().inspect(|(k,l)|assert!(self.covers(l),"{CROSS_CLUSTER_VIOLATION} {}/{k}",l.owner))
+    }
+    // 这一户随身的和放在此地的，按批次键升序。人不在手时只剩放在此地的。
+    pub(crate) fn within<'a>(&'a self,owner:&'a str,place:&'a str)->impl Iterator<Item=(&'a String,&'a Lot)>+use<'a>{
+        let (near,owner)=(self.shards.here(place),self.owner(owner));
+        let here=self.shards.map().of(place);
+        let away=owner.map(|o|self.base(o)).filter(|&s|s!=here);
+        let row=move |shard:&'a ShardLedger|shard.rows.get(owner?);
+        Merged::of(row(near).into_iter().chain(away.and_then(|s|row(self.shards.get(s)?))).map(|row|row.iter()))
+            .filter(move |(_,l)|l.place.as_deref().is_none_or(|p|p==place)&&self.covers(l))
     }
 
-    pub fn carried<'a>(&'a self, owner: &str) -> impl Iterator<Item=&'a Lot> {
-        self.on_person(owner).into_iter().flat_map(|row|row.values()).filter(|lot| lot.place.is_none())
+    // 随身的货，带批次键。
+    pub(crate) fn in_hand<'a>(&'a self,owner:&str)->impl Iterator<Item=(&'a String,&'a Lot)>{
+        self.on_person(owner).into_iter().flatten().filter(|(_,lot)|lot.place.is_none())
     }
+    pub fn carried<'a>(&'a self, owner: &str) -> impl Iterator<Item=&'a Lot> {self.in_hand(owner).map(|(_,lot)|lot)}
 
     pub fn mass(&self, c: &County, id: &str) -> i128 {
         self.carried(id).filter_map(|lot| Some(lot.qty * c.products.mass[lot.good?.0] as i128)).sum()
@@ -1172,6 +1233,7 @@ impl Ledger {
     }
 
     fn settle(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
+        if self.shards.is_part(){self.admit(legs)?;}
         if let (true,[Leg{from,resource,qty,to:None}])=(commit,legs){
             if *qty<=0{return Err(INVALID);}
             let (s,row)=match from{
@@ -1339,14 +1401,9 @@ impl Ledger {
 }
 fn note(at:&mut Vec<ShardId>,s:ShardId){if !at.contains(&s){at.push(s);}}
 
-// 所涉各片的修订数，供跨片核对有没有变过。
-#[allow(dead_code)]
+// 按片号升序逐片记。常见的片数放在栈上，超出的另开数组。
 #[derive(Debug,PartialEq)]
-pub(crate) struct Revisions{near:[(ShardId,u64);8],len:usize,far:Vec<(ShardId,u64)>}
-#[allow(dead_code)]
-impl Revisions{
-    pub(crate) fn iter(&self)->impl Iterator<Item=(ShardId,u64)>+use<'_>{self.near[..self.len].iter().chain(&self.far).copied()}
-}
+pub(crate) struct Revisions{near:[u64;16],far:Vec<u64>}
 
 #[derive(Clone, Serialize,serde::Deserialize)]
 pub enum Source {
@@ -1414,7 +1471,7 @@ impl Ledger{
     }
     // 某片实存的批次：户名、批次键、是否随身。
     pub(crate) fn stored(&self,s:ShardId)->BTreeSet<(String,String,bool)>{
-        self.shards.at(s).rows.iter().flat_map(|(o,row)|{let name=&self.owners.names[o.0 as usize];row.iter().map(move |(k,l)|(name.clone(),k.clone(),l.place.is_none()))}).collect()
+        self.shards.at(s).rows.iter().flat_map(|(o,row)|{let name=self.owners.name(o);row.iter().map(move |(k,l)|(name.clone(),k.clone(),l.place.is_none()))}).collect()
     }
     pub(crate) fn revisions(&self,s:ShardId)->&SiteRevisions{&self.shards.at(s).site_revs}
     // 测试布场专用。把固定设施换成同一件可搬实物时登记来源，不放宽正式过账的来源名单。

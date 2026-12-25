@@ -107,7 +107,7 @@ impl Game{
         let actor=&self.actors()[id];
         let mut used=Vec::new();
         let mut before=0;
-        for (key,l) in self.ledger().held(id).filter(|(_,l)|l.place.is_none()){
+        for (key,l) in self.ledger().in_hand(id){
             if l.resource==leg.resource{before+=l.qty;}
             let cap=Ledger::capacity(c,l,&leg.resource)?;
             if cap>0{used.push((key,l,cap));}
@@ -167,7 +167,7 @@ impl Game{
         if spill>0{
             // 先扣随身旧量，再从新增的来源腿分出洒掉的量，总共只扣一次库存。
             let mut rest=spill;
-            for (key,l) in self.ledger().held(id).filter(|(_,l)|l.place.is_none()&&l.resource==leg.resource){
+            for (key,l) in self.ledger().in_hand(id).filter(|(_,l)|l.resource==leg.resource){
                 if rest==0{break;}
                 let qty=rest.min(l.qty);
                 legs.push(Leg{from:Source::Lot(id.into(),key.clone()),resource:l.resource.clone(),qty,to:None});
@@ -230,7 +230,7 @@ impl Game{
             let a=&self.actors()[i];
             if a.lost||a.outside(){continue;}
             let id=&names[i.0];
-            let worn:Vec<_>=self.ledger().held(id).filter(|(_,l)|l.holding.is_some()&&l.place.is_none()&&
+            let worn:Vec<_>=self.ledger().in_hand(id).filter(|(_,l)|l.holding.is_some()&&
                 c.usage.rules.get(&l.resource).is_some_and(|r|r.days)&&l.holding.as_deref()==c.wearable(l)&&
                 l.wear.is_none_or(|(_,d)|d<day)).map(|(key,_)|(id.clone(),key.clone(),1)).collect();
             if !worn.is_empty(){
@@ -272,9 +272,9 @@ impl Game{
         let mut left=elapsed-shared-prior;
         let mut fire=Vec::new();
         let mut coverage=Vec::new();
-        for (key,l) in self.ledger().held(&owner){
+        for (key,l) in self.ledger().within(&owner,a.site()){
             if left<=0{break;}
-            if !l.spendable||l.place.as_ref()!=Some(a.site()){continue;}
+            if !l.spendable||l.place.is_none(){continue;}
             let Some(unit)=h.minutes(c,&l.resource) else{continue};
             let qty=l.qty.min(i128::from((left+unit-1)/unit));
             fire.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:None});

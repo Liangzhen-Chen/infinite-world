@@ -149,7 +149,7 @@ impl Game{
         let site=a.location;
         // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
         let mut stored:Vec<Stored>=Vec::new();
-        for (_,l) in self.ledger.held(&id).filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.good.is_some()){
+        for (_,l) in self.ledger.within(&id,&a.site).filter(|(_,l)|l.place.is_some()&&l.good.is_some()){
             if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
                 row.balance+=l.qty;
             }else{
@@ -159,8 +159,8 @@ impl Game{
         stored.sort_by(|a,b|(&a.resource,&a.purpose).cmp(&(&b.resource,&b.purpose)));
         let seen=crate::memory::Trace{minute:self.minute,repeats:0};
         let household=if a.home.as_ref()==Some(&a.site){
-            a.body.household.iter().flat_map(|holder|self.ledger.held(holder))
-                .filter(|(_,l)|l.place.as_ref()==Some(&a.site)&&l.spendable)
+            a.body.household.iter().flat_map(|holder|self.ledger.within(holder,&a.site))
+                .filter(|(_,l)|l.place.is_some()&&l.spendable)
                 .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
         }else{Vec::new()};
         let actor=&mut self.actors[i];

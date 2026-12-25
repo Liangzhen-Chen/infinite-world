@@ -147,7 +147,7 @@ impl Game{
             *free.entry(l.resource.as_str()).or_insert(0i128)+=l.qty;
         }
         let mut listed=BTreeSet::new();
-        for (k,l) in self.ledger.held(id){
+        for (k,l) in self.ledger.in_hand(id){
             if !l.spendable||!self.can_pay(c,id,k,l){continue;}
             if let Some(&[price,n])=r.supply.get(&l.resource){
                 if !listed.contains(&l.resource)&&l.qty>=i128::from(n)&&

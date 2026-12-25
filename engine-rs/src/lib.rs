@@ -24,6 +24,7 @@ mod trade;
 mod reshape;
 mod scheduler;
 mod shard;
+mod cluster;
 mod mind;
 mod index;
 mod memory;

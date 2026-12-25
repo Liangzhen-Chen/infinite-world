@@ -116,8 +116,8 @@ impl Game {
         let id=id.whom(self.actors());
         let Some(target)=to else{return true};
         // 与 standingWith 一样，允许同户在世个人和授权方；能捡无主物不等于能交给无主账户。
-        direction==Direction::Put&&!self.abandoned.contains(target)
-            &&!self.actors().find(target).is_some_and(|a|a.lost)&&self.may_take(id,target)
+        direction==Direction::Put&&!self.ownerless(target)
+            &&!target.seek(self.actors()).is_some_and(|who|self.actors().is_lost(who.i()))&&self.may_take(id,target)
     }
 
     pub(crate) fn prepare_stow(&self,c:&County,id:impl Whom,action:&Action)->Result<(),Refusal>{
@@ -134,10 +134,10 @@ impl Game {
     // 通用动作允许行使授权、取同户放下的货或无主物。居民自己安排吃饭和备料只看本人以及在家能动的家户库存。
     pub fn may_take(&self,id:impl Whom,owner:&str)->bool{
         let id=id.whom(self.actors());
-        if id.name()==owner||self.abandoned.contains(owner){return true;}
+        if id.name()==owner||self.ownerless(owner){return true;}
         let body=&self.actors()[id].body;
         if body.grants.iter().chain(&body.household).any(|h|h==owner){return true;}
-        self.actors().find(owner).is_some_and(|a|a.lost||a.shares_household(&self.actors()[id]))
+        owner.seek(self.actors()).is_some_and(|who|self.actors().is_lost(who.i())||self.actors().share_house(who.i(),id.i()))
     }
 
     pub fn limit(&self,c:&County,id:impl Whom,point:&Point)->Result<i128,Refusal>{
@@ -395,7 +395,7 @@ impl Game {
                     if !row.owners.is_empty()&&!row.owners.iter().any(|o|self.may_take(id,o)){return Err("why_not_yours");}
                 }
                 let ground=if matches!(leg.to,Some((_,Some(_)))){made}else{0};
-                let tool=self.ledger().held(&id).find(|(_,l)|l.place.is_none()&&l.instance.is_some()&&l.spendable&&
+                let tool=self.ledger().in_hand(&id).find(|(_,l)|l.instance.is_some()&&l.spendable&&
                     l.holding.as_deref()==c.parameters.stow["carryKind"].as_str()&&
                     c.usage.rules.get(&l.resource).is_some_and(|r|r.methods.contains(&method)))
                     .map(|(key,_)|(id.name().to_owned(),key.clone(),1));

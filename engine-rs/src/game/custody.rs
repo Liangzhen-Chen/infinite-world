@@ -61,6 +61,7 @@ impl Actor{
 
 impl Game{
     pub(super) fn abandon(&mut self,holder:String){self.abandoned.0.insert(holder);}
+    pub(super) fn adopt_abandoned(&mut self,more:&mut Sealed<BTreeSet<String>>){self.abandoned.0.append(&mut more.0);}
 }
 
 #[cfg(test)]
