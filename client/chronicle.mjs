@@ -149,7 +149,10 @@ export function formatAgreement(row, labels, view, copy = zh, text = chronicleTe
   const remaining = row.remaining == null ? '' : fillCopy(words.takeLeft,
     {amount:amount({...row.deliver,qty:row.remaining}, 'deliver')});
   const term = row.deadlineMinute ?? row.expiresAtMinute;
-  const due = term === undefined ? '' : fillCopy(copy.agreementDue, {time:formatInstant(term, view.spatial.day)});
+  // Day length comes only from the engine's spatial view; without it (lost body, no spatial context) the due time is omitted rather than guessed.
+  const dayLength = view?.spatial?.day;
+  const due = term === undefined || !isGameMinute(dayLength) || dayLength <= 0 ? ''
+    : fillCopy(copy.agreementDue, {time:formatInstant(term, dayLength)});
   const duration = row.duration === undefined ? '' : fillCopy(copy.agreementDuration, {duration:formatGameDuration(row.duration, copy)});
   return [promise,reward,net,source,remaining,due,duration].filter(Boolean).join(' ');
 }

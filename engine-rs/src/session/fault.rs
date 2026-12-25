@@ -80,3 +80,38 @@ fn panic_discards_partial_payment_and_only_verified_saves_recover(){
     assert_eq!(s.dispatch("act",load).unwrap()["result"],"ok");
     assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
 }
+
+// 只读快照的回复校验失败不得销毁活世界，也不得锁死会话；写操作的隔离语义另由上一条测试守住。
+#[test]
+fn snapshot_reply_rejection_keeps_world_and_saves(){
+    let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut s=Session::open(day,std::env::temp_dir().join(format!("county-fault-snap-{}",std::process::id()))).unwrap();
+    let [a,b,x,_]:[String;4]=crate::game::Game::trade_sample(false);
+    s.configure(&json!({"seats":[a,b]})).unwrap();
+    let cmd=command(&s,&a,"stow",&[("goods",&x)],json!({"qty":2}));
+    assert_eq!(s.dispatch("act",cmd).unwrap()["result"],"ok");
+    let snapshot=json!({"seat":a,"route":"menu","body":{"payload":"ui","command":"view"}});
+    assert_eq!(s.dispatch("snapshot",snapshot.clone()).unwrap()["result"],"ok");
+    let before=s.encode(&s.game,0).unwrap();
+    let (minute,seq)=(s.game.minute,s.game.seq());
+    // 让回复契约对任何回复都不成立：判别字段永远缺失，request 必返回 Invalid reply。
+    let schema=s.d.wire["schemas"]["reply-result-v1"].clone();
+    s.d.wire["schemas"]["reply-result-v1"]=json!({"discriminator":"absent-tag"});
+    assert!(matches!(s.request("snapshot",snapshot.clone()),Err((-32603,_))));
+    let r=s.dispatch("snapshot",snapshot.clone()).unwrap();
+    assert_eq!(r,json!({"result":"error","code":FAULT,"stateSeq":seq}));
+    assert!(s.fault.is_none());
+    assert_eq!((s.game.minute,s.game.seq()),(minute,seq));
+    assert_eq!(s.encode(&s.game,0).unwrap(),before);
+    // 写操作同样校验失败时照旧隔离，不放水。
+    let mut w=Session::open(Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap(),
+        std::env::temp_dir().join(format!("county-fault-step-{}",std::process::id()))).unwrap();
+    w.d.wire["schemas"]["reply-result-v1"]=json!({"discriminator":"absent-tag"});
+    assert_eq!(w.dispatch("step",json!({"minutes":1})).unwrap(),json!({"result":"error","code":FAULT}));
+    assert!(w.fault.is_some());
+    s.d.wire["schemas"]["reply-result-v1"]=schema;
+    let save=json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0}});
+    assert_eq!(s.dispatch("act",save).unwrap()["result"],"ok");
+    assert_eq!(s.stored(0,"manifest.json").unwrap(),before);
+    assert_eq!(s.dispatch("snapshot",snapshot).unwrap()["result"],"ok");
+}
