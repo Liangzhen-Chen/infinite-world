@@ -10,7 +10,7 @@ mod indexes;
 #[cfg(test)]
 mod settlement;
 use crate::ledger::{Lot,Source};
-use crate::shard::{Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
+use crate::shard::{number_of,numbered,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
 use std::collections::{HashMap,HashSet,VecDeque};
 use serde::{Deserialize,Deserializer,Serializer,ser::{SerializeSeq,SerializeStruct,SerializeTuple}};
 
@@ -581,8 +581,8 @@ impl Game{
             if !self.commission_sources(c,&self.perceive(c,id)).get(point).is_some_and(|goods|goods.contains(good)){return Err(REFUSED);}
         }
         let site=self.actors[id].location;
-        let mut ids=*self.ledger.ids();
-        let seq=ids.obligation(site).ok_or(REFUSED)?;
+        let seq=self.ledger.ids().peek_obligation(site).ok_or(REFUSED)?;
+        let tag=numbered("a",site,seq);
         let mut pay=Reward{resource:good.clone(),qty:reward,purpose:None,account:None};
         if let Some((owner,key))=&s.lot{
             if owner!=id{return Err(REFUSED);}
@@ -590,7 +590,7 @@ impl Game{
             let lot=self.ledger.lot(id,key).unwrap();
             pay.resource=lot.resource.clone();
             pay.purpose=Some(lot.purpose.clone());
-            let lot_key=if lot.loose{format!("obligation_{seq}")}else{lot.key.clone()};
+            let lot_key=if lot.loose{tag.clone()}else{lot.key.clone()};
             pay.account=Some(format!("{}/{}/{}",c.parameters.escrow,lot.resource,lot_key));
             let lock=Partition{owner:id.into(),key:key.clone(),purpose:lot.purpose.clone(),lock:Some(lot_key)};
             let leg=Leg{from:Source::Lot(id.into(),key.clone()),resource:pay.resource.clone(),qty:reward.into(),to:Some((id.into(),None))};
@@ -598,7 +598,7 @@ impl Game{
         }else if reward>=qty{return Err(REFUSED);}
         // 托管过账也会取号，落定后才从发号处真正取走约号。
         assert_eq!(self.ledger.ids_mut().obligation(site),Some(seq));
-        Ok(Agreement{id:format!("obligation_{seq}"),issuer:id.into(),counterparty:None,place:self.actors[id].site.clone(),
+        Ok(Agreement{id:tag,issuer:id.into(),counterparty:None,place:self.actors[id].site.clone(),
             remaining:if source.is_some(){qty}else{0},deliver:Delivery{resource:good.clone(),qty,source,receiver:id.into()},reward:pay,
             created_at_minute:self.minute,expires_at_minute:expires,duration,deadline_minute:None,status:"open".into(),closed_at_minute:None,expired:false})
     }
@@ -798,6 +798,10 @@ impl Game{
     pub(super) fn verify_agreements(&self,c:&County)->Result<(),String>{
         let mut locks=BTreeMap::new();
         if self.next_agreement()!=self.obligations.live().map(Agreement::due).min(){return Err("agreement clock".into());}
+        // 约号写明发约地点与当地序号，序号不超过当地已发的数。
+        let issued=|r:&Agreement|number_of("a",&r.id).is_some_and(|(site,n)|c.geo.by_name.get(&r.place)==Some(&site)
+            &&(1..=self.ledger.ids().site_obligation_next(site)).contains(&n));
+        if let Some(r)=self.obligations.live().chain(&self.obligations.history).find(|r|!issued(r)){return Err(format!("unissued agreement {}",r.id));}
         for (id,r) in self.obligations.rows(){
             let valid=|who:&str|self.actors.find(who).is_some()&&!self.actors[who].lost;
             if id!=&r.id||!valid(&r.issuer)||r.deliver.receiver!=r.issuer||r.check_time(self.minute).is_err()||r.expired||!c.places.contains_key(&r.place)||

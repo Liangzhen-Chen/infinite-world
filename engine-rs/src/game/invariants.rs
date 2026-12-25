@@ -1,5 +1,6 @@
 use super::*;
 use crate::body::UNIT;
+use crate::shard::number_of;
 
 impl Actor{
     pub(crate) fn verify_body(&self,c:&County,initial:&Body,now:i64)->Result<(),String>{
@@ -179,7 +180,19 @@ impl Game{
             }
         }
         if !agenda.is_empty(){return Err(format!("missing due {agenda:?}"));}
-        self.offers.verify(c,&self.actors,self.offer_seq(),self.minute)
+        self.verify_lot_numbers(c)?;
+        self.offers.verify(c,&self.actors,self.ledger.ids(),self.minute)
+    }
+    // 散货批次与制造件的号都在当地计数以内，否则日后会重发。挂单与约定的号由各自的门面核对。
+    fn verify_lot_numbers(&self,c:&County)->Result<(),String>{
+        let ids=self.ledger.ids();
+        let within=|number:Option<(Site,u64)>|number.is_none_or(|(site,n)|(1..=ids.site_ledger_next(site)).contains(&n));
+        for lot in self.ledger.lots(){
+            if !within(number_of("b",&lot.key))||!within(lot.instance.as_ref().and_then(|x|c.usage.crafted_number(&lot.resource,x))){
+                return Err(format!("unissued lot {}",lot.key));
+            }
+        }
+        Ok(())
     }
 }
 

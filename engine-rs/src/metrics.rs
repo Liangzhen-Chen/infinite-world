@@ -183,11 +183,11 @@ impl crate::game::Game {
         serde_json::json!(size)
     }
 
-    pub fn count_choice(&mut self,c:&crate::data::County,id:impl crate::index::Whom,seq:u64){
+    pub fn count_choice(&mut self,c:&crate::data::County,id:impl crate::index::Whom,site:crate::index::Site,seq:u64){
         let id=id.whom(self.actors());
         use crate::game::Action;
         let minute=self.minute;
-        let posted=self.offer_seq()-seq;
+        let posted=self.site_offer_seq(site)-seq;
         let (a,m)=self.choice_metrics(id);
         m.decisions+=1;
         m.at_market+=u64::from(a.recall.market==Some(a.location()));

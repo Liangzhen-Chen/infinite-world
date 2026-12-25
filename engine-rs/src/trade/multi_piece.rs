@@ -262,3 +262,106 @@ fn payment_order_is_stable_and_failed_multi_leg_delivery_is_atomic(){
     assert_eq!(serde_json::to_vec(&g).unwrap(),before);
     g.verify_invariants(&c).unwrap();
 }
+
+// 两地各自从一号编起。同号的单、货、件与约互不相认，只有当地的那一张才算数。
+#[test]
+fn per_site_offer_id_job_match_wear_and_count_choice(){
+    use crate::shard::{number_of,numbered,IdAuthority};
+    let (c,mut g,worker,near,good)=tools();
+    let money=coin(&c,&g,&near);
+    let far=c.residents.keys().find(|id|g.actors()[*id].able(&c)&&g.actors()[*id].location()!=g.actors()[&near].location()
+        &&g.payment(id,&money,1).is_some()).unwrap().clone();
+    let makers=[near,far];
+    let sites=makers.each_ref().map(|id|g.actors()[id].location());
+    let copy=|g:&Game|{let mut g:Game=serde_json::from_value(json!(g)).unwrap();g.restore_indexes(&c).unwrap();g};
+
+    // 散货与制造件：同一地点序号递增，两地同号不同名。
+    let mut stocked=copy(&g);
+    let made=c.usage.rules.keys().find(|k|c.craftable(k)).unwrap();
+    let source=c.sources.values().flatten().find(|x|x.qty.parse::<i128>().unwrap()>4&&!c.products.needs_vessel(&x.product)).unwrap();
+    let mut names=BTreeSet::new();
+    for site in sites{
+        let first=stocked.ledger().ids().site_ledger_next(site)+1;
+        let to=Some(("a_new_household".to_owned(),Some(c.geo.name(site).to_owned())));
+        stocked.post(&c,&[Leg{from:Source::Field(source.unit.clone(),source.stock.clone()),resource:source.product.clone(),qty:1,to:to.clone()},
+            Leg{from:Source::Craft,resource:made.clone(),qty:2,to}]).unwrap();
+        assert_eq!(stocked.ledger().ids().site_ledger_next(site),first+2);
+        let here:Vec<_>=stocked.ledger().held("a_new_household").map(|r|r.1).filter(|l|l.place.as_deref()==Some(c.geo.name(site))).collect();
+        assert!(here.iter().any(|l|l.key==numbered("b",site,first)));
+        let mut pieces:Vec<_>=here.iter().filter_map(|l|c.usage.crafted_number(&l.resource,l.instance.as_ref()?)).collect();
+        pieces.sort_unstable();
+        assert_eq!(pieces,[(site,first+1),(site,first+2)]);
+        let (key,instance)=c.usage.crafted_at(made,site,1).unwrap();
+        assert!(names.insert(key)&&names.insert(instance)&&names.insert(numbered("b",site,1)));
+    }
+    // 被拒的一笔不耗号。
+    let before:Vec<_>=stocked.ledger().ids().rows().collect();
+    assert!(stocked.post(&c,&[Leg{from:Source::Craft,resource:made.clone(),qty:1,to:Some((worker.clone(),Some(c.geo.name(sites[0]).to_owned())))},
+        Leg{from:Source::Lot(worker.clone(),"missing".into()),resource:money.clone(),qty:1,to:None}]).is_err());
+    assert!(stocked.ledger().ids().rows().eq(before));
+    stocked.verify_invariants(&c).unwrap();
+
+    // 约定与它的托管批次。
+    let mut hiring=copy(&g);
+    for (maker,site) in makers.iter().zip(sites){
+        let mut deal=Selection::default();
+        deal.lot=Some((maker.clone(),hiring.payment(maker,&money,1).unwrap()));
+        deal.targets.insert("want".into(),good.clone());
+        deal.numbers.extend([("qty".into(),1),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+        let id=hiring.mutate_obligation(&c,maker,"obligation.post",&deal).unwrap()["id"].as_str().unwrap().to_owned();
+        assert_eq!(number_of("a",&id),Some((site,1)));
+        assert!(hiring.ledger().held(maker).any(|(_,l)|l.purpose==c.parameters.escrow&&l.key==id));
+    }
+    hiring.verify_invariants(&c).unwrap();
+
+    for (maker,site) in makers.iter().zip(sites){
+        assert_eq!(g.site_offer_seq(site),0);
+        assert_eq!(post(&c,&mut g,maker,&money,1,&good,1),numbered("offer",site,1));
+    }
+    g.verify_invariants(&c).unwrap();
+
+    // 决策计数只看本地，别处同期的挂单不算在内。
+    assert_eq!(g.offer_seq(),2);
+    let mut counted=copy(&g);
+    counted.metrics.trace=Some(vec![]);
+    for (seq,posted) in [(0,1),(1,0)]{
+        counted.count_choice(&c,&makers[0],sites[0],seq);
+        assert_eq!(counted.metrics.trace.as_ref().unwrap().last().unwrap()[5],posted);
+    }
+
+    // 错地点的前缀、超出本地已发的序号都不认，哪怕没有超出全县合计。
+    let people:Vec<_>=g.actors().ids().map(|i|g.actors().name(i).to_owned()).collect();
+    let admitted=|offers:&serde_json::Value,ids:&IdAuthority|{
+        let mut book:Offers=serde_json::from_value(offers.clone()).unwrap();
+        book.restore(&c,g.actors(),&people,ids,g.minute).is_ok()
+    };
+    let (rows,ids)=(json!(g.offers()),g.ledger().ids());
+    assert!(admitted(&rows,ids));
+    let own=numbered("offer",sites[0],1);
+    for (site,seq) in [(sites[1],1),(sites[1],2),(sites[0],2),(sites[0],0)]{
+        let mut bad=rows.clone();
+        let mut row=bad.as_object_mut().unwrap().remove(&own).unwrap();
+        let id=numbered("offer",site,seq);
+        row["id"]=json!(id);row["seq"]=json!(seq);
+        bad[&id]=row;
+        assert!(!admitted(&bad,ids),"{id}");
+    }
+    // 总数不变，只把一地的计数挪到另一地。
+    let moved=IdAuthority::resume([(sites[1],[0,2,0,0])]).unwrap();
+    assert_eq!(moved.total_offer_seq(),ids.total_offer_seq());
+    assert!(!admitted(&rows,&moved));
+    assert!(g.offers().verify(&c,g.actors(),&moved,g.minute).is_err());
+    g.offers().verify(&c,g.actors(),ids,g.minute).unwrap();
+
+    // 记着甲地一号的活去乙地成交一号，记着的活还在。回甲地成交那一张才了结。
+    let o=&g.offers()[own.as_str()];
+    let job=crate::memory::Order{seq:o.seq,site:sites[0],expires:o.expires,give:o.goods().give,qty:o.qty,want:o.goods().want,count:o.want_qty};
+    g.recall_mut(&worker).job=Some(job);
+    together(&c,&mut g,&worker,&makers[1]);
+    g.trade(&c,&worker,"offer.accept",&accept(&numbered("offer",sites[1],1))).unwrap();
+    assert!(g.actors()[&worker].recall.job==Some(job));
+    together(&c,&mut g,&worker,&makers[0]);
+    g.trade(&c,&worker,"offer.accept",&accept(&own)).unwrap();
+    assert!(g.actors()[&worker].recall.job.is_none());
+    g.verify_invariants(&c).unwrap();
+}

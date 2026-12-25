@@ -1,4 +1,4 @@
-use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{IdAuthority,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread}};
+use crate::{body::{Body, Table}, data::{County,Fit}, index::{Person,Site}, shard::{numbered,IdAuthority,LotDraft,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread}};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap,BTreeSet};
 use std::borrow::Cow;
@@ -225,9 +225,9 @@ pub struct Ledger {
 impl Serialize for Ledger{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
         #[derive(Serialize)]
-        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:u64,issued:Issued<'a>}
+        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:Vec<(Site,u64)>,issued:Issued<'a>}
         let Flows{reserves,regrowth,outflow,production}=self.flows();
-        View{goods:Goods(self),reserves,regrowth,outflow,production,next:self.ids.issued()[0],issued:Issued(self)}.serialize(s)
+        View{goods:Goods(self),reserves,regrowth,outflow,production,next:self.ids.lots(),issued:Issued(self)}.serialize(s)
     }
 }
 // 不按片写进存档的账：各处存量、累计流入与全县流水合计。
@@ -264,9 +264,9 @@ impl Ledger{
         out
     }
     // 读入时还不知道怎样分片，先全部装在一片，restore_indexes 再按地点归片。
-    pub(crate) fn assemble(goods:Table<Table<Lot>>,issued:Table<u64>,flows:Flows,next:u64)->Self{
+    pub(crate) fn assemble(goods:Table<Table<Lot>>,issued:Table<u64>,flows:Flows,ids:IdAuthority)->Self{
         let Flows{reserves,regrowth,outflow,production}=flows;
-        let mut book=Self{ids:IdAuthority::resume(next,0,0),..Default::default()};
+        let mut book=Self{ids,..Default::default()};
         let shard=ShardLedger{reserves:reserves.into_iter().collect(),regrowth,outflow,production,..Default::default()};
         book.load(goods,issued,shard);
         book
@@ -275,9 +275,10 @@ impl Ledger{
 impl<'de> Deserialize<'de> for Ledger{
     fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
         #[derive(Deserialize)]
-        struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:u64,issued:Table<u64>}
+        struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:Vec<(Site,u64)>,issued:Table<u64>}
         let Stored{goods,reserves,regrowth,outflow,production,next,issued}=Stored::deserialize(d)?;
-        Ok(Self::assemble(goods,issued,Flows{reserves,regrowth,outflow,production},next))
+        let ids=IdAuthority::resume_lots(next).ok_or_else(||serde::de::Error::custom("duplicate site numbers"))?;
+        Ok(Self::assemble(goods,issued,Flows{reserves,regrowth,outflow,production},ids))
     }
 }
 
@@ -388,7 +389,7 @@ impl Ledger {
     pub(crate) fn is_pristine(&self)->bool{
         self.shards.iter().all(|s|s.rows.iter().next().is_none()&&s.reserves.is_empty()&&s.regrowth.is_empty()&&s.outflow.is_empty()&&s.production.is_empty()
             &&s.issued.iter().next().is_none()&&s.ground.is_empty()&&s.revision==0&&s.pending.is_empty()&&s.pending_remote_broadcasts.is_empty())
-            &&self.ids.issued()==[0;3]&&self.units.is_empty()&&self.owners.names.is_empty()&&self.owners.rows.is_empty()
+            &&self.ids.is_fresh()&&self.units.is_empty()&&self.owners.names.is_empty()&&self.owners.rows.is_empty()
             &&self.packed.borrow().is_empty()&&self.watchers.iter().next().is_none()&&self.watching.is_empty()
     }
 
@@ -1195,7 +1196,7 @@ impl Ledger {
         }
         // 临时行借用本笔指令的户名。写入新户时才为户名分配空间。
         let mut staged = std::collections::BTreeMap::new();
-        let mut ids=self.ids;
+        let mut drawn=LotDraft::default();
         let mut from_stock = Table::<Table<i128>>::new();
         // 流水记在货物离开或产出的那一片。
         let mut out = std::collections::BTreeMap::<(ShardId,&str),i128>::new();
@@ -1253,8 +1254,9 @@ impl Ledger {
                 if matches!(leg.from,Source::Craft)&&c.usage.rules.contains_key(good){
                     let count=usize::try_from(piece.qty).map_err(|_|INVALID)?;
                     for _ in 0..count{
-                        let next=ids.lot(site()).ok_or(INVALID)?;
-                        let (lot_key,instance)=c.usage.crafted(good,next).ok_or(UNKNOWN)?;
+                        let site=site();
+                        let next=self.ids.draft_lot(site,&mut drawn).ok_or(INVALID)?;
+                        let (lot_key,instance)=c.usage.crafted_at(good,site,next).ok_or(UNKNOWN)?;
                         let mut one=piece.clone();
                         one.qty=1;one.loose=false;one.key=lot_key;one.instance=Some(instance);
                         one.holding=if place.is_none(){Some(c.parameters.stow["carryKind"].as_str().ok_or(UNKNOWN)?.into())}else{None};
@@ -1273,8 +1275,9 @@ impl Ledger {
                         lot.qty = lot.qty.checked_add(piece.qty).ok_or(INVALID)?;
                         continue;
                     }
-                    let next=ids.lot(site()).ok_or(INVALID)?;
-                    piece.key = format!("batch_{next}");
+                    let site=site();
+                    let next=self.ids.draft_lot(site,&mut drawn).ok_or(INVALID)?;
+                    piece.key = numbered("b",site,next);
                 }
                 let key = row_key(&piece.purpose,&piece.resource,&piece.key);
                 match row.binary_search_by(|b|b.key.as_ref().cmp(&key)){
@@ -1317,7 +1320,7 @@ impl Ledger {
             self.tidy(slot,false);
             self.changed(slot,&at,packing);
         }
-        self.ids=ids;
+        self.ids.settle_lots(drawn);
         let mut at=Vec::new();
         for (unit, stocks) in from_stock {
             let site=self.shards.map().site(&unit);
