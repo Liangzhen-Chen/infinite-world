@@ -1,0 +1,48 @@
+name: 2A-1 热点 取证（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/2a-1-shards-prof']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {side: a, ref: bcd10fda9300ad3e62707625d6d3438f5aeccda8}
+          - {side: b, ref: a528b61c798ed969ca9bf8642ded99c340e0fae1}
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: h}
+      - uses: actions/checkout@v4
+        with: {ref: '${{ matrix.ref }}', path: a}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 带行号构建，按调用栈采样 90 天
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq linux-tools-common linux-tools-azure "linux-tools-$(uname -r)" llvm >/dev/null 2>&1 || sudo apt-get install -y -qq linux-tools-azure llvm >/dev/null
+          PERF=$(command -v perf || true); "$PERF" --version || PERF=$(ls /usr/lib/linux-tools/*/perf | tail -1)
+          "$PERF" --version; command -v llvm-symbolizer
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 kernel.perf_event_mlock_kb=65536
+          mkdir proof; lscpu > proof/cpu.txt; grep 'Model name' proof/cpu.txt
+          cd a/engine-rs
+          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only RUSTFLAGS='-C relocation-model=static'
+          cargo build --release --locked 2>&1 | tail -1
+          target/release/county --day0 ../world target/day0
+          "$PERF" record -q -e cpu-clock -F 499 --call-graph dwarf,16384 -o ../../perf.data -- node offline/cloud.mjs --days 90 > ../../proof/run.log 2>&1
+          tail -1 ../../proof/run.log; ls -la ../../perf.data
+          "$PERF" script -i ../../perf.data --comm county --no-inline -F comm,ip,sym,dso > ../../script.txt 2> ../../proof/script.err || true
+          ls -la ../../script.txt; head -40 ../../script.txt
+          python3 ../../h/.github/p2a1s/fold.py ../../script.txt target/release/county ../../proof/folded.txt
+          COUNTY_PROFILE=1 node offline/cloud.mjs --days 90 > ../../proof/phases.log 2>&1
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: 'profile-${{ matrix.side }}', path: proof/}
