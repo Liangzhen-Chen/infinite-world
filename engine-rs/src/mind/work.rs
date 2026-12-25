@@ -477,43 +477,80 @@ impl<'a> Belief<'a>{
     // 一季按历法的一年算，与地块生长同一份年长。返回还缺的件数。
     // 赶集的那一天（开着市，或一天内开市）照常把余粮带去卖，收粮让给其余日子。
     pub(super) fn storing(&self,g:Good)->Option<i128>{
-        let days=self.recall.buffer?;
+        let short=self.store_short(g)?;
+        let name=self.products.name(g);
+        self.store_sources(|x|x==name).then_some(short)
+    }
+
+    // 不收粮的情形先挡掉：没有备货天数、没有住处，或正逢赶集。
+    fn store_open(&self)->bool{
         let (next,close)=self.hours;
-        if self.recall.market.is_some()&&(close.is_some()||next-self.view.minute<self.day){return None;}
-        if !self.products.solid[g.0]||!self.items.at(g.0).trade||self.residence.is_none(){return None;}
+        self.recall.buffer.is_some()&&self.residence.is_some()
+            &&!(self.recall.market.is_some()&&(close.is_some()||next-self.view.minute<self.day))
+    }
+
+    // 家里的存量撑不到下一季时还缺的件数。不看眼前有没有。
+    fn store_short(&self,g:Good)->Option<i128>{
+        if !self.store_open()||!self.products.solid[g.0]||!self.items.at(g.0).trade{return None;}
+        let days=self.recall.buffer?;
         let year=&self.parameters.year;
         let period=i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1);
-        let short=self.margin(g).filter_map(|(i,p)|{
+        self.margin(g).filter_map(|(i,p)|{
             let daily=i128::from(self.daily(i));
             let missing=daily*period-self.over(i)-i128::from(ratio(self.daily(i),days,UNIT));
             (missing>0).then(||(missing+p-1)/p)
-        }).max()?;
-        let name=self.products.name(g);
+        }).max()
+    }
+
+    // 逐个报出本聚落眼前有货、或记得近来有货的散装取用点所出的货名，可能重复。visit 返回 true 即停。
+    fn store_sources(&self,mut visit:impl FnMut(&str)->bool)->bool{
         let c=self.county;
-        let here=self.local_town==self.town&&self.view.here.iter().any(|s|s.available>0&&s.row.product==name&&!s.row.vessel);
-        let seen=||self.recall.stock.iter().any(|f|f.value>0&&f.time.fresh(self.parameters,self.view.minute)&&{
+        let now=self.view.minute;
+        if self.local_town==self.town&&self.view.here.iter().any(|s|s.available>0&&!s.row.vessel&&visit(&s.row.product)){return true;}
+        self.recall.stock.iter().any(|f|f.value>0&&f.time.fresh(self.parameters,now)&&{
             let (site,row)=&c.geo.sources[f.key.0];
-            row.product==name&&!row.vessel&&c.geo.town[site.0]==self.town
-        });
-        (here||seen()).then_some(short)
+            !row.vessel&&c.geo.town[site.0]==self.town&&visit(&row.product)
+        })
     }
 
     // 眼前和记得的本聚落取用点里，正该往家收的货。
     pub(super) fn store_goods(&self)->Vec<(Good,i128)>{
-        let c=self.county;
-        let now=self.view.minute;
         let mut rows:Vec<(Good,i128)>=Vec::new();
-        let names=self.view.here.iter().filter(|s|s.available>0).map(|s|s.row.product.as_str())
-            .chain(self.recall.stock.iter().filter(|f|f.value>0&&f.time.fresh(self.parameters,now)).map(|f|c.geo.sources[f.key.0].1.product.as_str()));
-        for name in names{
+        if !self.store_open(){return rows;}
+        let mut tried:Vec<Good>=Vec::new();
+        self.store_sources(|name|{
             let g=self.products.id[name];
-            if rows.iter().any(|r|r.0==g){continue;}
-            if let Some(short)=self.storing(g){rows.push((g,short));}
-        }
+            if !tried.contains(&g){
+                tried.push(g);
+                if let Some(short)=self.store_short(g){rows.push((g,short));}
+            }
+            false
+        });
         rows
     }
 
-    pub(super) fn wants_store(&self)->bool{!self.store_goods().is_empty()}
+    // 头一种该往家收的货就在脚下，本人还背得动：收粮只需脚下这一步，不必算路。
+    pub(super) fn store_here(&self)->bool{
+        if !self.store_open()||self.local_town!=self.town{return false;}
+        let mut first=None;
+        self.store_sources(|name|{
+            let g=self.products.id[name];
+            if self.store_short(g).is_some(){first=Some(name.to_owned());}
+            first.is_some()
+        });
+        first.is_some_and(|name|self.unslowed(&name,1)>0&&self.view.here.iter().any(|s|s.available>0&&!s.row.vessel&&s.row.product==name))
+    }
+
+    pub(super) fn wants_store(&self)->bool{
+        if !self.store_open(){return false;}
+        let mut tried:Vec<Good>=Vec::new();
+        self.store_sources(|name|{
+            let g=self.products.id[name];
+            if tried.contains(&g){return false;}
+            tried.push(g);
+            self.store_short(g).is_some()
+        })
+    }
 
     fn harvest_for_store(&self)->Option<Plan>{
         let v=&self.view;
@@ -545,7 +582,7 @@ impl<'a> Belief<'a>{
                 if let Some(step)=self.gather(name,short){return Some(step);}
             }
         }
-        if self.routes_ready{return self.harvest_for_store();}
+        if self.routes_ready||self.store_here(){return self.harvest_for_store();}
         None
     }
 

@@ -801,8 +801,13 @@ impl Belief<'_>{
     fn cannot_buy_here(&self,unmet:&[(usize,i64)],at_market:bool)->bool{
         if unmet.is_empty()||!at_market&&self.hours.1.is_some(){return false;}
         let v=&self.view;
-        let wallet=|g:crate::index::Good|v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.spendable&&l.good==Some(g))
-            .map(|(_,l)|l.qty).sum::<i128>();
+        // 身上可花的钱按币种只汇总一次。
+        let mut purse:Vec<(crate::index::Good,i128)>=Vec::new();
+        for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.spendable){
+            let Some(g)=l.good else{continue};
+            match purse.iter_mut().find(|x|x.0==g){Some(x)=>x.1+=l.qty,None=>purse.push((g,l.qty))}
+        }
+        let wallet=|g|purse.iter().find(|x|x.0==g).map_or(0,|x|x.1);
         !v.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money&&
             unmet.iter().any(|&(i,_)|self.nutrition_at(i,o.give)>0)&&i128::from(o.want_qty)<=wallet(o.goods.want))
     }
@@ -842,8 +847,8 @@ impl Belief<'_>{
                 if homeward.is_some()&&!(at_market&&self.market_active){return homeward;}
             }
             if homeward.is_none(){
-                // 熟了的主粮要算去田里的路。
-                if !self.routes_ready&&self.wants_store(){return None;}
+                // 熟了的主粮要算去田里的路。已站在田里、还背得动就在脚下收，不必算路。
+                if !self.routes_ready&&!self.store_here()&&self.wants_store(){return None;}
                 if let Some(step)=self.replenish(){return Some(step);}
             }
         }
