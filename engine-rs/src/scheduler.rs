@@ -224,14 +224,17 @@ impl Game{
             let _span=crate::phases::Phase::Tick.start();
             // 整个节拍成功前都不可提交。外层 guarded 也会捕获此处的 panic。
             *tick_in_progress=true;
+            let mut version=self.ledger().revision_vector();
             for i in self.actors().aboard(){
-                let version=self.ledger().revision_vector();
                 if at%tick==0{
                     let halted=self.checkup(c,i,watch)?;
                     if !halted.is_null()&&watch==Some(self.actors().name(i)){settled.get_or_insert(Ok(halted));}
                 }
                 if at%growth==0 && self.actors()[i].reshape.is_some(){let names=self.names().clone();self.reshape_tick(c,&names[i.0])?;}
-                if self.ledger().revision_vector()!=version{self.check_dependencies(c,watch,settled)?;}
+                if self.ledger().revision_vector()!=version{
+                    self.check_dependencies(c,watch,settled)?;
+                    version=self.ledger().revision_vector();
+                }
             }
             *tick_in_progress=false;
         }

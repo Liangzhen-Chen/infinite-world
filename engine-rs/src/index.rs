@@ -162,7 +162,7 @@ impl Population{
     #[inline]
     pub(crate) fn nearby(&self,i:Person)->Option<&Actor>{
         let seat=self.seats[i.0];
-        self.shards.get(seat.shard).map(|shard|shard.at(seat.row)).filter(|a|self.shards.covers(a.location()))
+        self.shards.get(seat.shard).map(|shard|shard.at(seat.row)).filter(|a|!self.shards.is_confined()||self.shards.covers(a.location()))
     }
     // 在手的人，按编号升序。
     pub(crate) fn aboard(&self)->impl Iterator<Item=Person>+use<>{

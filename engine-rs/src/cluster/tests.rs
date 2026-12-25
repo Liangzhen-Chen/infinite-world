@@ -126,8 +126,10 @@ fn one_account_written_in_two_shells_merges_like_one_book(){
     let house=g.actors()[Person(0)].body.household[0].clone();
     let fresh="hh_two_shells".to_owned();
     assert!(g.ledger().owner(&fresh).is_none());
-    let load=|k:usize|[&house,&fresh].map(|owner|Leg{from:Source::Field(taps[k].unit.clone(),taps[k].stock.clone()),resource:taps[k].product.clone(),
-        qty:1+k as i128,to:Some((owner.clone(),Some(taps[k].unit.clone())))});
+    // 各自先开一个只有自己用的户，同名新户在两边因此排在不同的号上。
+    let own=[0,1].map(|k|format!("hh_only_{k}"));
+    let load=|k:usize|own[k..k+1].iter().chain([&house,&fresh]).map(|owner|Leg{from:Source::Field(taps[k].unit.clone(),taps[k].stock.clone()),resource:taps[k].product.clone(),
+        qty:1+k as i128,to:Some((owner.clone(),Some(taps[k].unit.clone())))}).collect::<Vec<_>>();
     let mut shells=board(&c,&mut g,&parts);
     for k in [1,0]{
         let shell=&mut shells[parts.iter().position(|p|p.shards.contains(&c.shard_map.of(&taps[k].unit))).unwrap()];
@@ -142,19 +144,13 @@ fn one_account_written_in_two_shells_merges_like_one_book(){
     g.verify_invariants(&c).unwrap();
 }
 
-// 同一片里另有别的簇时，那边的货、单、约都看不见，也不许过账。
-#[test]
-fn books_refuse_another_cluster_inside_the_same_shard(){
-    let (c,mut g)=world(0,0);
-    let parts=components(&c);
-    let part_of=|s:Site|parts.iter().find(|p|p.shards.contains(&c.shard_map.at(s))).unwrap();
-    // 同一个人在脚下挂一张单，再立一份约。
-    let (id,here)=c.residents.keys().find_map(|id|{
+// 找一位有钱又有活要托人的居民，当场挂一张单、立一份约。返回这人与两份原话。
+fn dealer(c:&County,g:&mut Game,fit:impl Fn(Site)->bool)->(String,Selection,Selection){
+    c.residents.keys().find_map(|id|{
         let a=&g.actors()[id];
-        let here=a.location();
-        if !a.able(&c)||part_of(here).clusters.len()<2{return None;}
-        let (key,have)=g.ledger().held(id).find(|(k,l)|c.items[&l.resource].medium&&g.can_pay(&c,id,k,l)).map(|(k,l)|(k.clone(),l.resource.clone()))?;
-        let (point,goods)=g.commission_sources(&c,&g.perceive(&c,id)).into_iter().next()?;
+        if !a.able(c)||!fit(a.location()){return None;}
+        let (key,have)=g.ledger().held(id).find(|(k,l)|c.items[&l.resource].medium&&g.can_pay(c,id,k,l)).map(|(k,l)|(k.clone(),l.resource.clone()))?;
+        let (point,goods)=g.commission_sources(c,&g.perceive(c,id)).into_iter().next()?;
         let want=c.items.iter().find(|(k,it)|it.trade&&!it.medium&&**k!=have)?.0.clone();
         let mut offer=Selection{lot:Some((id.clone(),key)),..Default::default()};
         offer.targets.insert("want".into(),want);
@@ -162,10 +158,62 @@ fn books_refuse_another_cluster_inside_the_same_shard(){
         let mut deal=Selection::default();
         deal.targets.extend([("source".into(),point),("want".into(),goods[0].clone())]);
         deal.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
-        g.trade(&c,id,"offer.post",&offer).ok()?;
-        g.mutate_obligation(&c,id,"obligation.post",&deal).ok()?;
-        Some((id.clone(),here))
-    }).expect("someone with coin and work to give");
+        g.trade(c,id,"offer.post",&offer).ok()?;
+        g.mutate_obligation(c,id,"obligation.post",&deal).ok()?;
+        Some((id.clone(),offer,deal))
+    }).expect("someone with coin and work to give")
+}
+
+// 单与约在外壳里立、在下一只外壳里撤，全县索引、往约与留底都跟得上。
+#[test]
+fn deals_made_and_withdrawn_in_shells_reach_the_county_books(){
+    let ((c,mut g),(_,mut whole))=(world(0,0),world(0,0));
+    let parts=components(&c);
+    let (id,offer,deal)=dealer(&c,&mut whole,|_|true);
+    let home=parts.iter().position(|p|p.shards.contains(&c.shard_map.at(g.actors()[&id].location()))).unwrap();
+    let mut inside=|g:&mut Game,run:&dyn Fn(&mut Game)|{
+        let mut shells=board(&c,g,&parts);
+        run(&mut shells[home].game);
+        return_component_shells(g,&c,&mut shells);
+    };
+    let post=|g:&mut Game|{g.trade(&c,&id,"offer.post",&offer).unwrap();g.mutate_obligation(&c,&id,"obligation.post",&deal).unwrap();};
+    let named=|key:&str|{let mut s=Selection::default();for name in ["id","offer"]{s.targets.insert(name.into(),key.to_owned());}s};
+    let cancel=|g:&mut Game|{
+        let (listed,agreed)=(g.offers().keys().find(|k|g.offers()[k.as_str()].maker==id).unwrap().clone(),
+            g.personal_agreements(&id).find(|r|r.status=="open").unwrap().id.clone());
+        g.trade(&c,&id,"offer.cancel",&named(&listed)).unwrap();
+        g.mutate_obligation(&c,&id,"obligation.cancel",&named(&agreed)).unwrap();
+        assert!(g.offers().get(&listed).is_none());
+    };
+    let same=|g:&Game,whole:&Game,step:&str|{
+        assert!(g.blocks(&c).unwrap()==whole.blocks(&c).unwrap(),"{step}");
+        assert!(g.offers().keys().eq(whole.offers().keys())&&g.next_agreement()==whole.next_agreement());
+        g.verify_invariants(&c).unwrap();
+    };
+    inside(&mut g,&post);
+    same(&g,&whole,"posted");
+    inside(&mut g,&cancel);
+    cancel(&mut whole);
+    same(&g,&whole,"withdrawn");
+    let closed=|g:&Game|g.personal_agreements(&id).filter(|r|r.status=="cancelled").count();
+    assert_eq!(closed(&g),1);
+    // 旧约过了留存期，下一回在外壳里了结别的约时由全县裁掉。
+    for world in [&mut g,&mut whole]{world.minute+=c.parameters.history+1;}
+    let again=|g:&mut Game|{g.mutate_obligation(&c,&id,"obligation.post",&deal).unwrap();};
+    inside(&mut g,&again);
+    again(&mut whole);
+    assert_eq!((closed(&g),closed(&whole)),(0,0));
+    assert!(g.blocks(&c).unwrap()==whole.blocks(&c).unwrap());
+}
+
+// 同一片里另有别的簇时，那边的货、单、约都看不见，也不许过账。
+#[test]
+fn books_refuse_another_cluster_inside_the_same_shard(){
+    let (c,mut g)=world(0,0);
+    let parts=components(&c);
+    let part_of=|s:Site|parts.iter().find(|p|p.shards.contains(&c.shard_map.at(s))).unwrap();
+    let (id,..)=dealer(&c,&mut g,|site|part_of(site).clusters.len()>1);
+    let here=g.actors()[&id].location();
     let place=c.geo.name(here).to_owned();
     let offer=g.offers().keys().find(|k|g.offers()[k.as_str()].maker==id).unwrap().clone();
     let src=c.geo.reach(here).find(|s|s.qty.parse::<i128>().is_ok_and(|n|n>1)).expect("stock in reach");

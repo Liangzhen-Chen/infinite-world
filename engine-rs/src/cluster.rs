@@ -40,9 +40,9 @@ impl ClusterGraph{
         let mut first=HashMap::new();
         for site in 0..n{
             for source in c.geo.reach(Site(site)){
-                groups.join(site,*first.entry((source.unit.as_str(),source.stock.as_str())).or_insert(site));
-                // 存量记在它自己的地点，取用者与那里同簇。
-                if let Some(home)=c.geo.by_name.get(&source.unit){groups.join(site,home.0);}
+                // 取用者都与存量所在的地点同簇。没有自己地点的水源，记在头一处够得着它的地点。
+                let home=c.geo.by_name.get(&source.unit).map_or_else(||*first.entry(source.unit.as_str()).or_insert(site),|home|home.0);
+                groups.join(site,home);
             }
         }
         let mut out=Self{site_to_cluster:vec![ClusterId(0);n],cluster_sites:vec![]};
