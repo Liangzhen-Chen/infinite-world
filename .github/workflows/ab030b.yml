@@ -1,0 +1,99 @@
+name: 030B 长局前后对照（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/030b-1']
+permissions: {contents: read}
+env:
+  BASE: c035bae4a
+  FIX: 666b1a9a4
+  DATA: b76f0ab44
+defaults:
+  run: {shell: bash}
+jobs:
+  county:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, fix, nowell, data]
+        seeds: ['0 1 2 3 4', '5 6 7 8 9']
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: 编译与各种子创世
+        run: |
+          set -euo pipefail
+          cp -r .github/workflows ../tools
+          case ${{ matrix.side }} in base) sha=$BASE;; data) sha=$DATA;; *) sha=$FIX;; esac
+          git checkout -q --detach $sha
+          cd engine-rs; python3 ../../tools/probe030b.py; python3 ../../tools/arm030b.py ${{ matrix.side }}
+          cargo build --release --locked & cargo test --release --locked --lib --no-run --target-dir target-test > ../build.log 2>&1 || { cat ../build.log; exit 1; }
+          wait %1
+          cd ..
+          for seed in ${{ matrix.seeds }}; do
+            mkdir -p ../w/$seed/engine-rs/target; cp -r world ../w/$seed/
+            python3 - $seed ../w/$seed/world/rules/tables/worldgen.json <<'P'
+          import re,sys
+          p=sys.argv[2]; s=open(p,encoding='utf8').read()
+          s,n=re.subn(r'("key": "worldSeed",\s*"value": )0\b',r'\g<1>'+sys.argv[1],s); assert n==1
+          open(p,'w',encoding='utf8').write(s)
+          P
+            (cd ../w/$seed/engine-rs && "$GITHUB_WORKSPACE/engine-rs/target/release/county" --day0 ../world target/day0 >/dev/null)
+          done
+      - name: 各局 140 天
+        run: |
+          set -euo pipefail
+          mkdir proof
+          bin="$PWD/engine-rs/$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' build.log)"; test -x "$bin"; export bin P="$PWD/proof" S=${{ matrix.side }} T="$PWD/../tools"
+          for seed in ${{ matrix.seeds }}; do echo "$seed"; done |
+            xargs -P 4 -L1 bash -c 'cd ../w/$0/engine-rs; "$bin" --nocapture --exact session::health::real_county_140_days > "$P/$0.log" 2>"$P/$0.err" || true; python3 "$T/sum030b.py" $S $0 "$P/$0.log" "$P/$0.err" > "$P/$0.json"'
+          cat proof/*.json > proof/rows.jsonl; cat proof/rows.jsonl | cut -c1-3000; rm proof/*.json proof/*.err; gzip proof/*.log; ls -l proof
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: "${{ matrix.side }}-${{ strategy.job-index }}", path: proof/}
+  pace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: 同机交替测速（种子 0）
+        run: |
+          set -euo pipefail
+          cp -r .github/workflows ../tools
+          for side in base fix data; do
+            case $side in base) sha=$BASE;; data) sha=$DATA;; *) sha=$FIX;; esac
+            mkdir -p ../w/$side; git archive $sha engine-rs world | tar x -C ../w/$side
+            (cd ../w/$side/engine-rs; python3 ../../../tools/probe030b.py; cargo test --release --locked --lib --no-run > ../build.log 2>&1 || { cat ../build.log; exit 1; }) &
+          done
+          wait %1; wait %2; wait %3
+          for side in base fix data; do (cd ../w/$side/engine-rs; cargo build --release --locked -q; mkdir -p target; target/release/county --day0 ../world target/day0 >/dev/null); done
+          cd ../w
+          for i in 1 2 3; do for side in base fix data; do
+            (cd $side/engine-rs; bin=$(sed -nE 's/.*Executable unittests src\/lib.rs \((.*)\).*/\1/p' ../build.log); test -x "$bin"
+             "$bin" --nocapture --exact session::health::real_county_140_days > ../run.log 2>/dev/null || true
+             echo "$side $i $(grep -aE '^HEALTH day=(45|90|140)' ../run.log | grep -oE 'day=[0-9]+|alive=[0-9]+|mean_s=[0-9.]+' | tr '\n' ' ')")
+          done; done | tee $GITHUB_WORKSPACE/pace.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: pace, path: pace.txt}
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [fix, nowell, data]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: 原样全测
+        run: |
+          set -euo pipefail
+          cp -r .github/workflows ../tools
+          case ${{ matrix.side }} in data) sha=$DATA;; *) sha=$FIX;; esac
+          git checkout -q --detach $sha; cd engine-rs
+          python3 ../../tools/arm030b.py ${{ matrix.side }}
+          cargo build --release --locked; target/release/county --day0 ../world target/day0 >/dev/null
+          cargo test --release --locked --no-fail-fast > ../suite.log 2>&1 || true
+          grep -aE 'panicked|FAILED|test result|QUENCH|HEALTH day=|SAVE day=' ../suite.log | cut -c1-500
