@@ -400,8 +400,12 @@ impl Game {
     // 各片的日程，片内按时刻升序。同刻各人的先后由调度另排。
     pub(crate) fn agenda(&self)->impl Iterator<Item=(i64,&[Person])>{self.shards.iter().flat_map(|s|s.due().iter()).map(|(&at,batch)|(at,batch.as_slice()))}
     pub(crate) fn next_due(&self)->Option<i64>{self.shards.iter().filter_map(|s|s.due().keys().next().copied()).min()}
-    pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+'_{
-        self.shards.iter().flat_map(move |s|s.due().range(..=now)).flat_map(|(_,batch)|batch.iter().copied())
+    pub(crate) fn due_until(&self,now:i64)->impl Iterator<Item=Person>+use<>{
+        let mut all=Vec::new();
+        for s in self.shards.iter(){
+            for (_,batch) in s.due().iter().take_while(|(&at,_)|at<=now){all.extend_from_slice(batch);}
+        }
+        all.into_iter()
     }
     pub(crate) fn due_at(&self,now:i64)->Vec<Person>{self.shards.iter().filter_map(|s|s.due().get(&now)).flatten().copied().collect()}
     pub fn dependent(&self)->BTreeSet<&Person>{self.shards.iter().flat_map(|s|s.dependent()).collect()}
@@ -653,15 +657,17 @@ impl Game {
         let id=id.whom(&self.actors);
         let location=c.geo.by_name[&place];
         let i=id.i();
-        self.leave(i);
-        self.migrate(i,self.shards.map().at(location));
+        let moved=self.actors[i].location!=location;
+        // 原地落位不离场，名册、日程与账户都不必再对一遍。
+        if moved{
+            self.leave(i);
+            self.migrate(i,self.shards.map().at(location));
+        }
         let a=&mut self.actors[i];
-        let moved=a.location!=location;
         a.location=location;
         a.site=place;
         a.pos=landing;
         if let Some(f)=precise{a.walk_fraction=(f.distance>0).then_some(f);}
-        // 原地落位不必再对一遍账户。
         if moved{self.enter(i);}else{self.appear(i);}
         if moved&&self.seats.contains(id.name()){self.remember(c,&id,Event::Move);}
     }

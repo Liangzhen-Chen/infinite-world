@@ -271,7 +271,7 @@ impl ShardState{
     // 在场名单按人名升序，不按人物编号。
     pub(crate) fn occupants(&self)->&Table<BTreeSet<String>>{&self.occupants}
     pub(crate) fn enter(&mut self,site:&str,name:&str){
-        if let Some(here)=self.occupants.get_mut(site){here.insert(name.to_owned());}
+        if let Some(here)=self.occupants.get_mut(site){if !here.contains(name){here.insert(name.to_owned());}}
         else{self.occupants.insert(site.to_owned(),BTreeSet::from([name.to_owned()]));}
     }
     pub(crate) fn leave(&mut self,site:&str,name:&str){

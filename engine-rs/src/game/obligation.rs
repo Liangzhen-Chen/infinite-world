@@ -432,10 +432,11 @@ impl Book {
     fn known<'a>(&'a self,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{self.known_in(self.shards.map().of(site),id,site,away,now)}
     fn known_in<'a>(&'a self,here:ShardId,id:&'a str,site:&'a str,away:bool,now:i64)->impl Iterator<Item=&'a Agreement>{
         static EMPTY:BTreeSet<String>=BTreeSet::new();
-        // 公开的约只在脚下这一片，本人的约可能还散在别片。
+        // 公开的约只在脚下这一片，本人的约可能还散在别片。多数人眼下没有约。
+        let party=self.near(id).next().is_some();
         Merged::of(std::iter::once(here).chain(self.near(id).filter(move |&s|s!=here)).map(move |s|{
             let shard=self.shards.at(s);
-            let personal=shard.lookup.parties.get(id).unwrap_or(&EMPTY);
+            let personal=if party{shard.lookup.parties.get(id).unwrap_or(&EMPTY)}else{&EMPTY};
             let public=if away||s!=here{&EMPTY}else{shard.lookup.public.get(site).unwrap_or(&EMPTY)};
             personal.union(public).filter_map(|k|shard.live.get_key_value(k))
         })).map(|(_,r)|r).filter(move |r|r.check_time(now).is_ok()&&
