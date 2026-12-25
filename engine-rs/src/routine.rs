@@ -31,7 +31,7 @@ pub(crate) struct Member<'a>{pub who:Person,pub plan:&'a Plan,pub from:i64}
 // 一户几口按时刻先后同步推进，同刻按编号，家里的存粮因此先到先得。
 // 每口人只在需要越档、换段或胃里腾出地方的时刻停下，两次停顿之间一步算到底。
 fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mut impl Desk)->Result<Vec<Shortfall>,Refusal>{
-    let mut seats:Vec<_>=members.iter().enumerate().map(|(k,m)|Seat{at:m.from,done:m.from>=until,begun:None,short:false,
+    let mut seats:Vec<_>=members.iter().enumerate().map(|(k,m)|Seat{at:m.from,done:m.from>=until||desk.body(k).fatal(),begun:None,short:false,
         levels:desk.body(k).needs.iter().map(|n|n.severity).collect()}).collect();
     let mut found=Vec::new();
     while let Some(k)=(0..seats.len()).filter(|&k|!seats[k].done).min_by_key(|&k|(seats[k].at,members[k].who)){
@@ -73,8 +73,11 @@ fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mu
             if next==end{seats[k].begun=None;}
         }
         seats[k].at=next;
-        // 撑到了致命的档，后面的日子不再替他过。
-        seats[k].done=desk.body(k).fatal();
+        // 撑到了致命的档，后面的日子不再替他过，就在这一分钟叫醒，由细算收场。
+        if let Some(i)=desk.body(k).needs.iter().position(|n|n.lethal.is_some_and(|m|n.severity>=m)){
+            miss(next,HardshipKind::Need(i as u8),desk.body(k).gravity(i) as u8);
+            seats[k].done=true;
+        }
     }
     Ok(found)
 }
@@ -267,18 +270,20 @@ impl Game{
         for members in houses.into_values(){
             report.settled+=members.len();
             let mut short=self.catch_up_routine(c,&members)?;
-            let mut woken:BTreeSet<_>=short.iter().map(|x|x.who).collect();
+            let mut woken:BTreeMap<_,_>=short.iter().map(|x|(x.who,Trigger::Shortfall)).collect();
             for &i in &members{
-                if woken.contains(&i)||!self.actors()[i].able(c){continue;}
+                if woken.contains_key(&i){continue;}
+                // 没断过档也可能熬倒了，倒下的人不能照计划过下去。
+                if !self.actors()[i].able(c){woken.insert(i,Trigger::Incident);continue;}
                 if let Some(x)=self.keep_promises(c,i)?{
                     self.metrics.routine_leg_failures+=1;
                     self.suffer(i,x.hardship.clone());
                     short.push(x);
-                    woken.insert(i);
+                    woken.insert(i,Trigger::Shortfall);
                 }
             }
-            for &i in &woken{self.promote_to_f(c,i,Trigger::Shortfall)?;}
-            let rest:Vec<_>=members.into_iter().filter(|i|!woken.contains(i)).collect();
+            for (&i,&why) in &woken{self.promote_to_f(c,i,why)?;}
+            let rest:Vec<_>=members.into_iter().filter(|i|!woken.contains_key(i)).collect();
             self.foresee(c,&rest)?;
             report.shortfalls.append(&mut short);
         }
@@ -685,6 +690,39 @@ mod tests{
         g.verify_invariants(c).unwrap();
     }
 
+    // 家底不缺，只是口粮定得太紧，每次只抿一点，迟早渴死。死在哪一分钟就在哪一分钟转回细算收场。
+    #[test]
+    fn starving_ration_ends_at_the_lethal_minute(){
+        let (c,mut g)=opening(first());
+        let h=homestead(c,&g);
+        provision(c,&mut g,&h,h.shop,12);
+        let acts=[act(h.shop,0,480,Action::Sleep),meal(h.shop,480)];
+        let plan=Plan::compile_from_f_day(c,h.i,None,0,&acts,None).unwrap().authorize(vec![],Some(CrisisPlan{ration_fraction:1,sell_assets:false,borrow_allowed:false,created_day:0}));
+        g.demote_to_d(c,h.i,plan).unwrap();
+        let (k,_)=need(&g,h.i,&h.water.3);
+        let n=g.actors()[h.i].body.needs[k].clone();
+        let mut at=None;
+        while at.is_none(){
+            assert!(g.minute<9*c.day,"never booked");
+            let next=g.minute+c.day;
+            g.advance(c,next,None).unwrap();
+            at=g.actors()[h.i].alarm_time();
+        }
+        let at=at.unwrap();
+        g.advance(c,at-1,None).unwrap();
+        assert!(!g.actors()[h.i].lost&&g.actors()[h.i].routine().is_some());
+        g.advance(c,at,None).unwrap();
+        let a=&g.actors()[h.i];
+        assert!(a.lost&&a.routine().is_none());
+        assert_eq!((a.tier(),a.hardships().last().unwrap().kind),((Tier::F,at),HardshipKind::Need(k as u8)));
+        assert_eq!(g.metrics.trigger_counts,[0,1,0,0,0,0,0,0]);
+        // 闭式：起初的渴加一路的耗，减去抿进去的，恰在这一分钟头一次满到致命。
+        let sipped=g.metrics.eaten.iter().filter(|r|r.1==h.id).filter_map(|r|Some(ratio(c.items[&r.2].supply[&a.body.species].get(&n.id)?*r.3,UNIT,n.reserve))).sum::<i64>();
+        let level=|t:i64|n.severity+n.awake*t/c.day-sipped;
+        assert!(level(at)>=n.lethal.unwrap()&&level(at-1)<n.lethal.unwrap(),"{} {}",level(at-1),level(at));
+        g.verify_invariants(c).unwrap();
+    }
+
     #[test]
     fn metabolic_tick_skips_d_tier_actors(){
         let (c,mut g)=opening(first());
@@ -811,7 +849,7 @@ mod tests{
         let lot=g.ledger().in_hand(maker).find(|(_,l)|l.resource==good).unwrap().0.clone();
         let mut s=Selection{lot:Some((maker.into(),lot)),..Selection::default()};
         s.targets.insert("want".into(),coin.into());
-        s.numbers.extend([("qty".into(),1),("wantQty".into(),price),("minutes".into(),c.day)]);
+        s.numbers.extend([("qty".into(),1),("wantQty".into(),price),("minutes".into(),3*c.day)]);
         g.trade(c,maker,"offer.post",&s).unwrap();
         g.posted(g.actors().id(maker)).last().unwrap().id.clone()
     }
