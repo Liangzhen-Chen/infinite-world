@@ -875,6 +875,9 @@ impl Belief<'_>{
             if homeward.is_none(){
                 // 熟了的主粮要算去田里的路。已站在田里、还背得动就在脚下收，不必算路。
                 if !self.routes_ready&&self.wants_store()&&!self.store_here(){return None;}
+                if self.routes_ready&&self.store_goods().iter().any(|&(g,_)|self.storage_sale(g)>0){
+                    if let Some(step)=self.market_trip(intent,felt,broke,&shopping,self.hours.1){return Some(step);}
+                }
                 if let Some(step)=self.replenish(){return Some(step);}
             }
         }

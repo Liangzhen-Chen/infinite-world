@@ -217,23 +217,37 @@ impl<'a> Belief<'a>{
             self.products.nourishing.get(&self.view.body.species).is_none_or(|row|row[g.0]){
             if let Some(short)=self.storing(g){
                 let locked=spare.min((self.carried_good(g)-short).max(0));
-                let needs_cash=self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants))
-                    .any(|&(other,_)|other!=g&&self.lacks(other)>0);
-                let demand=self.goods.offers(self,g).buyer||self.recall.markets.iter().any(|m|
-                    Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,self.view.minute)&&m.value.bids.iter().any(|&(k,n)|k==g&&n>0));
-                if !needs_cash&&!demand{return locked;}
-                // 已归仓的安全线以上库存，占安全线至年度目标的比例。
-                // 仍保留年度收储目标，现金缺口只释放随家仓积累而增长的余量。
-                let release=self.margin(g).map(|(i,p)|{
-                    let safe=i128::from(ratio(self.daily(i),self.recall.buffer.unwrap_or(0),UNIT));
-                    let excess=(self.over(i)-p*self.carried_good(g)).max(0);
-                    let span=(i128::from(self.daily(i))*self.parameters.year_period.unwrap_or(0)-safe).max(1);
-                    spare*excess.min(span)/span
-                }).min().unwrap_or(0);
-                return locked.max(release).min(spare);
+                return locked.max(self.storage_release(g,spare)).min(spare);
             }
         }
         spare
+    }
+
+    fn storage_release(&self,g:Good,spare:i128)->i128{
+        let needs_cash=self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants))
+            .any(|&(other,_)|other!=g&&self.lacks(other)>0);
+        let demand=self.goods.offers(self,g).buyer||self.recall.markets.iter().any(|m|
+            Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,self.view.minute)&&m.value.bids.iter().any(|&(k,n)|k==g&&n>0));
+        if !needs_cash&&!demand{return 0;}
+        self.margin(g).map(|(i,p)|{
+            // 基础储备必须已在仓；取出销售载量不会改变全户盈余和释放比例。
+            let excess=self.over(i);
+            if excess-p*self.carried_good(g)<=0{return 0;}
+            let safe=i128::from(ratio(self.daily(i),self.recall.buffer.unwrap_or(0),UNIT));
+            let span=(i128::from(self.daily(i))*self.parameters.year_period.unwrap_or(0)-safe).max(1);
+            spare*excess.min(span)/span
+        }).min().unwrap_or(0)
+    }
+
+    // 仅满一趟不减速载量才打断年度收储。口粮不够、无需求、滞销均走原回仓路径。
+    pub(super) fn storage_sale(&self,g:Good)->i128{
+        if self.order_qty(g)>0||self.storing(g).is_none_or(|short|short<=0){return 0;}
+        let spare=self.sale_surplus(g);
+        if spare<=0||self.stalled(g,spare){return 0;}
+        let piece=self.products.mass[g.0];
+        let base=(self.carried_mass()-self.carried_good(g)*i128::from(piece)).max(0);
+        let load=self.view.motion.unslowed(&self.parameters.speed,self.scale,base,piece,i64::MAX.into());
+        if load>0&&spare>=load{spare}else{0}
     }
 
     pub(super) fn sale_lot(&self,key:&str,l:&crate::ledger::Lot)->bool{
@@ -437,7 +451,7 @@ impl<'a> Belief<'a>{
             let qty=if self.fuel_for_home(g){l.qty}
                 else if let Some(short)=self.store_delivery(g){
                     store_short=Some(short);
-                    (short-kept).max(0).min(l.qty)
+                    (short-kept).max(0).min(l.qty).min((self.carried_good(g)-self.storage_sale(g)-kept).max(0))
                 }
                 else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
             (qty>0).then_some((key,l,qty,store_short))

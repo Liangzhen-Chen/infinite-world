@@ -505,8 +505,9 @@ fn storage_030c_releases_excess_gradually_while_preserving_the_food_buffer(){
         (p>0&&b.daily(i)>0).then_some((i,p))
     }).collect();
     let safe=margins.iter().filter_map(|&(i,p)|b.buffer(i,p)).max().unwrap();
+    let rich=margins.iter().map(|&(i,p)|i128::from(b.daily(i))*c.parameters.year_period.unwrap()/i128::from(p)/2).max().unwrap();
     let hand=b.spare(&name).min(safe);
-    assert!(safe>0&&hand>0);drop(b);
+    assert!(rich>safe&&safe>0&&hand>0);drop(b);
     let house=g.actors()[&id].body.household[0].clone();
     let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
     let owners:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
@@ -515,7 +516,7 @@ fn storage_030c_releases_excess_gradually_while_preserving_the_food_buffer(){
             .get(&g.actors()[&id].body.needs[i].id).is_some_and(|&q|q>0)))
         .map(|(owner,k,l)|Leg{from:Source::Lot(owner.clone(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.clone(),None))}).collect();
     g.post(&c,&remove).unwrap();
-    let mut remaining=safe*4+hand;
+    let mut remaining=rich+hand;
     let stores:std::collections::BTreeSet<_>=c.residents.keys().cloned().chain(c.residents.values().flat_map(|r|r.body.household.iter().cloned())).collect();
     let mut supplies=Vec::new();
     for owner in stores{for (key,l) in g.ledger().held(&owner).filter(|(_,l)|l.resource==name&&l.spendable){
@@ -531,16 +532,24 @@ fn storage_030c_releases_excess_gradually_while_preserving_the_food_buffer(){
         g.ledger().held(buyer).find(|(_,l)|l.place.is_none()&&l.spendable&&c.items[&l.resource].medium&&l.qty>0)
             .map(|(k,l)|(buyer.clone(),k.clone(),l.resource.clone()))
     }).unwrap();
-    put(&c,&mut g,&buyer.0,&home);
+    let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
+    put(&c,&mut g,&buyer.0,&market);
     let mut bid=Selection::default();bid.lot=Some((buyer.0.clone(),buyer.1));bid.targets.insert("want".into(),name.clone());
     bid.numbers.extend([("qty".into(),1),("wantQty".into(),hand as i64),("minutes".into(),c.parameters.expiry)]);
-    g.trade(&c,&buyer.0,"offer.post",&bid).unwrap();g.public_facts(&c,&id,true);
+    g.trade(&c,&buyer.0,"offer.post",&bid).unwrap();
+    put(&c,&mut g,&id,&market);g.public_facts(&c,&id,true);
+    put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
     let b=g.projected(&c,&id).unwrap();
     assert!(b.storing(good).is_some_and(|n|n>hand));
     let released=b.ready_to_sell(good);
-    assert!(released>0&&released<b.surplus(&name),"surplus should be released continuously before the annual target: {released}");drop(b);
+    assert!(released>0&&released<b.surplus(&name),"surplus should be released continuously before the annual target: {released}");
+    assert!(b.storage_sale(good)>=hand,"a full sales load remains available before the annual target");
+    if let Some(Plan::Start(Action::Stow{key,direction:Direction::Put,..},_))=b.deliver(){
+        assert_ne!(g.ledger().lot(&id,&key).unwrap().good,Some(good),"released sale cargo must not be immediately returned");
+    }
+    drop(b);
     let key=g.ledger().held(&house).find(|(_,l)|l.resource==name).unwrap().0.clone();
-    g.post(&c,&[Leg{from:Source::Lot(house,key),resource:name.clone(),qty:safe*3,to:Some((sink,None))}]).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(house,key),resource:name.clone(),qty:rich-safe,to:Some((sink,None))}]).unwrap();
     g.public_facts(&c,&id,true);
     let b=g.projected(&c,&id).unwrap();
     assert!(b.storing(good).is_some_and(|n|n>hand));
