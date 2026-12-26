@@ -19,6 +19,7 @@ impl Session {
             empty.offset=point.offset;
             return Ok(empty);
         }
+        point.verify_restore_rows(&self.data).map_err(|_|CORRUPT)?;
         point.restore_indexes(&self.data).map_err(|_|CORRUPT)?;
         self.validate_actors(&point)?;
         Ok(point)

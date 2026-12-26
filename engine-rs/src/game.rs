@@ -589,12 +589,13 @@ impl Game {
     }
 
     pub(crate) fn restore_indexes(&mut self,c:&County)->Result<(),Refusal>{
+        self.verify_restore_rows(c)?;
         self.actors.settle(c.shard_map.clone());
         self.ledger.restore_owners(c,self.actors.names());
         let fields=self.fields();
         self.shards=Shards::open(c.shard_map.clone());
         self.plant_fields(fields);
-        for i in self.actors.ids(){self.actors[i].restore_names(c);}
+        for i in self.actors.ids(){self.actors[i].restore_names(c,self.minute)?;}
         self.restore_agreements(c);
         self.index_actors(c);
         self.reboard(c)?;
