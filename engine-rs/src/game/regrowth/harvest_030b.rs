@@ -456,7 +456,7 @@ def checkout(label,ref):
     subprocess.run(['git','-C',str(root),'fetch','--depth','1','https://github.com/Liangzhen-Chen/infinite-world.git',ref],check=True)
     subprocess.run(['git','-C',str(root),'checkout','--detach','FETCH_HEAD'],check=True)
     return root/'engine-rs'
-print('FINAL-INPUT',sha,'production=71ea3a73e',flush=True)
+print('FINAL-INPUT',sha,'production=62924fa59',flush=True)
 print('FINAL-CPU',Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0],flush=True)
 
 driver=r'''
