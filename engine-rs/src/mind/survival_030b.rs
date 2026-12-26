@@ -296,7 +296,9 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
     let cap=i128::from(g.actors()[&id].motion(&c,&g.actors()[&id].body).capacity);
     let mut cargo=Vec::new();
     let mut mass=0i128;
-    for owner in c.residents.keys(){
+    let stores:std::collections::BTreeSet<_>=c.residents.keys()
+        .chain(c.residents.values().flat_map(|r|r.body.household.iter())).collect();
+    for owner in stores{
         for (key,l) in g.ledger().held(owner){
             let Some(good)=l.good else{continue};
             if l.place.is_none()||!l.spendable||!l.loose||!c.items[&l.resource].trade||c.products.container[good.0]||c.products.medium[good.0]
@@ -308,6 +310,7 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
             cargo.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:Some((id.clone(),None))});
         }
     }
+    assert!(mass>0,"real nonfood sale stock must be available in household stores");
     g.post(&c,&cargo).unwrap();
     let home=g.actors()[&id].home.clone().unwrap();
     if g.actors()[&id].site()!=&home{put(&c,&mut g,&id,&home);}
