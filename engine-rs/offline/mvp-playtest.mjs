@@ -194,15 +194,25 @@ try{
   await form(food,{goods:edible},{qty:food.suggest.qty.values[edible][0]??food.numbers.qty.min});
   assert.ok(balance(food.slots.goods[edible])<beforeFood);check('eat');
 
-  const fuelSource=v.scene.sources.find(s=>c.usage.home.fuels[s.product]&&Number(s.qty)>0);
+  await walk(plan.home);
+  // 和既有连续游玩验证一样，先把原料与盛水容器放在家里，腾出背柴的空间。
+  const vessels=[...new Set(v.self.carried.filter(l=>Number(c.items[l.resource]?.fits[plan.draw.product])>0).map(l=>l.resource))];
+  for(const vessel of vessels)while(balance(vessel)>0){
+    const put=row('stow','put');await form(put,{goods:put.slots.goods.indexOf(vessel)},{qty:1});
+  }
+  for(const out of c.recipes[plan.recipe].outputs)if(balance(out.resource)>0){
+    const put=row('stow','put');await form(put,{goods:put.slots.goods.indexOf(out.resource)},{qty:balance(out.resource)});
+  }
+  const firewood=row('take');assert.ok(firewood);
+  const fuelSource=v.scene.sources.find(s=>c.usage.home.fuels[s.product]&&Number(s.qty)>0&&firewood.slots.stock.includes(s.stock)&&
+    firewood.cascade.stock.allow[firewood.slots.point.indexOf(s.place)]?.includes(firewood.slots.stock.indexOf(s.stock)));
   assert.ok(fuelSource,'眼前应有可实际取用的燃料来源');
-  const firewood=row('take'),fuelStock=firewood.slots.stock.indexOf(fuelSource.stock);
+  const fuelStock=firewood.slots.stock.indexOf(fuelSource.stock);
   const fuelMethod=firewood.cascade.method.allow[fuelStock][0];
   const oldFuel=balance(fuelSource.product);
   await form(firewood,{point:firewood.slots.point.indexOf(fuelSource.place),stock:fuelStock,method:fuelMethod},
     {minutes:firewood.suggest.minutes.values[fuelStock][fuelMethod]});
   assert.ok(balance(fuelSource.product)>oldFuel);
-  await walk(plan.home);
   const putFuel=row('stow','put'),fuelQty=balance(fuelSource.product);
   await form(putFuel,{goods:putFuel.slots.goods.indexOf(fuelSource.product)},{qty:fuelQty});
   const fuelBeforeSleep=reachable(fuelSource.product),beforeSleep=v.now.minute;
