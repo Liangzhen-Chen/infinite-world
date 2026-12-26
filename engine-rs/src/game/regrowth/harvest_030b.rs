@@ -425,3 +425,174 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
         g.metrics=Default::default();
     }
 }
+
+#[test]
+fn round2_same_runner_comparison_and_mutation_evidence(){
+    let output=std::process::Command::new("python3").arg("-c").arg(r####"
+from pathlib import Path
+import json, os, subprocess, tempfile, time
+
+engine=Path.cwd()
+repo=engine.parent
+proof=engine/'target/round2-proof'
+proof.mkdir(parents=True,exist_ok=True)
+def run(args,cwd,log=None,env=None):
+    if log:
+        with open(log,'w') as out:
+            p=subprocess.run(args,cwd=cwd,env=env,stdout=out,stderr=subprocess.STDOUT)
+        if p.returncode:
+            print(Path(log).read_text()[-12000:],flush=True)
+        return p.returncode
+    return subprocess.run(args,cwd=cwd,env=env,check=True)
+
+sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
+print('ROUND2-INPUT',sha,Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0],flush=True)
+driver=r'''
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {connect} from './bridge.mjs';
+import {inspect} from './offline/save.mjs';
+import {c,opening} from './offline/browser.mjs';
+const root=mkdtempSync(join(tmpdir(),'round2-'));
+const rpc=connect(root);
+const ok=x=>{assert.equal(x.result,'ok',JSON.stringify(x));return x;};
+const crops=new Set(Object.entries(c.regrowth.plots).filter(([,p])=>p.crop).flatMap(([unit])=>Object.values(c.sources).flat().filter(s=>s.unit===unit).map(s=>s.product)));
+const houses=new Set(Object.values(c.residents).flatMap(r=>r.body.household));
+let autumn;
+try{
+ await rpc.call('createSession',{});
+ const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+ ok(await rpc.call('act',{route:'menu',body:{payload:'act',act:opening.act,slots:{place:0,lodge,species:0,origin:0}}}));
+ for(let day=1;day<=Number(process.env.ROUND2_DAYS??140);day++){
+  const start=performance.now();
+  ok(await rpc.call('step',{minutes:c.day}));
+  console.log('ROUND2-TIME',JSON.stringify({day,seconds:(performance.now()-start)/1000}));
+  if(![45,90,115,116,140].includes(day))continue;
+  ok(await rpc.call('act',{route:'menu',body:{payload:'act',save:'save',saveSlot:0}}));
+  const {state}=inspect(join(root,'county','slot-0'));
+  const towns={},deaths=[];
+  for(const [id,r] of Object.entries(c.residents)){
+   const a=state.actors[id],home=r.home??r.place,town=c.places[home]?.town??home;
+   const t=towns[town]??={live:0,lost:0,thirst:0};t[a.lost?'lost':'live']++;
+   if(a.lost){
+    const cause=a.body.needs.filter(n=>n.lethal!==null&&n.severity>=n.lethal).map(n=>n.status);
+    if(cause.some(x=>x.includes('thirst')))t.thirst++;
+    deaths.push({id,at:a.settled,site:a.site,cause});
+   }
+  }
+  const cropMass=[...houses].flatMap(h=>Object.values(state.ledger.goods[h]??{})).filter(l=>l.spendable&&crops.has(l.resource))
+    .reduce((s,l)=>s+Number(l.qty)*c.items[l.resource].mass,0);
+  if(day===115)autumn=cropMass;
+  console.log('ROUND2-CENSUS',JSON.stringify({day,towns,deaths,cropMass,netAutumn:autumn===undefined?null:cropMass-autumn,scale:c.scale}));
+ }
+}finally{rpc.close();}
+'''
+
+def checkout(label,ref):
+    root=Path(tempfile.mkdtemp(prefix='round2-'+label+'-'))
+    run(['git','init',str(root)],repo)
+    run(['git','-C',str(root),'remote','add','origin','https://github.com/Liangzhen-Chen/infinite-world.git'],repo)
+    run(['git','-C',str(root),'fetch','--depth','1','origin',ref],repo)
+    run(['git','-C',str(root),'checkout','--detach','FETCH_HEAD'],repo)
+    return root/'engine-rs'
+
+def build(where,label):
+    assert run(['cargo','build','--release','--locked'],where,proof/(label+'-build.log'))==0
+    assert run(['target/release/county','--day0','../world','target/day0'],where,proof/(label+'-day0.log'))==0
+
+def measure(where,label,trace=False,days=140):
+    env=os.environ.copy();env['COUNTY_METRICS']='1'
+    env['ROUND2_DAYS']=str(days)
+    if trace:
+        env['COUNTY_FLOW']='1'
+        env['COUNTY_TRACE']='1'
+    assert run(['node','--input-type=module','--eval',driver],where,proof/(label+'-140.log'),env)==0
+
+base=checkout('master','cbdd63f171e163daaab8850682294c54dde0518c')
+build(base,'master');measure(base,'master')
+measure(engine,'candidate')
+
+old=checkout('old','7eadf3e37b331e4845fb1626f2e2858fbb7979d1')
+old_vessel=(old/'src/mind/vessel.rs').read_text()
+needle='let (key,qty,_)=best.or(money.filter(|_|speed<=0))?;'
+assert needle in old_vessel
+(old/'src/mind/vessel.rs').write_text(old_vessel.replace(needle,needle+'\n        eprintln!("P2-SHED-OBS {}",serde_json::json!([v.minute,v.id,key,qty,needs]));'))
+build(old,'old');measure(old,'old')
+
+def parse(label):
+    lines=(proof/(label+'-140.log')).read_text().splitlines()
+    counts=[json.loads(l[7:])['counts'] for l in lines if l.startswith('COUNTY ')]
+    timing=[json.loads(l[12:]) for l in lines if l.startswith('ROUND2-TIME ')]
+    census=[json.loads(l[14:]) for l in lines if l.startswith('ROUND2-CENSUS ')]
+    assert len(counts)==len(timing)==140,(label,len(counts),len(timing))
+    return counts,timing,census
+
+keys=['walk','take_solid','stow','decisions','routes']
+baseline=parse('master');candidate=parse('candidate');previous=parse('old')
+for day in range(116,141):
+    print('ROUND2-COMPARE-DAY',json.dumps({'day':day,'master':{k:baseline[0][day-1][k] for k in keys},'candidate':{k:candidate[0][day-1][k] for k in keys}}),flush=True)
+for lo,hi in [(1,30),(31,60),(61,90),(91,120),(116,140),(121,140),(122,124)]:
+    row={'from':lo,'through':hi}
+    for label,data in [('master',baseline),('candidate',candidate)]:
+        row[label]={k:sum(c[k] for c in data[0][lo-1:hi])/(hi-lo+1) for k in keys}
+        row[label]['seconds']=sum(r['seconds'] for r in data[1][lo-1:hi])/(hi-lo+1)
+    print('ROUND2-COMPARE-WINDOW',json.dumps(row),flush=True)
+for label,data in [('master',baseline),('candidate',candidate)]:
+    for row in data[2]:
+        print('ROUND2-CENSUS-COMPARE',label,json.dumps(row),flush=True)
+
+master_deaths={r['id'] for row in baseline[2] if row['day']==90 for r in row['deaths']}
+old_deaths={r['id'] for row in previous[2] if row['day']==90 for r in row['deaths']}
+sheds=[json.loads(l[12:]) for l in (proof/'old-140.log').read_text().splitlines() if l.startswith('P2-SHED-OBS ')]
+print('ROUND2-D90-EXTRA',json.dumps({'old_extra':sorted(old_deaths-master_deaths),'master_only':sorted(master_deaths-old_deaths),
+    'extra_actor_sheds':[r for r in sheds if r[1] in old_deaths-master_deaths and r[0]<90*1440]}),flush=True)
+for lo,hi in [(122,124),(121,140)]:
+    print('ROUND2-OLD-WINDOW',json.dumps({'from':lo,'through':hi,'old':{k:sum(c[k] for c in previous[0][lo-1:hi])/(hi-lo+1) for k in keys}}),flush=True)
+
+# 同一旧头只关掉卸货选择，查九人增量是否由这一路径造成。
+(old/'src/mind/vessel.rs').write_text(old_vessel.replace('pub(super) fn shed(&self,needs:&[usize])->Option<Plan>{',
+    'pub(super) fn shed(&self,needs:&[usize])->Option<Plan>{\n        if !needs.is_empty(){return None;}'))
+build(old,'old-no-shed');measure(old,'old-no-shed',days=90)
+for line in (proof/'old-no-shed-140.log').read_text().splitlines():
+    if line.startswith('ROUND2-CENSUS '):print('ROUND2-NO-SHED',line,flush=True)
+
+# 原头只加观察代码，按逐分钟真实行动记录追查历史 D122--124 步行。
+(old/'src/mind/vessel.rs').write_text(old_vessel)
+(old/'src/game/regrowth/harvest_030b.rs').write_text((engine/'src/game/regrowth/harvest_030b.rs').read_text())
+target='takeover_140_day_trajectory_and_observed_household_deposits'
+assert run(['cargo','test','--release','--locked',target,'--','--nocapture'],old,proof/'old-paths.log')==0
+for line in (proof/'old-paths.log').read_text().splitlines():
+    if line.startswith('B1-DAY '):
+        row=json.loads(line[7:])
+        if row['day'] in [122,123,124]:print('ROUND2-OLD-PATHS',json.dumps(row),flush=True)
+
+# 两项规则逐项故意破坏，目标测试必须确实失败，编译失败不能充数。
+mutant=checkout('mutations',sha)
+for source in ['target/day0']:
+    import shutil
+    shutil.copytree(engine/source,mutant/source)
+original_mind=(mutant/'src/mind.rs').read_text()
+original_work=(mutant/'src/mind/work.rs').read_text()
+old_work=(old/'src/mind/work.rs').read_text()
+(mutant/'src/mind/work.rs').write_text(old_work)
+target='a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting'
+assert run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-mutant.log')!=0
+result=(proof/'B1-mutant.log').read_text()
+assert target+' ... FAILED' in result,result[-12000:]
+print('ROUND2-MUTATION B1',result[-6000:],flush=True)
+(mutant/'src/mind/work.rs').write_text(original_work.replace('let (site,row)=&c.geo.sources[tap.0];','let (site,row)=&c.geo.sources[tap.0];\n            if self.remote_stock[&row.unit][&row.stock]<=0{continue;}'))
+(mutant/'src/mind.rs').write_text(original_mind.replace("pub(crate) struct Belief<'a>{","pub(crate) struct Belief<'a>{\n    remote_stock:crate::ledger::Reserves<'a>,").replace('Ok(Belief{cap,county:c,','Ok(Belief{cap,county:c,remote_stock:self.ledger().reserves(),'))
+target='comfortable_storage_decisions_cannot_read_remote_crop_balances'
+assert run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'A6-mutant.log')!=0
+result=(proof/'A6-mutant.log').read_text()
+assert target+' ... FAILED' in result,result[-12000:]
+print('ROUND2-MUTATION A6',result[-6000:],flush=True)
+print('ROUND2-FORENSICS-DONE',sha,flush=True)
+
+"####).output().unwrap();
+    println!("{}\n{}",String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(),"cloud forensics failed: {} caused an incomplete evidence run",output.status);
+}
+
