@@ -173,7 +173,7 @@ public static class PlayProcessJob {
             startup.Startup.StdError = errorHandle;
             startup.AttributeList = list;
             // CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT
-            if (!CreateProcess(node, new StringBuilder("\"" + node + "\" tools/host/serve.mjs"),
+            if (!CreateProcess(node, new StringBuilder("\"" + node + "\" tools/host/serve.mjs --trace-dir playtest-logs"),
                 IntPtr.Zero, IntPtr.Zero, true, 0x80404, environment, root, ref startup, out child))
                 throw Failure("游戏启动失败，请保留 saves 文件夹里的启动记录");
             if (!AssignProcessToJobObject(job, child.Process))
@@ -212,7 +212,7 @@ public static class PlayProcessJob {
         if (Test-Path -LiteralPath $hostLog) {
             $line = Get-Content -LiteralPath $hostLog -Encoding UTF8 | Select-Object -First 1
             if ($line) {
-                try { $ready = ($line | ConvertFrom-Json).ready } catch { }
+                try { $startup = $line | ConvertFrom-Json; $ready = $startup.ready } catch { }
                 if ($ready) { break }
             }
         }
@@ -220,6 +220,11 @@ public static class PlayProcessJob {
     }
     if (-not $ready) { throw '游戏打开得太慢了。请关闭这个窗口后重试，并保留 saves 文件夹里的启动记录。' }
     Write-Host "游戏已打开：$ready"
+    if ($startup.trace) {
+        Write-Host "本次试玩会自动记在 $($startup.trace).md 和 $($startup.trace).jsonl"
+    } else {
+        Write-Host '这次没能打开试玩日志，仍可正常游玩。'
+    }
     Write-Host '请保留这个窗口。退出前先在游戏里保存进度，再关掉这个窗口。'
     if (-not $NoBrowser) {
         # The launcher is outside the game job, so a cold browser does not inherit it.
