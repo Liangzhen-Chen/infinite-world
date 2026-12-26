@@ -138,11 +138,12 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
         let load=v.motion.unslowed(&c.parameters.speed,c.scale,g.ledger.mass(&c,&id),c.items[&product].mass,i64::MAX.into());
         (missing,daily,load)
     };
-    assert!(load>2&&missing>load);
+    let drip=(daily+i128::from(c.day)-1)/i128::from(c.day);
+    assert!(load>2&&missing>load+drip);
     let hand=load/2;
     let house=g.actors[&id].body.household[0].clone();
     let stock=c.regrowth.plots[&unit].stock.clone();
-    g.post(&c,&[Leg{from:Source::Field(unit.clone(),stock.clone()),resource:product.clone(),qty:missing-hand,to:Some((house.clone(),Some(home.clone())))},
+    g.post(&c,&[Leg{from:Source::Field(unit.clone(),stock.clone()),resource:product.clone(),qty:missing-hand-drip,to:Some((house.clone(),Some(home.clone())))},
         Leg{from:Source::Field(unit.clone(),stock),resource:product.clone(),qty:hand,to:Some((id.clone(),None))}]).unwrap();
     visit(&c,&mut g,&id,&home);
     visit(&c,&mut g,&id,&point);
@@ -151,6 +152,7 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
     g.advance(&c,start+1,Some(id.as_str())).unwrap();
     g.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
     g.decide(&c,id.as_str()).unwrap();
+    println!("B1-START actor={id} one_minute_household_consumption={drip} action={}",serde_json::to_string(g.actors[&id].activity()).unwrap());
     let mut consecutive=0;
     let mut work_seen=None;
     let mut deposits=0i128;
@@ -159,7 +161,8 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
         if let Some(a)=g.actors[&id].activity().as_ref().filter(|a|work_seen!=Some(a.started)){
             work_seen=Some(a.started);
             if let crate::game::Action::Work{point:p,asked,..}=&a.action{
-                let micro=p==&point&&i128::from(*asked)*i128::from(c.day)<=daily*i128::from(a.due-a.started);
+                let consumed=(daily*i128::from(a.due-a.started)+i128::from(c.day)-1)/i128::from(c.day);
+                let micro=p==&point&&i128::from(*asked)<=consumed;
                 if micro{consecutive+=1;}else{consecutive=0;}
                 assert!(consecutive<2,"consecutive household-consumption-sized harvests at {}: asked={asked}",g.minute);
             }else{consecutive=0;}
