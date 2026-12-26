@@ -163,13 +163,15 @@ impl Belief<'_>{
             let available=l.qty.min(self.ready_to_sell(good)-committed);
             if available<=0{continue;}
             let deal=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d));
-            let public=v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy).find_map(|o|{
-                if o.goods.want==good&&o.goods.gives_money{Some((o.give,i128::from(o.want_qty)))}
-                else if o.goods.wants_money{Some((o.want,available))}else{None}
+            let terms=deal.map(|d|(d.currency.as_str(),i128::from(d.pieces))).or_else(||{
+                let public=||v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy);
+                public().find(|o|o.goods.want==good&&o.goods.gives_money).map(|o|(o.give,i128::from(o.want_qty).min(l.qty)))
+                    .or_else(||public().find(|o|o.goods.wants_money).map(|o|(o.want,l.qty)))
             });
-            let terms=deal.map(|d|(d.currency.as_str(),i128::from(d.pieces))).or_else(||public);
             let Some((coin,qty))=terms else{continue;};
-            let Some(qty)=quantity(qty.min(available)) else{continue;};
+            // 沿用成交或公开整批的数量。自留量逐分钟变化时不拆出越来越小的新单。
+            if available<qty{continue;}
+            let Some(qty)=quantity(qty) else{continue;};
             let Some(price)=self.ask(&l.resource,coin,qty.into()).and_then(quantity) else{continue;};
             intent.listings.push((false,Listing::new(key,coin,qty,price)));
         }
@@ -338,7 +340,7 @@ impl Belief<'_>{
         let seen=self.prior(name,coin,qty,true);
         let material=self.material_cost(name,coin,qty);
         let glut=self.glut(name,coin,qty);
-        let base=seen.or_else(||self.buy_back(name,coin,qty))?;
+        let base=seen.or(glut).or_else(||self.buy_back(name,coin,qty))?;
         let price=glut.map_or(base,|g|base.min(g)).max(material).max(1);
         let floor=glut.map_or_else(||if seen.is_some(){price}else{material.max(1)},|g|g.min(price).max(material).max(1));
         let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin&&self.recent(d))

@@ -282,7 +282,7 @@ fn real_county_140_days(){
             let mut groups=BTreeMap::<String,usize>::new();
             for row in &deaths{
                 let asks=row["food_asks"].as_array().unwrap();
-                let key=format!("funded={} skilled={} food_asks={} affordable={} at_market={}",row["funded"],row["skilled"],!asks.is_empty(),
+                let key=format!("funded={} personal_funded={} skilled={} food_asks={} affordable={} at_market={}",row["funded"],row["personal_funded"],row["skilled"],!asks.is_empty(),
                     asks.iter().any(|o|o["affordable"]==true),row["at_market"]);
                 *groups.entry(key).or_default()+=1;
             }

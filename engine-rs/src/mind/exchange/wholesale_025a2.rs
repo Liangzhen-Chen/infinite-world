@@ -179,7 +179,7 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
         let (good,qty)=c.items.iter().find_map(|(name,it)|{
             if !c.products.id.contains_key(name.as_str()){return None;}
             let qty=b.surplus(name)/8;
-            (it.trade&&!it.medium&&qty>0&&b.glut(name,&coin,qty).is_none()
+            (it.trade&&!it.medium&&qty>1&&b.glut(name,&coin,qty).is_none()
                 &&b.view.body.needs.iter().any(|n|it.supply[&b.view.body.species].get(&n.id).is_some_and(|&q|q>0)))
                 .then(||(name.clone(),qty))
         })?;
@@ -204,7 +204,8 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
     let b=g.projected(&c,seller.as_str()).unwrap();
     assert!(b.recall.deals.is_empty());
     let mut cold=super::super::work::Intent::default();b.ask_listings(&mut cold,&[]);
-    assert!(cold.listings.iter().any(|(_,l)|l.want==coin&&l.want_qty==1),"visible public demand starts a first ask");drop(b);
+    assert!(cold.listings.iter().any(|(_,l)|l.want==coin&&l.want_qty==1&&g.ledger().lot(&seller,&l.from).is_some_and(|lot|lot.resource==good)),
+        "visible public demand starts a first ask for the surplus good");drop(b);
     let mut cancel=Selection::default();cancel.targets.insert("offer".into(),g.posted(g.actors().id(&buyer)).next().unwrap().id.clone());
     g.trade(&c,&buyer,"offer.cancel",&cancel).unwrap();
     let mut s=Selection::default();
@@ -232,5 +233,17 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
     g.trade(&c,&seller,"offer.post",&s).unwrap();
     let offer=g.posted(g.actors().id(&seller)).next().unwrap().id.clone();
     accept(&c,&mut g,&buyer,&offer);
+    let mut remove=carried(&g,&seller,&good)-(qty-1);
+    let house=g.actors()[&seller].body.household[0].clone();
+    let home=g.actors()[&seller].home.clone().unwrap();
+    let legs:Vec<_>=g.ledger().held(&seller).filter(|(_,l)|l.place.is_none()&&l.spendable&&l.resource==good).filter_map(|(key,l)|{
+        let n=remove.min(l.qty);remove-=n;
+        (n>0).then(||Leg{from:Source::Lot(seller.clone(),key.clone()),resource:good.clone(),qty:n,to:Some((house.clone(),Some(home.clone())))})
+    }).collect();
+    assert_eq!(remove,0);g.post(&c,&legs).unwrap();
+    let b=g.projected(&c,seller.as_str()).unwrap();let mut fragment=super::super::work::Intent::default();
+    b.ask_listings(&mut fragment,&[]);
+    assert!(!fragment.listings.iter().any(|(_,l)|g.ledger().lot(&seller,&l.from).is_some_and(|lot|lot.resource==good)),
+        "an incomplete historical packet must not generate minute-by-minute smaller asks");drop(b);
     g.verify_invariants(&c).unwrap();
 }

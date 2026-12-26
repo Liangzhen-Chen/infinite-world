@@ -408,6 +408,16 @@ fn two_heavy_lots(tight:bool,money:bool,starving:bool)->(County,Game,String,usiz
         level(&mut c,&id,food,UNIT);level(&mut c,&id,reserve,body.needs[reserve].lethal.unwrap()-1);
     }
     let mut g=open(&c,&id);
+    if starving{
+        let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
+            &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+        let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
+        let own:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
+        let remove:Vec<_>=own.iter().flat_map(|owner|g.ledger().held(owner).map(move |(key,l)|(owner,key,l))).filter(|(_,_,l)|l.spendable
+            &&c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0))
+            .map(|(owner,key,l)|Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.clone(),None))}).collect();
+        g.post(&c,&remove).unwrap();put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    }
     put(&c,&mut g,&id,&spot);
     let motion=g.actors()[&id].motion(&c,&g.actors()[&id].body);
     let stop=i128::from(motion.capacity)*i128::from(c.parameters.speed.last().unwrap()[0])/i128::from(c.scale)+1;
@@ -417,6 +427,7 @@ fn two_heavy_lots(tight:bool,money:bool,starving:bool)->(County,Game,String,usiz
         let Some(good)=l.good else{continue};
         if !l.spendable||!l.loose||c.products.container[good.0]||c.products.vessel[good.0]
             ||c.items[&l.resource].supply[&body.species].get(&body.needs[need].id).is_some_and(|&q|q>0){continue;}
+        if starving&&body.needs.iter().any(|n|n.overflow.is_some()&&c.items[&l.resource].supply[&body.species].get(&n.id).is_some_and(|&q|q>0)){continue;}
         *goods.entry(l.resource.clone()).or_default()+=l.qty;
     }}
     let mut chosen=Vec::new();
@@ -485,6 +496,18 @@ fn shed_accounts_for_multi_step_stow_time_and_protects_money(){
     assert!(!c.items[&g.ledger().lot(&id,&key).unwrap().resource].medium,"non-money is always unloaded first");drop(b);
     live(&c,&mut g,&id,1);
     assert!(!g.actors()[&id].lost);
+    g.verify_invariants(&c).unwrap();
+    let (c,mut g,id,need,_)=two_heavy_lots(false,true,false);
+    let sink=c.residents.keys().find(|other|**other!=id).unwrap().clone();
+    let coins:Vec<_>=g.ledger().held(&id).filter(|(_,l)|l.place.is_none()&&c.items[&l.resource].medium&&l.qty>1)
+        .map(|(key,l)|Leg{from:Source::Lot(id.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty-1,to:Some((sink.clone(),None))}).collect();
+    g.post(&c,&coins).unwrap();
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    let Some(Plan::Start(action@Action::Stow{..},dt))=b.shed(&[need]) else{panic!("non-money alone opens the route")};
+    let Action::Stow{ref key,..}=action else{unreachable!()};
+    assert!(!c.items[&g.ledger().lot(&id,key).unwrap().resource].medium);drop(b);
+    let end=g.minute+dt;g.begin(&c,&id,action,end).unwrap();g.advance(&c,end,Some(id.as_str())).unwrap();
+    assert!(g.ledger().carried(&id).any(|l|c.items[&l.resource].medium&&l.qty>0),"money remains in hand when non-money suffices");
     g.verify_invariants(&c).unwrap();
 }
 
