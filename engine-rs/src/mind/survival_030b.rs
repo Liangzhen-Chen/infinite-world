@@ -86,6 +86,42 @@ fn urgent_name(p:&Plan)->String{
     match p{Plan::Start(a,dt)=>format!("{} {dt}",serde_json::to_value(a).unwrap()),Plan::Idle(t)=>format!("idle {t:?}"),Plan::Negotiate(op,_)=>op.to_string()}
 }
 
+#[test]
+fn stale_empty_local_source_is_revisited_using_only_its_observation_clock(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (id,tap,point,good)=c.residents.iter().filter(|(id,_)|g.actors()[*id].able(&c)).find_map(|(id,r)|{
+        let home=c.geo.by_name.get(r.home.as_ref()?)?;
+        c.geo.sources.iter().enumerate().find_map(|(k,(site,row))|{
+            let good=c.products.tap_good[k];
+            (c.geo.town[site.0]==c.geo.town[home.0]&&g.actors()[id].familiar.binary_search(site).is_ok()
+                &&row.qty=="0"&&!row.vessel&&c.products.solid[good.0]&&c.items.at(good.0).trade
+                &&c.products.nourishing[&r.body.species][good.0])
+                .then(||(id.clone(),crate::index::Tap(k),c.geo.name(*site).to_owned(),good))
+        })
+    }).expect("resident with a familiar empty local food source");
+    let home=g.actors()[&id].home.clone().unwrap();
+    for destination in [&point,&home]{
+        put(&c,&mut g,&id,destination);
+        g.public_facts(&c,id.as_str(),true);
+    }
+    let fact=g.actors()[&id].recall.stock.iter().find(|f|f.key==tap).unwrap();
+    let expiry=fact.time.minute+c.parameters.stability+1;
+    assert_eq!(fact.value,0);
+    assert!(g.projected(&c,&id).unwrap().storing(good).is_none());
+    g.minute=expiry;
+    let before=serde_json::to_value(&g.actors()[&id].recall.stock).unwrap();
+    let mut b=g.projected(&c,&id).unwrap();
+    assert!(b.storing(good).is_some(),"expired empty observation permits another look");
+    g.routes(&c,id.as_str(),&mut b);
+    assert!(b.trips.iter().any(|t|t.place==point&&t.products.contains(&c.products.name(good))));
+    assert_eq!(g.ledger().reserves()[&c.geo.source(tap).1.unit][&c.geo.source(tap).1.stock],0);
+    assert_eq!(serde_json::to_value(&g.actors()[&id].recall.stock).unwrap(),before,"considering a revisit does not write knowledge");
+    println!("A6-REVISIT actor={id} tap={} minute={} remote_stock=0 remembered_stock=0 route=true",tap.0,g.minute);
+}
+
 // 背着一大批货、步子慢下来的人渴得快不行了。按眼下步速走不到井，空手走得到：先就地放下货，再去喝，活下来。
 #[test]
 fn a_slowed_dying_carrier_puts_cargo_down_and_reaches_water(){

@@ -1,4 +1,4 @@
-//! FIX-030B：作物由空转熟时本地居民的见闻，以及熟后能否一趟趟收回家仓。
+//! FIX-030B：远方生长不改主观信息；亲见熟田后能否一趟趟收回家仓。
 use super::*;
 use crate::{day0::Day0,index::{Site,Tap}};
 use std::{collections::BTreeSet,path::Path};
@@ -28,7 +28,7 @@ fn home_town(c:&County,g:&Game,i:crate::index::Person)->Option<Site>{
 }
 
 #[test]
-fn ripening_replaces_stale_empty_field_memories_of_its_own_villagers(){
+fn remote_ripening_cannot_change_memories_or_next_decisions(){
     let (c,unit,town)=ripening();
     let mut g=Game::new(&c);
     g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
@@ -38,26 +38,60 @@ fn ripening_replaces_stale_empty_field_memories_of_its_own_villagers(){
     let present=*ids.iter().find(|&&i|home_town(&c,&g,i)==Some(town)&&c.geo.town[g.actors[i].location().0]==Some(town)).unwrap();
     let away=*ids.iter().find(|&&i|i!=present&&home_town(&c,&g,i)==Some(town)).unwrap();
     let outsider=*ids.iter().find(|&&i|home_town(&c,&g,i).is_some_and(|t|t!=town)).unwrap();
-    // 不在村里的那位挪到外村去。
-    let elsewhere=c.geo.names.iter().find(|n|c.geo.town[c.geo.by_name[*n].0].is_some_and(|t|t!=town)).unwrap().clone();
-    let landing=g.actors[away].pos().clone();
-    let name=g.actors.name(away).to_owned();
-    g.land(&c,name.as_str(),elsewhere,landing,None);
-    assert_ne!(c.geo.town[g.actors[away].location().0],Some(town));
     let taps=taps(&c,&unit);
-    for &i in &[present,away,outsider]{
-        for &tap in &taps{crate::memory::witness(&mut g.actors[i].recall.stock,tap,0,g.minute,&c.parameters,false);}
+    let point=c.geo.name(c.geo.source(taps[0]).0).to_owned();
+    let home=g.actors[present].home.clone().unwrap();
+    let elsewhere=g.actors[outsider].home.clone().unwrap();
+    for (i,destination) in [(present,home),(away,elsewhere.clone()),(outsider,elsewhere)]{
+        let name=g.actors.name(i).to_owned();
+        // 真正到场见过空田，再分别回本村屋内、外村。全程走正常观察入口。
+        for destination in [&point,&destination]{
+            let a=&g.actors[i];
+            let (_,landing)=c.walk(a.site(),a.pos(),destination,g.minute,a.body.speed).unwrap();
+            g.land(&c,name.as_str(),destination.clone(),landing,None);
+            g.public_facts(&c,name.as_str(),true);
+        }
+        assert!(taps.iter().all(|tap|!c.geo.nearby[g.actors[i].location().0].contains(tap)));
+        for &tap in &taps{assert_eq!(g.actors[i].recall.draw(tap,&c.parameters,g.minute),Some(0));}
     }
+    assert_ne!(c.geo.town[g.actors[away].location().0],Some(town));
+    let mut empty:Game=serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
+    empty.restore_indexes(&c).unwrap();
+    // 唯一干预是远方积温：对照田今天仍未熟。居民的状态、所知历法与时间完全相同。
+    *empty.field_mut(&unit).unwrap()=Progress::Crop{stage:Stage::Growing,milli:0};
+    let before=serde_json::to_value(&g.actors[present].recall.stock).unwrap();
     g.minute=(g.minute/c.day+1)*c.day;
+    empty.minute=g.minute;
     g.grow_fields(&c).unwrap();
+    empty.grow_fields(&c).unwrap();
     let ripe=g.ledger.reserves()[&unit][&stock];
     assert!(ripe>0,"field did not ripen");
-    let fact=|g:&Game,i:crate::index::Person,tap:Tap|g.actors[i].recall.stock.iter().find(|f|f.key==tap).map(|f|(f.value,f.time.minute));
-    for &tap in &taps{
-        assert_eq!(fact(&g,present,tap),Some((ripe,g.minute)),"villager in the village sees the crop ripen");
-        assert_eq!(fact(&g,away,tap),None,"villager away forgets the field was empty but learns nothing new");
-        assert_eq!(fact(&g,outsider,tap).map(|f|f.0),Some(0),"strangers keep what they saw");
+    assert_eq!(empty.ledger.reserves()[&unit][&stock],0);
+    assert_eq!(serde_json::to_value(&g.actors[present].recall.stock).unwrap(),before);
+    for age in [0,c.parameters.stability+1]{
+        for i in [present,away,outsider]{
+            let copy=|source:&Game|{
+                let mut game:Game=serde_json::from_slice(&serde_json::to_vec(source).unwrap()).unwrap();
+                game.restore_indexes(&c).unwrap();game.minute+=age;game
+            };
+            let (mut full,mut zero)=(copy(&g),copy(&empty));
+            let name=g.actors.name(i).to_owned();
+            assert_eq!(serde_json::to_value(&full.actors[i].recall.stock).unwrap(),serde_json::to_value(&zero.actors[i].recall.stock).unwrap());
+            full.decide(&c,name.as_str()).unwrap();zero.decide(&c,name.as_str()).unwrap();
+            // 整个人物逐字段一致，含行动、到期时刻、唤醒和全部 recall，不能只比较动作种类。
+            assert_eq!(serde_json::to_value(&full.actors[i]).unwrap(),serde_json::to_value(&zero.actors[i]).unwrap(),"age={age} actor={name}");
+            println!("A6-ISOLATED age={age} actor={name} whole_actor_equal=true");
+        }
     }
+    for game in [&mut g,&mut empty]{
+        let name=game.actors.name(present).to_owned();
+        let a=&game.actors[present];
+        let (_,landing)=c.walk(a.site(),a.pos(),&point,game.minute,a.body.speed).unwrap();
+        game.land(&c,name.as_str(),point.clone(),landing,None);
+        game.public_facts(&c,name.as_str(),true);
+    }
+    assert_eq!(g.actors[present].recall.draw(taps[0],&c.parameters,g.minute),Some(ripe));
+    assert_eq!(empty.actors[present].recall.draw(taps[0],&c.parameters,empty.minute),Some(0));
 }
 
 // 成熟当天本村人自主过半天，从这块田收进各家仓的量远超任何一人一趟不减速能背的量。
@@ -78,6 +112,18 @@ fn villagers_keep_carrying_a_ripe_crop_home_well_past_one_load(){
     g.advance(&c,boundary,None).unwrap();
     let ripe=g.ledger.reserves()[&unit][&stock];
     assert!(ripe>0,"field did not ripen");
+    // 正面用例明确给在场目击者；远方成熟本身不再通知全村。
+    let point=c.geo.name(c.geo.source(taps(&c,&unit)[0]).0).to_owned();
+    let witnesses:Vec<_>=g.actors.ids().filter(|&i|home_town(&c,&g,i)==Some(town)&&g.actors[i].able(&c)).collect();
+    for i in witnesses{
+        let name=g.actors.name(i).to_owned();
+        g.interrupt(&c,name.as_str()).unwrap();
+        let a=&g.actors[i];
+        let (_,landing)=c.walk(a.site(),a.pos(),&point,g.minute,a.body.speed).unwrap();
+        g.land(&c,name.as_str(),point.clone(),landing,None);
+        g.public_facts(&c,name.as_str(),true);
+        assert_eq!(g.actors[i].recall.draw(taps(&c,&unit)[0],&c.parameters,g.minute),Some(ripe));
+    }
     let before=stored(&g);
     g.advance(&c,boundary+c.day/2,None).unwrap();
     let taken=ripe-g.ledger.reserves()[&unit][&stock];
@@ -90,4 +136,73 @@ fn villagers_keep_carrying_a_ripe_crop_home_well_past_one_load(){
     println!("HARVEST030B ripe={ripe} taken={taken} stored_gain={gained} one_load={load}");
     assert!(gained>=8*load,"only {gained} stored from {taken} taken; one load is {load}");
     g.verify_invariants(&c).unwrap();
+}
+
+// 真实开局的交接实证。仅在云端全测执行，不改规则或验收门槛。
+#[test]
+fn takeover_140_day_trajectory_and_observed_household_deposits(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let row=&day.initial.opening[0];
+    let town=row["slots"]["place"][0].as_str().unwrap();
+    let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|v==&c.homes[town][0]).unwrap();
+    let mut g=Game::new(&c);
+    assert_eq!(g.act(&c,&day.initial.opening,&serde_json::json!({"payload":"act","act":row["act"],
+        "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
+    let crops:BTreeSet<_>=c.regrowth.plots.iter().filter(|(_,p)|p.crop.is_some())
+        .filter_map(|(unit,p)|c.geo.stock_source(unit,&p.stock).map(|s|s.product.as_str())).collect();
+    let mut deposited_grams=0i128;
+    for day in 1..=140{
+        let end=c.at+day*c.day;
+        if day<116{g.advance(&c,end,None).unwrap();}
+        else{
+            // 逐分钟观察真实开工与成功交割；只计本户归仓，不把救命卸在路边算入。
+            while g.minute<end{
+                let next=g.minute+1;
+                let due:Vec<_>=g.actors.ids().filter_map(|i|{
+                    let a=&g.actors[i];
+                    let act=a.activity().as_ref()?;
+                    if act.due!=next||a.home.as_deref()!=Some(a.site()){return None;}
+                    let crate::game::Action::Stow{direction:crate::data::Direction::Put,owner,key,to:Some(house),..}=&act.action else{return None};
+                    if !a.body.household.contains(house){return None;}
+                    let primary=&g.ledger.lot(owner,key)?.resource;
+                    let extra:i128=act.extra.iter().filter_map(|(key,asked)|{
+                        let l=g.ledger.lot(g.actors.name(i),key)?;
+                        crops.contains(l.resource.as_str()).then_some(l.qty.min(i128::from(*asked))*i128::from(c.items[&l.resource].mass))
+                    }).sum();
+                    Some((g.actors.name(i).to_owned(),primary.clone(),extra))
+                }).collect();
+                let before=g.metrics.moves.len();
+                g.advance(&c,next,None).unwrap();
+                for (id,resource,extra) in due{
+                    for (actor,good,qty,put,at) in &g.metrics.moves[before..]{
+                        if *put&&*at==next&&*actor==id&&*good==resource{
+                            deposited_grams+=extra;
+                            if crops.contains(good.as_str()){deposited_grams+=qty*i128::from(c.items[good].mass);}
+                        }
+                    }
+                }
+            }
+        }
+        if [45,90,116,140].contains(&day){
+            let mut towns=std::collections::BTreeMap::<String,serde_json::Value>::new();
+            for id in c.residents.keys(){
+                let a=&g.actors[id.as_str()];
+                let home=c.residents[id].home.as_deref().unwrap_or(&c.residents[id].place);
+                let town=c.geo.town[c.geo.by_name[home].0].map(|s|c.geo.name(s)).unwrap_or(home);
+                let row=towns.entry(town.into()).or_insert_with(||serde_json::json!({"live":0,"lost":0,"causes":{}}));
+                let key=if a.lost{"lost"}else{"live"};
+                row[key]=serde_json::json!(row[key].as_u64().unwrap()+1);
+                if a.lost{
+                    let cause=a.body.needs.iter().filter(|n|n.lethal.is_some_and(|m|n.severity>=m)).map(|n|n.status.as_str()).collect::<Vec<_>>().join("+");
+                    let count=row["causes"][&cause].as_u64().unwrap_or(0)+1;
+                    row["causes"][cause]=serde_json::json!(count);
+                }
+            }
+            g.verify_invariants(&c).unwrap();
+            println!("TAKEOVER-CENSUS {}",serde_json::json!({"day":day,"towns":towns,
+                "household_deposits_grams_since_day116":deposited_grams}));
+        }
+        g.metrics.moves.clear();
+    }
 }

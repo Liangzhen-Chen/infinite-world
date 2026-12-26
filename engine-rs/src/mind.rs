@@ -85,6 +85,7 @@ pub(crate) struct Belief<'a>{
     routes_ready:bool,
     can_gather:bool,
     harvest:std::cell::OnceCell<Result<Vec<(Draw<'a>,i64,&'a str,i64)>,Refusal>>,
+    storage:std::cell::OnceCell<Vec<(crate::index::Good,i128)>>,
 }
 
 
@@ -1037,7 +1038,7 @@ impl Game{
             scale:c.scale,recipes:&c.recipes,craft:Default::default(),tools:&c.geo.tools[a.location().0],town,picking,recall,
             location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:Default::default(),hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
-            routes_ready:false,can_gather:false,harvest:Default::default()})
+            routes_ready:false,can_gather:false,harvest:Default::default(),storage:Default::default()})
     }
 
     // 本地已能满足的需要不会使用异地方案。只在缺少本地选项时投影旅程。
@@ -1079,7 +1080,7 @@ impl Game{
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
         // 熟了、正该往家收的本聚落主粮，与补柴一样只在本聚落取用。
-        let store:Vec<&str>=belief.store_goods().into_iter().map(|(g,_)|c.products.name(g)).collect();
+        let store:Vec<&str>=belief.store_goods().iter().map(|&(g,_)|c.products.name(g)).collect();
         let here_town=c.geo.town[a.location().0];
         let public_here=here_town.filter(|&t|Some(t)!=belief.town).and_then(|t|c.geo.adjacent[t.0].get(1..));
         for &site in &v.known{
