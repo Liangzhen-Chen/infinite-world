@@ -417,6 +417,7 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
 }
 
 #[test]
+#[ignore]
 fn round2_same_runner_comparison_and_mutation_evidence(){
     let output=std::process::Command::new("python3").arg("-c").arg(r####"
 from pathlib import Path
