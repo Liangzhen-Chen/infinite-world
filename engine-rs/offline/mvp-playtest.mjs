@@ -89,6 +89,7 @@ function planBirth(){
   for(const home of c.homes[town])for(const [species,s] of opening.slots.species.entries())for(const [origin,o] of opening.slots.origin.entries()){
     const lots=c.births[town][home][s][o].lots;
     if(!lots.some(l=>!l.place&&Number(c.items[l.resource]?.fits[draw.product])>0))continue;
+    if(!lots.some(l=>!l.place&&c.items[l.resource]?.medium&&Number(l.qty)>0))continue;
     for(const [recipe,r] of Object.entries(c.recipes)){
       const inputs=r.inputs.filter(g=>g[0].consumed).map(g=>g[0]);
       const tools=r.inputs.filter(g=>!g[0].consumed).map(g=>g[0]);
@@ -189,6 +190,19 @@ try{
   // 在真实库存上挂一张交易单，不等待遥远集日或人为补货。
   const market=Object.entries(c.places).find(([,p])=>p.town===plan.town&&p.landmark&&layout.atlas.markets.includes(p.facility));
   assert.ok(market);await walk(market[0]);await page.locator('.inspect').click();await shot('11-market');
+  // 玩家通过同一挂单入口求购菜单所允许的最大数量，真实交割投影应提前说明背不动。
+  // 随后撤单，不替他人造库存，也不把无法成交的挂单留在后续验收里。
+  const buy=row('offer.post');assert.ok(buy);
+  const pay=buy.slots.goods.findIndex((id,i)=>c.items[id].medium&&buy.cascade.want.allow[i].some(j=>c.items[buy.slots.want[j]].mass>0&&!c.items[buy.slots.want[j]].medium));
+  assert.ok(pay>=0);
+  const heavyGood=buy.cascade.want.allow[pay].find(j=>c.items[buy.slots.want[j]].mass>0&&!c.items[buy.slots.want[j]].medium);
+  await form(buy,{goods:pay,want:heavyGood},{qty:buy.numbers.qty.min,wantQty:buy.numbers.wantQty.max});
+  const heavy=v.offers.find(o=>o.mine&&o.want.resource===buy.slots.want[heavyGood]);
+  assert.ok(heavy);assert.equal(heavy.makerCannot?.facts?.reason,'why_maker_too_heavy');
+  await top();await page.locator('.inspect').click();
+  assert.ok((await page.locator('.facts').textContent()).includes(name('why_maker_too_heavy')));
+  await shot('11-overload-before-exchange');check('overload-prompt',{offer:heavy});
+  const cancel=row('offer.cancel');await form(cancel,{offer:cancel.slots.offer.indexOf(heavy.id)});
   const post=row('offer.post');assert.ok(post);
   const good=post.slots.goods.findIndex((id,i)=>!c.items[id].medium&&post.cascade.want.allow[i].some(j=>c.items[post.slots.want[j]].medium));
   assert.ok(good>=0,'持有的货应可挂牌换钱');
@@ -221,8 +235,6 @@ try{
     await page.locator('.dialogue .close').click();
   }else assert.fail('本单验收需要实际遇见当地人物');
 
-  const heavy=v.offers.find(o=>[o.cannot,o.makerCannot].some(r=>r?.facts?.reason==='why_too_heavy'));
-  check('overload-prompt',{observed:!!heavy,note:heavy?'已核验真实报价拒因':'本次自然报价未出现买入超重；不虚构报价或改玩家负重'});
   await page.locator('[data-module="memory"]').click();await page.locator('.notebook[open]').waitFor();
   assert.ok((await page.locator('.pages').textContent()).includes('。'));
   assert.equal(await page.locator('.pages').getByText('这次的见闻没能读全。',{exact:false}).count(),0);
@@ -237,9 +249,9 @@ try{
   await form(row('time'),{},{minutes:row('time').numbers.minutes.min});
   assert.ok(v.now.minute>saved.now.minute);await save('load');assert.deepEqual(identity(),saved);
   const importFile=async buffer=>{
-    const chooser=page.waitForEvent('filechooser'),reply=response('save_import');
+    const chooser=page.waitForEvent('filechooser'),reply=response('save_import'),next=response('menu','ui');
     await saveButton('import').click();await (await chooser).setFiles({name:'试玩存档.ind',mimeType:'application/octet-stream',buffer});
-    const result=await reply;
+    const result=await reply;v=await next;
     await idle();return result;
   };
   await form(row('time'),{},{minutes:row('time').numbers.minutes.min});
