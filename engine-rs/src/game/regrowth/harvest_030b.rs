@@ -587,3 +587,56 @@ print('ROUND2-FORENSICS-DONE',sha,flush=True)
     assert!(output.status.success(),"cloud forensics failed: {} caused an incomplete evidence run",output.status);
 }
 
+
+#[test]
+fn round2_separate_delivery_shedding_and_lacking_effects(){
+    let output=std::process::Command::new("python3").arg("-c").arg(r####"
+from pathlib import Path
+import os, subprocess, tempfile, json
+engine=Path.cwd();repo=engine.parent
+text=(engine/'src/game/regrowth/harvest_030b.rs').read_text()
+driver=text.split("driver=r'''",1)[1].split("'''",1)[0]
+out=engine/'target/round2-ablation';out.mkdir(parents=True,exist_ok=True)
+sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
+work=Path(tempfile.mkdtemp(prefix='round2-ablation-'))
+def run(args,cwd,path,env=None):
+    with path.open('w') as f:r=subprocess.run(args,cwd=cwd,stdout=f,stderr=subprocess.STDOUT,env=env)
+    if r.returncode:print(path.read_text()[-16000:],flush=True)
+    assert r.returncode==0,(args,r.returncode)
+run(['git','clone','--no-hardlinks',str(repo),str(work)],repo,out/'clone.log')
+e=work/'engine-rs'
+original={p:(engine/p).read_text() for p in ['src/mind.rs','src/mind/work.rs','src/mind/vessel.rs']}
+def measure(label,changes,days):
+    for path,content in original.items():(e/path).write_text(changes.get(path,content))
+    run(['cargo','build','--release','--locked'],e,out/(label+'-build.log'))
+    run(['target/release/county','--day0','../world','target/day0'],e,out/(label+'-day0.log'))
+    env=os.environ.copy();env['COUNTY_METRICS']='1';env['ROUND2_DAYS']=str(days)
+    run(['node','--input-type=module','--eval',driver],e,out/(label+'.log'),env)
+    lines=(out/(label+'.log')).read_text().splitlines()
+    counts=[json.loads(l[7:])['counts'] for l in lines if l.startswith('COUNTY ')]
+    assert len(counts)==days
+    for line in lines:
+        if line.startswith('ROUND2-CENSUS '):print('ABLATION-CENSUS',label,line,flush=True)
+    for lo,hi in [(1,30),(31,60),(61,90),(116,140),(121,140),(122,124)]:
+        if hi>days:continue
+        keys=['walk','take_solid','stow','decisions','routes']
+        print('ABLATION-WINDOW',label,json.dumps({'from':lo,'through':hi,**{k:sum(r[k] for r in counts[lo-1:hi])/(hi-lo+1) for k in keys}}),flush=True)
+
+w=original['src/mind/work.rs']
+needle='if self.order_qty(g)>0||!self.store_open(){return None;}\n        self.store_short(g)'
+assert needle in w
+measure('source-qualified-delivery',{'src/mind/work.rs':w.replace(needle,'if self.order_qty(g)>0||!self.store_open(){return None;}\n        self.storing(g)')},140)
+v=original['src/mind/vessel.rs']
+needle='pub(super) fn shed(&self,needs:&[usize])->Option<Plan>{'
+assert needle in v
+measure('shed-disabled',{'src/mind/vessel.rs':v.replace(needle,needle+'\n        if !needs.is_empty(){return None;}')},90)
+m=original['src/mind.rs']
+needle='let safe=|step:&Plan|!(broke||lacking)||'
+assert needle in m
+measure('old-lacking-safety',{'src/mind.rs':m.replace(needle,'let safe=|step:&Plan|!broke||')},90)
+print('ABLATION-DONE',sha,flush=True)
+
+"####).output().unwrap();
+    println!("{}\n{}",String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(),"cloud ablation failed: {}",output.status);
+}
