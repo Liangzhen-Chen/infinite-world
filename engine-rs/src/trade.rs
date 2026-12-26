@@ -767,7 +767,8 @@ impl Game {
         let local=shard.book.place.get(site).unwrap_or(&EMPTY);
         let mine=self.book().near(me).map(|s|self.book().listed(s,s.book.own.get(&me)).count()).sum::<usize>();
         if local.is_empty()&&mine==0{return Vec::new();}
-        let incoming:Vec<_>=self.talking(me).collect();
+        let quiet=self.book().shards.iter().all(|s|s.book.talk.is_empty());
+        let incoming:Vec<_>=if quiet{Vec::new()}else{self.talking(me).collect()};
         let waiting=!incoming.is_empty()&&self.waiting(&id).is_some();
         let mut rows=Vec::with_capacity(local.len().max(mine));
         // 一次感知按货种清点本人随身批次，报价与成交共用选批口径。
@@ -775,7 +776,12 @@ impl Game {
         // 本人的挂牌通常也在当地。只有确有异地单时才合并两个有序索引。
         let here=mine==0||shard.book.own.get(&me).is_some_and(|own|own.len()==mine&&own.is_subset(local));
         // 各处都没人在谈时，不必逐个去查挂单人的话头。
-        let quiet=self.book().shards.iter().all(|s|s.book.talk.is_empty());
+        let me_busy=a.busy();
+        let me_lost=a.lost;
+        let me_site=a.site();
+        let me_able=OnceCell::new();
+        let mut able_small:[Option<(Person,bool)>;4]=[None;4];
+        let mut able_extra=Vec::<(Person,bool)>::new();
         let mut append=|o:&'a Offer|{
             let maker=o.publisher.expect("indexed offer");
             if !o.shown_to(maker==me,&id,site,self.minute){return;}
@@ -784,7 +790,27 @@ impl Game {
             let busy=seller.is_some_and(|a|a.busy());
             let absent=(maker!=me&&!seller.is_some_and(|a|a.visible_at(site))).then_some("why_maker_away");
             // 忙碌的挂单人已经无法交割和答话，无须再次核算双方接触条件。
-            let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{self.face_to_face(terms.map(|t|t.0),me,maker)};
+            let face=if let Some(reason)=absent{Err(reason)}else if busy{Err("why_maker_busy")}else{
+                (||{
+                    if me==maker{return Err("why_not_same_place");}
+                    let other=seller.ok_or("why_maker_away")?;
+                    if !other.visible_at(me_site){return Err("why_maker_away");}
+                    if me_busy{return Err("E-ACT-BUSY");}
+                    if me_lost||other.lost{return Err("why_maker_unable");}
+                    if let Some((c,_))=terms{
+                        if !*me_able.get_or_init(||a.able(c)){return Err("why_maker_unable");}
+                        let able=if let Some(row)=able_small.iter().flatten().chain(able_extra.iter()).find(|r|r.0==maker){row.1}
+                        else{
+                            let able=other.able(c);
+                            if let Some(slot)=able_small.iter_mut().find(|r|r.is_none()){*slot=Some((maker,able));}
+                            else{able_extra.push((maker,able));}
+                            able
+                        };
+                        if !able{return Err("why_maker_unable");}
+                    }
+                    Ok(())
+                })()
+            };
             let answerable=!waiting&&!busy&&face.is_ok()&&(quiet||
                 !self.other_talk(incoming.iter().copied(),&id,&o.maker)&&!self.other_talk(self.talking(maker),&o.maker,&id));
             let mut reason=absent.or(busy.then_some("why_maker_busy"));

@@ -306,7 +306,7 @@ mod goods{
                         row.stored|=l.place.is_some();
                     }
                     // 数量谓词原来按 resource 比较，存在谓词原来按 good 比较。
-                    let Some(&g)=b.products.id.get(&l.resource) else{continue};
+                    let Some(g)=l.good.or_else(||b.products.id.get(&l.resource).copied()) else{continue};
                     let row=at(&mut rows,g);
                     if l.place.is_none(){
                         row.carried+=l.qty;
@@ -803,18 +803,26 @@ impl Belief<'_>{
     fn cannot_buy_here(&self,unmet:&[(usize,i64)],at_market:bool)->bool{
         if unmet.is_empty()||!at_market&&self.hours.1.is_some(){return false;}
         let v=&self.view;
-        let offers=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money&&
-            unmet.iter().any(|&(i,_)|self.nutrition_at(i,o.give)>0));
-        // 没有眼前能补这些缺口的卖单，就不用清点钱袋。闭集后的日常决定多数走这里。
-        if offers.clone().next().is_none(){return true;}
-        // 身上可花的钱按币种只汇总一次。
-        let mut purse:Vec<(crate::index::Good,i128)>=Vec::new();
-        for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.spendable){
-            let Some(g)=l.good.filter(|g|self.products.medium[g.0]) else{continue};
-            match purse.iter_mut().find(|x|x.0==g){Some(x)=>x.1+=l.qty,None=>purse.push((g,l.qty))}
+        let mut purse=None;
+        for o in v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money&&
+            unmet.iter().any(|&(i,_)|self.nutrition_at(i,o.give)>0)){
+            // 只有遇到相关卖单才清点随身可花的钱；家中的记忆存款不计入。
+            let (small,extra)=purse.get_or_insert_with(||{
+                let mut small:[Option<(crate::index::Good,i128)>;4]=[None;4];
+                let mut extra=Vec::<(crate::index::Good,i128)>::new();
+                for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.spendable){
+                    let Some(g)=l.good.filter(|g|self.products.medium[g.0]) else{continue};
+                    if let Some(row)=small.iter_mut().flatten().find(|r|r.0==g){row.1+=l.qty;}
+                    else if let Some(row)=extra.iter_mut().find(|r|r.0==g){row.1+=l.qty;}
+                    else if let Some(slot)=small.iter_mut().find(|r|r.is_none()){*slot=Some((g,l.qty));}
+                    else{extra.push((g,l.qty));}
+                }
+                (small,extra)
+            });
+            let wallet=small.iter().flatten().chain(extra.iter()).find(|r|r.0==o.goods.want).map_or(0,|r|r.1);
+            if i128::from(o.want_qty)<=wallet{return false;}
         }
-        let wallet=|g|purse.iter().find(|x|x.0==g).map_or(0,|x|x.1);
-        !offers.into_iter().any(|o|i128::from(o.want_qty)<=wallet(o.goods.want))
+        true
     }
 
     fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{
@@ -1084,7 +1092,7 @@ impl Game{
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
         let here_town=c.geo.town[a.location().0];
-        let public_here=here_town.filter(|&t|Some(t)!=belief.town).and_then(|t|c.geo.adjacent[t.0].get(1..));
+        let public_here=here_town.is_some()&&here_town!=belief.town;
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
             let shop_site=delivery==Some(Some(site))||commerce&&(Some(site)==belief.recall.market||
@@ -1092,8 +1100,7 @@ impl Game{
             if taps.is_empty()&&!shop_site&&!any_felt&&Some(site)!=home{continue;}
             // 两侧均是升序的地点编号。每个地点只认一次，供它的全部取用点和路线共用。
             while familiar.peek().is_some_and(|p|*p<site){familiar.next();}
-            let common=familiar.peek()==Some(&site)||public_here.is_some_and(|public|c.geo.town[site.0]==here_town
-                &&taps.iter().any(|&tap|c.geo.source(tap).1.facility)&&public.contains(&site));
+            let common=familiar.peek()==Some(&site)||public_here&&c.geo.town[site.0]==here_town&&c.geo.public_facility[site.0];
             while recalled.peek().is_some_and(|o|o.site<site){recalled.next();}
             let memory=recalled.peek().copied().filter(|o|o.site==site);
             while tried.peek().is_some_and(|p|*p<site){tried.next();}
@@ -1131,9 +1138,12 @@ impl Game{
             // 商务、交货与回家本就能成行，只有其余地点才需要核算本地备货理由。
             if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 let local_supply=c.geo.town[site.0]==belief.town&&!products.is_empty()&&{
-                    let store=belief.store_goods();
-                    products.iter().any(|name|store.iter().any(|&(g,short)|c.products.name(g)==*name&&belief.store_load(g,short).is_some())||
-                        !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name))
+                    taps.iter().any(|&tap|{
+                        let g=c.products.tap_good[tap.0];
+                        products.iter().any(|name|*name==c.products.name(g))&&
+                            (c.products.storable[g.0]&&belief.storing(g).is_some_and(|short|belief.store_load(g,short).is_some())||
+                            !commerce&&c.products.fuel[g.0]&&belief.recall.wants.iter().any(|&(good,_)|good==g))
+                    })
                 };
                 if !local_supply{
                     if !any_felt{continue;}

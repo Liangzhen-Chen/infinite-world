@@ -128,11 +128,14 @@ impl Game {
     pub(crate) fn known_stores<'a>(&'a self,c:&'a County,id:impl Whom)->(Vec<(&'a String,&'a Lot)>,Vec<(&'a str,&'a Observation)>){
         let id=id.whom(self.actors());
         let a=&self.actors()[id];
-        let recalled:Vec<_>=a.observations.iter().filter(|v|{
+        let lots=self.ledger().reachable(&id,&a.body,a.site(),a.home.as_deref());
+        if a.observations.is_empty(){return (lots,Vec::new());}
+        let mut recalled=Vec::with_capacity(a.observations.len());
+        recalled.extend(a.observations.iter().filter(|v|{
             if v.site==a.location(){return false;}
             v.trace().fresh(&c.parameters,self.minute)
-        }).map(|v|(c.geo.name(v.site),v)).collect();
-        (self.ledger().reachable(&id,&a.body,a.site(),a.home.as_deref()),recalled)
+        }).map(|v|(c.geo.name(v.site),v)));
+        (lots,recalled)
     }
 
     pub fn local_goods<'a>(&'a self,c:&'a County,id:impl Whom+'a)->SubjectiveView<'a>{
