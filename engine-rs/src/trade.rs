@@ -646,7 +646,7 @@ impl WorkerScratch{
 }
 // 挂单与簿子由分片线程共读，核验缓存只能放在 WorkerScratch。混回来时，这里编不过。
 const _:fn()=||{fn assert_sync<T:Sync>(){} assert_sync::<Offer>();assert_sync::<Offers>();assert_sync::<ShardOffers>();};
-fn extra_mass(c:&County,give:&str,qty:i64,take:&str,n:i64)->i128{
+pub(crate) fn extra_mass(c:&County,give:&str,qty:i64,take:&str,n:i64)->i128{
     let mass=|name:&str|c.items.get(name).map_or(0,|it|i128::from(it.mass));
     mass(take)*i128::from(n)-mass(give)*i128::from(qty)
 }

@@ -5,6 +5,10 @@
   "quantity": "{amount}{item}",
   "location": "这件事发生在{place}。",
   "tools": "这里有现成的工具可用：{tools}。",
+  "tradeLoad": {
+    "overloaded": "如果成交，你的负重预计会到{percent}%，已经超载，走路会变慢。你仍可以成交，也可以先放下一些东西。",
+    "stopped": "如果成交，你的负重预计会到{percent}%，会背得走不动。你仍可以成交，想继续走路就先放下一些东西。"
+  },
   "events": {
     "arrive": "{actor}来到了{place}。",
     "wait": "{actor}等了一会儿。",
