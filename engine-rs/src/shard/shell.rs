@@ -169,19 +169,21 @@ pub(crate) fn take_component_shell(parent:&mut Game,c:&County,comp:&ExecComponen
 
 // 诊断开关随外壳走，计数从零记起。
 fn switches(m:&Counts)->Counts{
-    Counts{flow:m.flow,focus:m.focus.clone(),trace:m.trace.as_ref().map(|_|vec![]),storage:m.storage.as_ref().map(|_|vec![]),..Counts::default()}
+    Counts{flow:m.flow,focus:m.focus.clone(),trace:m.trace.as_ref().map(|_|vec![]),storage:m.storage.as_ref().map(|_|vec![]),
+        #[cfg(test)] deaths:m.deaths.as_ref().map(|_|vec![]),..Counts::default()}
 }
 // 计数相加，最近完成取最晚的一条。挂单峰值要看全县，外壳里数的不算，归还后另记。新增字段时这里编译不过，逼着决定怎样并。
 fn absorb(into:&mut Counts,from:Counts){
     macro_rules! merge{(sum[$($sum:ident),*] list[$($list:ident),*] test_list[$($test:ident),*])=>{
         let Counts{$($sum,)* $($list,)* last_completed,trigger_counts,peak_open:_,flow:_,focus:_,
-            $(#[cfg(test)] $test,)* #[cfg(test)] market_deals,#[cfg(test)] losses}=from;
+            $(#[cfg(test)] $test,)* #[cfg(test)] market_deals,#[cfg(test)] losses,#[cfg(test)] deaths}=from;
         $(into.$sum+=$sum;)*
         $(if let (Some(all),Some(rows))=(&mut into.$list,$list){all.extend(rows);})*
         $(#[cfg(test)] into.$test.extend($test);)*
         #[cfg(test)]
         {
             into.market_deals+=market_deals;
+            if let (Some(all),Some(rows))=(&mut into.deaths,deaths){all.extend(rows);}
             for (name,n) in losses{*into.losses.entry(name).or_default()+=n;}
         }
         for (all,n) in into.trigger_counts.iter_mut().zip(trigger_counts){*all+=n;}
@@ -192,7 +194,7 @@ fn absorb(into:&mut Counts,from:Counts){
             due,idle,walk,sleep,stow,event_count,stow_settled,stow_refused,pick_declined,ingest,ingest_stock,local_rows,county_rows,routes,
             f_actor_days,d_actor_days,s_slot_days,expanded_households,routine_leg_failures,standing_auth_execs]
         list[storage,trace]
-        test_list[combustion,moves,at_stall,lost_pieces,transformed,sales,eaten,deaths]);
+        test_list[combustion,moves,at_stall,lost_pieces,transformed,sales,eaten]);
 }
 
 // 只借一只外壳的守卫，直接当局部世界用。

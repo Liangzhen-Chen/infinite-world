@@ -225,7 +225,8 @@ impl<'a> Belief<'a>{
 
     fn storage_release(&self,g:Good,spare:i128)->i128{
         let needs_cash=self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants))
-            .any(|&(other,_)|other!=g&&self.lacks(other)>0);
+            .any(|&(other,_)|other!=g&&self.lacks(other)>0&&!self.free_at_source(self.products.name(other))
+                &&self.for_money_sale(other));
         let demand=self.goods.offers(self,g).buyer||self.recall.markets.iter().any(|m|
             Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,self.view.minute)&&m.value.bids.iter().any(|&(k,n)|k==g&&n>0));
         if !needs_cash&&!demand{return 0;}

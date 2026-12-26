@@ -294,7 +294,7 @@ impl Belief<'_>{
     fn buy_back(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
         let back=self.rebuy(name,coin,qty);
         if self.wallet(coin)>0&&back.is_some(){
-            if let Some(glut)=self.glut(name,coin,qty){return back.map(|b|b.min(glut));}
+            if let Some(glut)=self.glut(name,coin,qty,None){return back.map(|b|b.min(glut));}
         }
         back
     }
@@ -321,30 +321,33 @@ impl Belief<'_>{
         })
     }
 
-    // 只卖自留之外的余粮余盐时，底价不随自家钱包涨：照买方此刻的最高公开出价，没有就照本人近来的成交价，
-    // 再按余货比自留多出几成往下压，最低一枚最小币。没有可参照的价时返回空，仍按回购价守。
-    fn glut(&self,name:&str,coin:&str,qty:i128)->Option<i128>{
+    // 只折算自留之外的余货。有卖方参考价就以它为锚，缺少时才参考公开买单。
+    // 买方任意压低出价不能改写已有卖方参考；余量比例与最小币单位决定折价。
+    fn glut(&self,name:&str,coin:&str,qty:i128,seen:Option<i128>)->Option<i128>{
         let b=&self.view.body;
         if !b.needs.iter().any(|n|self.items[name].supply[&b.species].get(&n.id).is_some_and(|&u|u>0)){return None;}
         let surplus=self.surplus(name);
         if surplus<qty||qty<=0{return None;}
         let keep=(self.owned(name)-surplus).max(0);
-        let bid=self.public_price(coin,name).filter(|&(units,coins)|units>0&&coins>0).map(|(units,coins)|(coins,units));
-        let (coins,units)=bid.or_else(||self.recall.deals.iter().rev().find(|d|d.item==name&&d.currency==coin&&d.pieces>0&&self.recent(d))
-            .map(|d|(d.amount as i128,d.pieces as i128)))?;
-        Some(ceil(coins.checked_mul(qty)?.checked_mul(keep)?,units.checked_mul(keep+surplus)?).max(1))
+        let (total,units)=if let Some(price)=seen{(price,1)}else{
+            let bid=self.public_price(coin,name).filter(|&(units,coins)|units>0&&coins>0).map(|(units,coins)|(coins,units));
+            let (coins,units)=bid.or_else(||self.recall.deals.iter().rev().find(|d|d.item==name&&d.currency==coin&&d.pieces>0&&self.recent(d))
+                .map(|d|(d.amount as i128,d.pieces as i128)))?;
+            (coins.checked_mul(qty)?,units)
+        };
+        Some(ceil(total.checked_mul(keep)?,units.checked_mul(keep+surplus)?).max(1))
     }
 
     // 一口价守保留价。当面还价另计开口和底价。
     fn reserve(&self,name:&str,coin:&str,qty:i128)->Option<(i128,i128,i128)>{
         let seen=self.prior(name,coin,qty,true);
         let material=self.material_cost(name,coin,qty);
-        let glut=self.glut(name,coin,qty);
+        let glut=self.glut(name,coin,qty,seen);
         let base=seen.or(glut).or_else(||self.buy_back(name,coin,qty))?;
         let price=glut.map_or(base,|g|base.min(g)).max(material).max(1);
         let floor=glut.map_or_else(||if seen.is_some(){price}else{material.max(1)},|g|g.min(price).max(material).max(1));
         let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin&&self.recent(d))
-            .map_or(price,|d|ceil(d.amount as i128*qty,d.pieces.into())).max(floor);
+            .map_or(seen.unwrap_or(price),|d|ceil(d.amount as i128*qty,d.pieces.into())).max(floor);
         Some((price,open,floor))
     }
 

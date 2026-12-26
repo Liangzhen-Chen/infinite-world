@@ -261,13 +261,15 @@ fn real_county_140_days(){
         let c=&s.data;
         let g=&mut s.game;
         g.metrics=Default::default();
+        g.metrics.deaths=Some(vec![]);
         let start=Instant::now();
         let result=g.step(c,c.day);
         let elapsed=start.elapsed().as_secs_f64();
         assert_eq!(result["result"],"ok","day {day} {result}");
         assert_eq!(g.minute,c.at+day as i64*c.day);
         g.verify_invariants(c).unwrap_or_else(|e|panic!("day {day}: {e}"));
-        deaths.extend(g.metrics.deaths.iter().cloned());
+        g.complete_death_diagnostics(c);
+        deaths.extend(g.metrics.deaths.as_deref().unwrap_or(&[]).iter().cloned());
         if day>=110{
             let mut bought=BTreeMap::<String,BTreeMap<String,i128>>::new();
             for (_,buyer,good,n,money) in &g.metrics.sales{
@@ -286,7 +288,8 @@ fn real_county_140_days(){
                     asks.iter().any(|o|o["affordable"]==true),row["at_market"]);
                 *groups.entry(key).or_default()+=1;
             }
-            println!("DEATH-030C {}",json!({"groups":groups,"deaths":deaths,"basis":"snapshot before estate transfer; listed supply is not proof of affordability"}));
+            println!("DEATH-030C {}",json!({"groups":groups,"deaths":deaths,
+                "basis":"personal cash before estate transfer; shared household cash and public supply after same-minute shell merge"}));
         }
         assert_eq!(g.ledger().opening_totals(c).unwrap(),before);
         let alive=c.residents.keys().filter(|id|!g.actors()[id.as_str()].lost).count();

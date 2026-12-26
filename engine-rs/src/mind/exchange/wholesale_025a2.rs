@@ -177,9 +177,9 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
     let (seller,buyer,good,qty)=c.residents.keys().find_map(|id|{
         let b=g.projected(&c,id.as_str()).ok()?;
         let (good,qty)=c.items.iter().find_map(|(name,it)|{
-            if !c.products.id.contains_key(name.as_str()){return None;}
+            if !c.products.id.contains_key(name.as_str())||c.products.made[c.products.id[name].0]{return None;}
             let qty=b.surplus(name)/8;
-            (it.trade&&!it.medium&&qty>1&&b.glut(name,&coin,qty).is_none()
+            (it.trade&&!it.medium&&qty>1&&b.owned(name)>b.surplus(name)&&b.glut(name,&coin,qty,None).is_none()
                 &&b.view.body.needs.iter().any(|n|it.supply[&b.view.body.species].get(&n.id).is_some_and(|&q|q>0)))
                 .then(||(name.clone(),qty))
         })?;
@@ -197,10 +197,28 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
         }).collect();
     assert_eq!(short,0);
     g.post(&c,&legs).unwrap();
+    let grain_key=g.payment(&seller,&good,1).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(seller.clone(),grain_key),resource:good.clone(),qty:1,to:Some((buyer.clone(),None))}]).unwrap();
+    let b=g.projected(&c,seller.as_str()).unwrap();
+    let keep=b.owned(&good)-b.surplus(&good);
+    let quote=i64::try_from(ceil(2*b.owned(&good),qty*keep).max(1)).unwrap();drop(b);
+    let mut public=Selection::default();public.lot=Some((buyer.clone(),g.payment(&buyer,&good,1).unwrap()));
+    public.targets.insert("want".into(),coin.clone());
+    public.numbers.extend([("qty".into(),1),("wantQty".into(),quote),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer,"offer.post",&public).unwrap();
+    let public_ask=g.posted(g.actors().id(&buyer)).find(|o|o.give==good).unwrap().id.clone();
+    let anchored=g.projected(&c,seller.as_str()).unwrap().reserve(&good,&coin,qty).unwrap();
+    assert!(anchored.0>1,"the real public seller reference has a nontrivial reservation price");
     let mut bid=Selection::default();
     bid.lot=Some((buyer.clone(),g.payment(&buyer,&coin,1).unwrap()));bid.targets.insert("want".into(),good.clone());
     bid.numbers.extend([("qty".into(),1),("wantQty".into(),qty as i64),("minutes".into(),c.parameters.expiry)]);
     g.trade(&c,&buyer,"offer.post",&bid).unwrap();
+    assert_eq!(g.projected(&c,seller.as_str()).unwrap().reserve(&good,&coin,qty),Some(anchored),
+        "a one-coin bid cannot overwrite the existing seller reference");
+    let mut cancel_public=Selection::default();cancel_public.targets.insert("offer".into(),public_ask);
+    g.trade(&c,&buyer,"offer.cancel",&cancel_public).unwrap();
+    let grain_key=g.payment(&buyer,&good,1).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(buyer.clone(),grain_key),resource:good.clone(),qty:1,to:Some((seller.clone(),None))}]).unwrap();
     let b=g.projected(&c,seller.as_str()).unwrap();
     assert!(b.recall.deals.is_empty());
     let mut cold=super::super::work::Intent::default();b.ask_listings(&mut cold,&[]);
@@ -217,7 +235,7 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
     accept(&c,&mut g,&buyer,&offer);
     let b=g.projected(&c,seller.as_str()).unwrap();
     let (price,open,floor)=b.reserve(&good,&coin,qty).unwrap();
-    assert!(b.surplus(&good)>=qty&&b.glut(&good,&coin,qty).is_some());
+    assert!(b.surplus(&good)>=qty&&b.glut(&good,&coin,qty,b.prior(&good,&coin,qty,true)).is_some());
     assert!(price<4&&floor<open&&floor>=b.material_cost(&good,&coin,qty).max(1));
     let mut intent=super::super::work::Intent::default();
     b.ask_listings(&mut intent,&[]);
@@ -226,7 +244,7 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
     let price=listing.1.want_qty;
     // 超过余量就涉及自留，余货折扣不再适用。
     let ration=b.surplus(&good)+1;
-    assert!(b.glut(&good,&coin,ration).is_none());
+    assert!(b.glut(&good,&coin,ration,None).is_none());
     assert_eq!(b.buy_back(&good,&coin,ration),b.rebuy(&good,&coin,ration));
     drop(b);
     s.lot=Some((seller.clone(),g.payment(&seller,&good,qty as i64).unwrap()));s.numbers.insert("wantQty".into(),price);
