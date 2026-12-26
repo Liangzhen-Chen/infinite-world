@@ -236,7 +236,7 @@ jobs:
           Copy-Item -LiteralPath docs/Windows试玩说明.md -Destination "$bundle/试玩说明.md"
           Set-Content -LiteralPath "$bundle/build.txt" -Value $env:GITHUB_SHA -Encoding utf8
           "BUNDLE=$bundle" >> $env:GITHUB_ENV
-      - name: 从中文空格方括号路径运行 cmd 并验证仅结束启动器后零残留及重启
+      - name: 从中文空格方括号路径冷启动浏览器并验证关窗后浏览器存活及游戏零残留
         shell: pwsh
         run: |
           $testRoot = Join-Path $env:RUNNER_TEMP '测试 试玩 [1]'
@@ -244,10 +244,10 @@ jobs:
           $launcher = Join-Path $testRoot 'start-play.cmd'
           $log = Join-Path $testRoot 'saves/startup.log'
           [IO.Directory]::CreateDirectory((Split-Path $log)) | Out-Null
-          function Start-Trial {
+          function Start-Trial([switch]$WithBrowser) {
             $info = [Diagnostics.ProcessStartInfo]::new()
             $info.FileName = $env:ComSpec
-            $info.Arguments = '/d /s /c ""' + $launcher + '" -NoBrowser"'
+            $info.Arguments = '/d /s /c ""' + $launcher + '"' + $(if (-not $WithBrowser) { ' -NoBrowser' }) + '"'
             $info.WorkingDirectory = $testRoot
             $info.UseShellExecute = $false
             $info.CreateNoWindow = $true
@@ -290,19 +290,151 @@ jobs:
             $view = Invoke-RestMethod -Uri $menu -Method Post -ContentType 'application/json' -Body '{"payload":"ui","command":"view"}'
             if ($view.result -ne 'ok' -or -not $view.menu) { throw '试玩菜单未正确返回' }
             Write-Host "首页与真实菜单正常：$ready"
+            return $ready
+          }
+          # Inspect the launcher's real unnamed job without adding a testing interface to the launcher.
+          # Every duplicated handle is closed before killing PowerShell, including the job handle.
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.ComponentModel;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class TrialIsolation {
+              [StructLayout(LayoutKind.Sequential)]
+              private struct HandleEntry {
+                  public IntPtr Handle;
+                  public UIntPtr HandleCount, PointerCount;
+                  public uint Access, Type, Attributes, Reserved;
+              }
+              [DllImport("ntdll.dll")]
+              private static extern int NtQueryInformationProcess(IntPtr process, int kind, IntPtr buffer, int size, out int needed);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              private static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target,
+                  out IntPtr copy, uint access, bool inherit, uint options);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool inside);
+              [DllImport("kernel32.dll")]
+              private static extern bool CloseHandle(IntPtr handle);
+              [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+              private static extern uint AssocQueryString(uint flags, uint kind, string association, string extra,
+                  StringBuilder output, ref uint length);
+              public static string Association(uint kind) {
+                  var text = new StringBuilder(4096);
+                  uint length = (uint)text.Capacity;
+                  uint result = AssocQueryString(0, kind, "http", "open", text, ref length);
+                  if (result != 0) throw new Exception("无法查询 HTTP 处理程序：" + result);
+                  return text.ToString();
+              }
+              public static void Confirm(int launcher, int node, int county, int browser) {
+                  IntPtr owner = OpenProcess(0x1440, false, launcher);
+                  IntPtr game = OpenProcess(0x1000, false, node);
+                  IntPtr rust = OpenProcess(0x1000, false, county);
+                  IntPtr chrome = OpenProcess(0x1000, false, browser);
+                  IntPtr buffer = IntPtr.Zero;
+                  try {
+                      if (owner == IntPtr.Zero || game == IntPtr.Zero || rust == IntPtr.Zero || chrome == IntPtr.Zero)
+                          throw new Win32Exception(Marshal.GetLastWin32Error());
+                      int size = 65536, needed, status;
+                      do {
+                          if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+                          buffer = Marshal.AllocHGlobal(size);
+                          status = NtQueryInformationProcess(owner, 51, buffer, size, out needed); // ProcessHandleInformation
+                          if (status == 0) break;
+                          if (status != unchecked((int)0xc0000004) && status != unchecked((int)0xc0000023))
+                              throw new Exception("无法读取启动器句柄：0x" + status.ToString("X"));
+                          size = Math.Max(size * 2, needed);
+                      } while (size <= 16777216);
+                      if (status != 0) throw new Exception("启动器句柄快照过大");
+                      long count = Marshal.ReadIntPtr(buffer).ToInt64();
+                      int stride = Marshal.SizeOf(typeof(HandleEntry));
+                      for (long i = 0; i < count; i++) {
+                          var entry = (HandleEntry)Marshal.PtrToStructure(
+                              IntPtr.Add(buffer, checked(2 * IntPtr.Size + (int)i * stride)), typeof(HandleEntry));
+                          IntPtr copy;
+                          if (!DuplicateHandle(owner, entry.Handle, new IntPtr(-1), out copy, 0, false, 2)) continue;
+                          try {
+                              bool nodeIn, countyIn, launcherIn, browserIn;
+                              if (!IsProcessInJob(game, copy, out nodeIn) || !nodeIn) continue;
+                              if (!IsProcessInJob(owner, copy, out launcherIn) || launcherIn) continue;
+                              if (!IsProcessInJob(rust, copy, out countyIn) || !countyIn ||
+                                  !IsProcessInJob(chrome, copy, out browserIn) || browserIn)
+                                  throw new Exception("游戏作业隔离不成立");
+                              Console.WriteLine("游戏作业归属：node=True county=True launcher=False browser=False");
+                              return;
+                          } finally { CloseHandle(copy); }
+                      }
+                      throw new Exception("未找到启动器持有且包含 Node 的游戏作业");
+                  } finally {
+                      if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer);
+                      foreach (IntPtr handle in new[] { owner, game, rust, chrome })
+                          if (handle != IntPtr.Zero) CloseHandle(handle);
+                  }
+              }
+          }
+          '@
+          $chrome = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if (-not (Test-Path -LiteralPath $chrome)) { throw '云端缺少真实 Chrome，不能执行浏览器存活验收' }
+          Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+          $deadline = [DateTime]::UtcNow.AddSeconds(10)
+          while (@(Get-Process chrome -ErrorAction SilentlyContinue).Count -ne 0 -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 100
+          }
+          if (@(Get-Process chrome -ErrorAction SilentlyContinue).Count -ne 0) { throw 'Chrome 未能进入冷启动状态' }
+          Write-Host '冷启动前确认：Chrome 进程数为 0'
+          $browserProfile = Join-Path $env:RUNNER_TEMP 'trial-browser-profile'
+          # Use the runner's HTTP association to exercise Start-Process URL through the real shell.
+          # Headless Chrome works without explorer.exe or an interactive desktop; restore the association afterwards.
+          $progId = [TrialIsolation]::Association(20)
+          $associationPath = "Software\Classes\$progId\shell\open\command"
+          $association = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($associationPath)
+          $oldValues = @{}
+          foreach ($name in @('', 'DelegateExecute')) {
+            if ($association.GetValueNames() -contains $name) {
+              $oldValues[$name] = @($association.GetValue($name), $association.GetValueKind($name))
+            }
           }
           $command = $null
           $launcherProcess = $null
           $again = $null
+          $browser = $null
           try {
+            $browserCommand = '"' + $chrome + '" --headless=new --disable-gpu --no-first-run --no-default-browser-check --remote-debugging-port=0 --user-data-dir="' + $browserProfile + '" "%1"'
+            $association.SetValue('', $browserCommand)
+            $association.SetValue('DelegateExecute', '')
+            if ([TrialIsolation]::Association(1) -notlike "*$browserProfile*") { throw 'HTTP 处理程序未使用验收专用 Chrome，不能伪称测过浏览器启动' }
+            Write-Host "HTTP 冷启动处理程序：$progId -> $chrome"
             [IO.File]::WriteAllText($log, '')
-            $command = Start-Trial
+            $command = Start-Trial -WithBrowser
             $launcherProcess = Get-TrialLauncher $command
-            Confirm-TrialPage $command
+            $ready = Confirm-TrialPage $command
             $children = @(Get-TrialChildren)
             if (@($children | Where-Object Name -EQ 'node.exe').Count -ne 1 -or
                 @($children | Where-Object Name -EQ 'county.exe').Count -ne 1) { throw '未找到唯一一组包内 Node 和 Rust 进程' }
             $children | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath | Format-Table -AutoSize
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              $browserRow = Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" |
+                Where-Object { $_.CommandLine -and $_.CommandLine.Contains($browserProfile) -and $_.CommandLine -notmatch '--type=' } |
+                Select-Object -First 1
+              if ($browserRow -and (Test-Path -LiteralPath (Join-Path $browserProfile 'DevToolsActivePort'))) { break }
+              Start-Sleep -Milliseconds 200
+            } until ([DateTime]::UtcNow -ge $deadline)
+            if (-not $browserRow) { throw '不带 -NoBrowser 启动后未找到真实 Chrome 主进程' }
+            $browser = [Diagnostics.Process]::GetProcessById($browserRow.ProcessId)
+            $debugPort = Get-Content -LiteralPath (Join-Path $browserProfile 'DevToolsActivePort') | Select-Object -First 1
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              $tabs = Invoke-RestMethod "http://127.0.0.1:$debugPort/json/list"
+              if (@($tabs | Where-Object { $_.type -eq 'page' -and $_.url.StartsWith($ready) }).Count -gt 0) { break }
+              Start-Sleep -Milliseconds 200
+            } until ([DateTime]::UtcNow -ge $deadline)
+            if (@($tabs | Where-Object { $_.type -eq 'page' -and $_.url.StartsWith($ready) }).Count -eq 0) { throw 'Chrome 未真正打开试玩页面' }
+            Write-Host "启动器冷启动真实 Chrome：PID=$($browser.Id)，页面=$ready"
+            [TrialIsolation]::Confirm($launcherProcess.Id,
+              ($children | Where-Object Name -EQ 'node.exe').ProcessId,
+              ($children | Where-Object Name -EQ 'county.exe').ProcessId, $browser.Id)
             $again = Start-Trial
             if (-not $again.WaitForExit(15000)) { throw '重复启动未及时退出' }
             $refusal = $again.StandardOutput.ReadToEnd()
@@ -320,6 +452,10 @@ jobs:
             if ($remaining.Count -ne 0) { throw "只结束启动器后仍有残留：$($remaining | ConvertTo-Json -Compress)" }
             if (-not $command.WaitForExit(10000)) { throw 'cmd 未随启动器退出' }
             Write-Host '只结束启动器后，包内 node.exe 与 county.exe 均已退出，无残留'
+            if ($browser.WaitForExit(3000)) { throw '关闭游戏窗口连带终止了冷启动浏览器' }
+            $tabs = Invoke-RestMethod "http://127.0.0.1:$debugPort/json/list"
+            if (@($tabs | Where-Object { $_.type -eq 'page' -and $_.url.StartsWith($ready) }).Count -eq 0) { throw '关窗后浏览器丢失了试玩标签页' }
+            Write-Host "浏览器存活断言通过：仅杀 PowerShell 后 Chrome PID=$($browser.Id) 仍存活，原试玩标签页仍可观测"
             [IO.File]::WriteAllText($log, '')
             $command = Start-Trial
             $launcherProcess = Get-TrialLauncher $command
@@ -334,6 +470,15 @@ jobs:
             if ($command -and -not $command.HasExited) { $command.Kill() }
             # Failure cleanup happens only after the zero-residue assertion.
             Get-TrialChildren | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" |
+              Where-Object { $_.CommandLine -and $_.CommandLine.Contains($browserProfile) } |
+              ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+            if ($browser) { $browser.Dispose() }
+            foreach ($name in @('', 'DelegateExecute')) {
+              if ($oldValues.ContainsKey($name)) { $association.SetValue($name, $oldValues[$name][0], $oldValues[$name][1]) }
+              else { $association.DeleteValue($name, $false) }
+            }
+            $association.Dispose()
           }
       - name: 压缩试玩包
         shell: pwsh
