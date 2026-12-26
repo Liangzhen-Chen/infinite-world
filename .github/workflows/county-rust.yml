@@ -180,12 +180,86 @@ jobs:
       - if: inputs.capture_browser
         working-directory: engine-rs
         run: node offline/streets.mjs
+      - name: 首次上手七项实跑与截图
+        if: ${{ !cancelled() && inputs.capture_browser && steps.deps.outcome == 'success' }}
+        working-directory: engine-rs
+        run: node offline/mvp-playtest.mjs
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: street-play
           path: engine-rs/target/street-play/
           if-no-files-found: error
+
+  windows-playtest:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.capture_browser }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 构建同版 Windows 宿主与开局
+        working-directory: engine-rs
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          target/release/county.exe --day0 ../world target/day0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 打包可直接解压试玩的文件
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:RUNNER_TEMP 'infinite-world'
+          New-Item -ItemType Directory -Force $bundle, "$bundle/runtime", "$bundle/engine-rs/target/release", "$bundle/tools" | Out-Null
+          Copy-Item -LiteralPath client, world, assets -Destination $bundle -Recurse
+          Copy-Item -LiteralPath tools/host -Destination "$bundle/tools" -Recurse
+          Copy-Item -LiteralPath engine-rs/bridge.mjs -Destination "$bundle/engine-rs"
+          Copy-Item -LiteralPath engine-rs/target/day0 -Destination "$bundle/engine-rs/target" -Recurse
+          Copy-Item -LiteralPath engine-rs/target/release/county.exe -Destination "$bundle/engine-rs/target/release"
+          Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination "$bundle/runtime/node.exe"
+          Copy-Item -LiteralPath start-play.cmd -Destination $bundle
+          Copy-Item -LiteralPath docs/Windows试玩说明.md -Destination "$bundle/试玩说明.md"
+          Set-Content -LiteralPath "$bundle/build.txt" -Value $env:GITHUB_SHA -Encoding utf8
+          "BUNDLE=$bundle" >> $env:GITHUB_ENV
+      - name: 从带空格与中文的路径启动试玩入口并核验网页
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:RUNNER_TEMP '中文试玩 空格路径'
+          Copy-Item -LiteralPath $env:BUNDLE -Destination $testRoot -Recurse
+          $launcher = Join-Path $testRoot 'tools/host/start-play.ps1'
+          $launcherProcess = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -NoBrowser" -WindowStyle Hidden -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(100)
+            $ready = $null
+            do {
+              if ($launcherProcess.HasExited) { throw '试玩启动程序提前退出' }
+              $log = Join-Path $testRoot 'saves/startup.log'
+              if (Test-Path -LiteralPath $log) {
+                $line = Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -First 1
+                if ($line) { $ready = ($line | ConvertFrom-Json).ready }
+              }
+              if (-not $ready) { Start-Sleep -Milliseconds 250 }
+            } until ($ready -or [DateTime]::UtcNow -ge $deadline)
+            if (-not $ready) { throw '试玩入口未能打开网页' }
+            $page = Invoke-WebRequest -Uri $ready
+            if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'bootstrap.mjs') { throw '试玩首页未正确返回' }
+            $menu = [Uri]::new([Uri]$ready, '../menu')
+            $view = Invoke-RestMethod -Uri $menu -Method Post -ContentType 'application/json' -Body '{"payload":"ui","command":"view"}'
+            if ($view.result -ne 'ok' -or -not $view.menu) { throw '试玩菜单未正确返回' }
+            $again = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -NoBrowser" -WindowStyle Hidden -Wait -PassThru
+            if ($again.ExitCode -eq 0) { throw '重复启动没有被拒绝' }
+          } finally {
+            taskkill.exe /PID $launcherProcess.Id /T /F
+          }
+      - name: 压缩试玩包
+        shell: pwsh
+        run: Compress-Archive -Path "$env:BUNDLE/*" -DestinationPath "$env:RUNNER_TEMP/infinite-world-windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-playtest
+          path: ${{ runner.temp }}/infinite-world-windows.zip
+          if-no-files-found: error
+          retention-days: 7
 
   performance:
     needs: county

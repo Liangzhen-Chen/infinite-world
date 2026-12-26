@@ -1,0 +1,285 @@
+// 云端首次上手验收：真实宿主与 Chrome，所有改变世界的操作都由页面控件提交。
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdirSync,mkdtempSync,readFileSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {chromium} from 'playwright-core';
+import {c,opening} from './browser.mjs';
+import {unpack,repack} from './save.mjs';
+
+const output='target/street-play/mvp/';
+mkdirSync(output,{recursive:true});
+const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
+const layout=JSON.parse(readFileSync('../client/layout.json'));
+const name=id=>labels[id]?.label??id;
+const saveBlock=layout.blocks.find(b=>b.kind==='save');
+const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'mvp-'))};
+const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','pipe']});
+const report={sha:process.env.GITHUB_SHA,checks:[],screenshots:[],actions:[],consoleErrors:[],pageErrors:[],requestFailures:[],httpErrors:[],hostErrors:[]};
+host.stderr.on('data',bytes=>report.hostErrors.push(bytes.toString()));
+const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+const page=await browser.newPage({viewport:{width:1600,height:1000},acceptDownloads:true});
+page.setDefaultTimeout(15000);
+page.on('console',m=>{if(m.type()==='error')report.consoleErrors.push(m.text());});
+page.on('pageerror',e=>report.pageErrors.push(e.stack));
+page.on('requestfailed',r=>report.requestFailures.push({url:r.url(),error:r.failure()}));
+let v;
+page.on('response',async response=>{
+  if(response.status()>=400)report.httpErrors.push({url:response.url(),status:response.status()});
+  if(!response.url().endsWith('/menu'))return;
+  const request=response.request().postDataJSON(),reply=await response.json();
+  if(request.payload==='ui'&&reply.result==='ok')v=reply;
+  if(request.payload==='act')report.actions.push({request,reply});
+});
+const response=(tail,payload)=>page.waitForResponse(r=>r.url().endsWith('/'+tail)&&(!payload||r.request().postDataJSON().payload===payload)).then(r=>r.json());
+const idle=()=>page.waitForFunction(()=>document.body.dataset.state==='');
+const row=(op,dir)=>v.menu.find(a=>a.op===op&&(!dir||a.direction===dir));
+const formOf=a=>page.locator('form[data-action="'+a.actionId+'"]');
+const check=(key,facts)=>report.checks.push({key,minute:v?.now?.minute,facts});
+const noCodes=async()=>assert.doesNotMatch(await page.locator('body').innerText(),/[A-Za-z0-9]+_[A-Za-z0-9_]+|\bE-[A-Z]|\uFFFD/);
+const shot=async key=>{
+  await idle();await noCodes();await page.screenshot({path:output+key+'.png'});
+  report.screenshots.push(key+'.png');
+};
+const act=async run=>{
+  const [receipt,next]=await Promise.all([response('menu','act'),response('menu','ui'),run()]);
+  v=next;await idle();
+  assert.equal(receipt.result,'ok',JSON.stringify(receipt));
+  assert.equal(v.result,'ok');
+  assert.ok(v.now.minute<c.day*3,'轻量验收限制在开局前三天');
+  return receipt;
+};
+const form=async(a,choices={},numbers={})=>{
+  assert.ok(a,'当前应当存在可执行的菜单动作');
+  const f=formOf(a);
+  for(const [slot,index] of Object.entries(choices)){
+    assert.ok(index>=0,slot);await f.locator('select[data-code="'+slot+'"]').selectOption(String(index));
+  }
+  for(const [key,value] of Object.entries(numbers))await f.locator('input[data-code="'+key+'"]').fill(String(value));
+  return act(()=>f.locator('button[type=submit]').click());
+};
+const top=()=>page.evaluate(()=>scrollTo(0,0));
+const walk=async site=>{
+  const a=row('walk');await form(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);await top();
+};
+const saveButton=op=>page.locator('button[data-code="'+saveBlock.buttons[op]+'"]');
+const save=async(op,slot=0)=>{
+  await page.locator('select[data-code="'+saveBlock.slotToken+'"]').selectOption(String(slot));
+  const result=await act(()=>saveButton(op).click());await top();return result;
+};
+const balance=resource=>v.self.carried.filter(l=>l.resource===resource).reduce((n,l)=>n+Number(l.balance),0);
+const reachable=resource=>balance(resource)+v.scene.goods.filter(l=>l.mine&&l.resource===resource).reduce((n,l)=>n+Number(l.qty),0);
+const identity=()=>({now:v.now,self:v.self,here:v.here,memory:v.memory,stateSeq:v.stateSeq});
+const waitFor=async predicate=>{
+  const end=Date.now()+45000;
+  while(!predicate()){assert.ok(Date.now()<end,'等待页面真实动作完成超时');await page.waitForTimeout(80);}
+  await idle();
+};
+
+// 用实际出身持有与当地工具选择可做的一道工序，避免虚构原料或指定配方。
+function planBirth(){
+  const town=opening.slots.place.find(id=>name(id)==='白石镇');
+  assert.ok(town,'本单指定的出身聚落必须可选');
+  const sites=Object.entries(c.places).filter(([,p])=>p.town===town&&p.landmark&&p.anchor);
+  const water=sites.find(([id])=>c.sources[id]?.some(s=>s.vessel&&Number(s.qty)>0));
+  assert.ok(water);
+  const draw=c.sources[water[0]].find(s=>s.vessel);
+  for(const home of c.homes[town])for(const [species,s] of opening.slots.species.entries())for(const [origin,o] of opening.slots.origin.entries()){
+    const lots=c.births[town][home][s][o].lots;
+    if(!lots.some(l=>!l.place&&Number(c.items[l.resource]?.fits[draw.product])>0))continue;
+    for(const [recipe,r] of Object.entries(c.recipes)){
+      const inputs=r.inputs.filter(g=>g[0].consumed).map(g=>g[0]);
+      const tools=r.inputs.filter(g=>!g[0].consumed).map(g=>g[0]);
+      if(!inputs.length||!tools.length)continue;
+      const station=sites.find(([,p])=>tools.every(t=>t.items.some(item=>p.tools.includes(item))));
+      if(!station)continue;
+      const materials=inputs.map(i=>[lots.find(l=>l.spendable&&i.items.includes(c.items[l.resource]?.item)&&Number(l.qty)>=i.qty),i.qty]);
+      if(materials.every(([l])=>l))return {town,home,recipe,station:station[0],water:water[0],draw,
+        materials:materials.map(([l,qty])=>({resource:l.resource,qty,stored:!!l.place})),
+        choices:{place:opening.slots.place.indexOf(town),lodge:opening.slots.lodge.indexOf(home),species,origin}};
+    }
+  }
+  assert.fail('真实出身中应有能备料、做工并装水的组合');
+}
+
+try{
+  const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('网页宿主启动失败');})]);
+  const {ready}=JSON.parse(line.toString());report.ready=ready;
+  const initial=response('menu','ui');await page.goto(ready);v=await initial;await idle();
+  await shot('00-opening');
+  const plan=planBirth();report.plan=plan;
+  await form(opening,plan.choices);await top();await shot('01-first-home');
+  assert.equal(v.spatial.settlement.id,plan.town);
+  assert.ok(v.spatial.settlement.buildings.length>0);
+  assert.ok(v.spatial.county.towns.some(t=>t.id!==plan.town));
+  assert.ok(v.scene.people.every(p=>c.places[p.place??v.here.place]?.town===plan.town));
+  const hidden=Object.keys(c.places).find(id=>c.places[id].town!==plan.town&&!c.places[id].landmark);
+  assert.ok(hidden);
+  const denied=await page.evaluate(async({hidden})=>(await fetch('../menu',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({payload:'ui',command:'view',subject:hidden})})).json(),{hidden});
+  assert.equal(denied.result,'rejected');
+  check('birth-visibility',{publicBuildings:v.spatial.settlement.buildings.length,foreignPrivateRefused:denied.code,sceneKeys:Object.keys(v.scene)});
+
+  const grip=await page.locator('.split').boundingBox(),oldRail=await page.locator('.rail').boundingBox();
+  await page.mouse.move(grip.x+3,grip.y+80);await page.mouse.down();
+  await page.mouse.move(grip.x-110,grip.y+80,{steps:10});await page.mouse.up();
+  assert.ok((await page.locator('.rail').boundingBox()).width>oldRail.width+80);
+  await shot('02-wide-pack');
+  const beforeReload=identity();
+  const fresh=response('menu','ui');await page.reload();v=await fresh;await idle();
+  assert.deepEqual(identity(),beforeReload);check('refresh-preserves-live-world');
+  await page.locator('.mini').click();await shot('03-town-map');
+  await page.locator('[data-level="county"]').click();await waitFor(()=>v.spatial.county.backdrop);
+  await shot('04-county-map');await page.locator('[data-level="street"]').click();
+
+  const district=v.spatial.settlement.districts.find(d=>v.here.chain.includes(d.id));
+  assert.ok(district);await walk(district.id);
+  const position={...v.spatial.scene.pos};
+  await page.keyboard.down('d');
+  try{await waitFor(()=>v.spatial.scene.pos.x>position.x+4);}finally{await page.keyboard.up('d');}
+  await page.waitForTimeout(700);await idle();
+  assert.notDeepEqual(v.spatial.scene.pos,position);await shot('05-wasd');
+  const box=await page.locator('.world').boundingBox(),clicked={...v.spatial.scene.pos};
+  await act(()=>page.mouse.click(box.x+box.width/2+90,box.y+box.height/2+45));
+  await page.waitForTimeout(700);await idle();
+  assert.notDeepEqual(v.spatial.scene.pos,clicked);await shot('06-click-path');
+  check('held-and-click-movement',{from:position,to:v.spatial.scene.pos});
+
+  await walk(plan.home);
+  for(const material of plan.materials.filter(m=>m.stored)){
+    const pick=row('stow','pick');await form(pick,{goods:pick.slots.goods.indexOf(material.resource)},{qty:material.qty});
+  }
+  await walk(plan.station);await page.locator('.inspect').click();
+  assert.ok((await page.locator('.facts').textContent()).includes('工具'));
+  await shot('07-workshop-tools');
+  const make=row('craft'),recipe=make.slots.recipe.indexOf(plan.recipe);
+  assert.ok(recipe>=0);const inputs=plan.materials.map(m=>reachable(m.resource));
+  const products=c.recipes[plan.recipe].outputs.map(o=>reachable(o.resource));
+  const beforeWork={minute:v.now.minute,needs:v.self.needs};
+  const made=await form(make,{recipe},{batches:1});
+  assert.equal(made.facts.batches,1);
+  plan.materials.forEach((m,i)=>assert.equal(reachable(m.resource),inputs[i]-m.qty));
+  c.recipes[plan.recipe].outputs.forEach((o,i)=>assert.equal(reachable(o.resource),products[i]+o.qty*(1-made.facts.failed)));
+  assert.ok(v.now.minute>beforeWork.minute);
+  await top();await shot('08-real-output');check('work-input-output',{before:beforeWork,after:{minute:v.now.minute,needs:v.self.needs},facts:made.facts});
+  for(const out of c.recipes[plan.recipe].outputs){
+    const floor=v.scene.goods.filter(l=>l.mine&&l.resource===out.resource).reduce((n,l)=>n+Number(l.qty),0);
+    if(floor){const pick=row('stow','pick');await form(pick,{goods:pick.slots.goods.indexOf(out.resource)},{qty:floor});}
+  }
+
+  await walk(plan.water);await page.locator('.inspect').click();await shot('09-water-source');
+  const take=row('take'),stock=take.slots.stock.indexOf(plan.draw.stock),method=take.cascade.method.allow[stock][0];
+  const beforeWater=balance(plan.draw.product);
+  await form(take,{point:take.slots.point.indexOf(plan.water),stock,method},{minutes:take.suggest.minutes.values[stock][method]});
+  assert.ok(balance(plan.draw.product)>beforeWater);
+  const full=balance(plan.draw.product),ingest=row('ingest'),goods=ingest.slots.goods.indexOf(plan.draw.product);
+  await form(ingest,{goods},{qty:ingest.suggest.qty.values[goods][0]??ingest.numbers.qty.min});
+  assert.ok(balance(plan.draw.product)<full);await top();await shot('10-drink');check('draw-and-drink');
+  const food=row('ingest'),edible=food.notes.goods.findIndex((l,i)=>l.carried&&food.slots.goods[i]!==plan.draw.product);
+  assert.ok(edible>=0,'随身应有可吃的食物');
+  const beforeFood=balance(food.slots.goods[edible]);
+  await form(food,{goods:edible},{qty:food.suggest.qty.values[edible][0]??food.numbers.qty.min});
+  assert.ok(balance(food.slots.goods[edible])<beforeFood);check('eat');
+
+  await walk(plan.home);const beforeSleep=v.now.minute;await form(row('sleep'));
+  assert.ok(v.now.minute>beforeSleep);await top();await shot('15-sleep-at-home');check('sleep');
+
+  // 在真实库存上挂一张交易单，不等待遥远集日或人为补货。
+  const market=Object.entries(c.places).find(([,p])=>p.town===plan.town&&p.landmark&&layout.atlas.markets.includes(p.facility));
+  assert.ok(market);await walk(market[0]);await page.locator('.inspect').click();await shot('11-market');
+  const post=row('offer.post');assert.ok(post);
+  const good=post.slots.goods.findIndex((id,i)=>!c.items[id].medium&&post.cascade.want.allow[i].some(j=>c.items[post.slots.want[j]].medium));
+  assert.ok(good>=0,'持有的货应可挂牌换钱');
+  const want=post.cascade.want.allow[good].find(j=>c.items[post.slots.want[j]].medium);
+  await form(post,{goods:good,want},{qty:post.numbers.qty.min,wantQty:post.numbers.wantQty.min});
+  const listed=v.offers.find(o=>o.mine&&o.give.resource===post.slots.goods[good]);
+  assert.ok(listed);await top();await page.locator('.inspect').click();await shot('12-player-listing');
+  check('market-listing',{offer:listed,balance:v.self.carried.filter(l=>c.items[l.resource].medium)});
+  if(!v.scene.people.length){
+    for(const site of row('walk').slots.place.filter(id=>c.places[id]?.town===plan.town&&c.places[id].landmark)){
+      await walk(site);
+      if(v.scene.people.length)break;
+    }
+  }
+  if(v.scene.people.length){
+    await page.locator('.company').click();
+    const person=v.scene.people.find(p=>p.listings.length)||v.scene.people[0];
+    await page.locator('.crowd [data-place="'+person.id+'"]').click();
+    await page.locator('.speech').waitFor();
+    assert.ok((await page.locator('.speech').textContent()).trim());
+    assert.ok((await page.locator('.facts').textContent()).trim());
+    assert.ok(await page.locator('.choices button').count());
+    for(const offer of v.offers.filter(o=>person.listings.includes(o.id))){
+      for(const key of ['cannot','makerCannot'])if(offer[key]){
+        const expected=offer[key].refusalText??name(offer[key].facts?.reason??offer[key].code);
+        assert.ok((await page.locator('.facts').textContent()).includes(expected));
+      }
+    }
+    await shot('13-person-three-parts');check('person-three-parts',{person:person.id,activity:person.activity,offers:person.listings});
+    await page.locator('.dialogue .close').click();
+  }else assert.fail('本单验收需要实际遇见当地人物');
+
+  const heavy=v.offers.find(o=>[o.cannot,o.makerCannot].some(r=>r?.facts?.reason==='why_too_heavy'));
+  check('overload-prompt',{observed:!!heavy,note:heavy?'已核验真实报价拒因':'本次自然报价未出现买入超重；不虚构报价或改玩家负重'});
+  await page.locator('[data-module="memory"]').click();await page.locator('.notebook[open]').waitFor();
+  assert.ok((await page.locator('.pages').textContent()).includes('。'));
+  assert.equal(await page.locator('.pages').getByText('这次的见闻没能读全。',{exact:false}).count(),0);
+  await shot('14-memory');await page.locator('.notebook .close').click();
+  check('memory-and-events',{entries:await page.locator('.entries li').count()});
+
+  await walk(plan.home);
+  await save('save');const saved=identity();
+  const downloaded=page.waitForEvent('download');await saveButton('export').click();
+  const file=await downloaded,exportPath=output+'player-save.ind';await file.saveAs(exportPath);await idle();
+  const bytes=readFileSync(exportPath);assert.ok(bytes.length>0);
+  await form(row('time'),{},{minutes:row('time').numbers.minutes.min});
+  assert.ok(v.now.minute>saved.now.minute);await save('load');assert.deepEqual(identity(),saved);
+  const importFile=async buffer=>{
+    const chooser=page.waitForEvent('filechooser'),reply=response('save_import');
+    await saveButton('import').click();await (await chooser).setFiles({name:'试玩存档.ind',mimeType:'application/octet-stream',buffer});
+    const result=await reply;
+    await idle();return result;
+  };
+  await form(row('time'),{},{minutes:row('time').numbers.minutes.min});
+  assert.equal((await importFile(bytes)).result,'ok');await save('load');assert.deepEqual(identity(),saved);
+  await page.locator('[data-module="save"]').click();await shot('16-save-restored');check('save-export-load-import',{bytes:bytes.length});
+  const broken=unpack(bytes);broken.manifest.saveDigest='0'.repeat(broken.manifest.saveDigest.length);
+  const live=identity(),bad=await importFile(repack(broken));
+  assert.equal(bad.result,'rejected');assert.deepEqual(identity(),live);
+  const malformed=await importFile(Buffer.from('这不是一份游戏存档。'));
+  assert.equal(malformed.result,'rejected');assert.deepEqual(identity(),live);
+  await page.locator('[data-module="save"]').click();await shot('17-bad-save-refused');
+  await save('load');assert.deepEqual(identity(),saved);check('bad-import-preserves-live-and-slot',{bad:bad.code,malformed:malformed.code});
+
+  // 真正关闭 Rust 子进程后验证恢复入口，不拦截请求、不伪造宿主响应。
+  const children=readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim().split(/\s+/).filter(Boolean).map(Number);
+  assert.equal(children.length,1);process.kill(children[0],'SIGKILL');
+  const lost=response('menu','act');await formOf(row('time')).locator('button[type=submit]').click();
+  const failed=await lost;assert.equal(failed.code,'E-ENGINE-LOST');
+  await page.locator('.recovery[open]').waitFor();await shot('18-disconnected');
+  await act(()=>page.locator('.recovery button[data-code="'+saveBlock.buttons.load+'"]').click());
+  assert.deepEqual(identity(),saved);await top();await shot('19-recovered');check('real-engine-disconnect-and-restore');
+
+  // 由县图真实走到邻村，途中不显示出发地的人货与报价。
+  const dest=v.spatial.county.towns.find(t=>t.id!==plan.town&&row('walk').slots.place.includes(t.id));
+  assert.ok(dest);await page.locator('[data-level="county"]').click();await waitFor(()=>v.spatial.county.backdrop);
+  await page.locator('.town[data-place="'+dest.id+'"]').click();
+  await waitFor(()=>v.spatial.county.travel||v.spatial.settlement?.id===dest.id);
+  if(v.spatial.county.travel){
+    assert.equal(v.scene,null);assert.equal(v.offers,null);await shot('20-travelling');
+  }
+  await waitFor(()=>v.spatial.settlement?.id===dest.id);await top();await page.locator('.mini').click();
+  await shot('21-village-map');check('county-town-village-linked',{destination:dest.id,position:v.spatial.scene.pos});
+  await noCodes();
+  assert.deepEqual(report.consoleErrors,[]);assert.deepEqual(report.pageErrors,[]);
+  assert.deepEqual(report.requestFailures,[]);assert.deepEqual(report.httpErrors,[]);
+  report.result='passed';console.log('MVP-PLAYTEST',JSON.stringify(report.checks));
+}catch(error){
+  report.result='failed';report.failure=error.stack;
+  await page.screenshot({path:output+'failed.png'}).catch(()=>{});throw error;
+}finally{
+  writeFileSync(output+'report.json',JSON.stringify(report,null,2));
+  await browser.close();host.kill();
+}
