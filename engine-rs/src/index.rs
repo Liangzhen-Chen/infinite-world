@@ -396,6 +396,8 @@ pub struct Geography{
     pub nearby:Vec<Vec<Tap>>,
     pub direct:Vec<Vec<Tap>>,
     pub town:Vec<Option<Site>>,
+    pub town_storable_taps:Vec<Vec<Tap>>,
+    pub public_facility:Vec<bool>,
     pub equipped:Vec<bool>,
     // 各地供跨镇路线进出的落脚格。
     pub gates:Vec<Option<crate::data::Cell>>,
@@ -444,12 +446,25 @@ impl Geography{
             adjacent.push(access);
             nearby.push(p.points.iter().filter_map(|n|by_name.get(n)).flat_map(|site|direct[site.0].iter().copied()).collect());
         }
-        let town=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let town:Vec<_>=c.places.values().map(|p|p.town.as_ref().and_then(|k|by_name.get(k).copied())).collect();
+        let mut town_storable_taps=vec![vec![];names.len()];
+        let mut public_facility=vec![false;names.len()];
+        // 地点升序、同地点沿 direct 原序，与 familiar 的有序遍历相同。
+        for (i,taps) in direct.iter().enumerate(){
+            let Some(t)=town[i] else{continue};
+            for &tap in taps{
+                let row=&sources[tap.0].1;
+                if !row.vessel&&c.items.get(&row.product).is_some_and(|it|it.trade){
+                    town_storable_taps[t.0].push(tap);
+                }
+                public_facility[i]|=row.facility&&adjacent[t.0][1..].contains(&Site(i));
+            }
+        }
         let equipped=c.places.values().map(|p|!p.tools.is_empty()).collect();
         let gates=c.places.values().map(|p|p.anchor.clone()).collect();
         let tools=c.places.values().map(|p|p.tools.clone()).collect();
         let chain=c.places.values().map(|p|p.chain.iter().filter_map(|k|by_name.get(k).copied()).collect()).collect();
-        Self{names,by_name,adjacent,nearby,direct,sources,town,equipped,gates,tools,chain,stocks}
+        Self{names,by_name,adjacent,nearby,direct,sources,town,town_storable_taps,public_facility,equipped,gates,tools,chain,stocks}
     }
 }
 impl<'de> serde::Deserialize<'de> for Population{
@@ -474,6 +489,7 @@ pub struct Products{
     pub id:NameMap<String,Good>,
     pub made:Vec<bool>,
     pub solid:Vec<bool>,
+    pub storable:Vec<bool>,
     pub fuel:Vec<bool>,
     pub tap_good:Vec<Good>,
     pub medium:Vec<bool>,
@@ -508,6 +524,7 @@ impl Products{
             vessel[g.0]|=source.vessel;
             solid[g.0]|=!source.vessel;
         }
+        let storable=names.iter().enumerate().map(|(i,name)|solid[i]&&c.items[name].trade).collect();
         let fuel=names.iter().map(|name|c.usage.home.fuels.contains_key(name)).collect();
         let tap_good=c.geo.sources.iter().map(|(_,row)|id[&row.product]).collect();
         let item=c.items.values().map(|v|v.item.clone()).collect();
@@ -559,7 +576,7 @@ impl Products{
             supply.insert(species,rows);
         }
         let plain=c.items.values().map(|it|it.trade&&it.fits.is_empty()).collect();
-        Self{names,id,solid,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain,skills,recipe_skill}
+        Self{names,id,solid,storable,fuel,tap_good,made,vessel,physical,item,medium,mass,container,packing_input,contents,fits,supply,nourishing,plain,skills,recipe_skill}
     }
     pub fn needs_vessel(&self,name:&str)->bool{
         self.id.get(name).is_some_and(|g|self.vessel[g.0])

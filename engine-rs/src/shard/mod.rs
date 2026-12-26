@@ -336,6 +336,7 @@ impl SiteRevisions{
         if rows.len()<=i{rows.resize(i+1,0);}
         rows[i]+=1;
     }
+    pub(crate) fn goods_revision(&self,site:Site)->u64{self.site_rev.get(site.0).copied().unwrap_or(0)}
     pub(crate) fn goods(&mut self,site:Option<Site>){Self::bump(&mut self.site_rev,site);}
     pub(crate) fn reserve(&mut self,site:Option<Site>){
         Self::bump(&mut self.site_rev,site);

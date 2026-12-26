@@ -161,6 +161,8 @@ pub struct Parameters {
     pub region: i64,
     pub km: i64,
     pub year: Value,
+    #[serde(skip)]
+    pub year_period:Option<i128>,
     pub digits: usize,
     pub stability: i64,
     pub reinforce: i64,
@@ -346,6 +348,10 @@ impl County {
         c.outdoors=crate::travel::Ground::compile(&mut c);
         c.validate_routes()?;
         c.parameters.stow_minutes=c.parameters.stow["minutes"].as_i64().filter(|t|*t>0).ok_or("missing stow duration")?;
+        c.parameters.year_period=(||{
+            let year=&c.parameters.year;
+            Some(i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1))
+        })();
         let mut limits=std::collections::BTreeSet::new();
         for op in ["take","craft"]{
             let mut found=false;

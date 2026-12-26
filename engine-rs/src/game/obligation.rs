@@ -626,6 +626,22 @@ impl Game{
     pub(crate) fn expired_invitations<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         self.obligations.expired_history_at(self.actors[id].site()).filter(move |r|r.issuer!=id)
     }
+    pub(crate) fn known_agreements_for<'a>(&'a self,id:crate::index::Who<'a>)->Vec<&'a Agreement>{
+        let actor=&self.actors[id];
+        let here=self.obligations.shards.map().at(actor.location);
+        let told=&actor.recall.contracts;
+        if told.is_empty(){
+            let book=&self.obligations;
+            if !book.shards.is_part()&&book.at.is_empty(){return Vec::new();}
+            let no_party=if book.shards.is_part(){
+                book.shards.iter().all(|s|!s.lookup.parties.contains_key(id.name()))
+            }else{!book.parties.contains_key(id.name())};
+            if book.shards.at(here).live.is_empty()&&no_party{return Vec::new();}
+        }
+        told.values().filter(|r|r.check_time(self.minute).is_ok())
+            .chain(self.obligations.known_in(here,id.name(),&actor.site,actor.away(),self.minute)
+                .filter(|r|!told.contains_key(&r.id))).collect()
+    }
     pub(crate) fn known_agreements<'a>(&'a self,id:&'a str)->impl Iterator<Item=&'a Agreement>{
         let (actor,told)=(&self.actors[id],self.told(id));
         told.values().filter(|r|r.check_time(self.minute).is_ok())

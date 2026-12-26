@@ -3,9 +3,9 @@ use super::*;
 use crate::{trade::OfferIndex,view::Selection};
 use std::path::Path;
 
-fn verify(g:&Game){
+fn verify(c:&crate::data::County,g:&Game){
     let mut rebuilt=OfferIndex::default();
-    for o in g.offers().values(){rebuilt.add(g.actors(),o,|key|&g.offers()[key]);}
+    for o in g.offers().values(){rebuilt.add(g.actors(),c.geo.by_name[&o.place],o,|key|&g.offers()[key]);}
     assert_eq!(&rebuilt,g.book());
     for i in g.actors().ids(){
         let name=g.actors().name(i);
@@ -40,24 +40,24 @@ fn public_listings_keep_number_and_do_not_broadcast_wakes(){
     let tick=s.data.parameters.turn;
     let first=s.game.minute+tick;
     s.game.reconcile(&s.data,buyer,orders(),Some(first)).unwrap();
-    verify(&s.game);
+    verify(&s.data,&s.game);
     assert_eq!(wakes(&s.game),before);
     assert_eq!(s.game.quotes(seller,s.game.actors()[seller].site()).len(),1);
     let key=s.game.offers().keys().next().unwrap().clone();
     assert_eq!(s.game.offers()[&key].expires,first+1);
     s.game.reconcile(&s.data,buyer,orders(),Some(first+tick)).unwrap();
-    verify(&s.game);
+    verify(&s.data,&s.game);
     assert_eq!(s.game.metrics.post,1);
     assert_eq!(s.game.metrics.renew,1);
     assert_eq!(s.game.offers()[&key].expires,first+tick+1);
     let mut loaded=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
-    verify(&loaded);
+    verify(&s.data,&loaded);
     assert_eq!(loaded.book(),s.game.book());
     s.game.reconcile(&s.data,buyer,vec![],Some(first)).unwrap();
     assert!(s.game.offers().is_empty());
-    verify(&s.game);
+    verify(&s.data,&s.game);
     loaded.withdraw(buyer);
     assert!(loaded.offers().is_empty());
-    verify(&loaded);
+    verify(&s.data,&loaded);
     println!("LISTINGS {} subjects, post=1 renewed=1, wakes unchanged, restored visibility identical",before.len());
 }

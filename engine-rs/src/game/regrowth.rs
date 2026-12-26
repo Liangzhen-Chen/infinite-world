@@ -221,9 +221,12 @@ impl Game {
             let state=self.field_mut(unit).ok_or(UNKNOWN)?;
             undo.push((unit,state.clone()));
             let qty=p.advance(state,p.daily[season],balance).ok_or(UNKNOWN)?;
-            if qty>0{credits.push((unit.as_str(),qty));}
+            if qty>0{
+                credits.push((unit.as_str(),qty));
+            }
         }
-        self.ledger.credit_growth(c,&credits)
+        self.ledger.credit_growth(c,&credits)?;
+        Ok(())
     }
 
     pub(super) fn verify_fields(&self,c:&County)->Result<(),String>{
@@ -244,6 +247,9 @@ impl Game {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod harvest_030b;
 
 #[cfg(test)]
 mod tests{

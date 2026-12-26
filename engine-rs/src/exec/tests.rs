@@ -267,10 +267,12 @@ fn the_watched_answer_travels_with_its_shell(){
         let away=pass(&mut g,at);
         assert_eq!(away,Err("earlier"),"nobody finished anything");
         // 归还之后仍在原主手里，不留在外壳里。
+        g.interrupt(&c,&id).unwrap();
         g.cancel_wake(me);
         g.begin(&c,&id,Action::Wait,at+1).unwrap();
         assert!(pass(&mut g,at+1).is_ok(),"{n} threads");
         // 整次推进的答复也与单线程相同。
+        g.interrupt(&c,&id).unwrap();
         g.cancel_wake(me);
         g.begin(&c,&id,Action::Wait,at+30).unwrap();
         let answer=g.advance(&c,at+30,Some(&id)).unwrap();

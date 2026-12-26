@@ -111,14 +111,20 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         run: |
           set -eu
-          cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
-          sed -i '/if !self.actors()\[id\].able(c){/,/^        }/d' src/mind.rs
-          if cargo test --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
+          trap 'git restore src/mind.rs' EXIT
+          sha256sum target/release/county > target/negative-host.sha256
+          cargo test --lib --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
+          sed -i '/if !game\.actors()\[id\]\.able(c){/,/^        }/d' src/mind.rs
+          if git diff --quiet -- src/mind.rs; then
+            echo "ERROR: sed failed to remove able(c) guard in src/mind.rs" >&2
+            exit 1
+          fi
+          if cargo test --lib --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
             cat target/negative.log
             exit 1
           fi
           grep 'suppressed_need_blocks_even_a_resident_with_a_valid_plan .* FAILED' target/negative.log
-          git restore src/mind.rs
+          sha256sum --check target/negative-host.sha256
       - name: 逐分钟与整日推进、存读一致性
         if: ${{ !cancelled() }}
         run: |
@@ -214,7 +220,7 @@ jobs:
         run: |
           out=target/evidence
           replay="$RUNNER_TEMP/county-replay.log"
-          trap 'tail -n 12 "$replay"' ERR
+          trap 'tail -n 200 "$replay" > "$out/replay-failure.log" 2>/dev/null || true; tail -n 80 "$replay"' ERR
           COUNTY_FLOW=1 node offline/harvest.mjs "$out/140.log" > "$replay" 2>&1
           tail -1 "$replay" | tee "$out/replay.log"
           node offline/agreements.mjs "$replay" | tee "$out/agreements.log"

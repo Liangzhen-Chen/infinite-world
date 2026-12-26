@@ -60,6 +60,7 @@ fn equivalent(g:&Game,c:&County,seed:i64,phase:&str)->usize{
     for id in c.residents.keys().filter(|id|!g.actors()[*id].lost){
         let b=g.projected(c,id).unwrap();
         assert_eq!(b.builds.values(),[0;6],"eager component in constructor");
+        assert_eq!(b.carried_mass(),g.ledger().mass(c,id),"subjective carried mass differs from actual carried goods");
         let eager=g.eager_023(c,id,g.perceive_core(c,id),RecallView::new(&g.actors()[id].recall,None)).unwrap();
         assert_eq!(snapshot(&b).unwrap(),eager,"seed={seed} phase={phase} id={id}");
         assert_eq!(snapshot(&b).unwrap(),eager,"repeat seed={seed} phase={phase} id={id}");
@@ -135,6 +136,37 @@ fn run(seed:i64){
 fn lazy_belief_seed0_daily_and_first_market(){run(0);}
 #[test]
 fn lazy_belief_seed7_daily_and_first_market(){run(7);}
+
+#[test]
+fn escrow_mass_is_counted_before_and_after_harvest_projection(){
+    let c=county();
+    let (mut g,id)=source_fixture(&c);
+    let (key,resource)=g.ledger().held(&id).find(|(_,l)|l.place.is_none()&&l.spendable&&l.loose&&l.qty>0
+        &&c.items[&l.resource].trade&&c.items[&l.resource].mass>0)
+        .map(|(key,l)|(key.clone(),l.resource.clone())).expect("real carried reward");
+    let mut terms=Selection::default();
+    terms.targets.insert("want".into(),resource);
+    terms.lot=Some((id.clone(),key));
+    terms.numbers.extend([("qty".into(),2),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+    g.mutate_obligation(&c,&id,"obligation.post",&terms).unwrap();
+    let actual=g.ledger().mass(&c,&id);
+    let visible={let b=g.projected(&c,&id).unwrap();b.view.lots.iter().filter(|(_,l)|l.place.is_none())
+        .map(|(_,l)|l.qty*i128::from(c.items[&l.resource].mass)).sum::<i128>()};
+    assert!(actual>visible,"escrow remains physically carried while absent from spendable lots");
+    let mut draws=None;
+    for weight_first in [true,false]{
+        let mut b=g.projected(&c,&id).unwrap();
+        b.mass.take();
+        if weight_first{assert_eq!(b.carried_mass(),actual);}
+        let projected=serde_json::to_value(b.harvest().unwrap()).unwrap();
+        assert_eq!(b.carried_mass(),actual);
+        assert_eq!(b.mass.get().copied(),Some(actual));
+        if let Some(previous)=draws{assert_eq!(projected,previous,"query order cannot change a physical harvest limit");}
+        draws=Some(projected);
+    }
+    g.verify_invariants(&c).unwrap();
+    println!("ESCROW-MASS actor={id} physical={actual} spendable={visible} query_orders_equal=true");
+}
 
 #[test]
 fn lazy_belief_dynamic_errors_are_cached_and_propagated(){
@@ -252,7 +284,7 @@ impl Game{
         });
         drop(itinerary);
         let packing=detail(Phase::Packing);
-        if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,*dt,c.day).is_some())){
+        if commerce||route.as_ref().is_some_and(|(_,dt,_)|v.body.needs.iter().any(|n|Belief::pack_for(n,2**dt+hours.1.map_or(0,|close|(close-v.minute-*dt).max(0)),c.day).is_some())){
             filled=self.ledger().project_vessels(c,&v.lots)?;
         }
         drop(packing);

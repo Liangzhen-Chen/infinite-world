@@ -139,6 +139,28 @@ impl Game{
         if old.minute>=seen.minute||old.household==seen.household{return;}
         let reported=seen.household.clone();
         self.actors[to].observations[j].household=reported;
+        self.actors[to].observations[j].goods_rev=None;
+        self.actors[to].observations[j].merge_household();
+    }
+
+    fn observed_goods(&self,id:crate::index::Who<'_>)->(Vec<Stored>,Vec<(Good,i128)>){
+        let a=&self.actors[id];
+        // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
+        let mut stored:Vec<Stored>=Vec::new();
+        for (_,l) in self.ledger.within(&id,&a.site).filter(|(_,l)|l.place.is_some()&&l.good.is_some()){
+            if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
+                row.balance+=l.qty;
+            }else{
+                stored.push(Stored{good:l.good,resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable});
+            }
+        }
+        stored.sort_by(|a,b|(&a.resource,&a.purpose).cmp(&(&b.resource,&b.purpose)));
+        let household=if a.home.as_ref()==Some(&a.site){
+            a.body.household.iter().flat_map(|holder|self.ledger.within(holder,&a.site))
+                .filter(|(_,l)|l.place.is_some()&&l.spendable)
+                .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
+        }else{Vec::new()};
+        (stored,household)
     }
 
     pub(crate) fn observe_goods(&mut self,c:&County,id:impl Whom,arrived:bool){
@@ -147,26 +169,22 @@ impl Game{
         let i=id.i();
         let a=&self.actors[i];
         let site=a.location;
-        // holdingsKnown 在记忆中把同资源、同用途的各批合为一行。脚下现见仍逐批显示。
-        let mut stored:Vec<Stored>=Vec::new();
-        for (_,l) in self.ledger.within(&id,&a.site).filter(|(_,l)|l.place.is_some()&&l.good.is_some()){
-            if let Some(row)=stored.iter_mut().find(|x|x.resource==l.resource&&x.purpose==l.purpose){
-                row.balance+=l.qty;
-            }else{
-                stored.push(Stored{resource:l.resource.clone(),purpose:l.purpose.clone(),balance:l.qty,spendable:l.spendable});
-            }
+        let rev=(self.ledger.site_goods_revision(site),a.home.as_ref()==Some(&a.site));
+        let found=a.observations.binary_search_by_key(&site,|o|o.site);
+        let cached=found.is_ok_and(|k|a.observations[k].goods_rev==Some(rev));
+        #[cfg(test)]
+        if cached{
+            let (stored,household)=self.observed_goods(id);
+            let old=&a.observations[found.unwrap()];
+            assert_eq!(old.stored,stored,"stale stored goods cache");
+            assert_eq!(old.household,household,"stale household goods cache");
         }
-        stored.sort_by(|a,b|(&a.resource,&a.purpose).cmp(&(&b.resource,&b.purpose)));
+        let rebuilt=(!cached).then(||self.observed_goods(id));
         let seen=crate::memory::Trace{minute:self.minute,repeats:0};
-        let household=if a.home.as_ref()==Some(&a.site){
-            a.body.household.iter().flat_map(|holder|self.ledger.within(holder,&a.site))
-                .filter(|(_,l)|l.place.is_some()&&l.spendable)
-                .filter_map(|(_,l)|Some((l.good?,l.qty))).collect()
-        }else{Vec::new()};
         let actor=&mut self.actors[i];
         let observations=&mut actor.observations;
         let personal=self.seats.contains(id.name());
-        match observations.binary_search_by_key(&site,|o|o.site){
+        match found{
             Ok(k)=>{
                 let old=&mut observations[k];
                 // 交还居民控制后，既有见闻仍随观察更新，不能把新时间挂在旧序号上。
@@ -177,14 +195,16 @@ impl Game{
                 trace.revisit(&c.parameters,self.minute);
                 old.encounters=trace.repeats;
                 old.minute=trace.minute;
-                if old.stored!=stored||!old.goods_seen.fresh(&c.parameters,self.minute){
+                if rebuilt.as_ref().is_some_and(|(stored,_)|old.stored!=*stored)||!old.goods_seen.fresh(&c.parameters,self.minute){
                     old.goods_seen=seen;
                 }else if arrived{old.goods_seen.revisit(&c.parameters,self.minute);}
-                old.stored=stored;
-                old.household=household;
+                if let Some((stored,household))=rebuilt{old.stored=stored;old.household=household;old.merge_household();}
+                old.goods_rev=Some(rev);
             }
-            Err(k)=>observations.insert(k,Observation{site,minute:self.minute,encounters:0,goods_seen:seen,stored,household,
-                opening:None,sequence:personal.then(||actor.recall.serial.stamp(self.minute).sequence)})
+            Err(k)=>{let (stored,household)=rebuilt.expect("new goods observation");
+                let mut merged_household=household.clone();crate::memory::merge(&mut merged_household);
+                observations.insert(k,Observation{merged_household,goods_rev:Some(rev),site,minute:self.minute,encounters:0,goods_seen:seen,stored,household,
+                opening:None,sequence:personal.then(||actor.recall.serial.stamp(self.minute).sequence)})}
         }
     }
 
