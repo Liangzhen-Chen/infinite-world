@@ -109,7 +109,8 @@ impl Session {
                 }
                 out
             }
-            Err(_) if method=="snapshot" && !self.game.panicked && self.game.halt.is_none()=>
+            // 只读快照失败（panic 或回复校验不过）不碰世界，保留存档自救；写操作仍走下方隔离。
+            Err(_)|Ok(Err((-32603,_))) if method=="snapshot" && !self.game.panicked && self.game.halt.is_none()=>
                 Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
             _=>{
                 // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
@@ -194,9 +195,11 @@ impl Session {
         };
         if !valid(&self.d.wire, "reply-result-v1", &result) {
             eprintln!("wire-v1 reply validation failed for {method} at minute {}",self.game.minute);
-            for (key,v) in result.as_object().unwrap(){
-                let piece=json!({"result":result["result"],(key):v});
-                if !valid(&self.d.wire, "reply-result-v1",&piece){eprintln!("invalid field {key}");}
+            if let Some(obj)=result.as_object(){
+                for (key,v) in obj{
+                    let piece=json!({"result":result["result"],(key):v});
+                    if !valid(&self.d.wire, "reply-result-v1",&piece){eprintln!("invalid field {key}");}
+                }
             }
             return Err((-32603, "Invalid reply"));
         }

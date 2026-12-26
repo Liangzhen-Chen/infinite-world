@@ -162,6 +162,87 @@ fn rules_digest_covers_rule_sources(){
     assert_eq!(now,rules_digest_from(env!("CARGO_PKG_VERSION"),CANONICAL,RULE_SOURCES));
 }
 
+// 扫描 src 目录：每个 .rs 恰好归入规则表、豁免表或仅 #[cfg(test)] 挂载的测试文件之一。
+// 新增生产源码忘了登记、登记了不存在或测试文件、两表重复或交叉，都在这里红并列出路径。
+#[test]
+fn rule_sources_cover_every_production_source(){
+    use std::{collections::BTreeSet,path::Path};
+    let src=Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    fn walk(dir:&Path,root:&Path,out:&mut BTreeSet<String>){
+        for entry in std::fs::read_dir(dir).unwrap(){
+            let path=entry.unwrap().path();
+            if path.is_dir(){walk(&path,root,out);}
+            else if path.extension().is_some_and(|e|e=="rs"){
+                out.insert(path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\',"/"));
+            }
+        }
+    }
+    // 声明行及其上方连续属性行里是否有 #[cfg(test)]。找不到声明返回 None。
+    fn gated(text:&str,name:&str)->Option<bool>{
+        let lines:Vec<&str>=text.lines().collect();
+        let at=lines.iter().position(|line|{
+            let mut rest=line.trim_start();
+            while let Some(attr)=rest.strip_prefix("#[").and_then(|r|r.split_once(']')){rest=attr.1.trim_start();}
+            let rest=rest.strip_prefix("pub(crate) ").or_else(||rest.strip_prefix("pub(super) "))
+                .or_else(||rest.strip_prefix("pub ")).unwrap_or(rest);
+            rest.strip_prefix("mod ").and_then(|r|r.trim_start().strip_prefix(name))
+                .is_some_and(|r|matches!(r.trim_start().chars().next(),Some(';'|'{')))
+        })?;
+        let mut i=at;
+        loop{
+            if lines[i].contains("#[cfg(test)]"){return Some(true);}
+            if i==0||!lines[i-1].trim_start().starts_with("#["){return Some(false);}
+            i-=1;
+        }
+    }
+    // 从 lib.rs 沿模块路径逐级找声明；内联模块（mod x {...}）留在同一文件里继续找。
+    let test_only=|file:&str|->Option<bool>{
+        if file=="lib.rs"||file=="main.rs"{return Some(false);}
+        let mut parts:Vec<&str>=file.trim_end_matches(".rs").split('/').collect();
+        if parts.last()==Some(&"mod"){parts.pop();}
+        let mut current=src.join("lib.rs");
+        let mut prefix=src.clone();
+        for name in parts{
+            if gated(&std::fs::read_to_string(&current).unwrap(),name)?{return Some(true);}
+            prefix=prefix.join(name);
+            if prefix.with_extension("rs").is_file(){current=prefix.with_extension("rs");}
+            else if prefix.join("mod.rs").is_file(){current=prefix.join("mod.rs");}
+        }
+        Some(false)
+    };
+    let mut files=BTreeSet::new();
+    walk(&src,&src,&mut files);
+    let rules:Vec<&str>=RULE_SOURCES.iter().map(|(name,_)|*name).collect();
+    let exempt:Vec<&str>=EXEMPT_NON_RULE_SOURCES.iter().map(|(name,_)|*name).collect();
+    let mut problems=vec![];
+    let mut seen=BTreeSet::new();
+    for name in rules.iter().chain(&exempt){
+        if !seen.insert(*name){problems.push(format!("listed twice: {name}"));}
+        if !files.contains(*name){problems.push(format!("listed but missing: {name}"));}
+    }
+    for (name,bytes) in RULE_SOURCES{
+        if std::fs::read(src.join(name)).ok().as_deref()!=Some(*bytes){problems.push(format!("label does not match included bytes: {name}"));}
+    }
+    for (name,why) in EXEMPT_NON_RULE_SOURCES{
+        if why.trim().is_empty(){problems.push(format!("exempt without reason: {name}"));}
+    }
+    for file in &files{
+        match test_only(file){
+            None=>problems.push(format!("module declaration not found: {file}")),
+            Some(true) if seen.contains(file.as_str())=>problems.push(format!("test-only file listed: {file}")),
+            Some(false) if !seen.contains(file.as_str())=>problems.push(format!("unregistered production source: {file}")),
+            _=>{}
+        }
+    }
+    assert!(problems.is_empty(),"RULE_SOURCES / EXEMPT_NON_RULE_SOURCES out of date:\n{}",problems.join("\n"));
+    // 抽查分类器本身：测试文件认得出，生产文件不误判。
+    assert_eq!(test_only("save/tests.rs"),Some(true));
+    assert_eq!(test_only("day0/tests/seeds.rs"),Some(true));
+    assert_eq!(test_only("game/caravan.rs"),Some(false));
+    assert_eq!(test_only("mind/exchange/ordered_022.rs"),Some(false));
+    assert_eq!(test_only("save/nonexistent.rs"),None);
+}
+
 // 换行写法不改摘要；任一源码改一个字节、换名、换版本或规范编号都改摘要。
 #[test]
 fn rules_digest_ignores_line_endings_but_not_content(){
