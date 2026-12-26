@@ -351,7 +351,7 @@ export function formatRefusal(labels, reply, view, targets = {}) {
 /** 仅显示玩家视图给出的成交后负重，不在网页上重算物重或行动能力。 */
 export function formatTradeLoad(afterTrade) {
   if (!afterTrade) return '';
-  const text = afterTrade.speed <= 0 ? zh.tradeLoad.stopped : afterTrade.loadRatio > 1 ? zh.tradeLoad.overloaded : '';
+  const text = afterTrade.speedFactor <= 0 ? zh.tradeLoad.stopped : afterTrade.loadRatio > 1 ? zh.tradeLoad.overloaded : '';
   return text ? fillCopy(text, {percent: Math.round(afterTrade.loadRatio * 100)}) : '';
 }
 

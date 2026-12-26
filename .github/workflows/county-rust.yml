@@ -201,11 +201,25 @@ jobs:
           node-version: '24'
       - name: 构建同版 Windows 宿主与开局
         working-directory: engine-rs
+        env:
+          RUSTFLAGS: '-C target-feature=+crt-static'
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           target/release/county.exe --day0 ../world target/day0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: 确认 Windows 宿主不依赖外装 VC++ 运行库
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -LiteralPath "$vs/VC/Tools/MSVC" -Filter dumpbin.exe -Recurse |
+            Where-Object FullName -Match 'Hostx64[\\/]x64[\\/]dumpbin.exe$' | Select-Object -First 1
+          if (-not $dumpbin) { throw '无法找到 dumpbin 核对运行库依赖' }
+          $imports = & $dumpbin.FullName /DEPENDENTS engine-rs/target/release/county.exe
+          if ($LASTEXITCODE -ne 0) { throw '无法读取 Windows 宿主导入表' }
+          $imports
+          if ($imports -match '(?i)\b(?:vcruntime|msvcp|concrt)\d[^\s]*\.dll\b') { throw 'Windows 宿主仍依赖外装 VC++ 运行库' }
       - name: 打包可直接解压试玩的文件
         shell: pwsh
         run: |
@@ -222,19 +236,47 @@ jobs:
           Copy-Item -LiteralPath docs/Windows试玩说明.md -Destination "$bundle/试玩说明.md"
           Set-Content -LiteralPath "$bundle/build.txt" -Value $env:GITHUB_SHA -Encoding utf8
           "BUNDLE=$bundle" >> $env:GITHUB_ENV
-      - name: 从带空格与中文的路径启动试玩入口并核验网页
+      - name: 从中文空格方括号路径运行 cmd 并验证仅结束启动器后零残留及重启
         shell: pwsh
         run: |
-          $testRoot = Join-Path $env:RUNNER_TEMP '中文试玩 空格路径'
+          $testRoot = Join-Path $env:RUNNER_TEMP '测试 试玩 [1]'
           Copy-Item -LiteralPath $env:BUNDLE -Destination $testRoot -Recurse
-          $launcher = Join-Path $testRoot 'tools/host/start-play.ps1'
-          $launcherProcess = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -NoBrowser" -WindowStyle Hidden -PassThru
-          try {
+          $launcher = Join-Path $testRoot 'start-play.cmd'
+          $log = Join-Path $testRoot 'saves/startup.log'
+          [IO.Directory]::CreateDirectory((Split-Path $log)) | Out-Null
+          function Start-Trial {
+            $info = [Diagnostics.ProcessStartInfo]::new()
+            $info.FileName = $env:ComSpec
+            $info.Arguments = '/d /s /c ""' + $launcher + '" -NoBrowser"'
+            $info.WorkingDirectory = $testRoot
+            $info.UseShellExecute = $false
+            $info.CreateNoWindow = $true
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            return [Diagnostics.Process]::Start($info)
+          }
+          function Get-TrialLauncher($command) {
+            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            do {
+              $child = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($command.Id)" |
+                Where-Object { $_.Name -eq 'powershell.exe' -and $_.CommandLine.Contains('start-play.ps1') } | Select-Object -First 1
+              if ($child) { return [Diagnostics.Process]::GetProcessById($child.ProcessId) }
+              if ($command.HasExited) { throw "cmd 提前退出：$($command.StandardOutput.ReadToEnd()) $($command.StandardError.ReadToEnd())" }
+              Start-Sleep -Milliseconds 100
+            } until ([DateTime]::UtcNow -ge $deadline)
+            throw 'cmd 未启动 PowerShell 启动器'
+          }
+          function Get-TrialChildren {
+            $node = Join-Path $testRoot 'runtime/node.exe'
+            $county = Join-Path $testRoot 'engine-rs/target/release/county.exe'
+            return @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe' OR Name = 'county.exe'" |
+              Where-Object { $_.ExecutablePath -eq $node -or $_.ExecutablePath -eq $county })
+          }
+          function Confirm-TrialPage($command) {
             $deadline = [DateTime]::UtcNow.AddSeconds(100)
             $ready = $null
             do {
-              if ($launcherProcess.HasExited) { throw '试玩启动程序提前退出' }
-              $log = Join-Path $testRoot 'saves/startup.log'
+              if ($command.HasExited) { throw "试玩启动程序提前退出：$($command.StandardOutput.ReadToEnd()) $($command.StandardError.ReadToEnd())" }
               if (Test-Path -LiteralPath $log) {
                 $line = Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -First 1
                 if ($line) { $ready = ($line | ConvertFrom-Json).ready }
@@ -247,10 +289,51 @@ jobs:
             $menu = [Uri]::new([Uri]$ready, '../menu')
             $view = Invoke-RestMethod -Uri $menu -Method Post -ContentType 'application/json' -Body '{"payload":"ui","command":"view"}'
             if ($view.result -ne 'ok' -or -not $view.menu) { throw '试玩菜单未正确返回' }
-            $again = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$launcher`" -NoBrowser" -WindowStyle Hidden -Wait -PassThru
-            if ($again.ExitCode -eq 0) { throw '重复启动没有被拒绝' }
+            Write-Host "首页与真实菜单正常：$ready"
+          }
+          $command = $null
+          $launcherProcess = $null
+          $again = $null
+          try {
+            [IO.File]::WriteAllText($log, '')
+            $command = Start-Trial
+            $launcherProcess = Get-TrialLauncher $command
+            Confirm-TrialPage $command
+            $children = @(Get-TrialChildren)
+            if (@($children | Where-Object Name -EQ 'node.exe').Count -ne 1 -or
+                @($children | Where-Object Name -EQ 'county.exe').Count -ne 1) { throw '未找到唯一一组包内 Node 和 Rust 进程' }
+            $children | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath | Format-Table -AutoSize
+            $again = Start-Trial
+            if (-not $again.WaitForExit(15000)) { throw '重复启动未及时退出' }
+            $refusal = $again.StandardOutput.ReadToEnd()
+            if ($again.ExitCode -eq 0 -or $refusal -notmatch '游戏已经在另一个启动窗口里运行了') { throw "重复启动没有按锁冲突被拒绝：$refusal" }
+            Write-Host '同一存档目录的重复启动已拒绝'
+            # Kill only PowerShell, without /T or any descendant cleanup before assertions.
+            $launcherProcess.Kill()
+            if (-not $launcherProcess.WaitForExit(10000)) { throw '启动器未退出' }
+            $deadline = [DateTime]::UtcNow.AddSeconds(8)
+            do {
+              $remaining = @(Get-TrialChildren)
+              if ($remaining.Count -eq 0) { break }
+              Start-Sleep -Milliseconds 200
+            } until ([DateTime]::UtcNow -ge $deadline)
+            if ($remaining.Count -ne 0) { throw "只结束启动器后仍有残留：$($remaining | ConvertTo-Json -Compress)" }
+            if (-not $command.WaitForExit(10000)) { throw 'cmd 未随启动器退出' }
+            Write-Host '只结束启动器后，包内 node.exe 与 county.exe 均已退出，无残留'
+            [IO.File]::WriteAllText($log, '')
+            $command = Start-Trial
+            $launcherProcess = Get-TrialLauncher $command
+            Confirm-TrialPage $command
+            Write-Host '锁已释放，同一 cmd 入口重新启动成功'
           } finally {
-            taskkill.exe /PID $launcherProcess.Id /T /F
+            if ($launcherProcess -and -not $launcherProcess.HasExited) {
+              $launcherProcess.Kill()
+              [void]$launcherProcess.WaitForExit(10000)
+            }
+            if ($again -and -not $again.HasExited) { $again.Kill() }
+            if ($command -and -not $command.HasExited) { $command.Kill() }
+            # Failure cleanup happens only after the zero-residue assertion.
+            Get-TrialChildren | ForEach-Object { Stop-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
           }
       - name: 压缩试玩包
         shell: pwsh
