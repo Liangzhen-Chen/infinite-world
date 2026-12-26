@@ -50,6 +50,7 @@ fn visit(c:&County,g:&mut Game,id:&str,place:&str){
         let (_,landing)=c.walk(a.site(),a.pos(),place,g.minute,a.body.speed).unwrap();
         g.land(c,id,place.to_owned(),landing,None);
     }
+    g.meet(c,id);
     g.public_facts(c,id,true);
 }
 
