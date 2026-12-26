@@ -3,7 +3,7 @@ const words=copy.screen;
 
 // The native controls remain the one source of drafts, cascade choices and
 // submission. Buttons expose those exact options without a dropdown.
-export function actionCards({main,node,button,surfaces,viewport,name,trace,getView}){
+export function actionCards({main,node,button,surfaces,viewport,name,trace,getView,reselect}){
   let editing;
   const formFor=a=>Array.from(main.querySelectorAll('.order form')).find(f=>f.dataset.action===a.actionId);
   const labelFor=(form,slot)=>Array.from(form.querySelectorAll('select')).find(el=>el.dataset.code===slot);
@@ -31,7 +31,7 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
     if(!form)return;
     const box=form.parentElement;
     surfaces.open(box,'edit',null,()=>{editing=null;});
-    editing={action:a.actionId,slots,seq:getView().stateSeq};
+    editing={action:a.actionId,slots,view:getView()};
     form.querySelector('.picker')?.remove();
     form.querySelector('.close')?.remove();
     form.querySelector('.refusal')?.remove();
@@ -66,7 +66,8 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
       const search=node('input','');
       search.type='search';search.placeholder=words.choose;
       const fill=()=>{
-        const choices=Array.from(input.options).filter(o=>!o.disabled&&o.textContent.includes(search.value.trim()));
+        const query=search.value.trim().toLowerCase();
+        const choices=Array.from(input.options).filter(o=>!o.disabled&&o.textContent.toLowerCase().includes(query));
         list.replaceChildren(...choices.map(o=>{
           const b=button(o.textContent,()=>{
             if(o.disabled||!form.isConnected)return;
@@ -100,21 +101,44 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
   function links(kind,key=null){
     return getView().menu.flatMap(a=>(a.bindings??[]).filter(b=>b.target.kind===kind&&b.target.key===key).map(link=>({a,link})));
   }
-  function refresh(error){
+  // Indices belong to one projection. A refusal itself advances the input
+  // sequence, so compare the visible lot and the whole binding on both sides.
+  function identity(view,a,{target,slots}){
+    let subject=target.key;
+    if(target.kind==='carried')subject=view.self.carried[target.key];
+    if(target.kind==='ground')subject=view.scene.goods[target.key];
+    if(target.kind==='source')subject=view.scene.sources[target.key];
+    const selection=Object.entries(slots).map(([key,i])=>{
+      const {carriedIndex,...facts}=a.notes?.[key]?.[i]??{};
+      return [key,a.slots[key][i],facts];
+    });
+    return JSON.stringify([view.here?.place,target.kind,subject,selection]);
+  }
+  function currentBinding(a,view){
+    const old=editing.view.menu.find(row=>row.actionId===editing.action);
+    const link=old.bindings?.find(b=>b.slots===editing.slots);
+    if(!link)return;
+    const key=identity(editing.view,old,link);
+    if(old.bindings.filter(b=>identity(editing.view,old,b)===key).length!==1)return;
+    const matching=a.bindings?.filter(b=>identity(view,a,b)===key);
+    if(matching?.length===1)return matching[0].slots;
+  }
+  function refresh(error,reply){
     const view=getView();
     if(!view.self||view.self.reshape){
       const first=view.menu[0];
-      if(first)edit(first);
+      if(first)edit(first,{},error);
       return;
     }
     if(!editing)return;
     const a=view.menu.find(m=>m.actionId===editing.action);
-    // No numeric slot or target reference survives a different snapshot.
-    if(!a)return surfaces.close();
-    if(editing.seq===view.stateSeq||!Object.keys(editing.slots).length)return edit(a,editing.slots,error);
-    // A resource name can outlive its owner or lot. Never substitute a
-    // same-named item from the new menu for the rejected selection.
-    surfaces.close();
+    if(a&&(editing.view.stateSeq===view.stateSeq||!Object.keys(editing.slots).length))return edit(a,editing.slots,error);
+    if(!error)return surfaces.close();
+    if(a&&reply?.stateSeq===view.stateSeq&&reply.code!=='E-ACT-STALE'&&!reply.advancedMinutes){
+      const slots=currentBinding(a,view);
+      if(slots)return edit(a,slots,error);
+    }
+    reselect(error);
   }
   function quick(a){
     if(a.op==='time'||a.op==='sleep'||a.resumable)prepare(a)?.requestSubmit();

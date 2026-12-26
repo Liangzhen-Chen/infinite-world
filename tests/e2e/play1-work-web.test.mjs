@@ -1,4 +1,4 @@
-import { prepare, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, receiptHistory, inspectPanel } from '../../engine-rs/offline/point-click.mjs';
 // 做工练艺 v1 网页端到端：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock。操作全经页面卡片：开局 → 拿起存放的燕麦 → 走到设施固定配着工具的地方 → 做工 → 身上与技能变化；再做一次缺料，记录栏说明原因。
 // 地点、配方、物品一律从世界数据与 view 回复里挑，期望件数取配方行。
 import { test } from 'node:test';
@@ -101,6 +101,7 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   const skill = (/** @type {any} */ v) => v.self.skills.find((/** @type {any} */ s) => s.skill === RECIPE.skill)?.base ?? 0;
   assert.ok(skill(after) > skill(before), '做工长技能');
   const carriedDef = LAYOUT.blocks.flatMap((/** @type {any} */ b) => b.tables ?? []).find((/** @type {any} */ x) => x.path === 'self.carried');
+  await inspectPanel(page,'self');
   assert.equal(await page.locator(`ul[data-code="${carriedDef.token}"] li[data-code="${OUT_RES}"]`).count(), 1, '身上表里看得到产物');
 
   // 收口四（李白 12-13 批）：料用完了，做工不进可执行菜单；画面上「此刻做不了」灰显这一条、写明缺料，没有可点的卡片（原先是点了才在记录栏说缺料）。

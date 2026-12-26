@@ -102,6 +102,7 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
   const before = tired();
   await page.locator('.meter.sleepy').click();
   await page.locator('[data-remedy="sleep"]').click();
+  await page.locator('.toast:visible .feedback[data-result="ok"]').waitFor();
   await page.waitForFunction(() => document.querySelector('.feedback')?.getAttribute('data-result') !== null && document.body.dataset.state === '');
   v = await show();
   assert.deepEqual(acts.map(a => a.act), [sleep.act]);
@@ -126,6 +127,7 @@ test('一键存入逐批用新序号放下，画面过期即停手且不再动�
   await confirm.click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(acts.length, 1);
+  await page.locator('.toast:visible[data-kind="bad"] .notice').waitFor();
   v = await show();
   assert.deepEqual(goods(v), first);
   // 画面已随拒收刷新，再来一次全部放下。

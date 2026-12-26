@@ -9,9 +9,29 @@ fn projected(s:&mut Session,id:&str)->Value{
     for row in plain["menu"].as_array_mut().unwrap(){
         let links=row.as_object_mut().unwrap().remove("bindings").unwrap();
         assert!(!links.as_array().unwrap().is_empty(),"{row}");
-        for link in links.as_array().unwrap(){
+        let links=links.as_array().unwrap();
+        for (n,link) in links.iter().enumerate(){
+            assert!(!links[..n].contains(link),"duplicate {link}");
             for (slot,index) in link["slots"].as_object().unwrap(){
                 assert!(row["slots"][slot][index.as_u64().unwrap() as usize].is_string());
+            }
+        }
+        if matches!(row["op"].as_str(),Some("ingest"|"stow"|"offer.post")){
+            let goods=row["slots"]["goods"].as_array().unwrap();
+            assert_eq!(links.len(),goods.len());
+            for (i,item) in goods.iter().enumerate(){
+                let link=links.iter().find(|b|b["slots"]["goods"]==i).unwrap();
+                let target=&link["target"];
+                let index=target["key"].as_u64().unwrap() as usize;
+                let note=&row["notes"]["goods"][i];
+                if note["carried"]==true{
+                    assert_eq!(target["kind"],"carried");
+                    assert_eq!(target["key"],note["carriedIndex"]);
+                    assert_eq!(&screen["self"]["carried"][index]["resource"],item);
+                }else{
+                    assert_eq!(target["kind"],"ground");
+                    assert_eq!(&screen["scene"]["goods"][index]["resource"],item);
+                }
             }
         }
     }
@@ -79,4 +99,12 @@ fn workshop_uses_the_actual_fixed_tool_in_the_recipe(){
         let i=b["slots"]["recipe"].as_u64().unwrap() as usize;
         craft["slots"]["recipe"][i]==recipe&&b["target"]["kind"]=="tool"&&b["target"]["key"]==expected.as_str()
     }));
+    // Every tool group in this real order is supplied by the station.
+    // A competing portable item must not also advertise this recipe.
+    for b in craft["bindings"].as_array().unwrap(){
+        let i=b["slots"]["recipe"].as_u64().unwrap() as usize;
+        if craft["slots"]["recipe"][i]!=recipe{continue;}
+        assert_eq!(b["target"]["kind"],"tool");
+        assert!(s.data.places[station].tools.iter().any(|tool|b["target"]["key"]==tool.as_str()));
+    }
 }

@@ -1,5 +1,5 @@
 import {panels,windows} from './window-matrix.mjs';
-import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
+import { prepare, panel, reveal, saveControl, desktopBounds, inspectPanel } from './point-click.mjs';
 // 云端首次上手验收：真实宿主与 Chrome，所有改变世界的操作都由页面控件提交。
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -134,10 +134,10 @@ try{
   assert.deepEqual(identity(),born);
   check('panel-cycles-cancel-and-resize');
   await save('save',1);
-  const put=row('stow','put'),goods=put.slots.goods.findIndex(id=>!c.items[id].medium);
-  assert.ok(goods>=0);
-  const resource=put.slots.goods[goods],initialBalance=balance(resource);
-  await play(put,{goods},{qty:1});
+  const put=row('stow','put'),placed=put.slots.goods.findIndex(id=>!c.items[id].medium);
+  assert.ok(placed>=0);
+  const resource=put.slots.goods[placed],initialBalance=balance(resource);
+  await play(put,{goods:placed},{qty:1});
   assert.equal(balance(resource),initialBalance-1);
   await windows({page,shot,save,kind:'pick',run:async capture=>{
     const pick=row('stow','pick');
@@ -202,6 +202,15 @@ try{
   }
 
   await walk(plan.water);await page.keyboard.press('Escape');await page.locator('.inspect').click();await shot('09-water-source');
+  const atWater=identity();
+  await save('save',2);
+  const direct=row('ingest.stock');
+  const sip=await play(direct,{point:plan.water,stock:plan.draw.stock},{qty:direct.numbers.qty.min});
+  assert.equal(sip.result,'ok');
+  assert.deepEqual(v.self.carried,atWater.self.carried);
+  await save('load',2);
+  assert.deepEqual(identity(),atWater);
+  check('drink-directly-from-source');
   const take=row('take'),stock=take.slots.stock.indexOf(plan.draw.stock),method=take.cascade.method.allow[stock][0];
   const beforeWater=balance(plan.draw.product);
   await play(take,{point:take.slots.point.indexOf(plan.water),stock,method},{minutes:take.suggest.minutes.values[stock][method]});
@@ -260,8 +269,9 @@ try{
   assert.equal(heavy.makerCannot,undefined,'普通玩家仍允许约定超重交割，提示不能冒充拒收');
   await page.keyboard.press('Escape');await page.locator('.inspect').click();
   const warning=copy.tradeLoad.stopped.replace('{percent}',String(Math.round(heavy.afterTrade.loadRatio*100)));
-  assert.ok((await page.locator('.facts').textContent()).includes(warning));
-  assert.ok((await page.locator('#uitok_blk_offers').textContent()).includes(warning));
+  assert.ok((await page.locator('.facts:visible').innerText()).includes(warning));
+  const offersPanel=await inspectPanel(page,'offers');
+  assert.ok((await offersPanel.innerText()).includes(warning));
   await shot('11-overload-before-exchange');check('overload-prompt',{offer:heavy});
   const cancel=row('offer.cancel');await play(cancel,{offer:cancel.slots.offer.indexOf(heavy.id)});
   const post=row('offer.post');assert.ok(post);

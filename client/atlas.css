@@ -2,7 +2,7 @@
    clicks, except for the dock and the dismiss control on a notice. */
 .visual{--u:1;--pad:calc(12px * var(--u));--bottom:calc(78px * var(--u));--pine:#17302f;--gold:#dfbe81;--ivory:#f6edda;--wine:#8f3925;--ink:#382d20;--paper:#fbf0d9;--accent:#794123;--muted:#766448;height:100dvh;overflow:hidden;background:radial-gradient(ellipse at top,#506553,#112a29);color:var(--ink);font:calc(16px * var(--u))/1.45 "IF Body",serif;font-variant-numeric:tabular-nums}
 .visual *{box-sizing:border-box}
-.visual [hidden],.visual dialog:not([open]),.visual .block:not(.reading,.shortcuts,#uitok_blk_menu),.visual header,.visual .hint,.visual .trace-missing{display:none!important}
+.visual [hidden],.visual dialog:not([open]),.visual .block:not(.reading,.shortcuts,#uitok_blk_menu),.visual header,.visual .trace-missing{display:none!important}
 .visual .toast .notice{color:inherit;margin:0}
 .visual[data-log-failed] .trace-missing{display:block!important;color:var(--wine)}
 .visual main,.visual .col,.visual #uitok_blk_menu,.visual #uitok_blk_menu>.body{display:contents}
@@ -119,7 +119,8 @@
 .journey progress{width:100%;accent-color:#88522e}
 .visual .toast{position:fixed;top:var(--pad);left:50%;transform:translateX(-50%);max-width:min(44vw,38em);color:var(--ivory);background:#18312df2;border-radius:8px;padding:.6em 2.5em .6em 1em;pointer-events:none;z-index:12}
 .visual .toast .close{pointer-events:auto;top:0;color:inherit}
-.visual .toast[data-kind=bad],.visual .toast[data-kind=offline]{background:#862e20}
+.visual.inworld .toast{top:var(--below-status,var(--pad));overflow-wrap:anywhere}
+.visual .toast:not([data-kind=ok]){background:#862e20}
 .visual .feedback{display:none}
 .visual .toast .feedback{display:inline;position:static;background:none;color:inherit;padding:0;border:0}
 .visual .tiny{display:none}

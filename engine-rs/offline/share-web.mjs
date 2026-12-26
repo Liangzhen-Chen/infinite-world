@@ -1,4 +1,4 @@
-import {prepare,choose} from './point-click.mjs';
+import {prepare,choose,inspectPanel} from './point-click.mjs';
 // 用开局真实同户席位操作默认宿主，验证背包入口会回填物品并保留可选接收方。
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -40,6 +40,7 @@ try{
   const side=c.parameters.region/c.parameters.metre;
   const tile=c.terrain.find(t=>t.w===pos.w&&t.x<=pos.x&&pos.x<t.x+side&&t.y<=pos.y&&pos.y<t.y+side);
   const expected={cellClass:tile.class,elevationM:tile.z};
+  await inspectPanel(page,'now');
   assert.equal(v.now.calendar,null);
   assert.equal(v.now.dayPart,null);
   assert.ok(v.now.gaps.includes('calendar_from'));
@@ -66,8 +67,11 @@ try{
     .filter(p=>typeof p.wear==='number'&&pick.slots.goods.some((name,i)=>name===p.name&&pick.notes.goods[i].durability!==p.wear));
   assert.ok(pieces.length>=2);
   for(const {i,wear} of pieces){
+    await prepare(page,pick,{goods:i});
     const text=await card(pick).locator('select[data-code="goods"] option[value="'+i+'"]').textContent();
     assert.ok(text.endsWith(Math.round(wear*100)+'%'),text);
+    const title=card(pick).locator('h3:visible');
+    assert.ok((await title.innerText()).includes(text));
   }
   console.log('WEB-READINGS',v.now.calendar,v.now.dayPart,v.now.cellClass,v.now.elevationM,pieces);
   await prepare(page,pick,{goods:resource});
@@ -81,6 +85,7 @@ try{
   assert.equal(put.slots.to[Number(await to.inputValue())],seller);
   assert.ok(put.slots.to.includes(house)&&!put.slots.to.includes(outsider));
   await choose(page,form,'to',put.slots.to.indexOf(house));
+  assert.ok((await form.locator('[data-pick="to"]:visible').innerText()).includes(labels.uitok_share_home.label));
   assert.ok((await to.locator('option:checked').textContent()).includes(labels.uitok_share_home.label));
   const sent=await submit(put);
   assert.equal(sent.targets.to,house);

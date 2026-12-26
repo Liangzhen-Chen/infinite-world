@@ -104,7 +104,7 @@ try{
     if(!r.url().endsWith('/menu'))return;
     const request=r.request().postDataJSON(),reply=await r.json();
     if(request.payload==='ui')v=reply;
-    else actions.push({request,result:reply.result,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
+    else actions.push({request,result:reply.result,stopped:reply.stoppedByWatch,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
   });
   const initial=response('ui');
   await page.goto(ready);
@@ -143,6 +143,22 @@ try{
     assert.equal((await page.locator('.rail').boundingBox()).width,changed.width);
     await shot('02-drag');await page.keyboard.press('Escape');
   });
+  // Observe the same on-screen toast for every movement route. A long
+  // walk can submit multiple legs before the Playwright click returns.
+  const walking=row('walk').act;
+  const offset=actions.length;
+  const shown=await page.evaluateHandle(op=>{
+    const toast=document.querySelector('.toast'),received=[];
+    new MutationObserver(()=>{
+      if(toast.dataset.code!==op||toast.hidden)return;
+      const box=toast.getBoundingClientRect();
+      const visible=box.width>0&&box.height>0&&box.top>=0&&box.bottom<=innerHeight&&
+        box.left>=0&&box.right<=innerWidth&&getComputedStyle(toast).visibility==='visible';
+      const message=toast.querySelector('.notice').innerText.trim();
+      received.push(visible&&message?toast.dataset.kind:'missing');
+    }).observe(toast,{subtree:true,childList:true});
+    return received;
+  },walking);
   await tryPlay('maps',async()=>{
     await page.locator('.mini').click();await shot('03-town');
     await level('county');await waitFor(()=>v.spatial.county.backdrop);
@@ -183,6 +199,12 @@ try{
     assert.ok(held.minutes>=(smoke?1:2));
     await shot('05-corridor-held');
     assert.deepEqual(v.spatial.scene.pos,held.end,'motion after release');
+    await save('load',2);
+    assert.deepEqual(v.spatial.scene.pos,start.pos);
+    assert.equal(v.now.minute,start.minute);
+    const arrow=await act(()=>page.keyboard.press('ArrowRight'));
+    assert.ok(arrow.trail.length);
+    assert.ok(v.spatial.scene.pos.x>start.pos.x);
     await save('load',2);
     assert.deepEqual(v.spatial.scene.pos,start.pos);
     assert.equal(v.now.minute,start.minute);
@@ -355,6 +377,13 @@ try{
     note('arrival-terrain',v.spatial.settlement.tiles.filter(t=>t.cover.length).length,v.spatial.settlement.tiles.filter(t=>t.wet).length);
     assert.ok(v.scene.people.every(p=>!p.listings.some(id=>!v.offers.some(o=>o.id===id))));
   });
+  await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
+  const moves=actions.slice(offset).filter(a=>a.request.act===walking);
+  assert.ok(moves.some(a=>a.request.cell)&&moves.some(a=>a.request.targets?.place));
+  if(!smoke)assert.ok(moves.some(a=>a.request.stop)&&moves.some(a=>a.request.leg));
+  const receipts=await shown.jsonValue();
+  note('walk-receipts',{actions:moves.length,visible:receipts.length});
+  assert.deepEqual(receipts,moves.map(a=>a.result==='ok'&&!a.stopped?'ok':'bad'));
   assert.deepEqual(problems,[]);
   assert.deepEqual(errors,[]);
   note('desktop-pass',{smoke,commands:actions.length,errors,problems});

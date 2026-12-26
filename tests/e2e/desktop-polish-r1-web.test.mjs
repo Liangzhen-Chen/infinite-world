@@ -1,4 +1,4 @@
-import { desktopBounds, panel } from '../../engine-rs/offline/point-click.mjs';
+import { desktopBounds, panel, inspectPanel } from '../../engine-rs/offline/point-click.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
@@ -91,11 +91,13 @@ test('R1 真实词表与引擎不可达拒因，展开引导避开人物和地�
     const deadline=performance.now()+9000;
     const expected=labels.labelOf('atlas_unreachable').text;
     while(root.querySelector('.hint').textContent!==expected&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,20));
-    return {text:root.querySelector('.hint').textContent,response};
+    const line=root.querySelector('.hint');
+    return {text:line.textContent,visible:line.getBoundingClientRect().height>0,response};
   },{view,url,route});
   assert.equal(hints.response.result,'rejected');assert.equal(hints.response.code,'E-ACT-PRECONDITION');
   assert.equal(hints.response.facts?.reason,undefined);
   assert.equal(hints.text,labels.atlas_unreachable.label);
+  assert.ok(hints.visible);
   const current=await rpc.call('snapshot',{route:'menu',seat,body:{payload:'ui',command:'view'}});
   const walking=current.menu.find(a=>a.op==='walk');
   const origin=current.spatial.scene.pos;
@@ -114,6 +116,7 @@ test('R1 真实词表与引擎不可达拒因，展开引导避开人物和地�
   assert.equal(refusal.facts.busyCanStop,true);
   await page.goto(url+'/'+route.mount+'/');
   await page.waitForFunction(()=>document.body.dataset.state==='');
+  await inspectPanel(page,'unavailable');
   assert.match(await page.locator('#uitok_blk_unavailable').innerText(),/正在赶路.*预计.*结束.*赶路栏停下/s);
   const save=await rpc.call('act',{route:'menu',seat,body:{payload:'act',save:'save',saveSlot:1}});
   assert.equal(save.result,'ok');

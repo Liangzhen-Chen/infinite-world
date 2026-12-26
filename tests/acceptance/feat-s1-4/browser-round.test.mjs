@@ -8,7 +8,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright-core';
-import { panel } from '../../../engine-rs/offline/point-click.mjs';
+import { panel, inspectPanel } from '../../../engine-rs/offline/point-click.mjs';
 import { cpSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -219,6 +219,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     v = await view(menuUrl);
     assert.ok(v.self, '选完来历后 self 应非 null');
     const checkPanels = async () => {
+      await inspectPanel(page,'here');
       const hereCodes = (await pairsIn(page.locator(blockSel(hereB)).first())).map((p) => p[0]);
       const chain = v.here.chain;
       assert.ok(chain.length >= 1, '我在哪应有链');
@@ -226,6 +227,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
       for (const c of hereCodes) if (i < chain.length && c === chain[i]) i++;
       assert.equal(i, chain.length, `我在哪应按序含链上 ${chain.length} 个地点代号，实得 ${JSON.stringify(hereCodes)}`);
 
+      await inspectPanel(page,'self');
       const pairs = await pairsIn(page.locator(blockSel(selfB)).first());
       const codes = pairs.map((p) => p[0]);
       assert.ok(v.self.accounts.length + v.self.holdings.length >= 1, '身上应至少有一行');
@@ -247,6 +249,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
       for (const h of v.self.holdings) {
         assert.ok([h.kind, h.subject, h.template].some((x) => x != null && codes.includes(x)), `身上应有持有行 ${h.kind}`);
       }
+      await inspectPanel(page,'now');
       const nowPairs = await pairsIn(page.locator(blockSel(nowB)).first());
       assert.ok(nowPairs.some(([c, val]) => minCodes(nowB).includes(c) && val === String(v.now.minuteOfDay)), '此刻应显示当前日内分钟数');
     };
@@ -285,6 +288,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     }
     await eventually(checkPanels);
     await eventually(async () => {
+      await inspectPanel(page,'now');
       const np = await pairsIn(page.locator(blockSel(nowB)).first());
       assert.ok(np.some(([c, val]) => minCodes(nowB).includes(c) && val === String(v.now.minuteOfDay)), '页面此刻的分钟数应与回复一致');
     });
@@ -321,6 +325,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     const loadedNow = (await view(menuUrl)).now;
     assert.equal(loadedNow.minute, savedNow.minute, '读档后此刻应回到存档时刻');
     await eventually(async () => {
+      await inspectPanel(page,'now');
       const np = await pairsIn(page.locator(blockSel(nowB)).first());
       assert.ok(np.some(([c, val]) => minCodes(nowB).includes(c) && val === String(savedNow.minuteOfDay)), '读档后页面此刻应回到存档时的分钟数');
     });

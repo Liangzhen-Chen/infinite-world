@@ -303,7 +303,7 @@ export async function mount(caps) {
 
   /** 显示当前回执和本页操作记录。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply, targets = {}) => {
-    if (reply.result === 'rejected' && chronicle) reply = { ...reply, refusalText: chronicle.formatRefusal(labels, reply, displayView, targets) };
+    if (reply.result === 'rejected' && chronicle) reply.refusalText = chronicle.formatRefusal(labels, reply, displayView, targets);
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
     feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
     feedback.replaceChildren(...outcome({ op, ...reply }));
@@ -874,10 +874,13 @@ export async function mount(caps) {
 
   function mountDesktop() {
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,show:()=>exclusive(refresh),
-        saveInfo:async()=>{
-          const raw=await net.post(layout.routes.menu,{payload:'ui',command:'view',panel:'save'});
-          return json(raw).saveInfo;
-        },
+        saveInfo:()=>exclusive(async()=>{
+          const raw=await send('menu',{payload:'ui',command:'view',panel:'save',bindings:true});
+          if(!raw)return null;
+          const summary=json(raw);
+          if(summary.result!==RESULT_OK){record(layout.title,summary);return null;}
+          return summary.saveInfo;
+        }),
         perform: async (a,params) => {
           if(params.stop&&inFlight){
             if(pendingStop)return null;

@@ -17,6 +17,17 @@ export async function panel(page,key){
   if(await button.getAttribute('aria-pressed')!=='true')await button.click();
 }
 
+export async function inspectPanel(page,key){
+  const block=page.locator('#uitok_blk_'+key);
+  if(!await block.isVisible()){
+    await page.keyboard.press('Escape');
+    await page.locator(['here','scene','offers'].includes(key)?'.pins .inspect':'.where').click();
+    await (await reveal(page,page.locator('[data-info="'+key+'"]:visible'))).click();
+  }
+  await block.waitFor();
+  return block;
+}
+
 // Start on a fresh page. Each observation first checks the live toast,
 // then visits the notebook and remembers the actual newest DOM node.
 export function receiptHistory(page,rows){
@@ -96,7 +107,7 @@ export async function prepare(page,a,choices={},numbers={}){
   if(kind!=='opening'&&kind!=='reshape'){
     await page.keyboard.press('Escape');
     if(kind==='time')await panel(page,'time');
-    else if(kind==='place')await page.locator('[data-module="map"]').click();
+    else if(kind==='place')await panel(page,'map');
     else if(kind==='carried')await panel(page,'pack');
     else if(kind==='self')await page.locator('.pin.self').click();
     else await page.locator('.inspect').click();
@@ -116,12 +127,17 @@ export async function prepare(page,a,choices={},numbers={}){
   return card.locator('button[type=submit]');
 }
 
-export async function desktopBounds(page){
+export async function worldBounds(page){
   const bounds=await page.evaluate(()=>{
     const field=document.querySelector('.world').getBoundingClientRect();
     return [field.width,field.height,document.documentElement.scrollWidth,document.documentElement.scrollHeight];
   });
   const {width,height}=page.viewportSize();
   assert.deepEqual(bounds,[width,height,width,height]);
+  assert.equal(await page.locator('main:visible').count(),0);
+}
+
+export async function desktopBounds(page){
+  await worldBounds(page);
   assert.equal(await page.locator('.rail:visible, main:visible').count(),0);
 }

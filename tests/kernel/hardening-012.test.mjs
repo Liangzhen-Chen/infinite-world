@@ -210,7 +210,9 @@ for(const reason of ['watch','stale','batch','refusals']){
           document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',bubbles:true}));
           document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}));
           await new Promise(resolve=>setTimeout(resolve,0));
-          hints.push(root.querySelector('.hint').textContent);
+          const shown=root.querySelector('.hint');
+          if(!shown.getBoundingClientRect().height)throw Error('hidden reason');
+          hints.push(shown.textContent);
         }
         return hints;
       }
@@ -231,7 +233,9 @@ for(const reason of ['watch','stale','batch','refusals']){
         editor.className='order';label.append(select);
         form.append(document.createElement('h3'),label);editor.append(form);main.append(editor);
         stage.update(v);
-        root.querySelector('[data-module="pack"]').click();
+        const pack=root.querySelector('[data-module="pack"]');
+        if(!(pack instanceof HTMLButtonElement))throw Error('missing inventory entry');
+        pack.click();
         return Array.from(root.querySelectorAll('.kit .item button[data-command]'),button=>{
           if(!(button instanceof HTMLButtonElement))throw Error('invalid shortcut');
           select.selectedIndex=-1;
@@ -244,7 +248,9 @@ for(const reason of ['watch','stale','batch','refusals']){
       document.body.dispatchEvent(event);
       document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}));
       await new Promise(resolve=>setTimeout(resolve,0));
-      return root.querySelector('.hint').textContent;
+      const shown=root.querySelector('.hint');
+      if(!shown.getBoundingClientRect().height)throw Error('hidden interruption');
+      return shown.textContent;
     },{v,reason});
     if(reason==='refusals')return assert.deepEqual(hint,['atlas_unreachable','why_overloaded','why_unconscious','E-ACT-BUSY','peer '+v.self.subject]);
     if(reason==='batch')return assert.deepEqual(hint,['1','0']);

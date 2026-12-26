@@ -85,13 +85,14 @@ export function surfaces({viewport,root,node,button,dock,stop}){
 
 export function alerts({viewport,root,node,button,trace,feedback,notice}){
   const toast=node('aside','toast'),text=notice,count=node('b','');
+  text.classList.add('hint');
   toast.setAttribute('role','status');
   const dismiss=button('×',hide,'close');
   dismiss.setAttribute('aria-label',words.dismiss);
   toast.append(text,count,dismiss);root.append(toast);
   toast.hidden=true;
   const messages=node('ol','sheet-list messages-list');
-  let timer,last,repeat=0,failed=false,clicked='';
+  let timer,last,repeat=0,clicked='';
   root.addEventListener('click',event=>{
     const b=event.target.closest('button');
     if(b)clicked=b.getAttribute('aria-label')||b.title||b.textContent.trim();
@@ -121,11 +122,13 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     entry.dataset.kind=kind;
     messages.prepend(entry);
     while(messages.childElementCount>20)messages.lastElementChild.remove();
-    trace?.notice(line).then(ok=>{if(!ok){failed=true;root.dataset.logFailed='';}});
-    if(kind!=='offline')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
+    trace?.notice(line).then(ok=>{if(!ok)root.dataset.logFailed='';});
+    if(kind==='ok'||kind==='bad')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
   }
-  return {say,hide,messages,failed:()=>failed,reset(){messages.replaceChildren();hide();},
+  return {say,hide,messages,action(text){clicked=text;trace?.ui(text);},
+    reset(){messages.replaceChildren();clicked='';hide();},
     connected(){if(toast.dataset.kind==='offline')hide();},
+    restored(op){if(toast.dataset.kind==='error'&&toast.dataset.code===op)hide();},
     exportLog(){
       const lines=Array.from(messages.children,item=>item.textContent).reverse();
       const file=new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'});

@@ -1,4 +1,4 @@
-import { prepare, panel, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, panel, receiptHistory, inspectPanel } from '../../engine-rs/offline/point-click.mjs';
 // PLAY1 稳定线（李白 12-02 全甲）端到端：真宿主（express + init，零 mock）只走线上新协议（actionId + targets + stateSeq），
 // 跑一局基础生存循环：选来历 → 看状态 → 等待 → 取水 → 喝 → 走开 → 吃家里存放的东西被拒（带事实）→ 走回 → 吃 → 休息 → 过期画面被拒 → 存读档复演 saveDigest 一致。
 // 另一条用真浏览器看极简操作台：快捷按钮由 layout 的菜单组驱动、按 actionId 提交；画面过期时亮提示、世界不变，再点即成。
@@ -260,6 +260,7 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
     assert.equal(await page.locator('form[data-action="'+m.actionId+'"]').count(),1,m.act);
   }
   // 身上：存放表每行带地点名，随身表行数等于随身账户数。
+  await inspectPanel(page,'self');
   const selfDef = LAYOUT.blocks.find((/** @type {any} */ b) => b.tables?.some((/** @type {any} */ x) => x.path === 'self.stored'));
   const storedDef = selfDef.tables.find((/** @type {any} */ x) => x.path === 'self.stored');
   const carriedDef = selfDef.tables.find((/** @type {any} */ x) => x.path === 'self.carried');
@@ -284,6 +285,7 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   assert.equal(stale.reply.code, 'E-ACT-STALE');
   assert.equal(stale.reply.stateSeq, moved.stateSeq);
   assert.equal(await page.evaluate(() => document.body.dataset.state), 'stale');
+  await page.locator('.notice').waitFor();
   assert.equal(await page.locator('.notice').textContent(), LABELS[LAYOUT.notices.stale].label);
   assert.deepEqual((await V()).now, moved.now, '过期拒单世界不动');
   const retry = await press(wait.actionId);

@@ -71,6 +71,26 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
   const worn = v.self.holdings.find(e=>e.template===c.items[held].item);
   assert.equal(st.ledger.goods[v.self.subject][listing.from].instance,worn.subject);
 
+  // Continue from this same listed item. Renew its real deadline before
+  // withdrawing it, putting it back on and taking a piece out of the bag.
+  const mine=(await avatar.V()).offers.find(o=>o.mine&&o.give.resource===held);
+  const renew=(await avatar.V()).menu.find(m=>m.op==='offer.renew');
+  const extension=renew.numbers.minutes.min;
+  await avatar.submit(renew.act,{offer:mine.id},{minutes:extension});
+  assert.equal((await avatar.V()).offers.find(o=>o.id===mine.id).expiresAtMinute,mine.expiresAtMinute+extension);
+  await avatar.submit('act_offer_cancel',{offer:mine.id});
+  await avatar.submit('act_stow_wear',{goods:held});
+  const restored=await avatar.V();
+  assert.ok(restored.self.holdings.some(h=>h.subject===worn.subject&&h.kind===worn.kind));
+  const unpack=restored.menu.find(m=>m.direction==='takeout');
+  const duplicate=unpack.slots.goods.findIndex((r,i,all)=>all.indexOf(r)!==i);
+  assert.ok(duplicate>=0);
+  const item=unpack.slots.goods[duplicate];
+  await avatar.submit(unpack.act,{goods:duplicate});
+  const unpacked=await avatar.V();
+  assert.equal(unpacked.menu.find(m=>m.direction==='takeout').slots.goods.length,unpack.slots.goods.length-1);
+  assert.ok(unpacked.menu.find(m=>m.direction==='put').slots.goods.includes(item));
+
   // 两个居民各自用一张真实网页。由宿主固定席位，浏览器不能在请求体切换主体。
   const paid = id => c.inventory.some(l => l.owner === id && l.resource === coin && l.spendable && Number(l.qty) >= 2);
   const people = Object.keys(c.residents).filter(paid);
@@ -132,5 +152,17 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
   const save = op => rpc.call('act',{route:'menu',seat:worker,body:{payload:'act',save:op,saveSlot:1}});
   for (const op of ['save','load']) assert.equal((await save(op)).result,'ok');
   assert.equal((await b.V()).self.holdings.filter(h => h.subject===instance).length,1);
+  await b.reload();
+  await b.submit('act_offer_post',{goods:piece,want:coin},{qty:1,wantQty:2,minutes:30});
+  const advertised=(await b.V()).offers.find(o=>o.mine&&o.give.resource===piece);
+  await a.reload();
+  const counter=(await a.V()).menu.find(m=>m.op==='offer.counter');
+  assert.ok(counter.slots.offer.includes(advertised.id));
+  await a.submit(counter.act,{offer:advertised.id,goods:coin},{qty:1,wantQty:1});
+  const reply=(await a.V()).offers.find(o=>o.mine&&o.counter&&o.thread===advertised.id);
+  assert.equal(reply.give.resource,coin);
+  assert.equal(reply.want.resource,piece);
+  assert.equal(Number(reply.give.qty),1);
+  assert.equal((await b.V()).self.holdings.filter(h=>h.subject===instance).length,1);
   assert.deepEqual(errors,[]);
 });

@@ -40,11 +40,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   bag.append(list,pager);sidebar.append(grip,bag);
   const canvas=node('canvas','world'),pins=node('div','pins'),tabs=node('div','levels');
   const corner=button('',()=>switchTo('settlement'),'compass'),mini=node('canvas','mini');
-  const title=node('b','map-title'),hint=node('div','hint'),nearby=node('div','nearby');
+  const title=node('b','map-title'),nearby=node('div','nearby');
   const dialogue=node('article','dialogue sheet'),road=node('div','journey');
   const drawer=node('aside','sheet drawer');
   corner.append(mini,title);corner.setAttribute('aria-label',t('settlement'));
-  field.append(canvas,pins,tabs,corner,hint,road);
+  field.append(canvas,pins,tabs,corner,road);
   stage.append(field,bar,sidebar,drawer,dialogue,dock);
   root.insertBefore(stage,main);
   const words=copy.screen;
@@ -55,9 +55,20 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const stop=()=>{held.clear();destination=null;running=false;};
   const layers=surfaces({viewport,root,node,button,dock,stop});
   const alerts=makeAlerts({viewport,root,node,button,trace,feedback,notice});
+  const positionNotice=()=>{
+    const lower=Math.max(...[bar,corner,tabs].map(box=>box.getBoundingClientRect().bottom));
+    root.style.setProperty('--below-status',Math.ceil(lower+4)+'px');
+  };
+  const statusSize=new viewport.ResizeObserver(positionNotice);
+  for(const box of [bar,corner,tabs])statusSize.observe(box);
   const clock=()=>view?.now&&formatGameTime(view.now);
   const say=(text,kind)=>alerts.say(text,kind,clock());
-  const cards=actionCards({main,node,button,surfaces:layers,viewport,name,trace,getView:()=>view});
+  function reselect(reason){
+    layers.close();
+    dialogue.replaceChildren(layers.dismiss(),node('h2','',words.reselect),node('p','refusal',reason));
+    layers.open(dialogue,'reselect',()=>pins.querySelector('.self'));
+  }
+  const cards=actionCards({main,node,button,surfaces:layers,viewport,name,trace,getView:()=>view,reselect});
   const batches=node('dialog','unload');
   const notebook=node('dialog','notebook sheet'),pages=node('div','pages entries'),nav=node('nav','bookmarks');
   notebook.setAttribute('aria-label',copy.memory.title);
@@ -200,15 +211,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         items[i].textContent+=' · '+(r.code?(r.code==='E-SAVE-EMPTY'?words.noSave:words.damaged):
           formatGameTime(r)+(r.previous?' · '+words.old:''));
       }
-    }).catch(()=>say(words.failed,'bad')).finally(()=>items.forEach(b=>{b.disabled=false;}));
+    }).catch(()=>say(words.failed,'error')).finally(()=>items.forEach(b=>{b.disabled=false;}));
   }
   function confirmLoad(){
     if(!view.self)return Promise.resolve(true);
     return new Promise(resolve=>{
-      const confirm=button(words.read,()=>{resolve(true);layers.close();},'use');
+      let accepted=false;
+      const confirm=button(words.read,()=>{accepted=true;layers.close();},'use');
       confirm.dataset.confirm='load';
       drawer.replaceChildren(node('h2','',words.load),confirm,button(words.cancel,()=>{layers.close();storage();}));
-      layers.open(drawer,'confirm',null,()=>resolve(false));
+      layers.open(drawer,'confirm',null,()=>resolve(accepted));
     });
   }
   const openSave=button(words.read,storage,'opening-save');
@@ -281,8 +293,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }else if(target.place===view.here?.place){
         switchTo('street');inspect('here');
       }else if(target.agreement){
-        const link=cards.links('agreement',target.agreement)[0];
-        if(link)cards.edit(link.a,link.link.slots);
+        const options=cards.links('agreement',target.agreement);
+        if(options.length>1)inspect('agreement',target.agreement);
+        else if(options.length)cards.edit(options[0].a,options[0].link.slots);
         else info('unavailable');
       }
     }});
@@ -398,7 +411,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       case 'agreement':{
         const a=view.obligations?.find(r=>r.id===key);return a&&formatAgreement(a,{...labels,amountOf},view);
       }
-      default:return name(view.here?.place);
+      default:return name(view.here?.place,words.here);
     }
   }
   function targetButton(kind,key,label=targetName(kind,key)){
@@ -436,7 +449,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const {kind,key}=focus;
     const person=kind==='person'?view.scene?.people.find(p=>p.id===key):null;
     const heading=targetName(kind,key);
-    if(!view.scene||!heading){focus=null;layers.close();return;}
+    if(!view.scene||!heading){focus=null;layers.close();if(error)reselect(error);return;}
     const speech=node('blockquote','speech'),facts=node('div','facts'),choices=node('div','choices sheet-list'),nav=node('nav','pager');
     const offers=view.offers.filter(o=>person?person.listings.includes(o.id):kind==='offer'?key===o.id:kind==='self'?o.mine:kind==='here'&&o.place===view.here.place);
     const light=night()===null?'':t(night()?'nightGreeting':'dayGreeting');
@@ -596,8 +609,10 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   function blockedWalk(){
     const reason=view.unavailable?.find(r=>r.op==='walk');
-    hint.textContent=reason?refused(reason,true):t('unreachable');
-    say(hint.textContent,'bad');
+    alerts.say(reason?refused(reason,true):t('unreachable'),'bad',clock(),false,reason?.act??row('walk')?.act);
+  }
+  function walkResult(reply){
+    if(reply&&reply!==lastReply)receipt(row('walk')?.act,reply);
   }
   function go(target){
     // 赶路途中停下时没有街景，也没有所在聚落，县图仍须能点镇子继续或改道。
@@ -638,8 +653,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }finally{
         stopRequested=travelling=false;
         if(details())controls();
-        if(reply?.stoppedByWatch)hint.textContent=interruption(reply);
-        else if(reply&&reply.result!=='ok')hint.textContent=refused(reply,true);
+        walkResult(reply);
       }
     }
   }
@@ -664,8 +678,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         const {view:next,reply}=await perform(action,{cell:{x:goal.x,y:goal.y}})??{};
         if(!next?.spatial?.scene||reply?.result!=='ok'||reply.stoppedByWatch){
           destination=null;held.clear();
-          if(reply?.stoppedByWatch)hint.textContent=interruption(reply);
-          else if(reply)hint.textContent=refused(reply,true);
+          walkResult(reply);
           break;
         }
         if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
@@ -679,7 +692,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   canvas.onclick=e=>{
     const p=cursor?.from(e.offsetX,e.offsetY);
-    if(p)trace?.ui(copy.trace.cell + ' · '+t(level)+' · '+p.x+','+p.y);
+    if(p)alerts.action(copy.trace.cell + ' · '+t(level)+' · '+p.x+','+p.y);
     if(p&&level!=='county')go(p);
   };
   canvas.onpointermove=e=>{
@@ -703,7 +716,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(!keys[e.code]||level!=='street')return;
     e.preventDefault();if(e.repeat)return;
     layers.close();
-    trace?.ui(copy.trace.move + ' · '+e.code);
+    alerts.action(copy.trace.move + ' · '+e.code);
     held.set(e.code,keys[e.code]);destination=null;focus=null;move();
   });
   viewport.addEventListener('keyup',e=>held.delete(e.code));
@@ -719,7 +732,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       reconnect=viewport.setTimeout(()=>show(),2000);
     }else if(!key){
       viewport.clearTimeout(reconnect);reconnect=undefined;alerts.connected();
-    }else if(!['waiting','stale','interrupted'].includes(key))alerts.say(text,'bad',clock(),false,null,layout.notices[key]);
+    }else if(!['waiting','stale','interrupted'].includes(key))alerts.say(text,'error',clock(),false,null,layout.notices[key]);
   }
   function receipt(op,reply){
     lastReply=reply;
@@ -728,7 +741,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       reply.stoppedByWatch?interruption(reply):'';
     const detail=feedback?.textContent&&!reply.stoppedByWatch&&reply.code!=='E-ACT-STALE'&&!(walking&&error);
     const text=detail?feedback.textContent:error||name(op);
-    alerts.say(text,error?'bad':'ok',clock(),detail,op);
+    alerts.say(text,reply.result==='error'?'error':error?'bad':'ok',clock(),detail,op);
     const recovery=root.querySelector('.recovery[open]');
     if(recovery&&!recovery.querySelector('.export-log')){
       recovery.append(button(words.exportLog,alerts.exportLog,'export-log'));
@@ -758,6 +771,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     pendingTrade=null;
   }
   function update(next){
+    alerts.restored(layout.title);
     // Interpolate only witnessed movement within the current scene.
     // Newly visible arrivals start at this building's own threshold.
     arrivals=null;
@@ -788,7 +802,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     stage.hidden=!details();
     openSave.hidden=!!view.self;
     root.classList.toggle('reshaping',!!view.self?.reshape);
-    cards.refresh(error);
+    cards.refresh(error,lastReply);
     if(!details()){stop();lastSite=lastTown=undefined;trail=focus=null;pages.replaceChildren();return;}
     showMemory();
     if(!lastTown||lastTown!==details().county.from){

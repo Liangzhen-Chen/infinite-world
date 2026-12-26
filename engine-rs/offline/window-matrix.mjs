@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
-import {desktopBounds, panel, prepare, saveControl} from './point-click.mjs';
+import {desktopBounds, worldBounds, panel, prepare, saveControl} from './point-click.mjs';
 
 const sizes=[[2048,1020],[1638,800],[1092,540],[2560,1275],[1366,650],[911,433],
   [1200,700],[1280,650],[2400,1200],[3840,2000],[900,1000]];
 
-async function checkSurface(page,expected=1){
-  await desktopBounds(page);
+async function checkSurface(page,expected=1,pack=null){
+  if(pack){
+    await worldBounds(page);
+    const rail=page.locator('.rail:visible');
+    assert.equal(await rail.count(),1);
+    assert.ok(await rail.evaluate((r,original)=>r===original&&r.matches('.sheet')&&
+      r.querySelector(':scope > .pack > .kit')!==null,pack));
+    assert.equal(await page.locator('[data-module="pack"]').getAttribute('aria-pressed'),'true');
+  }else await desktopBounds(page);
   const active=page.locator('.sheet:visible,.order:visible,.reading:visible');
   assert.equal(await active.count(),expected);
   const {height,width}=page.viewportSize();
@@ -26,9 +33,9 @@ async function checkSurface(page,expected=1){
 // The original playthrough then continues in the exact same world.
 export async function windows({page,shot,save,run,kind}){
   const before=page.viewportSize();
-  await save('save',2);
   for(const [width,height] of sizes){
     await page.setViewportSize({width,height});
+    await save('save',2);
     await run(async()=>{
       await checkSurface(page);
       await shot('window-'+width+'x'+height+'-'+kind);
@@ -41,16 +48,28 @@ export async function windows({page,shot,save,run,kind}){
 export async function panels({page,shot,row}){
   const before=page.viewportSize();
   await page.keyboard.press('Escape');
+  const pack=await page.locator('.rail.sheet:has(.pack > .kit)').elementHandle();
+  await checkSurface(page,0);
+  await panel(page,'pack');
+  for(const size of [{width:911,height:433},before]){
+    await page.setViewportSize(size);
+    await checkSurface(page,1,pack);
+  }
+  await panel(page,'map');
+  await checkSurface(page);
+  await page.keyboard.press('Escape');
+  await checkSurface(page,0);
   for(const open of ['pack','memory','map','save','time','body']){
     const toggle=page.locator(open==='body'?'.where':'[data-module="'+open+'"]').first();
     for(let attempt=0;attempt<10;attempt++){
       await toggle.click();
       if(open==='save')await page.locator('[data-save-slot="0"]:enabled').waitFor();
-      await checkSurface(page);
+      await checkSurface(page,1,open==='pack'?pack:null);
       await toggle.click();
       await checkSurface(page,0);
     }
   }
+  await pack.dispose();
   const load=await saveControl(page,'load',2);
   await load.waitFor();
   await page.keyboard.press('Escape');

@@ -1,4 +1,4 @@
-import {prepare,saveControl} from './point-click.mjs';
+import {prepare,saveControl,panel} from './point-click.mjs';
 // 从真实宿主读档，在浏览器里选配方和批数。固定设施转可拾取工具的现场只在单测副本中使用。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -50,6 +50,10 @@ async function play(browser,tag,code,reason,batches,asked) {
     const initial = response('ui');
     await page.goto(ready);
     assert.equal((await initial).result,'ok');
+    await panel(page,'save');
+    await page.locator('[data-save-slot]:visible:enabled').first().waitFor();
+    assert.deepEqual(await page.locator('[data-save-slot]:visible').evaluateAll(buttons=>buttons.map(b=>b.dataset.saveSlot)),
+      Array.from({length:saveSlotCount},(_,i)=>String(i)));
     assert.deepEqual(await page.locator('select[data-code="'+save.slotToken+'"] option').evaluateAll(options=>options.map(o=>o.getAttribute('value'))),
       Array.from({length:saveSlotCount},(_,i)=>String(i)));
     const [load,view] = await click(await saveControl(page,'load',1));
