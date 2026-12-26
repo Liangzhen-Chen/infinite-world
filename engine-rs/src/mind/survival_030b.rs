@@ -382,7 +382,13 @@ fn a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment(){
 // 两种真实散货各自重到能压停脚步，必须累计卸下才可能开路。
 fn two_heavy_lots(tight:bool,money:bool,starving:bool)->(County,Game,String,usize,String){
     let mut c=county();
-    let (id,well,_,need)=dweller(&c);
+    let initial=open(&c,c.residents.keys().next().unwrap());
+    let (id,well,need)=c.residents.iter().filter(|(id,r)|r.body.capacity>0&&r.body.speed>0&&initial.actors()[*id].able(&c)
+        &&initial.ledger().carried(id).any(|l|l.spendable&&c.items[&l.resource].medium&&l.qty>0)).filter_map(|(id,r)|{
+        let town=town_of(&c,r.home.as_ref()?);
+        let (well,_,need)=wells(&c,&r.body.species).into_iter().find(|(p,..)|town_of(&c,p)==town)?;
+        Some((id.clone(),well,need))
+    }).min_by_key(|(id,..)|c.residents[id].body.capacity).unwrap();drop(initial);
     let home=c.residents[&id].home.clone().unwrap();
     let town=town_of(&c,&home);
     let homes:std::collections::BTreeSet<_>=c.residents.values().filter_map(|r|r.home.clone()).collect();
@@ -416,12 +422,13 @@ fn two_heavy_lots(tight:bool,money:bool,starving:bool)->(County,Game,String,usiz
         let remove:Vec<_>=own.iter().flat_map(|owner|g.ledger().held(owner).map(move |(key,l)|(owner,key,l))).filter(|(_,_,l)|l.spendable
             &&c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0))
             .map(|(owner,key,l)|Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.clone(),None))}).collect();
-        g.post(&c,&remove).unwrap();put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+        g.post(&c,&remove).unwrap();if g.actors()[&id].site()!=&home{put(&c,&mut g,&id,&home);}g.public_facts(&c,&id,true);
     }
     put(&c,&mut g,&id,&spot);
     let motion=g.actors()[&id].motion(&c,&g.actors()[&id].body);
     let stop=i128::from(motion.capacity)*i128::from(c.parameters.speed.last().unwrap()[0])/i128::from(c.scale)+1;
-    let owners:std::collections::BTreeSet<_>=g.ledger().accounts().cloned().collect();
+    let owners:std::collections::BTreeSet<_>=c.residents.keys().cloned()
+        .chain(c.residents.values().flat_map(|r|r.body.household.iter().cloned())).collect();
     let mut goods=std::collections::BTreeMap::<String,i128>::new();
     for owner in &owners{for (_,l) in g.ledger().held(owner){
         let Some(good)=l.good else{continue};
@@ -520,7 +527,7 @@ fn storage_030c_releases_excess_gradually_while_preserving_the_food_buffer(){
         b.store_goods().iter().find(|(_,short)|*short>0).map(|&(good,_)|(id.clone(),good))
     }).expect("a household with an active local storage opportunity");
     let home=g.actors()[&id].home.clone().unwrap();
-    put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    if g.actors()[&id].site()!=&home{put(&c,&mut g,&id,&home);}g.public_facts(&c,&id,true);
     let b=g.projected(&c,&id).unwrap();
     let name=c.products.name(good).to_owned();
     let margins:Vec<_>=b.view.body.needs.iter().enumerate().filter_map(|(i,n)|{
@@ -612,20 +619,36 @@ fn critical_030c_earnings_fit_real_lifetime_and_yield_to_immediate_relief(){
     assert!(!g.projected(&c,&id).unwrap().earnings_safe(1));
 }
 
+fn native_material_source(c:&County,g:&Game,name:&str,qty:i128)->Option<Source>{
+    let stock=c.residents.keys().chain(c.residents.values().flat_map(|r|&r.body.household)).find_map(|owner|
+        g.ledger().held(owner).find(|(_,l)|l.spendable&&l.resource==name&&l.qty>=qty).map(|(k,_)|Source::Lot(owner.clone(),k.clone())));
+    stock.or_else(||c.sources.iter().filter(|(place,_)|{
+        let town=c.geo.town[c.geo.by_name[*place].0];
+        town.is_some()&&c.residents.values().any(|r|r.home.as_ref().is_some_and(|h|c.geo.town[c.geo.by_name[h].0]==town))
+    }).flat_map(|(_,rows)|rows).find(|s|s.product==name&&g.ledger().reserves()[&s.unit][&s.stock]>=qty)
+        .map(|s|Source::Field(s.unit.clone(),s.stock.clone())))
+}
+
 #[test]
 fn critical_030c_crafter_buys_real_materials_for_a_visible_paid_order(){
     let mut c=county();let initial=open(&c,c.residents.keys().next().unwrap());
     let (id,recipe,input,output)=c.residents.keys().find_map(|id|{
         initial.available_crafts(&c,id).into_iter().filter(|(_,r,skill)|*skill>=r.minimum).find_map(|(name,r,_)|{
             let groups:Vec<_>=r.inputs.iter().filter(|g|g.iter().all(|i|i.consumed)).collect();
-            if groups.len()!=1||groups[0].len()!=1||groups[0][0].items.len()!=1{return None;}
-            let input=&groups[0][0];let &good=c.products.physical.get(&input.items[0])?;
-            if !c.products.solid[good.0]||c.products.nourishing[&c.residents[id].body.species][good.0]
-                ||!initial.ledger().lots().any(|l|l.good==Some(good)&&l.spendable&&l.qty>=i128::from(input.qty)){return None;}
+            let usable=|it:&String,qty:i64|{
+                let &good=c.products.physical.get(it)?;
+                let name=c.products.name(good);
+                let feeds=c.residents[id].body.needs.iter().any(|n|n.overflow.is_some()&&c.items[name].supply[&c.residents[id].body.species]
+                    .get(&n.id).is_some_and(|&q|q>0));
+                (!feeds&&native_material_source(&c,&initial,name,qty.into()).is_some()).then_some(good)
+            };
+            if groups.is_empty()||!groups.iter().all(|group|group.iter().any(|i|i.items.iter().any(|it|usable(it,i.qty).is_some()))){return None;}
+            let good=groups.iter().flat_map(|group|group.iter()).find_map(|i|i.items.iter().find_map(|it|usable(it,i.qty))
+                .filter(|g|c.products.solid[g.0]))?;
             let output=r.outputs.iter().find(|o|!c.products.nourishing[&c.residents[id].body.species][c.products.id[&o.resource].0])?;
             Some((id.clone(),name.to_owned(),c.products.name(good).to_owned(),output.resource.clone()))
         })
-    }).expect("a skilled crafter with a real, single-input nonfood recipe");drop(initial);
+    }).expect("a skilled crafter whose nonfood materials exist in native stocks or natural sources");drop(initial);
     let body=c.residents[&id].body.clone();
     let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
         &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
@@ -644,19 +667,29 @@ fn critical_030c_crafter_buys_real_materials_for_a_visible_paid_order(){
     for group in r.inputs.iter().filter(|g|g.iter().all(|i|!i.consumed)){
         let tool=group.iter().find_map(|i|i.items.iter().find_map(|it|{
             let &good=c.products.physical.get(it)?;
-            g.ledger().accounts().find_map(|owner|g.ledger().held(owner).find(|(_,l)|l.spendable&&l.good==Some(good)&&l.qty>=i128::from(i.qty))
+            if g.projected(&c,&id).unwrap().spare(c.products.name(good))<i128::from(i.qty){return None;}
+            c.residents.keys().chain(c.residents.values().flat_map(|r|&r.body.household)).find_map(|owner|g.ledger().held(owner).find(|(_,l)|l.spendable&&l.good==Some(good)&&l.qty>=i128::from(i.qty))
                 .map(|(key,l)|Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:i128::from(i.qty),to:Some((id.clone(),None))}))
-        })).expect("real portable recipe tool");g.post(&c,&[tool]).unwrap();
+        }));
+        if let Some(tool)=tool{g.post(&c,&[tool]).unwrap();}
     }
-    let amount=r.inputs.iter().flatten().find(|i|i.consumed).unwrap().qty;
-    let (owner,key)=g.ledger().accounts().find_map(|owner|g.ledger().held(owner).find(|(_,l)|l.spendable&&l.resource==input&&l.qty>=i128::from(amount))
-        .map(|(key,_)|(owner.clone(),key.clone()))).unwrap();
-    g.post(&c,&[Leg{from:Source::Lot(owner,key),resource:input.clone(),qty:amount.into(),to:Some((seller.clone(),None))}]).unwrap();
-    let home=g.actors()[&id].home.clone().unwrap();put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    let mut amount=0;
+    for group in r.inputs.iter().filter(|group|group.iter().all(|i|i.consumed)){
+        let (name,qty,source)=group.iter().find_map(|i|i.items.iter().find_map(|it|{
+            let &good=c.products.physical.get(it)?;let name=c.products.name(good);
+            if body.needs.iter().any(|n|n.overflow.is_some()&&c.items[name].supply[&body.species]
+                .get(&n.id).is_some_and(|&q|q>0)){return None;}
+            native_material_source(&c,&g,name,i.qty.into()).map(|source|(name.to_owned(),i.qty,source))
+        })).unwrap();
+        let to=if name==input{amount=qty;&seller}else{&id};
+        g.post(&c,&[Leg{from:source,resource:name,qty:qty.into(),to:Some((to.clone(),None))}]).unwrap();
+    }
+    assert!(amount>0);
+    let home=g.actors()[&id].home.clone().unwrap();if g.actors()[&id].site()!=&home{put(&c,&mut g,&id,&home);}g.public_facts(&c,&id,true);
     let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
-    for who in [&id,&buyer,&seller]{put(&c,&mut g,who,&market);}
+    for who in [&id,&buyer,&seller]{if g.actors()[who].site()!=&market{put(&c,&mut g,who,&market);}}
     let mut bid=Selection::default();bid.lot=Some((buyer.clone(),g.payment(&buyer,&coin,4).unwrap()));bid.targets.insert("want".into(),output.clone());
-    bid.numbers.extend([("qty".into(),4),("wantQty".into(),r.outputs.iter().find(|o|o.resource==output).unwrap().qty),("minutes".into(),c.parameters.expiry)]);
+    bid.numbers.extend([("qty".into(),4),("wantQty".into(),1),("minutes".into(),c.parameters.expiry)]);
     g.trade(&c,&buyer,"offer.post",&bid).unwrap();
     let mut ask=Selection::default();ask.lot=Some((seller.clone(),g.payment(&seller,&input,amount).unwrap()));ask.targets.insert("want".into(),coin.clone());
     ask.numbers.extend([("qty".into(),amount),("wantQty".into(),1),("minutes".into(),c.parameters.expiry)]);

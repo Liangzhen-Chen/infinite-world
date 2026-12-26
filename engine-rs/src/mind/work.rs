@@ -217,6 +217,7 @@ impl<'a> Belief<'a>{
             self.products.nourishing.get(&self.view.body.species).is_none_or(|row|row[g.0]){
             if let Some(short)=self.storing(g){
                 let locked=spare.min((self.carried_good(g)-short).max(0));
+                if self.supply_contract||self.agreements.iter().any(|r|r.status=="active"){return locked;}
                 return locked.max(self.storage_release(g,spare)).min(spare);
             }
         }
@@ -225,8 +226,7 @@ impl<'a> Belief<'a>{
 
     fn storage_release(&self,g:Good,spare:i128)->i128{
         let needs_cash=self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants))
-            .any(|&(other,_)|other!=g&&self.lacks(other)>0&&!self.free_at_source(self.products.name(other))
-                &&self.for_money_sale(other));
+            .any(|&(other,_)|other!=g&&self.lacks(other)>0&&self.for_money_sale(other));
         let demand=self.goods.offers(self,g).buyer||self.recall.markets.iter().any(|m|
             Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,self.view.minute)&&m.value.bids.iter().any(|&(k,n)|k==g&&n>0));
         if !needs_cash&&!demand{return 0;}
@@ -242,6 +242,7 @@ impl<'a> Belief<'a>{
 
     // 仅满一趟不减速载量才打断年度收储。口粮不够、无需求、滞销均走原回仓路径。
     pub(super) fn storage_sale(&self,g:Good)->i128{
+        if self.supply_contract||self.agreements.iter().any(|r|r.status=="active"){return 0;}
         if self.order_qty(g)>0||self.storing(g).is_none_or(|short|short<=0){return 0;}
         let spare=self.sale_surplus(g);
         if spare<=0||self.stalled(g,spare){return 0;}
