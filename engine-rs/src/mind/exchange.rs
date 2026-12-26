@@ -157,6 +157,7 @@ impl Belief<'_>{
         for (key,l) in &v.lots{
             if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|a.good==l.good&&**k==s.from)){continue;}
             let good=self.products.id[&l.resource];
+            if self.products.medium[good.0]||!self.items[&l.resource].trade{continue;}
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin().iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
             let available=l.qty.min(self.ready_to_sell(good)-committed);

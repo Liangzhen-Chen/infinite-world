@@ -197,6 +197,16 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
         }).collect();
     assert_eq!(short,0);
     g.post(&c,&legs).unwrap();
+    let mut bid=Selection::default();
+    bid.lot=Some((buyer.clone(),g.payment(&buyer,&coin,1).unwrap()));bid.targets.insert("want".into(),good.clone());
+    bid.numbers.extend([("qty".into(),1),("wantQty".into(),qty as i64),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer,"offer.post",&bid).unwrap();
+    let b=g.projected(&c,seller.as_str()).unwrap();
+    assert!(b.recall.deals.is_empty());
+    let mut cold=super::super::work::Intent::default();b.ask_listings(&mut cold,&[]);
+    assert!(cold.listings.iter().any(|(_,l)|l.want==coin&&l.want_qty==1),"visible public demand starts a first ask");drop(b);
+    let mut cancel=Selection::default();cancel.targets.insert("offer".into(),g.posted(g.actors().id(&buyer)).next().unwrap().id.clone());
+    g.trade(&c,&buyer,"offer.cancel",&cancel).unwrap();
     let mut s=Selection::default();
     s.lot=Some((seller.clone(),g.payment(&seller,&good,qty as i64).unwrap()));
     s.targets.insert("want".into(),coin.clone());
@@ -212,10 +222,15 @@ fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
     b.ask_listings(&mut intent,&[]);
     let listing=intent.listings.iter().find(|(_,l)|l.want==coin&&l.qty==qty as i64).expect("repriced ask");
     assert_eq!(listing.1.want_qty,i64::try_from(price).unwrap());
+    let price=listing.1.want_qty;
     // 超过余量就涉及自留，余货折扣不再适用。
     let ration=b.surplus(&good)+1;
     assert!(b.glut(&good,&coin,ration).is_none());
     assert_eq!(b.buy_back(&good,&coin,ration),b.rebuy(&good,&coin,ration));
     drop(b);
+    s.lot=Some((seller.clone(),g.payment(&seller,&good,qty as i64).unwrap()));s.numbers.insert("wantQty".into(),price);
+    g.trade(&c,&seller,"offer.post",&s).unwrap();
+    let offer=g.posted(g.actors().id(&seller)).next().unwrap().id.clone();
+    accept(&c,&mut g,&buyer,&offer);
     g.verify_invariants(&c).unwrap();
 }

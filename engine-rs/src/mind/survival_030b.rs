@@ -380,7 +380,7 @@ fn a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment(){
 }
 
 // 两种真实散货各自重到能压停脚步，必须累计卸下才可能开路。
-fn two_heavy_lots(tight:bool,money:bool)->(County,Game,String,usize,String){
+fn two_heavy_lots(tight:bool,money:bool,starving:bool)->(County,Game,String,usize,String){
     let mut c=county();
     let (id,well,_,need)=dweller(&c);
     let home=c.residents[&id].home.clone().unwrap();
@@ -401,12 +401,17 @@ fn two_heavy_lots(tight:bool,money:bool)->(County,Game,String,usize,String){
         let severity=n.lethal.unwrap()-i64::try_from(i128::from(limit)*i128::from(n.awake)/i128::from(c.day)).unwrap();
         level(&mut c,&id,need,severity.max(worst(&body,need)).min(n.lethal.unwrap()-1));
     }
+    if starving{
+        let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
+            &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+        let reserve=body.needs.iter().position(|n|Some(&n.id)==body.needs[food].overflow.as_ref()).unwrap();
+        level(&mut c,&id,food,UNIT);level(&mut c,&id,reserve,body.needs[reserve].lethal.unwrap()-1);
+    }
     let mut g=open(&c,&id);
     put(&c,&mut g,&id,&spot);
     let motion=g.actors()[&id].motion(&c,&g.actors()[&id].body);
     let stop=i128::from(motion.capacity)*i128::from(c.parameters.speed.last().unwrap()[0])/i128::from(c.scale)+1;
-    let owners:std::collections::BTreeSet<_>=c.residents.keys().cloned()
-        .chain(c.residents.values().flat_map(|r|r.body.household.iter().cloned())).collect();
+    let owners:std::collections::BTreeSet<_>=g.ledger().accounts().cloned().collect();
     let mut goods=std::collections::BTreeMap::<String,i128>::new();
     for owner in &owners{for (_,l) in g.ledger().held(owner){
         let Some(good)=l.good else{continue};
@@ -446,7 +451,7 @@ fn two_heavy_lots(tight:bool,money:bool)->(County,Game,String,usize,String){
 
 #[test]
 fn a_parched_carrier_sheds_across_multiple_heavy_lots_to_reach_water(){
-    let (c,mut g,id,need,_)=two_heavy_lots(false,false);
+    let (c,mut g,id,need,_)=two_heavy_lots(false,false,false);
     let before=g.ledger().opening_totals(&c).unwrap();
     let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
     assert!(matches!(b.shed(&[need]),Some(Plan::Start(Action::Stow{direction:Direction::Put,to:None,..},_))));drop(b);
@@ -459,7 +464,7 @@ fn a_parched_carrier_sheds_across_multiple_heavy_lots_to_reach_water(){
 
 #[test]
 fn a_starving_carrier_keeps_multiple_lots_when_full_unload_opens_no_route(){
-    let (c,g,id,_,_)=two_heavy_lots(true,false);
+    let (c,g,id,_,_)=two_heavy_lots(true,false,true);
     let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
     let food=b.view.body.needs.iter().position(|n|n.lethal.is_some()&&n.overflow.is_none()
         &&!c.items.iter().any(|(name,it)|c.products.needs_vessel(name)&&it.supply[&b.view.body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
@@ -471,10 +476,10 @@ fn a_starving_carrier_keeps_multiple_lots_when_full_unload_opens_no_route(){
 
 #[test]
 fn shed_accounts_for_multi_step_stow_time_and_protects_money(){
-    let (c,g,id,need,_)=two_heavy_lots(true,false);
+    let (c,g,id,need,_)=two_heavy_lots(true,false,false);
     let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
     assert!(b.shed(&[need]).is_none(),"the complete unload prefix must fit the remaining lifetime");
-    let (c,mut g,id,need,_)=two_heavy_lots(false,true);
+    let (c,mut g,id,need,_)=two_heavy_lots(false,true,false);
     let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
     let Some(Plan::Start(Action::Stow{key,..},_))=b.shed(&[need]) else{panic!("money fallback must open the route")};
     assert!(!c.items[&g.ledger().lot(&id,&key).unwrap().resource].medium,"non-money is always unloaded first");drop(b);

@@ -119,10 +119,12 @@ impl crate::game::Game{
             &&self.actors()[&o.maker].visible_at(&o.place)&&!self.actors()[&o.maker].busy()
             &&body.needs.iter().any(|n|c.items[&o.give].supply[&body.species].get(&n.id).is_some_and(|&q|q>0)
                 &&(n.lethal.is_some()||n.overflow.is_some())))
-            .map(|o|serde_json::json!({"good":o.give,"qty":o.qty,"coin":o.want,"price":o.want_qty})).collect::<Vec<_>>();
+            .map(|o|serde_json::json!({"good":o.give,"qty":o.qty,"coin":o.want,"price":o.want_qty,
+                "affordable":cash.iter().filter(|(coin,_)|coin==&o.want).map(|(_,n)|*n).sum::<i128>()>=i128::from(o.want_qty)})).collect::<Vec<_>>();
         let skilled=c.recipes.values().any(|r|body.skills.get(&r.skill).is_some_and(|s|s.peak>=r.minimum));
         let row=serde_json::json!({"minute":self.minute,"id":id,"town":c.residents[id].home.as_ref().and_then(|h|c.places[h].town.as_ref()),
             "household":body.household,"cash":cash,"funded":!cash.is_empty(),"skilled":skilled,"market":market,
+            "at_market":market==Some(a.site().as_str()),
             "market_open":c.parameters.market.hours(self.minute,c.day).1.is_some(),"food_asks":food_asks,
             "cause":body.needs.iter().filter(|n|n.lethal.is_some_and(|m|n.severity>=m)).map(|n|n.status.as_str()).collect::<Vec<_>>()});
         self.metrics.deaths.push(row);

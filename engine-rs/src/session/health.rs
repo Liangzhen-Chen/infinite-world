@@ -281,7 +281,9 @@ fn real_county_140_days(){
         if day==140{
             let mut groups=BTreeMap::<String,usize>::new();
             for row in &deaths{
-                let key=format!("funded={} skilled={} food_asks={}",row["funded"],row["skilled"],!row["food_asks"].as_array().unwrap().is_empty());
+                let asks=row["food_asks"].as_array().unwrap();
+                let key=format!("funded={} skilled={} food_asks={} affordable={} at_market={}",row["funded"],row["skilled"],!asks.is_empty(),
+                    asks.iter().any(|o|o["affordable"]==true),row["at_market"]);
                 *groups.entry(key).or_default()+=1;
             }
             println!("DEATH-030C {}",json!({"groups":groups,"deaths":deaths,"basis":"snapshot before estate transfer; listed supply is not proof of affordability"}));
