@@ -138,6 +138,33 @@ impl Actor{
 }
 
 impl Game{
+    // 只查原始引用，不碰分片、日程、提醒等派生状态。所有重建入口共用。
+    pub(crate) fn verify_restore_rows(&self,c:&County)->Result<(),Refusal>{
+        let sites=c.geo.names.len();
+        for i in self.actors.ids(){
+            let a=&self.actors[i];
+            a.body.verify_status_rows(&c.statuses,self.minute)?;
+            if c.geo.by_name.get(&a.site)!=Some(&a.location)
+                ||a.familiar.iter().any(|s|s.0>=sites){return Err("invalid actor location");}
+            if let Some(x)=&a.activity{
+                if x.started<c.at||x.started>self.minute||x.due<=x.started||x.due>=(1i64<<53)
+                    ||x.audience.iter().any(|(p,_)|p.0>=self.actors.len()){
+                    return Err("invalid activity reference");
+                }
+                if let Action::Walk{place,..}=&x.action{
+                    if !c.geo.by_name.contains_key(place){return Err("invalid walk destination");}
+                }
+            }
+        }
+        for (key,msg) in self.mail.iter(){
+            if key.origin_site.0>=sites||key.effective_minute<=self.minute||key.effective_minute>=(1i64<<53){return Err("invalid message reference");}
+            if let CrossClusterMsg::Arrival{who,site,..}=msg{
+                if who.0>=self.actors.len()||site.0>=sites{return Err("invalid arrival reference");}
+            }
+        }
+        Ok(())
+    }
+
     // 新增字段时这里编译不过，逼着决定它进哪一块、还是读档时重建。
     pub(crate) fn blocks(&self,c:&County)->Result<Blocks,crate::save::Error>{
         let Self{minute,inputs,offset,birth,actors,seats,created,ledger,hearths:_,fields_day,abandoned,obligations,offers,
@@ -175,7 +202,8 @@ impl Game{
         if blocks.len()!=3+RESERVED.len()+c.shard_map.len()||RESERVED.iter().any(|name|blocks.get(*name).is_none_or(|b|!b.is_empty())){return None;}
         let dict=Decoder::dictionary(blocks)?;
         let from=Decoder::new(blocks,&dict);
-        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,flows,fields_day,history}=from.block("core").ok()?;
+        let Core{minute,inputs,offset,birth,seats,created,abandoned,events,halt,stopped,flows,fields_day,history}=
+            from.block_with_limits("core",&[("inputs",usize::try_from(c.day).ok()?.checked_add(1)?)]).ok()?;
         let (mut people,mut goods,mut numbers,mut offers)=(vec![],Table::<Table<Lot>>::new(),Table::new(),Table::new());
         let (mut live,mut hearths,mut plots)=(Table::new(),Table::new(),Table::new());
         let mut issued=vec![];

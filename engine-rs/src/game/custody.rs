@@ -47,9 +47,10 @@ impl Actor{
     }
     // 存档里 known 只留县外地名，县内的由 familiar 说明。
     pub(super) fn keep_foreign_names(&mut self,c:&County){self.known.0.retain(|name|!c.geo.by_name.contains_key(name));}
-    pub(super) fn restore_names(&mut self,c:&County){
+    pub(super) fn restore_names(&mut self,c:&County,now:i64)->Result<(),Refusal>{
+        self.body.try_restore_marks(&c.statuses,now)?;
         self.known.0.extend(self.familiar.iter().filter_map(|s|c.geo.names.get(s.0)).cloned());
-        self.body.restore_marks(&c.statuses);
+        Ok(())
     }
     pub(super) fn forget_places(&mut self){
         self.known.0.clear();

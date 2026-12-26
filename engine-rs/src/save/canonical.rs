@@ -4,6 +4,7 @@ use super::{Blocks,lot_codec::{self,Dictionary,Interner}};
 use serde::{de::{self,IntoDeserializer},ser,Deserialize,Serialize};
 use serde_json::Value;
 use std::fmt::{self,Display};
+use std::{cell::RefCell,rc::Rc};
 
 // 每个值先记一个种类，连续相同的合成一段。
 const ABSENT:u8=0; // 该行没有这个字段
@@ -21,9 +22,21 @@ const TUPLE:u8=11;
 const VARIANT:u8=12;
 // serde_json 任意精度数字对外的结构名与字段名。
 const RAW_NUMBER:&str="$serde_json::private::Number";
-// 坏档防护。真实状态远低于这两个上限。
+// 整包共享额度，包括列的逻辑行、容器槽位和展开后的字典文字。
+// 实测白石县 752 人/15 片开局约 30.2 万值、22.2 MiB 计费量；这里分别留约 26/11 倍。
+// 容器计费包含倍增扩容余量；140 天存读及分片等价仍由完整 CI 验证。
 const DEPTH:usize=64;
-const VALUES:u64=1<<28;
+const VALUES:u64=8_000_000;
+const ALLOCATION:usize=256*1024*1024;
+
+pub(super) struct Budget{values:u64,allocation:usize}
+impl Default for Budget{fn default()->Self{Self{values:VALUES,allocation:ALLOCATION}}}
+impl Budget{
+    pub(super) fn values(&mut self,n:u64)->Option<()>{self.values=self.values.checked_sub(n)?;Some(())}
+    pub(super) fn bytes(&mut self,n:usize)->Option<()>{self.allocation=self.allocation.checked_sub(n)?;Some(())}
+    fn slots<T>(&mut self,n:usize)->Option<()>{self.bytes(n.checked_mul(std::mem::size_of::<T>())?)}
+    fn collection<T>(&mut self,n:usize)->Option<()>{self.slots::<T>(n.checked_mul(2)?)}
+}
 
 #[derive(Debug)]
 pub(crate) struct Error(String);
@@ -37,6 +50,7 @@ pub(super) fn varint(out:&mut Vec<u8>,mut n:u128){
     while n>=0x80{out.push(n as u8|0x80);n>>=7;}
     out.push(n as u8);
 }
+#[derive(Clone)]
 pub(super) struct Cursor<'a>(pub &'a [u8]);
 impl<'a> Cursor<'a>{
     pub(super) fn take(&mut self,n:usize)->Option<&'a [u8]>{
@@ -349,6 +363,7 @@ impl ser::SerializeStructVariant for Record<'_>{
 }
 
 // 读端与写端同形。每列各有游标，按行取用。
+#[derive(Clone)]
 struct Ints<'de>{bytes:Cursor<'de>,delta:bool,last:i128}
 impl<'de> Ints<'de>{
     fn open(at:&mut Cursor<'de>)->Option<Self>{
@@ -364,6 +379,8 @@ impl<'de> Ints<'de>{
 }
 type Named<'de>=Vec<(&'de str,Rows<'de>)>;
 struct Rows<'de>{
+    budget:Rc<RefCell<Budget>>,
+    remaining:u64,
     kinds:std::vec::IntoIter<(u8,u64)>,
     run:(u8,u64),
     dict:&'de [String],
@@ -378,33 +395,42 @@ struct Rows<'de>{
     variants:Named<'de>,
 }
 impl<'de> Rows<'de>{
-    fn open(at:&mut Cursor<'de>,dict:&'de [String],depth:usize,budget:&mut u64)->Option<Self>{
+    fn open(at:&mut Cursor<'de>,dict:&'de [String],depth:usize,budget:&Rc<RefCell<Budget>>)->Option<Self>{
         if depth==0{return None;}
+        budget.borrow_mut().slots::<Self>(1)?;
         let mut kinds=Vec::new();
-        for _ in 0..at.size()?{
+        let runs=at.size()?;
+        budget.borrow_mut().collection::<(u8,u64)>(runs)?;
+        let mut remaining=0u64;
+        for _ in 0..runs{
             let &[kind]=at.take(1)? else{return None};
             let n=u64::try_from(at.varint()?).ok()?;
             if kind>VARIANT||n==0{return None;}
-            *budget=budget.checked_sub(n)?;
+            budget.borrow_mut().values(n)?;
+            remaining=remaining.checked_add(n)?;
             kinds.push((kind,n));
         }
         let has=|wanted:&[u8]|kinds.iter().any(|(k,_)|wanted.contains(k));
         let ints=if has(&[INT,DIGITS]){Some(Ints::open(at)?)}else{None};
         let texts=if has(&[TEXT,NUMBER,VARIANT]){Some(Ints::open(at)?)}else{None};
         let lens=if has(&[SEQ,MAP]){Some(Ints::open(at)?)}else{None};
-        let mut inner=|kind:u8,at:&mut Cursor<'de>|Some(if has(&[kind]){Some(Box::new(Self::open(at,dict,depth-1,budget)?))}else{None});
+        let inner=|kind:u8,at:&mut Cursor<'de>|Some(if has(&[kind]){Some(Box::new(Self::open(at,dict,depth-1,budget)?))}else{None});
         let items=inner(SEQ,at)?;
         let keys=inner(MAP,at)?;
         let values=inner(MAP,at)?;
         let fields=if has(&[STRUCT]){Self::named(at,dict,depth,budget)?}else{vec![]};
         let mut slots=vec![];
-        for _ in 0..if has(&[TUPLE]){at.size()?}else{0}{slots.push(Self::open(at,dict,depth-1,budget)?);}
+        let count=if has(&[TUPLE]){at.size()?}else{0};
+        budget.borrow_mut().collection::<Self>(count)?;
+        for _ in 0..count{slots.push(Self::open(at,dict,depth-1,budget)?);}
         let variants=if has(&[VARIANT]){Self::named(at,dict,depth,budget)?}else{vec![]};
-        Some(Self{kinds:kinds.into_iter(),run:(ABSENT,0),dict,ints,texts,lens,items,keys,values,fields,slots,variants})
+        Some(Self{budget:budget.clone(),remaining,kinds:kinds.into_iter(),run:(ABSENT,0),dict,ints,texts,lens,items,keys,values,fields,slots,variants})
     }
-    fn named(at:&mut Cursor<'de>,dict:&'de [String],depth:usize,budget:&mut u64)->Option<Named<'de>>{
+    fn named(at:&mut Cursor<'de>,dict:&'de [String],depth:usize,budget:&Rc<RefCell<Budget>>)->Option<Named<'de>>{
         let mut rows=Named::new();
-        for _ in 0..at.size()?{
+        let count=at.size()?;
+        budget.borrow_mut().collection::<(&str,Self)>(count)?;
+        for _ in 0..count{
             let name=dict.get(at.size()?)?.as_str();
             rows.push((name,Self::open(at,dict,depth-1,budget)?));
         }
@@ -417,11 +443,12 @@ impl<'de> Rows<'de>{
     fn pop(&mut self)->Result<u8,Error>{
         let kind=self.peek()?;
         self.run.1-=1;
+        self.remaining-=1;
         Ok(kind)
     }
     fn skip_absent(&mut self)->Result<bool,Error>{
         let absent=self.peek()?==ABSENT;
-        if absent{self.run.1-=1;}
+        if absent{self.run.1-=1;self.remaining-=1;}
         Ok(absent)
     }
 }
@@ -430,20 +457,40 @@ fn lane(lane:&mut Option<Ints<'_>>)->Result<i128,Error>{lane.as_mut().ok_or_else
 impl<'de> Rows<'de>{
     fn text(&mut self)->Result<&'de str,Error>{
         let n=lane(&mut self.texts)?;
-        usize::try_from(n).ok().and_then(|n|self.dict.get(n)).map(String::as_str).ok_or_else(||broken("text number"))
+        let text=usize::try_from(n).ok().and_then(|n|self.dict.get(n)).map(String::as_str).ok_or_else(||broken("text number"))?;
+        self.budget.borrow_mut().bytes(text.len()).ok_or_else(||broken("text budget"))?;
+        Ok(text)
     }
     fn length(&mut self)->Result<usize,Error>{usize::try_from(lane(&mut self.lens)?).map_err(|_|broken("length"))}
     fn finish(&mut self)->bool{self.run.1==0&&self.kinds.len()==0}
 }
 
-pub(crate) struct Decoder<'de>{blocks:&'de Blocks,dict:&'de [String]}
+pub(crate) struct Decoder<'de>{blocks:&'de Blocks,dict:&'de [String],budget:Rc<RefCell<Budget>>}
 impl<'de> Decoder<'de>{
     pub(crate) fn dictionary(blocks:&Blocks)->Option<Vec<String>>{lot_codec::open(blocks.get(DICT)?)}
-    pub(crate) fn new(blocks:&'de Blocks,dict:&'de [String])->Self{Self{blocks,dict}}
+    pub(crate) fn new(blocks:&'de Blocks,dict:&'de [String])->Self{
+        let mut budget=Budget::default();
+        // dictionary() 已在同样的整包上限内读出；把已花费的额度带入所有块。
+        if dict.iter().try_for_each(|s|{budget.values(1)?;budget.collection::<String>(1)?;budget.bytes(s.len().checked_mul(2)?)}).is_none(){
+            budget=Budget{values:0,allocation:0};
+        }
+        Self{blocks,dict,budget:Rc::new(RefCell::new(budget))}
+    }
     pub(crate) fn block<T:Deserialize<'de>>(&self,name:&str)->Result<T,Error>{
+        self.block_with_limits(name,&[])
+    }
+    // 在 serde 构造任何元素前，核实规范结构内有业务上限的序列列。
+    pub(crate) fn block_with_limits<T:Deserialize<'de>>(&self,name:&str,limits:&[(&str,usize)])->Result<T,Error>{
         let bytes=self.blocks.get(name).ok_or_else(||broken(name))?;
         let mut at=Cursor(bytes);
-        let mut rows=Rows::open(&mut at,self.dict,DEPTH,&mut VALUES.clone()).ok_or_else(||broken(name))?;
+        let mut rows=Rows::open(&mut at,self.dict,DEPTH,&self.budget).ok_or_else(||broken(name))?;
+        for &(field,max) in limits{
+            if rows.remaining!=1||rows.peek()?!=STRUCT{return Err(broken("bounded record"));}
+            let column=&mut rows.fields.iter_mut().find(|r|r.0==field).ok_or_else(||broken(field))?.1;
+            if column.remaining!=1||column.peek()?!=SEQ{return Err(broken("bounded sequence"));}
+            let n=column.lens.as_ref().ok_or_else(||broken("length"))?.clone().next()?;
+            if usize::try_from(n).ok().is_none_or(|n|n>max){return Err(broken("sequence domain limit"));}
+        }
         let value=T::deserialize(&mut rows)?;
         if !at.0.is_empty()||!rows.finish(){return Err(broken(name));}
         Ok(value)
@@ -468,29 +515,39 @@ impl<'de> de::Deserializer<'de> for &mut Rows<'de>{
                 else if let Ok(n)=u64::try_from(n){v.visit_u64(n)}
                 else{v.visit_i128(n)}
             }
-            DIGITS=>v.visit_string(lane(&mut self.ints)?.to_string()),
+            DIGITS=>{
+                self.budget.borrow_mut().bytes(40).ok_or_else(||broken("digits budget"))?;
+                v.visit_string(lane(&mut self.ints)?.to_string())
+            },
             TEXT=>v.visit_borrowed_str(self.text()?),
             NUMBER=>v.visit_map(de::value::MapDeserializer::new(std::iter::once((RAW_NUMBER,self.text()?)))),
             SEQ=>{
                 let mut left=self.length()?;
-                let out=v.visit_seq(Items{rows:self.items.as_mut().ok_or_else(||broken("items"))?,left:&mut left})?;
+                let items=self.items.as_mut().ok_or_else(||broken("items"))?;
+                if left as u64>items.remaining{return Err(broken("sequence length"));}
+                self.budget.borrow_mut().collection::<Value>(left).ok_or_else(||broken("sequence budget"))?;
+                let out=v.visit_seq(Items{rows:items,left:&mut left})?;
                 if left>0{return Err(broken("unread items"));}
                 Ok(out)
             }
             MAP=>{
                 let mut left=self.length()?;
                 let (Some(keys),Some(values))=(&mut self.keys,&mut self.values) else{return Err(broken("entries"))};
+                if left as u64>keys.remaining||left as u64>values.remaining{return Err(broken("map length"));}
+                self.budget.borrow_mut().collection::<(Value,Value)>(left).ok_or_else(||broken("map budget"))?;
                 let out=v.visit_map(Entries{keys,values,left:&mut left})?;
                 if left>0{return Err(broken("unread entries"));}
                 Ok(out)
             }
             STRUCT=>{
+                self.budget.borrow_mut().slots::<(Value,Value)>(self.fields.len()).ok_or_else(||broken("record budget"))?;
                 let mut at=0;
                 let out=v.visit_map(Fields{rows:&mut self.fields,at:&mut at})?;
                 if at<self.fields.len(){return Err(broken("unread fields"));}
                 Ok(out)
             }
             TUPLE=>{
+                self.budget.borrow_mut().slots::<Value>(self.slots.len()).ok_or_else(||broken("tuple budget"))?;
                 let mut at=0;
                 let out=v.visit_seq(Places{rows:&mut self.slots,at:&mut at})?;
                 // 定长读者取满即停。同列里别的行可以更长，本行余下的位置必须是空位。
@@ -549,7 +606,10 @@ impl<'de> de::MapAccess<'de> for Fields<'_,'de>{
     type Error=Error;
     fn next_key_seed<T:de::DeserializeSeed<'de>>(&mut self,seed:T)->Result<Option<T::Value>,Error>{
         while let Some((name,column))=self.rows.get_mut(*self.at){
-            if !column.skip_absent()?{return seed.deserialize(de::value::BorrowedStrDeserializer::new(name)).map(Some);}
+            if !column.skip_absent()?{
+                column.budget.borrow_mut().bytes(name.len()).ok_or_else(||broken("field name budget"))?;
+                return seed.deserialize(de::value::BorrowedStrDeserializer::new(name)).map(Some);
+            }
             *self.at+=1;
         }
         Ok(None)
@@ -585,4 +645,122 @@ impl<'de> de::VariantAccess<'de> for &mut Rows<'de>{
     fn newtype_variant_seed<T:de::DeserializeSeed<'de>>(self,seed:T)->Result<T::Value,Error>{seed.deserialize(self)}
     fn tuple_variant<V:de::Visitor<'de>>(self,_:usize,v:V)->Result<V::Value,Error>{de::Deserializer::deserialize_any(self,v)}
     fn struct_variant<V:de::Visitor<'de>>(self,_:&'static [&'static str],v:V)->Result<V::Value,Error>{de::Deserializer::deserialize_any(self,v)}
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    static CONSTRUCTED:AtomicUsize=AtomicUsize::new(0);
+    struct Counted;
+    impl<'de> Deserialize<'de> for Counted{
+        fn deserialize<D:de::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+            CONSTRUCTED.fetch_add(1,Ordering::SeqCst);
+            <()>::deserialize(d)?;
+            Ok(Self)
+        }
+    }
+    #[derive(Deserialize)]
+    struct Core{#[allow(dead_code)] inputs:Vec<Counted>}
+    // 直接写列声明；不为生成测试文件而构造大集合。
+    fn run(n:u64)->Blocks{
+        let mut input=Column::default();
+        input.push(SEQ,1);
+        input.lens.push(n.into());
+        let mut items=Column::default();items.push(NULL,n);
+        input.items=Some(Box::new(items));
+        let mut core=Column::default();core.push(STRUCT,1);core.fields.push(("inputs",input));
+        let mut encoder=Encoder::default();encoder.dict.id("inputs");encoder.columns.push(("core".into(),core));
+        encoder.seal()
+    }
+    #[test]
+    fn bounded_decode_rejects_runs_before_constructing_elements(){
+        CONSTRUCTED.store(0,Ordering::SeqCst);
+        let blocks=run(32);
+        assert!(blocks["core"].len()<32);
+        let dict=Decoder::dictionary(&blocks).unwrap();
+        let from=Decoder::new(&blocks,&dict);
+        *from.budget.borrow_mut()=Budget{values:16,allocation:4096};
+        assert!(from.block::<Core>("core").is_err());
+        assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),0);
+        let from=Decoder::new(&blocks,&dict);
+        assert!(from.block_with_limits::<Core>("core",&[("inputs",8)]).is_err());
+        assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),0);
+        let from=Decoder::new(&blocks,&dict);
+        // 列元数据能放下，但展开的 Value 槽位不够。
+        let mut at=Cursor(&blocks["core"]);
+        let mut rows=Rows::open(&mut at,&dict,DEPTH,&from.budget).unwrap();
+        from.budget.borrow_mut().allocation=std::mem::size_of::<(Value,Value)>()+"inputs".len()+1;
+        assert!(Core::deserialize(&mut rows).is_err());
+        assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),0);
+        let from=Decoder::new(&blocks,&dict);
+        assert_eq!(from.block::<Core>("core").unwrap().inputs.len(),32);
+        assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),32);
+    }
+    #[test]
+    fn bounded_decode_budget_is_shared_across_chunks(){
+        let mut blocks=run(12);
+        blocks.insert("second".into(),blocks["core"].clone());
+        let dict=Decoder::dictionary(&blocks).unwrap();
+        let from=Decoder::new(&blocks,&dict);
+        *from.budget.borrow_mut()=Budget{values:20,allocation:16384};
+        from.block::<serde::de::IgnoredAny>("core").unwrap();
+        assert!(from.block::<serde::de::IgnoredAny>("second").is_err());
+        // 第二块单独读本来合法，拒读来自共享额度。
+        let fresh=Decoder::new(&blocks,&dict);
+        fresh.block::<serde::de::IgnoredAny>("second").unwrap();
+        let used=ALLOCATION-fresh.budget.borrow().allocation;
+        let from=Decoder::new(&blocks,&dict);
+        *from.budget.borrow_mut()=Budget{values:1000,allocation:used+1};
+        from.block::<serde::de::IgnoredAny>("core").unwrap();
+        assert!(from.block::<serde::de::IgnoredAny>("second").is_err());
+    }
+    #[test]
+    fn bounded_decode_lengths_cannot_exceed_child_rows(){
+        let mut at=Cursor(&[1,SEQ,1,0,1,20,1,NULL,1]);
+        let budget=Rc::new(RefCell::new(Budget::default()));
+        let mut row=Rows::open(&mut at,&[],DEPTH,&budget).unwrap();
+        assert!(Vec::<Value>::deserialize(&mut row).is_err());
+    }
+    #[test]
+    fn bounded_decode_dictionary_checks_expanded_prefixes(){
+        let mut bytes=vec![3,0,60];bytes.extend([b'a';60]);
+        bytes.extend([60,1,b'b',61,1,b'c']);
+        assert_eq!(lot_codec::open(&bytes).unwrap().len(),3);
+        assert!(lot_codec::open_bounded(&bytes,&mut Budget{values:10,allocation:500}).is_none());
+    }
+    #[test]
+    fn bounded_decode_struct_field_names_spend_text_budget(){
+        #[derive(Serialize)] struct Record{repeated_dictionary_field_name:()}
+        let mut out=Encoder::default();
+        out.block("record",&Record{repeated_dictionary_field_name:()}).unwrap();
+        let blocks=out.seal();
+        let dict=Decoder::dictionary(&blocks).unwrap();
+        let from=Decoder::new(&blocks,&dict);
+        let mut at=Cursor(&blocks["record"]);
+        let mut rows=Rows::open(&mut at,&dict,DEPTH,&from.budget).unwrap();
+        from.budget.borrow_mut().allocation=std::mem::size_of::<(Value,Value)>();
+        let error=Value::deserialize(&mut rows).unwrap_err();
+        assert!(error.to_string().contains("field name budget"));
+    }
+    #[test]
+    fn bounded_decode_real_county_roundtrip_and_budget_calibration(){
+        let mut day=crate::day0::Day0::load("../world".as_ref(),"target/day0".as_ref()).unwrap();
+        let c=crate::data::County::take(&mut day).unwrap();
+        let mut game=crate::game::Game::new(&c);
+        game.resident_start(&c,[c.residents.keys().next().unwrap().clone()].into()).unwrap();
+        let blocks=game.blocks(&c).unwrap();
+        let dict=Decoder::dictionary(&blocks).unwrap();
+        let from=Decoder::new(&blocks,&dict);
+        for (name,block) in &blocks{
+            if name!=DICT&&!block.is_empty(){from.block::<serde::de::IgnoredAny>(name).unwrap();}
+        }
+        let used=from.budget.borrow();
+        println!("SAVE-BUDGET actors={} shards={} encoded={} values={} allocation={}",game.actors().len(),c.shard_map.len(),
+            blocks.values().map(Vec::len).sum::<usize>(),VALUES-used.values,ALLOCATION-used.allocation);
+        let mut loaded=crate::game::Game::from_blocks(&c,&blocks).unwrap();
+        loaded.restore_indexes(&c).unwrap();
+        loaded.verify_invariants(&c).unwrap();
+        assert!(loaded.blocks(&c).unwrap()==blocks);
+    }
 }

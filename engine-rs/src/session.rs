@@ -227,6 +227,12 @@ impl Session {
     fn format(&self)->&str{self.d.wire["exportFormat"].as_str().unwrap_or_default()}
 
     fn restore(&self, text: &str) -> Result<Game, &'static str> {
+        // 候选局面只借用静态数据。候选解码/核验的异常不能污染正在玩的世界。
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.restore_candidate(text)))
+            .unwrap_or(Err(CORRUPT))
+    }
+
+    fn restore_candidate(&self, text: &str) -> Result<Game, &'static str> {
         if text.len() as u64 > self.limit { return Err(SIZE); }
         self.unpack(&Package::parse(&save::from_base64(text).ok_or(CORRUPT)?).ok_or(CORRUPT)?)
     }
@@ -239,6 +245,12 @@ impl Session {
     }
 
     fn examine(&self,package:&Package)->Result<Game,&'static str>{
+        // 槽文件、旧档备份与外部导入共用候选核验，任何候选失败都不改活动世界。
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.examine_candidate(package)))
+            .unwrap_or(Err(CORRUPT))
+    }
+
+    fn examine_candidate(&self,package:&Package)->Result<Game,&'static str>{
         let m=&package.manifest;
         if m.format!=self.format(){return Err(CORRUPT);}
         if m.engine_version!=env!("CARGO_PKG_VERSION")||m.engine_rules_digest!=save::engine_rules_digest()

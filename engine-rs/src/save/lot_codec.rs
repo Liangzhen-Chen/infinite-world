@@ -1,7 +1,7 @@
 //! 字符串字典。批次、见闻、成交、亲属自述等各处的文字键只在编码层换成编号，业务层照旧用字符串。
 //! 编号就是全档字符串的字典序，与出现先后无关。
 use std::collections::HashMap;
-use super::canonical::{varint,Cursor};
+use super::canonical::{varint,Cursor,Budget};
 
 #[derive(Default)]
 pub(super) struct Interner{ids:HashMap<String,u32>}
@@ -43,12 +43,18 @@ impl Dictionary{
 }
 
 pub(super) fn open(bytes:&[u8])->Option<Vec<String>>{
+    open_bounded(bytes,&mut Budget::default())
+}
+pub(super) fn open_bounded(bytes:&[u8],budget:&mut Budget)->Option<Vec<String>>{
     let mut at=Cursor(bytes);
     let n=at.size()?;
+    budget.values(n.try_into().ok()?)?;
+    budget.bytes(n.checked_mul(2*std::mem::size_of::<String>())?)?;
     let mut rows=Vec::<String>::new();
     for _ in 0..n{
         let shared=at.size()?;
         let tail=at.size()?;
+        budget.bytes(shared.checked_add(tail)?.checked_mul(2)?)?;
         let mut text=rows.last().map_or(&[][..],|s|s.as_bytes()).get(..shared)?.to_vec();
         text.extend_from_slice(at.take(tail)?);
         let text=String::from_utf8(text).ok()?;

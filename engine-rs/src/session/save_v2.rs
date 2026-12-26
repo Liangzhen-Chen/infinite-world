@@ -39,6 +39,97 @@ fn act(s:&mut Session,op:&str)->Value{
 fn import(s:&mut Session,bytes:&str)->Value{
     s.dispatch("act",json!({"route":"save_import","body":{"slot":0,"bytes":bytes}})).unwrap()
 }
+
+// 每次拒读都核当前未保存的世界、槽文件和后续继续能力。
+fn assert_import_preserves_live(s:&mut Session,bytes:&str){
+    let before=s.encode(&s.game,0).unwrap();
+    let seq=s.game.seq();
+    let old=s.stored(0,"manifest.json");
+    let result=import(s,bytes);
+    assert_eq!(result["result"],"rejected","{result}");
+    assert_eq!(result["code"],CORRUPT,"{result}");
+    assert!(s.fault.is_none());
+    assert_eq!(s.game.seq(),seq);
+    assert_eq!(s.encode(&s.game,0).unwrap(),before);
+    assert_eq!(s.stored(0,"manifest.json"),old);
+    assert_eq!(act(s,"save")["result"],"ok");
+    assert_eq!(s.stored(0,"manifest.json").unwrap(),before);
+    assert_eq!(s.game.seq(),seq);
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+}
+
+#[test]
+fn import_safety_checks_raw_statuses_before_rebuilding(){
+    use crate::body::{afflict::{afflict,StatusDelta},UNIT};
+    let mut s=open("import-status");
+    let id=s.game.actors().ids().find(|&i|!s.game.actors()[i].lost&&!s.game.actors()[i].outside()).unwrap();
+    let def=s.data.statuses.defs.iter().find(|(_,d)|d.on_part).unwrap().0.clone();
+    afflict(&s.data,&mut s.game,id,s.data.at,&[StatusDelta::Open{def:serde_json::from_value(json!(def)).unwrap(),
+        part:Some(serde_json::from_value(json!(0)).unwrap()),severity:UNIT/100,
+        cause:serde_json::from_value(json!("import-regression")).unwrap()}],false).unwrap();
+    let name=s.game.actors().name(id).to_owned();
+    let state=json!(s.game);
+    let good=s.encode(&s.game,0).unwrap();
+    s.restore(&good).unwrap();
+    for (field,bad) in [("def",json!("unknown-status")),("part",json!(u16::MAX)),("stage",json!(u8::MAX)),
+        ("severity",json!(-1)),("rate",json!(i64::MIN)),("rate",json!(i64::MAX))]{
+        let mut changed=state.clone();
+        changed["actors"][&name]["body"]["statuses"][0][field]=bad;
+        let mut candidate=s.restore(&good).unwrap();
+        *candidate.patient(id)=serde_json::from_value(changed["actors"][&name].clone()).unwrap();
+        let text=s.encode(&candidate,0).unwrap();
+        assert_import_preserves_live(&mut s,&text);
+    }
+    // 地点编号在分片重建前也须拒绝。
+    let mut changed=state;
+    changed["actors"][&name]["location"]=json!(usize::MAX);
+    let mut candidate=s.restore(&good).unwrap();
+    *candidate.patient(id)=serde_json::from_value(changed["actors"][&name].clone()).unwrap();
+    let text=s.encode(&candidate,0).unwrap();
+    assert_import_preserves_live(&mut s,&text);
+}
+
+#[test]
+fn import_safety_contains_unexpected_candidate_validation_panics(){
+    let mut s=open("import-panic");
+    let before=s.encode(&s.game,0).unwrap();
+    let seq=s.game.seq();
+    // 人为令候选核验中的时间除法出错，证明 catch 位于候选边界。
+    let day=s.data.day;
+    s.data.day=0;
+    let result=import(&mut s,&before);
+    s.data.day=day;
+    assert_eq!(result["code"],CORRUPT);
+    assert!(s.fault.is_none());
+    assert_eq!(s.game.seq(),seq);
+    assert_eq!(s.encode(&s.game,0).unwrap(),before);
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+}
+
+#[test]
+fn import_safety_rejects_tiny_core_with_oversized_input_run(){
+    let mut s=open("import-run");
+    let package=s.pack(&s.game,0).unwrap();
+    let mut raw=package.raw(&CODECS).unwrap();
+    let dict=save::Decoder::dictionary(&raw).unwrap();
+    let input=dict.iter().position(|s|s=="inputs").unwrap();
+    fn uint(out:&mut Vec<u8>,mut n:u64){while n>=128{out.push(n as u8|128);n>>=7;}out.push(n as u8);}
+    for count in [s.data.day as u64+2,1<<27]{
+        // 独立写出规范 STRUCT -> inputs SEQ -> NULL 连续段。长度和重复段相符。
+        let mut core=vec![1,10,1,1];
+        uint(&mut core,input as u64);
+        core.extend([1,8,1,0]);
+        let mut length=vec![];uint(&mut length,count*2);
+        uint(&mut core,length.len() as u64);core.extend(length);
+        core.extend([1,1]);uint(&mut core,count);
+        assert!(core.len()<32);
+        raw.insert("core".into(),core);
+        let malformed=Package::seal(package.manifest.clone(),&raw,&IdentityCodec);
+        let text=save::to_base64(&malformed.bytes());
+        assert_import_preserves_live(&mut s,&text);
+    }
+}
 #[test]
 fn encoding_is_idempotent_and_lists_every_block(){
     let mut s=open("round");
