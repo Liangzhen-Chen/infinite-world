@@ -68,6 +68,7 @@ pub(crate) struct Belief<'a>{
     picking:Vec<(&'a str,&'a str,i128)>,
     recall:RecallView<'a>,
     location:Site,
+    familiar:&'a [Site],
     room:i64,
     memories:&'a [Experience],
     items:&'a crate::index::Roster<Item>,
@@ -1036,7 +1037,7 @@ impl Game{
             focus:self.metrics.focus.contains(id.name()),
             flow:self.metrics.flow,
             scale:c.scale,recipes:&c.recipes,craft:Default::default(),tools:&c.geo.tools[a.location().0],town,picking,recall,
-            location:a.location(),room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
+            location:a.location(),familiar:&a.familiar,room,memories:&a.trials,items:&c.items,parameters:&c.parameters,day:c.day,
             home:a.work_at(c),residence:a.home.as_deref(),trips:Default::default(),hours,market_active:visit,order_active,itinerary:route,market_only:None,free:vec![],
             routes_ready:false,can_gather:false,harvest:Default::default(),storage:Default::default()})
     }

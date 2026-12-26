@@ -473,7 +473,7 @@ impl<'a> Belief<'a>{
         None
     }
 
-    // 本聚落有亲眼见过、白取的成熟主粮，家里的存量还撑不到它下一季再熟时，先收进家仓。
+    // 本聚落有已知的补给机会，家里的存量还撑不到下一季时，先收进家仓。
     // 一季按历法的一年算，与地块生长同一份年长。返回还缺的件数。
     // 赶集的那一天（开着市，或一天内开市）照常把余粮带去卖，收粮让给其余日子。
     pub(super) fn storing(&self,g:Good)->Option<i128>{
@@ -506,9 +506,17 @@ impl<'a> Belief<'a>{
         let c=self.county;
         let now=self.view.minute;
         if self.local_town==self.town&&self.view.here.iter().any(|s|s.available>0&&!s.row.vessel&&visit(&s.row.product)){return true;}
-        self.recall.stock.iter().any(|f|(f.value>0||!f.time.fresh(self.parameters,now))&&{
+        if self.recall.stock.iter().any(|f|f.value>0&&f.time.fresh(self.parameters,now)&&{
             let (site,row)=&c.geo.sources[f.key.0];
             !row.vessel&&c.geo.town[site.0]==self.town&&visit(&row.product)
+        }){return true;}
+        // 长期熟悉的地标不因库存见闻过期而消失。清扫或存读剔掉旧见闻前后采用同一判断。
+        self.familiar.iter().filter(|s|self.town.is_some()&&c.geo.town[s.0]==self.town).any(|site|{
+            c.geo.direct[site.0].iter().any(|&tap|{
+                let row=c.geo.source(tap).1;
+                !row.vessel&&!self.view.here.iter().any(|s|s.tap==tap)
+                    &&self.recall.draw(tap,self.parameters,now)!=Some(0)&&visit(&row.product)
+            })
         })
     }
 

@@ -119,6 +119,15 @@ fn stale_empty_local_source_is_revisited_using_only_its_observation_clock(){
     assert!(b.trips.iter().any(|t|t.place==point&&t.products.contains(&c.products.name(good))));
     assert_eq!(g.ledger().reserves()[&c.geo.source(tap).1.unit][&c.geo.source(tap).1.stock],0);
     assert_eq!(serde_json::to_value(&g.actors()[&id].recall.stock).unwrap(),before,"considering a revisit does not write knowledge");
+    let destinations=b.trips.iter().map(|t|t.place.to_owned()).collect::<Vec<_>>();
+    let goods=b.store_goods().to_vec();
+    drop(b);
+    g.actors[&id].expire_memories(&c.parameters,g.minute);
+    assert!(g.actors()[&id].recall.stock.iter().all(|f|f.key!=tap));
+    let mut b=g.projected(&c,&id).unwrap();
+    g.routes(&c,id.as_str(),&mut b);
+    assert_eq!(b.store_goods(),goods);
+    assert_eq!(b.trips.iter().map(|t|t.place.to_owned()).collect::<Vec<_>>(),destinations,"sweeping expired knowledge preserves the revisit");
     println!("A6-REVISIT actor={id} tap={} minute={} remote_stock=0 remembered_stock=0 route=true",tap.0,g.minute);
 }
 

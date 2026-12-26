@@ -75,6 +75,10 @@ fn remote_ripening_cannot_change_memories_or_next_decisions(){
                 game.restore_indexes(&c).unwrap();game.minute+=age;game
             };
             let (mut full,mut zero)=(copy(&g),copy(&empty));
+            if age>0{
+                full.actors[i].expire_memories(&c.parameters,full.minute);
+                zero.actors[i].expire_memories(&c.parameters,zero.minute);
+            }
             let name=g.actors.name(i).to_owned();
             assert_eq!(serde_json::to_value(&full.actors[i].recall.stock).unwrap(),serde_json::to_value(&zero.actors[i].recall.stock).unwrap());
             full.decide(&c,name.as_str()).unwrap();zero.decide(&c,name.as_str()).unwrap();
