@@ -216,13 +216,24 @@ impl Body {
         });
     }
     pub(crate) fn restore_marks(&mut self,defs:&Statuses){self.marks=self.foresee(defs);}
+    pub(crate) fn try_restore_marks(&mut self,defs:&Statuses,now:i64)->Result<(),&'static str>{
+        self.verify_status_rows(defs,now)?;
+        self.restore_marks(defs);
+        Ok(())
+    }
     fn foresee(&self,defs:&Statuses)->Option<Box<Marks>>{
         (!self.statuses.is_empty()).then(||Box::new(defs.foresee(defs.plan(&self.species),&defs.live(&self.statuses))))
     }
     // 动态行与异体键自洽。存在身上的读数须与重算一致。
     pub(crate) fn verify_statuses(&self,defs:&Statuses,now:i64)->Result<(),&'static str>{
+        self.verify_status_rows(defs,now)?;
+        if self.marks!=self.foresee(defs){return Err("stale status marks");}
+        Ok(())
+    }
+    // 原始行先验；此处不得读取或重建派生提醒。
+    pub(crate) fn verify_status_rows(&self,defs:&Statuses,now:i64)->Result<(),&'static str>{
         if self.constitution.as_ref().is_some_and(|k|!defs.constitutions.contains_key(&k.0)){return Err("unknown constitution");}
-        if self.statuses.is_empty(){return if self.marks.is_none(){Ok(())}else{Err("stale status marks")};}
+        if self.statuses.is_empty(){return Ok(());}
         let plan=defs.plans.get(&self.species).ok_or("statuses without a body plan")?;
         if self.statuses.windows(2).any(|w|w[0].order()>=w[1].order()){return Err("status order");}
         for (i,r) in self.statuses.iter().enumerate(){
@@ -230,10 +241,12 @@ impl Body {
             if def.on_part!=r.part.is_some()||r.part.is_some_and(|p|usize::from(p.0)>=plan.len()){return Err("status part");}
             if r.onset>now{return Err("status onset");}
             if !(0..=def.lethal.unwrap_or(UNIT)).contains(&r.severity)||r.severity==0&&r.rate<=0||usize::from(r.stage)!=def.stage(r.severity){return Err("status severity");}
+            // next() 要取绝对值并作向上整除。合法改速率仍可很大，但不能溢出。
+            if r.rate.checked_abs().and_then(|n|n.checked_add(UNIT)).is_none(){return Err("status rate");}
+            if r.seq==u64::MAX{return Err("status serial");}
             if def.singleton&&self.statuses[..i].last().is_some_and(|p|p.def==r.def){return Err("repeated singleton status");}
             if self.statuses[..i].iter().any(|p|p.seq==r.seq){return Err("status serial");}
         }
-        if self.marks!=self.foresee(defs){return Err("stale status marks");}
         Ok(())
     }
     // 本人对自己身体的认识。动态行、异体键与由它们推出的时刻都去掉，只留觉得出的症状。没有可去的则为空。
