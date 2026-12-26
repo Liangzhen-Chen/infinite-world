@@ -342,6 +342,13 @@ export async function mount(caps) {
     if (col.kind === 'amount' && isCount(v)) return amountNode(String(at(r, col.by)), v);
     if (col.kind === 'code' && typeof v === 'string') return named('span', v);
     if (col.kind === 'flag' && v === true) return named('span', col.token);
+    if (col.kind === 'tradeLoad' && v && chronicle) {
+      const warning = chronicle.formatTradeLoad(v);
+      if (!warning) return null;
+      const out = el('span', { cls: 'refusal' });
+      out.textContent = warning;
+      return out;
+    }
     // 写者的拒收（{code, facts}，如这张单此刻为什么成不了）：列的显示名后跟原因与数。
     // 列的显示名可随同一行的一项换（col.tokenWhen：那一项为真时用它的 token，如自己挂的单交不出时说「你这张单」，别人的说「摊主」）。
     if (col.kind === 'refusal' && v !== null && typeof v === 'object') {

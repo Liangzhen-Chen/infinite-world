@@ -13,6 +13,7 @@ const output='target/street-play/mvp/';
 mkdirSync(output,{recursive:true});
 const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
 const layout=JSON.parse(readFileSync('../client/layout.json'));
+const copy=JSON.parse(readFileSync('../client/chronicle.zh.json'));
 const name=id=>labels[id]?.label??id;
 const saveBlock=layout.blocks.find(b=>b.kind==='save');
 const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'mvp-'))};
@@ -199,7 +200,7 @@ try{
   // 在真实库存上挂一张交易单，不等待遥远集日或人为补货。
   const market=Object.entries(c.places).find(([,p])=>p.town===plan.town&&p.landmark&&layout.atlas.markets.includes(p.facility));
   assert.ok(market);await walk(market[0]);await page.locator('.inspect').click();await shot('11-market');
-  // 玩家通过同一挂单入口求购菜单所允许的最大数量，真实交割投影应提前说明背不动。
+  // 玩家通过同一挂单入口求购菜单所允许的最大数量，真实玩家投影应提前说明背不动。
   // 随后撤单，不替他人造库存，也不把无法成交的挂单留在后续验收里。
   const buy=row('offer.post');assert.ok(buy);
   const pay=buy.slots.goods.findIndex((id,i)=>c.items[id].medium&&buy.cascade.want.allow[i].some(j=>c.items[buy.slots.want[j]].mass>0&&!c.items[buy.slots.want[j]].medium));
@@ -207,9 +208,12 @@ try{
   const heavyGood=buy.cascade.want.allow[pay].find(j=>c.items[buy.slots.want[j]].mass>0&&!c.items[buy.slots.want[j]].medium);
   await form(buy,{goods:pay,want:heavyGood},{qty:buy.numbers.qty.min,wantQty:buy.numbers.wantQty.max});
   const heavy=v.offers.find(o=>o.mine&&o.want.resource===buy.slots.want[heavyGood]);
-  assert.ok(heavy);assert.equal(heavy.makerCannot?.facts?.reason,'why_maker_too_heavy');
+  assert.ok(heavy);assert.ok(heavy.afterTrade.loadRatio>1);assert.equal(heavy.afterTrade.speed,0);
+  assert.equal(heavy.makerCannot,undefined,'普通玩家仍允许约定超重交割，提示不能冒充拒收');
   await top();await page.locator('.inspect').click();
-  assert.ok((await page.locator('.facts').textContent()).includes(name('why_maker_too_heavy')));
+  const warning=copy.tradeLoad.stopped.replace('{percent}',String(Math.round(heavy.afterTrade.loadRatio*100)));
+  assert.ok((await page.locator('.facts').textContent()).includes(warning));
+  assert.ok((await page.locator('#uitok_blk_offers').textContent()).includes(warning));
   await shot('11-overload-before-exchange');check('overload-prompt',{offer:heavy});
   const cancel=row('offer.cancel');await form(cancel,{offer:cancel.slots.offer.indexOf(heavy.id)});
   const post=row('offer.post');assert.ok(post);

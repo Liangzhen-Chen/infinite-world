@@ -1,5 +1,5 @@
 import { paintMap } from './landscape.mjs';
-import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement, formatTools } from './chronicle.mjs';
+import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -331,6 +331,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       for(const [key,caption] of [['makerCannot',o.mine?'uitok_fld_own_cannot':'uitok_fld_maker_cannot'],['cannot','uitok_fld_cannot']]){
         if(o[key])facts.append(node('p','refusal',name(caption)+' · '+refused(o[key])));
       }
+      const loadWarning=formatTradeLoad(o.afterTrade);
+      if(loadWarning)facts.append(node('p','refusal',loadWarning));
       for(const a of view.menu){
         const i=a.slots.offer?.indexOf(o.id)??-1;
         if(i>=0)add(a,{offer:i},name(a.act)+' · '+name(o.give.resource),Object.keys(a.numbers).length>0);
