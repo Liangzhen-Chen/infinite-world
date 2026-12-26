@@ -453,7 +453,7 @@ def checkout(label,ref):
     subprocess.run(['git','-C',str(root),'fetch','--depth','1','https://github.com/Liangzhen-Chen/infinite-world.git',ref],check=True)
     subprocess.run(['git','-C',str(root),'checkout','--detach','FETCH_HEAD'],check=True)
     return root/'engine-rs'
-print('FINAL-INPUT',sha,'production=e1c3388d5cb799fff29202eb2b677d9fe8ff36cf',flush=True)
+print('FINAL-INPUT',sha,'production=f557d6c91',flush=True)
 print('FINAL-CPU',Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0],flush=True)
 
 driver=r'''
@@ -501,7 +501,7 @@ try{
 mutant=checkout('mutations',sha)
 shutil.copytree(engine/'target/day0',mutant/'target/day0')
 mind=(mutant/'src/mind.rs').read_text();work=(mutant/'src/mind/work.rs').read_text()
-targets=['comfortable_storage_decisions_cannot_read_remote_crop_balances','a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting']
+targets=['comfortable_storage_decisions_cannot_read_remote_crop_balances','a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting','a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment']
 for target in targets:
     _,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/(target+'-positive.log'))
     print('FINAL-POSITIVE',log[-5000:],flush=True)
@@ -512,6 +512,10 @@ target=targets[1]
 code,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-negative.log',False)
 assert code!=0 and target+' ... FAILED' in log and 'consecutive household-consumption-sized harvests' in log,log[-16000:]
 print('FINAL-NEGATIVE-B1',log[-7000:],flush=True)
+target=targets[2]
+code,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-sale-negative.log',False)
+assert code!=0 and target+' ... FAILED' in log and 'sale cargo must not be sent home by the storage fallback' in log,log[-16000:]
+print('FINAL-NEGATIVE-B1-SALE',log[-7000:],flush=True)
 (mutant/'src/mind.rs').write_text(mind.replace("pub(crate) struct Belief<'a>{","pub(crate) struct Belief<'a>{\n    remote_stock:crate::ledger::Reserves<'a>,").replace('Ok(Belief{cap,county:c,','Ok(Belief{cap,county:c,remote_stock:self.ledger().reserves(),'))
 (mutant/'src/mind/work.rs').write_text(work.replace('let (site,row)=&c.geo.sources[tap.0];','let (site,row)=&c.geo.sources[tap.0];\n            if self.remote_stock[&row.unit][&row.stock]<=0{continue;}'))
 target=targets[0]
