@@ -194,8 +194,23 @@ try{
   await form(food,{goods:edible},{qty:food.suggest.qty.values[edible][0]??food.numbers.qty.min});
   assert.ok(balance(food.slots.goods[edible])<beforeFood);check('eat');
 
-  await walk(plan.home);const beforeSleep=v.now.minute;await form(row('sleep'));
-  assert.ok(v.now.minute>beforeSleep);await top();await shot('15-sleep-at-home');check('sleep');
+  const fuelSource=v.scene.sources.find(s=>c.usage.home.fuels[s.product]&&Number(s.qty)>0);
+  assert.ok(fuelSource,'眼前应有可实际取用的燃料来源');
+  const firewood=row('take'),fuelStock=firewood.slots.stock.indexOf(fuelSource.stock);
+  const fuelMethod=firewood.cascade.method.allow[fuelStock][0];
+  const oldFuel=balance(fuelSource.product);
+  await form(firewood,{point:firewood.slots.point.indexOf(fuelSource.place),stock:fuelStock,method:fuelMethod},
+    {minutes:firewood.suggest.minutes.values[fuelStock][fuelMethod]});
+  assert.ok(balance(fuelSource.product)>oldFuel);
+  await walk(plan.home);
+  const putFuel=row('stow','put'),fuelQty=balance(fuelSource.product);
+  await form(putFuel,{goods:putFuel.slots.goods.indexOf(fuelSource.product)},{qty:fuelQty});
+  const fuelBeforeSleep=reachable(fuelSource.product),beforeSleep=v.now.minute;
+  await form(row('sleep'));
+  assert.ok(v.now.minute>beforeSleep);
+  assert.ok(reachable(fuelSource.product)<fuelBeforeSleep,'取暖应真实消耗家中燃料');
+  assert.ok(v.self.notices.some(n=>n.code==='notice_heating'&&n.resource===fuelSource.product&&n.qty>0));
+  await top();await shot('15-sleep-at-home');check('sleep-and-heat',{fuel:fuelSource.product,before:fuelBeforeSleep,after:reachable(fuelSource.product)});
 
   // 在真实库存上挂一张交易单，不等待遥远集日或人为补货。
   const market=Object.entries(c.places).find(([,p])=>p.town===plan.town&&p.landmark&&layout.atlas.markets.includes(p.facility));
