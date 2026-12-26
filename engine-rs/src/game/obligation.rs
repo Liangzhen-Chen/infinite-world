@@ -9,6 +9,8 @@ mod engine_hardening_013a;
 mod indexes;
 #[cfg(test)]
 mod settlement;
+#[cfg(test)]
+mod cancellation;
 use crate::ledger::{Lot,Source};
 use crate::cluster::CrossClusterMsg as Msg;
 use crate::shard::{number_of,numbered,shell::Step,Loan,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
@@ -803,6 +805,35 @@ impl Game{
             self.forget_terms(&old.id);
         }
     }
+    // 外层动作才推进时钟。簇内决策仍只提交消息，不在分钟屏障里递归调度。
+    pub(super) fn act_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->crate::scheduler::Outcome{
+        let Some(key)=s.targets.get("id").filter(|k|op=="obligation.cancel"&&self.told(id).contains_key(*k)) else{
+            return Ok(self.mutate_obligation(c,id,op,s)?);
+        };
+        if self.actors[id].activity().is_some(){return Err("E-ACT-BUSY".into());}
+        // 看守中断后再次点撤约，只等原信或回信，不能再发一份。
+        let pending=self.mail.iter().find_map(|(at,msg)|match msg{
+            Msg::AgreementCancel{agreement} if agreement==key=>Some(at.effective_minute+1),
+            Msg::RecallTermsNotify{row,change:Some(Change::CancelAgreement),..} if row.id==*key=>Some(at.effective_minute),
+            _=>None,
+        });
+        let end=match pending{
+            Some(at)=>at,
+            None=>{
+                let end=self.minute.checked_add(2).ok_or(REFUSED)?;
+                self.mutate_obligation(c,id,op,s)?;
+                end
+            }
+        };
+        // 第一跳送到约地，第二跳带回结案通知并解锁随身托管物。
+        self.begin(c,id,Action::Wait,end)?;
+        let wait=self.advance_outcome(c,end,Some(id))?;
+        if self.minute<end||self.actors[id].lost{return Ok(wait);}
+        let row=self.obligations.history_by_id(key).filter(|r|r.status=="cancelled"&&!r.expired
+            &&r.counterparty.is_none()&&r.closed_at_minute==Some(end-1)).ok_or(REFUSED)?;
+        Ok(json!({"id":row.id,"status":row.status}))
+    }
+
     pub(crate) fn mutate_obligation(&mut self,c:&County,id:&str,op:&str,s:&Selection)->Result<Value,Refusal>{
         if !self.actors[id].able(c){return Err("E-ACT-CAPACITY");}
         if self.actors[id].away()||self.actors[id].busy(){return Err("E-ACT-BUSY");}

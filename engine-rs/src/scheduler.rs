@@ -5,6 +5,9 @@ use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use std::panic::{catch_unwind,AssertUnwindSafe};
 
+#[cfg(test)]
+mod watch;
+
 // 拒绝余下的工作时，已完成部分仍有回执。随本次调用返回，不借用停机档保存。
 pub(crate) struct Rejection(pub Refusal,pub Value);
 impl From<Refusal> for Rejection{
@@ -274,6 +277,36 @@ impl Game{
         self.advance_outcome(c,end,watch).map_err(|Rejection(code,_)|code)
     }
 
+    // 只看正在等待的人和共用时钟的其他席位。同刻提醒优先报出需要切换的席位。
+    fn watch_alarm(&self,c:&County,id:&str,end:i64)->Option<(i64,Option<Person>)>{
+        let now=self.minute;
+        let action=self.actors()[id].activity().as_ref().map(|x|&x.action);
+        let resting=matches!(action,Some(Action::Wait|Action::Sleep));
+        let mut next=None;
+        if self.seats.len()>1{
+            for peer in self.seats.iter().filter(|p|p.as_str()!=id){
+                let actor=&self.actors()[peer];
+                if actor.lost{continue;}
+                let sleeping=actor.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
+                let body=actor.body_at(c,now);
+                // 作业只看守危机，休息时也听同伴的主观提醒。
+                let delay=body.crisis(c.day,sleeping).into_iter()
+                    .chain(resting.then(||body.alarm(c.day,sleeping,true)).flatten()).min();
+                if let Some(t)=delay.filter(|&t|t<=end-now){
+                    // 致死前留出切换席位的最后一分钟。
+                    let at=now+t-i64::from(actor.body_at(c,now+t).fatal());
+                    if next.is_none_or(|(prior,_)|at<prior){next=Some((at,Some(self.actors().id(peer))));}
+                }
+            }
+        }
+        if matches!(action,Some(Action::Wait)){
+            if let Some(t)=self.actors()[id].body_at(c,now).alarm(c.day,false,false).filter(|&t|t<=end-now){
+                if next.is_none_or(|(prior,_)|now+t<prior){next=Some((now+t,None));}
+            }
+        }
+        next
+    }
+
     pub(crate) fn advance_outcome(&mut self,c:&County,end:i64,watch:Option<&str>)->Outcome{
         let start=self.minute;
         let mut settled=None;
@@ -285,35 +318,8 @@ impl Game{
             let tick=c.parameters.tick;
             let growth=c.reshape["tickMinutes"].as_i64().ok_or(UNKNOWN)?;
             let mut previous=watch.and_then(|id|self.reshape_watch(c,id));
-            let mut teammate_alarm=None;
-            let mut teammate=None;
+            let mut alarm=None;
             let shared=watch.is_some()&&self.seats.len()>1;
-            if shared{
-                let resting=watch.is_some_and(|id|self.actors()[id].activity().as_ref().is_some_and(|a|
-                    matches!(a.action,Action::Wait|Action::Sleep)));
-                for peer in self.seats.iter().filter(|p|Some(p.as_str())!=watch){
-                    let actor=&self.actors()[peer];
-                    if actor.lost{continue;}
-                    let body=actor.body_at(c,start);
-                    let sleeping=actor.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
-                    // 主动等待和休息也允许被同伴的主观提醒叫醒。作业期间仅看守生理危机。
-                    let delay=body.crisis(c.day,sleeping).into_iter()
-                        .chain(resting.then(||body.alarm(c.day,sleeping,true)).flatten()).min();
-                    if let Some(t)=delay.filter(|&t|t<=end-start){
-                        // 若下一档就是致死线，必须留出切换席位的机会，不能等节拍结算后才提醒。
-                        let at=start+t-i64::from(actor.body_at(c,start+t).fatal());
-                        if teammate_alarm.is_none_or(|prior|at<prior){
-                            teammate_alarm=Some(at);
-                            teammate=Some(self.actors().id(peer));
-                        }
-                    }
-                }
-            }
-            let alarm=watch.and_then(|id|{
-                let a=&self.actors()[id];
-                matches!(a.activity().as_ref()?.action,Action::Wait).then(||a.body_at(c,start).alarm(c.day,false,false)).flatten().map(|t|start+t)
-            });
-            let alarm=alarm.into_iter().chain(teammate_alarm).min();
             // 未满一分钟的步行也要结算落位，不重跑同刻的节拍与其他人决策。
             if end==start{
                 if let Some(id)=watch.filter(|id|self.actors()[*id].activity().as_ref()
@@ -321,21 +327,28 @@ impl Game{
                     settled=Some(self.individual(c,self.actors().id(id),watch,"settle").map_err(Into::into));
                 }
             }
-            if let Some(id)=watch.filter(|_|teammate_alarm==Some(start)&&start<end){
-                self.watch_seat=teammate.map(|i|self.actors().name(i).to_owned());
-                self.stopped=true;
-                if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
-                return Ok(());
-            }
             // 每个分量一只外壳，簇与簇互不相见，同刻的先后与分片无关。
             let mut crew=crew(self,c,watch,scope);
             while self.minute<end{
                 let now=self.minute;
+                // 醒来、进食和受寒都先把身体结算至当刻。无关居民的活动不触发身体投影。
+                if let Some(id)=watch{
+                    if now==start||now%tick==0||now%growth==0||self.actors()[id].settled==now
+                        ||shared&&self.seats.iter().any(|p|self.actors()[p].settled==now){
+                        alarm=self.watch_alarm(c,id,end);
+                    }
+                    if let Some((_,peer))=alarm.filter(|(at,_)|*at<=now){
+                        self.watch_seat=peer.map(|i|self.actors().name(i).to_owned());
+                        self.stopped=true;
+                        if let Some(facts)=self.release(c,id,watch,&mut settled)?{settled.get_or_insert(Ok(facts));}
+                        break;
+                    }
+                }
                 let beat=|n:i64|now+n-now%n;
                 let next=self.next_due().unwrap_or(end).max(now+1);
                 let heard=self.next_hearing().unwrap_or(end);
                 let moving=self.next_crossing().unwrap_or(end).max(now+1);
-                let at=end.min(moving).min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.unwrap_or(end));
+                let at=end.min(moving).min(self.next_agreement().unwrap_or(end)).min(heard).min(next).min(beat(tick)).min(beat(growth)).min(beat(c.day)).min(alarm.map_or(end,|a|a.0));
                 self.minute=at;
                 // 信已取出，送到一半出错就不可提交。
                 tick_in_progress=true;
@@ -353,8 +366,9 @@ impl Game{
                 // 零点的全县事务到此做完，其余结算与决策在外壳里推进。出错或 panic 也由守卫把各片还回来。
                 crew.pass_minute(self,c,at%tick==0||at%growth==0,&mut settled).map_err(|trouble|{tick_in_progress|=trouble.fatal;trouble.fault.cause})?;
                 self.trace_minute(c);
-                let peer=if teammate_alarm==Some(at){
-                    teammate.map(|i|self.actors().name(i).to_owned())
+                let ringing=alarm.filter(|a|a.0==at);
+                let peer=if let Some(i)=ringing.and_then(|a|a.1){
+                    Some(self.actors().name(i).to_owned())
                 }else if shared{
                     self.seats.iter().find(|&peer|Some(peer.as_str())!=watch&&self.talks(peer).any(|o|o.party.as_ref()==Some(peer)&&
                         o.hear>start&&o.hear<=at&&self.actors()[peer].site()==&o.place&&self.actors()[&o.maker].site()==&o.place)).cloned()
@@ -364,7 +378,7 @@ impl Game{
                 if settled.is_some(){self.stopped|=peer_stop;break;}
                 if let Some(id)=watch{
                     if previous.is_some()&&self.actors()[id].lost&&at==end{break;}
-                    let mut stop=alarm==Some(at) || previous.is_none()&&self.actors()[id].activity().is_none()
+                    let mut stop=ringing.is_some() || previous.is_none()&&self.actors()[id].activity().is_none()
                         || self.talks(id).any(|o|o.party.as_deref()==Some(id)&&o.hear>start&&o.hear<=at);
                     stop|=peer_stop;
                     if let Some((have,stock))=previous {
