@@ -1,3 +1,4 @@
+import { desktopBounds, panel } from '../../engine-rs/offline/point-click.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
@@ -44,10 +45,14 @@ test('R1 真实词表与引擎不可达拒因，展开引导避开人物和地�
   const initial=page.waitForResponse(r=>r.url()===url+'/menu'&&r.request().postDataJSON().payload==='ui');
   await page.goto(url+'/'+route.mount+'/');const view=await (await initial).json();
   await page.waitForFunction(()=>document.body.dataset.state==='');
+  await desktopBounds(page);await panel(page,'pack');
   const guide=page.locator('.operation-guide');
   assert.match(await guide.innerText(),/点人物可交谈.*点摊主可交易.*县图去邻村/);
-  const guideBox=await guide.boundingBox(),field=await page.locator('.field').boundingBox();
-  assert.ok(guideBox.x>=field.x+field.width||guideBox.y>=field.y+field.height);
+  const guideBox=await guide.boundingBox(),bag=await page.locator('.rail').boundingBox();
+  assert.ok(guideBox.x>=bag.x&&guideBox.x+guideBox.width<=bag.x+bag.width);
+  assert.ok(guideBox.y>=bag.y&&guideBox.y+guideBox.height<=bag.y+bag.height);
+  await page.keyboard.press('Escape');await desktopBounds(page);
+  assert.equal(await guide.isVisible(),false);
   const unobstructed=await page.locator('.pins .pin').evaluateAll(pins=>pins.map(pin=>{
     const r=pin.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
     const hit=document.elementFromPoint(x,y);return !hit||!hit.closest('.operation-guide');

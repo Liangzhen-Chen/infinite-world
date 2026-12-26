@@ -1,3 +1,4 @@
+import { prepare, panel } from '../../engine-rs/offline/point-click.mjs';
 // PLAY1 稳定线（李白 12-02 全甲）端到端：真宿主（express + init，零 mock）只走线上新协议（actionId + targets + stateSeq），
 // 跑一局基础生存循环：选来历 → 看状态 → 等待 → 取水 → 喝 → 走开 → 吃家里存放的东西被拒（带事实）→ 走回 → 吃 → 休息 → 过期画面被拒 → 存读档复演 saveDigest 一致。
 // 另一条用真浏览器看极简操作台：快捷按钮由 layout 的菜单组驱动、按 actionId 提交；画面过期时亮提示、世界不变，再点即成。
@@ -226,9 +227,10 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   const press = async (/** @type {string} */ actionId) => {
     const n = await logRows.count();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
+    await panel(page,'time');
     await page.locator(`[data-code="${quickDef.block}"] button[data-action="${actionId}"]`).click();
     const res = await replied;
-    await logRows.nth(n).waitFor();
+    await logRows.nth(n).waitFor({state:'attached'});
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return { body: res.request().postDataJSON(), reply: await res.json() };
   };
@@ -239,7 +241,8 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   // 开局：建档组不在快捷组里，快捷栏为空。
   assert.equal(await quick.count(), v.menu.filter((/** @type {any} */ m) => quickDef.groups.includes(m.group)).length);
   await page.locator('form').first().locator('button[type="submit"]').click();
-  await page.locator(`[data-code="${quickDef.block}"] button`).first().waitFor();
+  await page.locator('[data-module="time"]').waitFor();await panel(page,'time');
+  await quick.first().waitFor();
 
   // 快捷按钮恰是快捷组里的菜单条目，按菜单次序；名字取语言包。
   v = await V();
@@ -247,8 +250,13 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   assert.ok(want.length > 0);
   assert.deepEqual(await quick.evaluateAll((bs) => bs.map((b) => /** @type {HTMLElement} */ (b).dataset.action)), want.map((/** @type {any} */ m) => m.actionId));
   assert.deepEqual(await quick.allTextContents(), want.map((/** @type {any} */ m) => LABELS[m.act].label));
-  // 菜单按组分块：每块的组与块内卡片的组一致。
-  for (const m of v.menu) assert.equal(await page.locator(`fieldset[data-code="${m.group}"] form[data-action="${m.actionId}"]`).count(), 1, m.act);
+  // 同一菜单项只对应一个编辑器。逐项走真实目标并核对分组和提交入口。
+  for(const m of v.menu){
+    const confirm=await prepare(page,m);
+    assert.ok(await confirm.isEnabled(),m.act);
+    assert.equal(await confirm.getAttribute('data-group'),m.group,m.act);
+    assert.equal(await page.locator('form[data-action="'+m.actionId+'"]').count(),1,m.act);
+  }
   // 身上：存放表每行带地点名，随身表行数等于随身账户数。
   const selfDef = LAYOUT.blocks.find((/** @type {any} */ b) => b.tables?.some((/** @type {any} */ x) => x.path === 'self.stored'));
   const storedDef = selfDef.tables.find((/** @type {any} */ x) => x.path === 'self.stored');
@@ -259,7 +267,7 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   // 快捷等待：上行带 actionId、stateSeq（此刻的）与卡片里填的数；时钟恰推进那么多。
   const wait = want.find((/** @type {any} */ m) => m.op === 'time');
   const numName = Object.keys(wait.numbers)[0];
-  await page.locator(`form[data-action="${wait.actionId}"] input[data-code="${numName}"]`).fill('20');
+  await prepare(page,wait,{},{[numName]:20});
   const ok = await press(wait.actionId);
   assert.equal(ok.body.actionId, wait.actionId);
   assert.equal(ok.body.stateSeq, v.stateSeq);

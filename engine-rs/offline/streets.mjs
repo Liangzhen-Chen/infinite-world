@@ -1,3 +1,4 @@
+import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
 // PR smoke and manual evidence share real Chrome and the default host. No request interception.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -43,28 +44,19 @@ const act=async run=>{
   assert.equal(v.result,'ok');
   return receipt;
 };
-const form=async(a,choices={},amounts={})=>{
-  assert.ok(a);
-  const f=page.locator('form[data-action="'+a.actionId+'"]');
-  for(const [slot,n] of Object.entries(choices)){
-    assert.ok(n>=0,slot);
-    await f.locator('select[data-code="'+slot+'"]').selectOption(String(n));
-  }
-  for(const [key,n] of Object.entries(amounts))await f.locator('input[data-code="'+key+'"]').fill(String(n));
-  const r=await act(()=>f.locator('button[type=submit]').click());
-  await page.evaluate(()=>scrollTo(0,0));
-  return r;
+const play=async(a,choices={},numbers={})=>{
+  const confirm=await prepare(page,a,choices,numbers);
+  return act(()=>confirm.click());
 };
-const walk=async site=>{const a=row('walk');await form(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);};
+const walk=async site=>{const a=row('walk');await play(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);};
 const cash=r=>v.self.carried.filter(l=>l.resource===r).reduce((n,l)=>n+Number(l.balance),0);
 const level=k=>page.locator('[data-level="'+k+'"]').click();
-const inspect=()=>page.locator('.inspect').click();
+const inspect=async()=>{await page.keyboard.press('Escape');await page.locator('.inspect').click();};
 const save=async(op,slot=1)=>{
-  const block=layout.blocks.find(b=>b.kind==='save');
-  await page.locator('select[data-code="'+block.slotToken+'"]').selectOption(String(slot));
-  const code=block.buttons[op];
-  await act(()=>page.locator('button[data-code="'+code+'"]').click());
-  await page.evaluate(()=>scrollTo(0,0));
+  const control=await saveControl(page,op,slot);
+  const result=await act(()=>control.click());
+  await page.keyboard.press('Escape');
+  return result;
 };
 const waitFor=async(test,timeout=30000)=>{
   const start=Date.now();
@@ -101,7 +93,6 @@ async function tryPlay(key,fn){
   try{await fn();}catch(error){
     console.error(key,error);problems.push(key+' '+error.stack);
     await shot('failed-'+key);
-    await page.evaluate(()=>scrollTo(0,0));
     await page.keyboard.press('Escape');
   }
 }
@@ -131,7 +122,7 @@ try{
     return {species,origin,can:lots.some(l=>Number(c.items[l.resource]?.fits[drink])>0),money:lots.filter(l=>c.items[l.resource]?.medium).reduce((n,l)=>n+Number(l.qty),0)};
   })).filter(x=>x.can).sort((a,b)=>b.money-a.money)[0];
   note('start',town,home,water[0],market?.[0],start,c.parameters.market,near.map(([id,p])=>[name(id),p.facility]));
-  await form(opening,{place:slots.place.indexOf(town),lodge:slots.lodge.indexOf(home),species:start.species,origin:start.origin});
+  await play(opening,{place:slots.place.indexOf(town),lodge:slots.lodge.indexOf(home),species:start.species,origin:start.origin});
   await page.locator('.world').waitFor();
   await shot('01-home');
   note('atlas',v.spatial.settlement.districts,v.spatial.scene.exits,v.spatial.county.towns,v.spatial.settlement.tiles.filter(t=>t.wet).length,v.self.carried);
@@ -141,14 +132,15 @@ try{
   note('footprints',Object.fromEntries(districts.map(k=>[name(k),townPlots.filter(([,p])=>p.chain.includes(k)).length])),
     townPlots.filter(([,p])=>!p.chain.some(k=>districts.includes(k))).map(([k,p])=>[name(k),p.facility]));
   await tryPlay('resize',async()=>{
+    await desktopBounds(page);await panel(page,'pack');
     const before=await page.locator('.split').boundingBox();
     await page.mouse.move(before.x+3,before.y+50);await page.mouse.down();
     await page.mouse.move(before.x-122,before.y+50,{steps:14});await page.mouse.up();
     const changed=await page.locator('.rail').boundingBox();
     assert.ok(changed.width>1500-before.x+90);
-    await page.reload();await page.locator('.split').waitFor();
+    await page.reload();await page.locator('.world').waitFor();await desktopBounds(page);await panel(page,'pack');await page.locator('.split').waitFor();
     assert.equal((await page.locator('.rail').boundingBox()).width,changed.width);
-    await shot('02-drag');
+    await shot('02-drag');await page.keyboard.press('Escape');
   });
   await tryPlay('maps',async()=>{
     await page.locator('.mini').click();await shot('03-town');
@@ -245,7 +237,7 @@ try{
     for(const [i,target] of exits.entries()){
       if(i)await save('load');
       const before=v.now.minute;
-      await page.locator('.exit[data-place="'+target.id+'"]').first().click();
+      await page.locator('.pin.self').click();await page.locator('.exit[data-place="'+target.id+'"]').first().click();
       await waitFor(()=>v.spatial.scene?.pos.x===target.x&&v.spatial.scene?.pos.y===target.y);
       assert.equal(v.here.place,target.id);
       assert.ok(v.now.minute>before);
@@ -261,19 +253,22 @@ try{
     assert.equal(v.here.place,water[0]);
     await shot('08-well');
     const before=cash(drink);note('spring-before',v.scene.sources);
-    const taken=await act(()=>page.locator('.choices [data-op="take"]').first().click());
+    await page.locator('.choices [data-op="take"]').first().click();
+    const taken=await act(()=>page.locator('form:visible button[type=submit]').click());
     note('draw',drink,before,taken.facts,cash(drink),v.scene.sources);
     assert.ok(cash(drink)>before);
     await shot('09-filled');
     const full=cash(drink);
+    await panel(page,'pack');
     const item=page.locator('.item').filter({hasText:name(drink)}).first();
-    await act(()=>item.locator('.use').first().click());
+    await (await reveal(page,item.locator('.use').first())).click();
+    await act(()=>page.locator('form:visible button[type=submit]').click());
     assert.ok(cash(drink)<full);
     note('drink',full,cash(drink));await shot('10-drink');
   });
   await tryPlay('trade',async()=>{
     await walk(market[0]);
-    const time=async minutes=>{const a=row('time');await form(a,{},{minutes:Math.min(minutes,a.numbers.minutes.max)});};
+    const time=async minutes=>{const a=row('time');await play(a,{},{minutes:Math.min(minutes,a.numbers.minutes.max)});};
     await inspect();await shot('11-market');
     assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_nightGreeting')));
     const original=v.self.carried;
@@ -286,8 +281,8 @@ try{
         .find(n=>ingest?.notes.goods.some(l=>l.carried&&l.supplies.includes(n.need)));
       if(need){
         const goods=ingest.notes.goods.findIndex(l=>l.carried&&l.supplies.includes(need.need));
-        await form(ingest,{goods});
-      }else if(row('sleep')&&!m.open&&m.opensIn>c.day/2&&v.spatial.urgent.length)await form(row('sleep'));
+        await play(ingest,{goods});
+      }else if(row('sleep')&&!m.open&&m.opensIn>c.day/2&&v.spatial.urgent.length)await play(row('sleep'));
       else await time(m.open?12:m.opensIn||1);
     }
     const a=row('offer.accept');
@@ -296,9 +291,9 @@ try{
     const person=v.scene.people.find(p=>p.listings.includes(o.id));
     note('offer',o,person);
     note('depleted',original.filter(l=>cash(l.resource)===0));
-    await page.locator('.company').click();
+    await page.keyboard.press('Escape');await page.locator('.pin.self').click();await page.locator('.company').click();
     const seller=page.locator('.stall[data-place="'+person.id+'"]').first();
-    await seller.click();await page.locator('.choices [data-op="offer.accept"]').first().waitFor();
+    await (await reveal(page,seller)).click();await page.locator('.choices [data-op="offer.accept"]').first().waitFor();
     assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_dayGreeting')));
     await shot('12-offer');
     const before=[cash(o.give.resource),cash(o.want.resource)];
@@ -310,8 +305,7 @@ try{
     note('deal-speech',await page.locator('.speech').textContent());
     if(smoke)return;
     const post=row('offer.post');
-    await page.locator('.choices [data-op="offer.post"]').first().click();
-    await form(post,{goods:post.slots.goods.indexOf(o.give.resource),want:post.slots.want.indexOf(o.want.resource)},
+    await play(post,{goods:post.slots.goods.indexOf(o.give.resource),want:post.slots.want.indexOf(o.want.resource)},
       {qty:Number(o.give.qty),wantQty:Number(o.want.qty)});
     const listing=v.offers.find(q=>q.mine&&q.give.resource===o.give.resource);
     assert.ok(listing);note('listed',listing);
@@ -325,7 +319,7 @@ try{
   if(!smoke)await tryPlay('village',async()=>{
     const a=row('walk'),prior=v.spatial.settlement.id;
     const dest=v.spatial.county.towns.find(t=>a.slots.place.includes(t.id)&&t.id!==prior);
-    await level('county');await page.waitForTimeout(300);
+    await page.locator('.mini').click();await level('county');await page.waitForTimeout(300);
     await page.locator('.town[data-place="'+dest.id+'"]').click();
     await waitFor(()=>v.spatial.county.travel);
     await page.locator('.journey button').first().click();

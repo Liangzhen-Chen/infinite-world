@@ -1,3 +1,4 @@
+import { prepare, saveControl } from '../../engine-rs/offline/point-click.mjs';
 // 同一 Rust 世界，宿主按路径分配席位。所有动作均通过真实表单提交。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,16 +65,9 @@ async function player(browser,url){
   };
   const act=async(op,slots={},numbers={})=>{
     const a=op==='create'?opening:row(op);
-    const card=page.locator('form[data-action="'+(a.actionId??a.act)+'"]');
-    for(const [key,value] of Object.entries(slots)){
-      const index=typeof value==='string'?a.slots[key].indexOf(value):value;
-      assert.ok(index>=0,JSON.stringify({op,key,value}));
-      await card.locator('select[data-code="'+key+'"]').selectOption(String(index));
-    }
-    for(const [key,n] of Object.entries(numbers))await card.locator('input[data-code="'+key+'"]').fill(String(n));
-    return click(card.locator('button[type="submit"]'));
+    return click(await prepare(page,a,slots,numbers));
   };
-  const slot=op=>click(page.locator('button[data-code="'+save.buttons[op]+'"]'));
+  const slot=async op=>click(await saveControl(page,op));
   const book=async()=>{
     await page.locator('[data-module="memory"]').click();
     const box=page.locator('.notebook');

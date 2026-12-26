@@ -1,3 +1,4 @@
+import {prepare,choose} from './point-click.mjs';
 // 用开局真实同户席位操作默认宿主，验证背包入口会回填物品并保留可选接收方。
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -69,18 +70,17 @@ try{
     assert.ok(text.endsWith(Math.round(wear*100)+'%'),text);
   }
   console.log('WEB-READINGS',v.now.calendar,v.now.dayPart,v.now.cellClass,v.now.elevationM,pieces);
-  await card(pick).locator('select[data-code="goods"]').selectOption(String(pick.slots.goods.indexOf(resource)));
+  await prepare(page,pick,{goods:resource});
   await submit(pick);
   assert.equal(carried(),initial+1);
   const put=v.menu.find(a=>a.direction==='put');
-  const item=page.locator('.kit .item').filter({hasText:labels[resource].label}).first();
-  await item.getByRole('button',{name:labels[put.act].label,exact:true}).click();
+  await prepare(page,put,{goods:resource});
   const form=card(put);
   assert.equal(put.slots.goods[Number(await form.locator('select[data-code="goods"]').inputValue())],resource);
   const to=form.locator('select[data-code="to"]');
   assert.equal(put.slots.to[Number(await to.inputValue())],seller);
   assert.ok(put.slots.to.includes(house)&&!put.slots.to.includes(outsider));
-  await to.selectOption(String(put.slots.to.indexOf(house)));
+  await choose(page,form,'to',put.slots.to.indexOf(house));
   assert.ok((await to.locator('option:checked').textContent()).includes(labels.uitok_share_home.label));
   const sent=await submit(put);
   assert.equal(sent.targets.to,house);

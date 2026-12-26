@@ -1,3 +1,4 @@
+import { panel } from '../../engine-rs/offline/point-click.mjs';
 // 真实宿主、真实首日：身体读数、批次卸货、地类中文名、摊主名与畸形请求。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -100,6 +101,7 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
   assert.ok(sleep);
   const before = tired();
   await page.locator('.meter.sleepy').click();
+  await page.locator('[data-remedy="sleep"]').click();
   await page.waitForFunction(() => document.querySelector('.feedback')?.getAttribute('data-result') !== null && document.body.dataset.state === '');
   v = await show();
   assert.deepEqual(acts.map(a => a.act), [sleep.act]);
@@ -117,7 +119,7 @@ test('一键存入逐批用新序号放下，画面过期即停手且不再动�
   const dialog = page.locator('.unload');
   const confirm = dialog.locator('.use');
   // 确认窗开着时世界已往前走，第一批就该被拒，其余一批也不发。
-  await all.click();
+  await panel(page,'pack');await all.click();
   assert.equal(await dialog.locator('li').count(), first.length);
   const wait = v.menu.find((/** @type {any} */ a) => a.op === 'time');
   assert.equal((await send({ payload: 'act', act: wait.act, numbers: { minutes: 1 } })).result, 'ok');
@@ -128,7 +130,7 @@ test('一键存入逐批用新序号放下，画面过期即停手且不再动�
   assert.deepEqual(goods(v), first);
   // 画面已随拒收刷新，再来一次全部放下。
   acts.length = 0;
-  await all.click();
+  await panel(page,'pack');await all.click();
   await confirm.click();
   await dialog.waitFor({ state: 'hidden' });
   v = await show();
@@ -158,6 +160,7 @@ test('同类多批有编号，卸下同类只动这一类', async t => {
   assert.deepEqual(goods(await show()).sort(), [resource, resource, other].sort());
   const { page, errors, acts, load } = await open();
   await load();
+  await panel(page,'pack');
   const rows = page.locator('.kit .item').filter({ hasText: labels[resource].label + ' #' });
   assert.deepEqual((await rows.allInnerTexts()).map(text => /#(\d+)/.exec(text)[1]), ['1', '2']);
   await page.locator('.kit .same').getByRole('button', { name: labels.atlas_stowSame.label + ' (2)', exact: true }).click();

@@ -1,3 +1,4 @@
+import { panel, saveControl } from '../../engine-rs/offline/point-click.mjs';
 // 浏览器菜单前端冒烟（S1-4 写码方单测；草案 §5 第 1、2 条；主会话裁定 Q5 甲、Q10 甲）。
 // 子进程起 npm start 同一入口 tools/host/serve.mjs（PORT=0、IF_SAVE_ROOT 指临时目录），读 stdout 的 ready 行；playwright-core 以系统浏览器
 // channel 启动（默认 chrome，环境变量 IF_BROWSER_CHANNEL 覆盖），不下载浏览器；没有浏览器即红，不 skip。
@@ -59,7 +60,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
   const act = async (/** @type {() => Promise<void>} */ click) => {
     const before = await page.locator('[data-code="uitok_blk_log"] li').count();
     await click();
-    await page.locator('[data-code="uitok_blk_log"] li').nth(before).waitFor();
+    await page.locator('[data-code="uitok_blk_log"] li').nth(before).waitFor({state:'attached'});
     await page.waitForFunction(() => document.body.dataset.state === '');
   };
   const submitCard = (/** @type {any} */ card) => act(() => card.locator('button[type="submit"]').click());
@@ -83,7 +84,8 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
     // 落脚处槽（select 挂 data-code = 槽名 lodge）当前选中的那一项；期望级数 = 它沿地点表 parent 上溯到根的地点个数（含自身）。
     const lodge = await opening.locator('select[data-code="lodge"]').evaluate((/** @type {any} */ s) => s.selectedOptions[0]?.dataset.code);
     await submitCard(opening);
-    await page.locator('[data-code="uitok_blk_menu"] form input[type="number"]').first().waitFor();
+    await panel(page,'time');await page.locator('[data-command="act_wait"]').click();
+    await page.locator('form:visible input[type="number"]').first().waitFor();
     assert.equal(await page.locator('[data-code="uitok_blk_here"] li').count(), chainLength(String(lodge)), `here chain length (lodge ${lodge})`);
     assert.ok(await page.locator('[data-code="uitok_blk_self"] li').count() >= 1, 'self rows');
   });
@@ -97,8 +99,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
   });
 
   await step(4, '存档到槽 1', async () => {
-    await page.locator('[data-code="uitok_blk_save"] select').selectOption('1');
-    await act(() => page.locator('button[data-code="uitok_btn_save"]').click());
+    const save=await saveControl(page,'save',1);await act(()=>save.click());
     assert.equal(await page.locator('[data-code="uitok_blk_log"] li').first().getAttribute('data-code'), 'save_op.save');
   });
 
@@ -107,7 +108,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
     await card.locator('input[type="number"]').fill('30');
     await submitCard(card);
     assert.equal(await minuteOfDay(), 60);
-    await act(() => page.locator('button[data-code="uitok_btn_load"]').click());
+    const load=await saveControl(page,'load',1);await act(()=>load.click());
     assert.equal(await minuteOfDay(), 30);
   });
 

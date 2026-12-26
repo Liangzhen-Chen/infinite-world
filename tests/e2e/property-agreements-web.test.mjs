@@ -1,3 +1,4 @@
+import { prepare } from '../../engine-rs/offline/point-click.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -31,20 +32,14 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
     const V = async () => (await view(url)).json;
     const reload = async () => {
       await page.goto(url + '/' + route.mount + '/');
-      await page.locator('form[data-action]').first().waitFor();
+      await page.waitForSelector('body.visual');
     };
     await reload();
     const submit = async (act, targets={}, amounts={}) => {
-      const card = page.locator('form[data-code="' + act + '"]');
-      for (const [key,code] of Object.entries(targets)) {
-        const select = card.locator('select[data-code="' + key + '"]');
-        const value = await select.locator('option[data-code="' + code + '"]').first().getAttribute('value');
-        assert.ok(value !== null);
-        await select.selectOption(value);
-      }
-      for (const [key,n] of Object.entries(amounts)) await card.locator('input[data-code="' + key + '"]').fill(String(n));
+      const entry=(await V()).menu.find(a=>a.act===act);
+      const confirm=await prepare(page,entry,targets,amounts);
       const request = page.waitForResponse(r => r.url() === url + '/menu' && r.request().postDataJSON().payload === 'act');
-      await card.locator('button[type="submit"]').click();
+      await confirm.click();
       const response = await request;
       const answer = await response.json();
       assert.equal(answer.result,'ok',JSON.stringify(answer));
