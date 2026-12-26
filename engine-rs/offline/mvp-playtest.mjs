@@ -64,6 +64,11 @@ const top=()=>page.evaluate(()=>scrollTo(0,0));
 const walk=async site=>{
   const a=row('walk');await form(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);await top();
 };
+const enterByMap=async site=>{
+  await page.locator('.mini').click();
+  await page.locator('.plot[data-place="'+site+'"]').click();
+  await waitFor(()=>v.here.place===site);await top();
+};
 const saveButton=op=>page.locator('button[data-code="'+saveBlock.buttons[op]+'"]');
 const save=async(op,slot=0)=>{
   await page.locator('select[data-code="'+saveBlock.slotToken+'"]').selectOption(String(slot));
@@ -115,8 +120,11 @@ try{
   assert.equal(v.spatial.settlement.id,plan.town);
   assert.ok(v.spatial.settlement.buildings.length>0);
   assert.ok(v.spatial.county.towns.some(t=>t.id!==plan.town));
+  assert.ok(v.spatial.county.towns.every(t=>Object.keys(t).every(key=>['id','pos'].includes(key))));
+  assert.ok(v.scene.sources.every(s=>c.places[s.place].town===plan.town));
+  assert.ok(v.offers.every(o=>c.places[o.place].town===plan.town));
   assert.ok(v.scene.people.every(p=>c.places[p.place??v.here.place]?.town===plan.town));
-  const hidden=Object.keys(c.places).find(id=>c.places[id].town!==plan.town&&!c.places[id].landmark);
+  const hidden=Object.keys(c.places).find(id=>c.places[id].town&&c.places[id].town!==plan.town&&id!==c.places[id].town&&!c.places[id].landmark);
   assert.ok(hidden);
   const denied=await page.evaluate(async({hidden})=>(await fetch('../menu',{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({payload:'ui',command:'view',subject:hidden})})).json(),{hidden});
@@ -131,6 +139,7 @@ try{
   const beforeReload=identity();
   const fresh=response('menu','ui');await page.reload();v=await fresh;await idle();
   assert.deepEqual(identity(),beforeReload);check('refresh-preserves-live-world');
+  assert.ok((await page.locator('.rail').boundingBox()).width>oldRail.width+80);
   await page.locator('.mini').click();await shot('03-town-map');
   await page.locator('[data-level="county"]').click();await waitFor(()=>v.spatial.county.backdrop);
   await shot('04-county-map');await page.locator('[data-level="street"]').click();
@@ -152,7 +161,7 @@ try{
   for(const material of plan.materials.filter(m=>m.stored)){
     const pick=row('stow','pick');await form(pick,{goods:pick.slots.goods.indexOf(material.resource)},{qty:material.qty});
   }
-  await walk(plan.station);await page.locator('.inspect').click();
+  await enterByMap(plan.station);await page.locator('.inspect').click();
   assert.ok((await page.locator('.facts').textContent()).includes('工具'));
   await shot('07-workshop-tools');
   const make=row('craft'),recipe=make.slots.recipe.indexOf(plan.recipe);
@@ -257,6 +266,7 @@ try{
   await form(row('time'),{},{minutes:row('time').numbers.minutes.min});
   assert.equal((await importFile(bytes)).result,'ok');await save('load');assert.deepEqual(identity(),saved);
   await page.locator('[data-module="save"]').click();await shot('16-save-restored');check('save-export-load-import',{bytes:bytes.length});
+  await form(row('time'),{},{minutes:row('time').numbers.minutes.min});
   const broken=unpack(bytes);broken.manifest.saveDigest='0'.repeat(broken.manifest.saveDigest.length);
   const live=identity(),bad=await importFile(repack(broken));
   assert.equal(bad.result,'rejected');assert.deepEqual(identity(),live);

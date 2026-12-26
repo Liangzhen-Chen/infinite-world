@@ -658,7 +658,7 @@
   "label": "制陶"
  },
  "why_too_heavy": {
-  "label": "身上背不动更多了"
+  "label": "接下这些东西就会背不动了，请先放下一些东西。"
  },
  "why_no_place": {
   "label": "不在任何已知的地点"
@@ -820,7 +820,7 @@
   "label": "这张单挂出的容器里还盛着东西，倒空了才交得出"
  },
  "why_maker_too_heavy": {
-  "label": "摊主接下这批货就走不动了"
+  "label": "挂单的人接下这批货就会背不动，需要先放下一些东西。"
  },
  "why_maker_held_piece": {
   "label": "挂单人还没把这件东西拿在手上，或正忙着，等对方脱下、取出并忙完手头的事才能交货"
@@ -6736,16 +6736,16 @@
   "label": "对方听完还要"
  },
  "uitok_fld_own_cannot": {
-  "label": "你这张单此刻交不出"
+  "label": "你这张单现在不能成交"
  },
  "uitok_fld_maker_away": {
   "label": "摊主不在"
  },
  "uitok_fld_maker_cannot": {
-  "label": "摊主此刻交不出"
+  "label": "摊主现在不能交货"
  },
  "uitok_fld_cannot": {
-  "label": "你此刻应不了"
+  "label": "你现在不能成交"
  },
  "uitok_blk_unavailable": {
   "label": "此刻做不了"

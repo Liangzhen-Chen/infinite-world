@@ -217,6 +217,7 @@ jobs:
           Copy-Item -LiteralPath engine-rs/target/day0 -Destination "$bundle/engine-rs/target" -Recurse
           Copy-Item -LiteralPath engine-rs/target/release/county.exe -Destination "$bundle/engine-rs/target/release"
           Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination "$bundle/runtime/node.exe"
+          Copy-Item -LiteralPath (Join-Path (Split-Path (Get-Command node.exe).Source) 'LICENSE') -Destination "$bundle/runtime/LICENSE"
           Copy-Item -LiteralPath start-play.cmd -Destination $bundle
           Copy-Item -LiteralPath docs/Windows试玩说明.md -Destination "$bundle/试玩说明.md"
           Set-Content -LiteralPath "$bundle/build.txt" -Value $env:GITHUB_SHA -Encoding utf8
