@@ -107,7 +107,7 @@ impl crate::game::Game {
         let a=&self.actors()[id];
         let mut rows=Vec::new();
         for owner in a.body.household.iter().map(String::as_str).chain(a.family.iter().map(|&i|self.actors().name(i))){
-            for (key,l) in self.ledger().held(owner).filter(|(_,l)|l.spendable&&l.qty>0){
+            for (key,l) in self.ledger().within(owner,a.site()).filter(|(_,l)|l.spendable&&l.qty>0){
                 let mut last=i64::try_from(l.qty).unwrap_or(i64::MAX);
                 let mut ready=0;
                 while ready<last{

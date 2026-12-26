@@ -28,6 +28,35 @@ fn home_town(c:&County,g:&Game,i:crate::index::Person)->Option<Site>{
 }
 
 #[test]
+fn estate_diagnostics_stay_local_when_a_relative_is_away(){
+    let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let (victim,peer)=g.actors.ids().find_map(|i|g.actors[i].family.iter().copied()
+        .find(|&peer|g.ledger.carried(g.actors.name(peer)).next().is_some()).map(|peer|(i,peer)))
+        .expect("real household with a relative carrying goods");
+    let here=g.actors[victim].location();
+    let cluster=c.clusters.of(here);
+    let elsewhere=c.geo.names.iter().map(|n|c.geo.by_name[n]).find(|&site|c.clusters.of(site)!=cluster).unwrap();
+    let place=c.geo.name(elsewhere).to_owned();
+    let name=g.actors.name(peer).to_owned();
+    let a=&g.actors[peer];
+    let (_,landing)=c.walk(a.site(),a.pos(),&place,g.minute,a.body.speed).unwrap();
+    g.land(&c,name.as_str(),place,landing,None);
+    assert_ne!(c.clusters.of(g.actors[peer].location()),cluster);
+    let before=g.blocks(&c).unwrap();
+    let id=g.actors.name(victim).to_owned();
+    // 与死亡结算外壳相同的分量视野。离场亲属的随身库存不在这份视野内。
+    g.confine(Some(c.clusters.mask(cluster)));
+    g.trace_estate(&c,&id);
+    g.confine(None);
+    assert_eq!(g.blocks(&c).unwrap(),before,"diagnostics cannot change the world");
+    g.verify_invariants(&c).unwrap();
+    println!("ESTATE-LOCAL actor={id} away={name} state_unchanged=true");
+}
+
+#[test]
 fn remote_ripening_cannot_change_memories_or_next_decisions(){
     let (c,unit,town)=ripening();
     let mut g=Game::new(&c);
@@ -170,7 +199,7 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
                 *i128::from(c.items[&src.product].mass)
         }).sum::<i128>();
     let mut before_harvest=None;
-    let mut deposited_grams=0i128;
+    let mut deposited_mass=0i128;
     for day in 1..=140{
         let end=c.at+day*c.day;
         if day<116{g.advance(&c,end,None).unwrap();}
@@ -197,8 +226,8 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
                 for (id,resource,extra) in due{
                     for (actor,good,qty,put,at) in &g.metrics.moves[before..]{
                         if *put&&*at==next&&*actor==id&&*good==resource{
-                            deposited_grams+=extra;
-                            if crops.contains(good.as_str()){deposited_grams+=qty*i128::from(c.items[good].mass);}
+                            deposited_mass+=extra;
+                            if crops.contains(good.as_str()){deposited_mass+=qty*i128::from(c.items[good].mass);}
                         }
                     }
                 }
@@ -222,11 +251,12 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
             }
             g.verify_invariants(&c).unwrap();
             println!("TAKEOVER-CENSUS {}",serde_json::json!({"day":day,"towns":towns,
-                "household_deposits_grams_since_day116":deposited_grams,
+                "mass_units_per_kg":c.scale,
+                "household_deposits_mass_units_since_day116":deposited_mass,
                 "deposit_basis":"gross successful stows, including repeated returns",
-                "household_crop_mass_grams":warehouse(&g),
-                "household_crop_net_grams_since_day116":before_harvest.map(|(stock,_)|warehouse(&g)-stock),
-                "county_crop_taken_grams_since_day116":before_harvest.map(|(_,harvest)|taken(&g)-harvest)}));
+                "household_crop_mass_units":warehouse(&g),
+                "household_crop_net_mass_units_since_day116":before_harvest.map(|(stock,_)|warehouse(&g)-stock),
+                "county_crop_taken_mass_units_since_day116":before_harvest.map(|(_,harvest)|taken(&g)-harvest)}));
         }
         g.metrics=Default::default();
     }
