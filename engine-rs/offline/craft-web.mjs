@@ -52,8 +52,14 @@ async function play(browser,tag,code,reason,batches,asked) {
     assert.equal((await initial).result,'ok');
     await panel(page,'save');
     await page.locator('[data-save-slot]:visible:enabled').first().waitFor();
-    assert.deepEqual(await page.locator('[data-save-slot]:visible').evaluateAll(buttons=>buttons.map(b=>b.dataset.saveSlot)),
-      Array.from({length:saveSlotCount},(_,i)=>String(i)));
+    const visibleSlots=[];
+    for(;;){
+      visibleSlots.push(...await page.locator('[data-save-slot]:visible').evaluateAll(buttons=>buttons.map(b=>b.dataset.saveSlot)));
+      const next=page.locator('.reading [data-next]:visible:enabled');
+      if(!await next.count())break;
+      await next.click();
+    }
+    assert.deepEqual(visibleSlots,Array.from({length:saveSlotCount},(_,i)=>String(i)));
     assert.deepEqual(await page.locator('select[data-code="'+save.slotToken+'"] option').evaluateAll(options=>options.map(o=>o.getAttribute('value'))),
       Array.from({length:saveSlotCount},(_,i)=>String(i)));
     const [load,view] = await click(await saveControl(page,'load',1));

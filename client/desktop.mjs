@@ -51,7 +51,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   let view,level='street',cursor,focus,lastReply,trail,moving=false,destination,loaded=false;
   let arrivals,running=false,travelling=false,stopRequested=false,rendering=false,lastSite,lastTown,traded,pendingTrade;
   const held=new Map(),addOns=new Map();
-  const panel=code=>root.querySelector('#uitok_blk_'+code);
+  const panel=code=>{
+    const block=root.querySelector('#uitok_blk_'+code);
+    if(block&&main.contains(block))root.append(block);
+    return block;
+  };
   const stop=()=>{held.clear();destination=null;running=false;};
   const layers=surfaces({viewport,root,node,button,dock,stop});
   const alerts=makeAlerts({viewport,root,node,button,trace,feedback,notice});
@@ -68,7 +72,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     dialogue.replaceChildren(layers.dismiss(),node('h2','',words.reselect),node('p','refusal',reason));
     layers.open(dialogue,'reselect',()=>pins.querySelector('.self'));
   }
-  const cards=actionCards({main,node,button,surfaces:layers,viewport,name,trace,getView:()=>view,reselect});
+  const cards=actionCards({menu:panel('menu'),node,button,surfaces:layers,viewport,name,trace,getView:()=>view,reselect});
   const batches=node('dialog','unload');
   const notebook=node('dialog','notebook sheet'),pages=node('div','pages entries'),nav=node('nav','bookmarks');
   notebook.setAttribute('aria-label',copy.memory.title);
@@ -135,7 +139,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(quick){
       quick.hidden=false;quick.classList.add('shortcuts');
       drawer.append(quick);
-      layers.open(drawer,'time',null,()=>{quick.hidden=true;main.append(quick);});
+      layers.open(drawer,'time',null,()=>{quick.hidden=true;root.append(quick);});
       layers.pages(drawer.querySelector('.sheet-list'),drawer.querySelector('.pager'));
     }
   }
@@ -181,8 +185,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const options=Array.from(select?.options??[]);
     let slots=block.querySelector('.save-list');
     if(!slots){
-      slots=node('div','save-list');
-      block.prepend(layers.dismiss(),slots);
+      slots=node('div','save-list sheet-list');
+      block.prepend(layers.dismiss(),slots,node('nav','pager'));
       trace?.place(block);
       block.append(node('small','trace-missing',words.logFailed));
     }
@@ -195,13 +199,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     block.classList.add('reading');
     const pick=i=>{
       select.value=String(i);
+      block.querySelector('h2').textContent=words.save+' '+(i+1);
       Array.from(slots.children).forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)));
+      locate(i);
     };
     slots.replaceChildren(...options.map((o,i)=>{
       const b=button(words.save+' '+(i+1),()=>pick(i));
       b.dataset.saveSlot=i;b.disabled=true;return b;
     }));
     if(!select)return;
+    const locate=layers.pages(slots,block.querySelector('.pager'),0,Number(select.value));
     pick(Number(select.value));
     const items=Array.from(slots.children);
     const actions=Array.from(block.querySelectorAll('[data-storage]'));
@@ -212,6 +219,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         if(!items[i])continue;
         items[i].textContent+=' · '+(r.code?(r.code==='E-SAVE-EMPTY'?words.noSave:words.damaged):
           formatGameTime(r)+(r.previous?' · '+words.old:''));
+        items[i].title=items[i].textContent;
       }
     }).catch(()=>say(words.failed,'error')).finally(()=>{
       if(slots.firstElementChild!==items[0])return;

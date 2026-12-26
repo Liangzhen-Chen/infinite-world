@@ -1,4 +1,5 @@
 import {windows} from './window-matrix.mjs';
+import {streetScale} from '../../client/landscape.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
 // PR smoke and manual evidence share real Chrome and the default host. No request interception.
 import { chromium } from 'playwright-core';
@@ -236,7 +237,10 @@ try{
       // stays inside the viewport; the host still finds and settles the path.
       while(v.spatial.scene.pos.x<held.end.x){
         const x=v.spatial.scene.pos.x,step=Math.min(24,held.end.x-x);
-        await page.mouse.click(box.x+box.width/2+step*box.width/80,box.y+box.height/2);
+        const expected={x:x+step,y:v.spatial.scene.pos.y};
+        const sent=page.waitForRequest(r=>r.url().endsWith('/menu')&&r.postDataJSON().payload==='act',{timeout:5000});
+        await page.mouse.click(box.x+box.width/2+step*streetScale(box.width,box.height),box.y+box.height/2);
+        assert.deepEqual((await sent).postDataJSON().cell,expected);
         await waitFor(()=>v.spatial.scene.pos.x===x+step,5000);
         await page.waitForTimeout(800);
       }

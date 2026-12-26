@@ -85,7 +85,17 @@ export function receiptHistory(page,rows){
 
 export async function saveControl(page,op,slot=0){
   await panel(page,'save');
-  await page.locator('[data-save-slot="'+slot+'"]').click();
+  const target=page.locator('[data-save-slot="'+slot+'"]');
+  const first=page.locator('[data-save-slot]:visible:enabled').first();
+  await first.waitFor();
+  while(!await target.isVisible()){
+    const direction=slot<Number(await first.getAttribute('data-save-slot'))?'previous':'next';
+    const turn=page.locator('.reading [data-'+direction+']:visible:enabled');
+    assert.equal(await turn.count(),1,'unreachable save slot '+slot);
+    await turn.click();
+  }
+  await target.click();
+  assert.equal(await target.getAttribute('aria-pressed'),'true');
   const button=page.locator('[data-storage="'+op+'"]');
   if(op!=='load')return button;
   await button.click();

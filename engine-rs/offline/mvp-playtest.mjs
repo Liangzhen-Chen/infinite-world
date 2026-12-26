@@ -1,4 +1,4 @@
-import {panels,windows} from './window-matrix.mjs';
+import {panels,windows,lastSlot} from './window-matrix.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds, inspectPanel } from './point-click.mjs';
 // 云端首次上手验收：真实宿主与 Chrome，所有改变世界的操作都由页面控件提交。
 import assert from 'node:assert/strict';
@@ -133,6 +133,9 @@ try{
   assert.equal(report.actions.length,beforeActions);
   assert.deepEqual(identity(),born);
   check('panel-cycles-cancel-and-resize');
+  const count=JSON.parse(readFileSync('../world/rules/tables/host.json')).rows.find(r=>r.key==='saveSlotCount').value;
+  await lastSlot({page,shot,save,count});
+  assert.deepEqual(identity(),born);
   await save('save',1);
   const put=row('stow','put'),placed=put.slots.goods.findIndex(id=>!c.items[id].medium);
   assert.ok(placed>=0);

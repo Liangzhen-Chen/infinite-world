@@ -47,10 +47,9 @@ export function surfaces({viewport,root,node,button,dock,stop}){
     if(active&&!root.classList.contains('opening')&&!root.classList.contains('reshaping')&&!active.box.contains(e.target)&&!dock.contains(e.target)&&
        !e.target.closest('.recovery,.trace-note,.toast,.meter,.compass,.where,.unload'))close();
   },true);
-  function pages(list,footer,size=0){
-    let first=0;
+  function pages(list,footer,size=0,first=0){
     const back=button(words.previous,()=>turn(-1)),next=button(words.next,()=>turn(1)),at=node('span','');
-    next.dataset.next='';
+    back.dataset.previous='';next.dataset.next='';
     footer.replaceChildren(back,at,next);
     const items=Array.from(list.children);
     let count;
@@ -75,6 +74,7 @@ export function surfaces({viewport,root,node,button,dock,stop}){
     list.onwheel=e=>{e.preventDefault();if(e.deltaY)turn(Math.sign(e.deltaY));};
     position=layout;
     layout();
+    return index=>{first=index;layout();};
   }
   const dismiss=()=>{
     const x=button('×',close,'close');

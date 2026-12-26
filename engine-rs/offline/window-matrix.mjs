@@ -45,6 +45,31 @@ export async function windows({page,shot,save,run,kind}){
   await page.setViewportSize(before);
 }
 
+export async function lastSlot({page,shot,save,count}){
+  const before=page.viewportSize(),slot=count-1;
+  const chosen=page.locator('[data-save-slot="'+slot+'"][aria-pressed="true"]:visible:enabled');
+  await page.setViewportSize({width:800,height:420});
+  await panel(page,'save');
+  await page.locator('[data-save-slot]:visible:enabled').first().waitFor();
+  await checkSurface(page);
+  assert.ok(await page.locator('.reading [data-next]:visible:enabled').count());
+  await saveControl(page,'save',slot);
+  for(const size of [before,{width:911,height:433},{width:800,height:420}]){
+    await page.setViewportSize(size);
+    await chosen.waitFor();
+    await checkSurface(page);
+  }
+  await shot('window-last-slot');
+  await page.keyboard.press('Escape');
+  for(const op of ['save','load']){
+    await panel(page,'save');
+    await chosen.waitFor();
+    await checkSurface(page);
+    assert.equal((await save(op,slot)).save.slot,slot);
+  }
+  await page.setViewportSize(before);
+}
+
 export async function panels({page,shot,row}){
   const before=page.viewportSize();
   await page.keyboard.press('Escape');

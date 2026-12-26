@@ -98,13 +98,13 @@
 .reshaping .order[open]{top:30vh}
 .visual .shortcuts{display:block;margin:0}
 .shortcuts h2{font-size:1em}
-.shortcuts .body,.bookmarks,.save-list,.reading .body{display:flex;flex-wrap:wrap;gap:.35em}
+.shortcuts .body,.bookmarks,.reading .body{display:flex;flex-wrap:wrap;gap:.35em}
 .visual .reading>.body,.visual .pages,.visual .unload ul{overflow:auto;min-height:0;scrollbar-width:thin}
 .visual .reading .body>*:not(button){width:100%}
-.save-list{flex-direction:column}
+.save-list [aria-pressed=true]{background:var(--pine);color:var(--ivory)}
 .visual .reading button[data-storage]{flex:1}
 .visual #uitok_blk_save{gap:.35em}
-.visual #uitok_blk_save .save-list{order:1;padding-right:2.5em}
+.visual #uitok_blk_save .save-list,.visual #uitok_blk_save .pager{order:1}
 .visual #uitok_blk_save .body{order:2;flex-shrink:0}
 .visual #uitok_blk_save .trace-mark,.visual #uitok_blk_save .trace-missing{order:3}
 .visual #uitok_blk_save h2{order:0}
