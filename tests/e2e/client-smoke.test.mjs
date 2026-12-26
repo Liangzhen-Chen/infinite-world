@@ -80,12 +80,15 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
     const card = page.locator('[data-code="uitok_blk_menu"] form').first();
     await card.waitFor({ timeout: READY_MS });
     assert.equal(await card.locator('select').count(), 4, 'opening card should have 4 slot selects');
+    assert.equal(await card.locator('[data-pick]:visible').count(),4);
   });
 
   await step(2, '选来历（各槽第一项）后，我在哪逐级列到世界根（落脚处及其全部祖先，按地点表手算）、身上至少 1 行、菜单换成带数字框的卡片', async () => {
     const opening = page.locator('[data-code="uitok_blk_menu"] form').first();
     // 落脚处槽（select 挂 data-code = 槽名 lodge）当前选中的那一项；期望级数 = 它沿地点表 parent 上溯到根的地点个数（含自身）。
     const lodge = await opening.locator('select[data-code="lodge"]').evaluate((/** @type {any} */ s) => s.selectedOptions[0]?.dataset.code);
+    const current=opening.locator('[data-pick="lodge"]:visible');
+    assert.equal(await current.innerText(),await opening.locator('select[data-code="lodge"] option:checked').innerText());
     await submitCard(opening);
     await panel(page,'time');await page.locator('[data-command="act_wait"]').click();
     await page.locator('form:visible input[type="number"]').first().waitFor();

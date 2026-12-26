@@ -1,4 +1,4 @@
-import {prepare,choose,inspectPanel} from './point-click.mjs';
+import {prepare,choose,inspectPanel,receiptHistory} from './point-click.mjs';
 // 用开局真实同户席位操作默认宿主，验证背包入口会回填物品并保留可选接收方。
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -66,12 +66,29 @@ try{
   const pieces=pick.slots.goods.map((name,i)=>({name,i,wear:pick.notes.goods[i].durability}))
     .filter(p=>typeof p.wear==='number'&&pick.slots.goods.some((name,i)=>name===p.name&&pick.notes.goods[i].durability!==p.wear));
   assert.ok(pieces.length>=2);
+  const verify=receiptHistory(page,page.locator('.messages-list li'));
   for(const {i,wear} of pieces){
     await prepare(page,pick,{goods:i});
     const text=await card(pick).locator('select[data-code="goods"] option[value="'+i+'"]').textContent();
     assert.ok(text.endsWith(Math.round(wear*100)+'%'),text);
     const title=card(pick).locator('h3:visible');
     assert.ok((await title.innerText()).includes(text));
+    const tooMany=Number(pick.notes.goods[i].qty)+1;
+    assert.ok(tooMany<=pick.numbers.qty.max);
+    await card(pick).locator('input[data-code="qty"]').fill(String(tooMany));
+    const [reply,updated]=await Promise.all([response('act'),response('ui'),card(pick).locator('button[type=submit]').click()]);
+    const refused=await reply.json();
+    assert.equal(refused.result,'rejected');
+    const next=await updated.json();
+    assert.ok(next.stateSeq>v.stateSeq);
+    assert.deepEqual(next.self.carried,v.self.carried);
+    assert.deepEqual(next.scene.goods,v.scene.goods);
+    assert.equal(reply.request().postDataJSON().slots.goods,i);
+    assert.ok((await card(pick).locator('.refusal:visible').innerText()).trim());
+    assert.ok((await title.innerText()).includes(text));
+    assert.equal(await card(pick).locator('input[data-code="qty"]').inputValue(),String(tooMany));
+    await verify(pick.act,refused);
+    v=next;
   }
   console.log('WEB-READINGS',v.now.calendar,v.now.dayPart,v.now.cellClass,v.now.elevationM,pieces);
   await prepare(page,pick,{goods:resource});

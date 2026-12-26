@@ -66,6 +66,7 @@ test('浏览器断网时保留一条可关闭的提示，恢复后只重读画�
   const wait=start.menu.find(a=>a.op==='time');
   const confirm=await prepare(page,wait,{},{minutes:1});
   const toast=page.locator('.toast[data-kind="offline"]:visible');
+  let disconnects=0;
   for(const dismiss of [false,true]){
     await page.context().setOffline(true);
     await confirm.click();
@@ -83,8 +84,82 @@ test('浏览器断网时保留一条可关闭的提示，恢复后只重读画�
     assert.equal((await (await recovered).json()).stateSeq,start.stateSeq);
     await toast.waitFor({state:'hidden'});
     assert.ok(h.rows().some(row=>row.kind==='ui'&&row.text.includes(text)));
+    assert.equal(h.rows().filter(row=>row.kind==='ui'&&row.text.includes(' · offline · ')).length,++disconnects);
     assert.deepEqual((await view(h.base)).json.now,start.now);
   }
+  await panel(page,'memory');
+  await page.locator('.notebook .messages').click();
+  assert.equal(await page.locator('.messages-list li[data-kind="offline"]:visible').count(),disconnects);
+});
+
+test('开局读档不确认覆盖空进度，存档摘要断线后重读而不回滚当前游戏',async t=>{
+  const h=await launch(t);
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(12000);
+  await page.goto(h.ready);
+  await page.locator('.opening-save').waitFor();
+  const saved=await openWorld(h.base);
+  assert.equal((await saveAt(h.base,0)).json.result,'ok');
+  await page.locator('.opening-save').click();
+  const first=page.locator('[data-save-slot="0"]:enabled');
+  await first.waitFor();
+  assert.match(await first.innerText(),/第\s*\d+\s*天/);
+  assert.equal(await page.locator('[data-storage="save"]:visible').count(),0);
+  assert.equal(await page.locator('[data-confirm="load"]').count(),0);
+  const [reply]=await Promise.all([
+    page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().save==='load'),
+    page.locator('[data-storage="load"]').click(),
+  ]);
+  assert.equal((await reply.json()).result,'ok');
+  await page.locator('.pin.self').waitFor();
+  assert.equal(await page.locator('[data-confirm="load"]').count(),0);
+  assert.equal((await view(h.base)).json.self.subject,saved.self.subject);
+  const wait=saved.menu.find(a=>a.op==='time');
+  assert.equal((await act(h.base,wait.act,{},{minutes:1})).json.result,'ok');
+  await page.context().setOffline(true);
+  await panel(page,'save');
+  const warning=page.locator('.toast:visible[data-kind="offline"]');
+  await warning.waitFor();
+  await page.context().setOffline(false);
+  await warning.waitFor({state:'hidden'});
+  await first.waitFor();
+  assert.match(await first.innerText(),/第\s*\d+\s*天/);
+  assert.equal((await view(h.base)).json.now.minute,saved.now.minute+1);
+});
+
+test('另一页放完这一批后，旧页保留拒因并清空提交入口，不挪到下一件货',async t=>{
+  const h=await launch(t),start=await openWorld(h.base);
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(h.ready);
+  const put=start.menu.find(a=>a.direction==='put');
+  const goods=put.slots.goods.findIndex((id,i)=>put.slots.goods.indexOf(id)===put.slots.goods.lastIndexOf(id)&&
+    Number(put.notes.goods[i].qty)<=put.numbers.qty.max);
+  assert.ok(goods>=0);
+  const confirm=await prepare(page,put,{goods},{qty:1});
+  const dropped=await act(h.base,put.act,{goods},{qty:Number(put.notes.goods[goods].qty)});
+  assert.equal(dropped.json.result,'ok');
+  const changed=(await view(h.base)).json;
+  assert.ok(!changed.menu.find(m=>m.act===put.act)?.slots.goods.includes(put.slots.goods[goods]));
+  const [response,written]=await Promise.all([
+    page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().payload==='act'),
+    page.waitForResponse(r=>r.url()===h.base+'/playtest-trace'&&r.request().postDataJSON().text.includes(' · bad · ')),
+    confirm.click(),
+  ]);
+  const reply=await response.json();
+  assert.equal(reply.code,'E-ACT-STALE');
+  const card=page.locator('.dialogue:visible');
+  const refusal=await card.locator('.refusal:visible').innerText();
+  assert.equal(refusal,labels[JSON.parse(read(join(ROOT,'client/layout.json'))).notices.stale].label);
+  assert.match(await card.locator('h2').innerText(),/重新选择/);
+  assert.equal(await page.locator('button[type=submit]:visible').count(),0);
+  assert.equal(written.status(),204);
+  assert.ok(written.request().postDataJSON().text.includes(refusal));
+  await receiptHistory(page,page.locator('.messages-list li'))(put.act,reply);
+  assert.deepEqual((await view(h.base)).json,changed);
 });
 
 test('连续相同操作填满记事本后，最新一条仍来自本次点击',async t=>{

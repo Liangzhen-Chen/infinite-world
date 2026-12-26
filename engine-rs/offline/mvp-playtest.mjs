@@ -320,8 +320,9 @@ try{
   await play(row('time'),{},{minutes:row('time').numbers.minutes.min});
   assert.ok(v.now.minute>saved.now.minute);await save('load');assert.deepEqual(identity(),saved);
   const importFile=async buffer=>{
+    const control=await saveControl(page,'import');
     const chooser=page.waitForEvent('filechooser'),reply=response('save_import'),next=response('menu','ui');
-    await (await saveControl(page,'import')).click();await (await chooser).setFiles({name:'试玩存档.ind',mimeType:'application/octet-stream',buffer});
+    await control.click();await (await chooser).setFiles({name:'试玩存档.ind',mimeType:'application/octet-stream',buffer});
     const result=await reply;v=await next;
     await idle();return result;
   };
@@ -342,6 +343,14 @@ try{
   assert.equal(children.length,1);process.kill(children[0],'SIGKILL');
   const lost=response('menu','act');await (await prepare(page,row('time'))).click();
   const failed=await lost;assert.equal(failed.code,'E-ENGINE-LOST');
+  const persistent=page.locator('.toast:visible[data-kind="error"]');
+  assert.equal(failed.result,'error');
+  await persistent.waitFor();
+  assert.ok(await persistent.locator('.close').isVisible());
+  const failureText=await persistent.locator('.notice').innerText();
+  assert.ok(failureText.trim());
+  await page.waitForTimeout(3300);
+  assert.equal(await persistent.locator('.notice').innerText(),failureText);
   await page.locator('.recovery[open]').waitFor();await shot('18-disconnected');
   const recovery=page.locator('.recovery[open]');
   for(const code of [layout.recovery.restart,saveBlock.buttons.load])await recovery.locator('[data-code="'+code+'"]').waitFor();
@@ -350,6 +359,8 @@ try{
   const path=await (await logDownload).path();
   assert.ok(readFileSync(path,'utf8').includes(await recovery.locator('p').innerText()));
   await act(()=>page.locator('.recovery button[data-code="'+saveBlock.buttons.load+'"]').click());
+  assert.equal(await persistent.count(),0);
+  assert.equal(await recovery.count(),0);
   assert.deepEqual(identity(),saved);await shot('19-recovered');check('real-engine-disconnect-and-restore');
 
   // 由县图真实走到邻村，途中不显示出发地的人货与报价。

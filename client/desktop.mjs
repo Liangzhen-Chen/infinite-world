@@ -40,7 +40,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   bag.append(list,pager);sidebar.append(grip,bag);
   const canvas=node('canvas','world'),pins=node('div','pins'),tabs=node('div','levels');
   const corner=button('',()=>switchTo('settlement'),'compass'),mini=node('canvas','mini');
-  const title=node('b','map-title'),nearby=node('div','nearby');
+  const title=node('b','map-title');
   const dialogue=node('article','dialogue sheet'),road=node('div','journey');
   const drawer=node('aside','sheet drawer');
   corner.append(mini,title);corner.setAttribute('aria-label',t('settlement'));
@@ -204,6 +204,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(!select)return;
     pick(Number(select.value));
     const items=Array.from(slots.children);
+    const actions=Array.from(block.querySelectorAll('[data-storage]'));
+    for(const action of actions)action.disabled=true;
     const read=view.saveInfo?Promise.resolve(view.saveInfo):saveInfo();
     read.then(rows=>{
       for(const [i,r] of (rows??[]).entries()){
@@ -211,7 +213,10 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         items[i].textContent+=' · '+(r.code?(r.code==='E-SAVE-EMPTY'?words.noSave:words.damaged):
           formatGameTime(r)+(r.previous?' · '+words.old:''));
       }
-    }).catch(()=>say(words.failed,'error')).finally(()=>items.forEach(b=>{b.disabled=false;}));
+    }).catch(()=>say(words.failed,'error')).finally(()=>{
+      if(slots.firstElementChild!==items[0])return;
+      for(const b of [...actions,...items])b.disabled=false;
+    });
   }
   function confirmLoad(){
     if(!view.self)return Promise.resolve(true);
@@ -439,7 +444,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       extra=t('offer',lot(o.give),lot(o.want));
     }else if(recipe!==undefined)extra=name(a.slots.recipe[recipe]);
     else if(id!==undefined)extra=name(view.obligations.find(r=>r.id===a.slots.id[id]).deliver.resource);
-    else if(goods!==undefined)extra=fmt(a.slots.goods[goods],a.notes.goods[goods].qty)+wear(a.notes.goods[goods]);
+    else if(goods!==undefined){
+      const siblings=a.bindings.filter(b=>b.target.kind===link.target.kind&&b.target.key===link.target.key);
+      const batch=siblings.length>1?' #'+(siblings.indexOf(link)+1):'';
+      extra=fmt(a.slots.goods[goods],a.notes.goods[goods].qty)+wear(a.notes.goods[goods])+batch;
+    }
     else if(stock!==undefined)extra=name(view.scene.sources[link.target.key].product);
     const label=a.op==='offer.post'?words.sell:a.op==='obligation.post'?words.hire:name(a.act);
     return [label,extra].filter(Boolean).join(' · ');
@@ -492,8 +501,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       choices.append(infoButton('here',words.here),infoButton('scene',words.near),infoButton('offers',t('selling')));
     }
     if(kind==='self'){
-      controls();
-      choices.prepend(...Array.from(nearby.children));
+      choices.prepend(...nearbyButtons());
       choices.append(infoButton('self',words.possessions),infoButton('unavailable',words.unavailable));
       for(const a of view.menu.filter(a=>!a.bindings?.length)){
         trace?.ui(words.unmapped+' · '+a.op);
@@ -520,6 +528,17 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     layers.close();destination=null;held.clear();level=next;focus=null;controls();draw();
     if(next==='county'&&!details().county.backdrop)show();
   }
+  function nearbyButtons(){
+    if(level!=='street')return [];
+    const s=details(),buttons=[];
+    if(view.scene.people.length)buttons.push(button(t('crowd',view.scene.people.length),crowd,'company'));
+    for(const exit of s.scene.exits) {
+      const glyph=exit.dx>0?'→':exit.dx<0?'←':exit.dy>0?'↑':'↓';
+      const b=button(glyph+' '+(exit.id===s.settlement.id?t(s.settlement.districts.length?'out':'outskirts'):name(exit.id)),()=>go(exit),'exit');
+      b.dataset.place=exit.id;buttons.push(b);
+    }
+    return buttons;
+  }
   function controls(){
     const s=details(), travel=s.county.travel;
     tabs.replaceChildren();
@@ -530,15 +549,6 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     tabs.hidden=level==='street';
     corner.hidden=level!=='street';
     title.textContent=name(s.settlement?.id);
-    nearby.replaceChildren();
-    if(level==='street'){
-      if(view.scene.people.length)nearby.append(button(t('crowd',view.scene.people.length),crowd,'company'));
-      for(const exit of s.scene.exits) {
-        const glyph=exit.dx>0?'→':exit.dx<0?'←':exit.dy>0?'↑':'↓';
-        const b=button(glyph+' '+(exit.id===s.settlement.id?t(s.settlement.districts.length?'out':'outskirts'):name(exit.id)),()=>go(exit),'exit');
-        b.dataset.place=exit.id;nearby.append(b);
-      }
-    }
     road.hidden=!travel;
     if(travel){
       const progress=node('progress','');progress.max=travel.duration;progress.value=travel.elapsed;
@@ -777,7 +787,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     arrivals=null;
     if(view?.self?.subject!==next.self?.subject||loaded){
       if(view?.self&&view.self.subject!==next.self?.subject){
-        alerts.reset();
+        alerts.reset(loaded);
       }
       layers.close();
       notebook.close();batches.close();pages.replaceChildren();turn(0);

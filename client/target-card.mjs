@@ -26,12 +26,12 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
     }
     if(Object.keys(slots).every(select))return form;
   }
-  function edit(a,slots={},error=''){
-    const form=prepare(a,slots);
+  function edit(a,slots={},error='',selected=slots){
+    const form=prepare(a,selected);
     if(!form)return;
     const box=form.parentElement;
     surfaces.open(box,'edit',null,()=>{editing=null;});
-    editing={action:a.actionId,slots,view:getView()};
+    editing={action:a.actionId,slots,view:getView(),form};
     form.querySelector('.picker')?.remove();
     form.querySelector('.close')?.remove();
     form.querySelector('.refusal')?.remove();
@@ -85,6 +85,7 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
       form.append(picker);form.classList.add('choosing');fill();
     }
     show();
+    return form;
   }
   function command(a,link,caption,cls=''){
     const immediate=a.op==='offer.accept';
@@ -103,25 +104,43 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
   }
   // Indices belong to one projection. A refusal itself advances the input
   // sequence, so compare the visible lot and the whole binding on both sides.
+  function option(a,key,i){
+    const {carriedIndex,...facts}=a.notes?.[key]?.[i]??{};
+    return [key,a.slots[key][i],facts];
+  }
   function identity(view,a,{target,slots}){
     let subject=target.key;
     if(target.kind==='carried')subject=view.self.carried[target.key];
     if(target.kind==='ground')subject=view.scene.goods[target.key];
     if(target.kind==='source')subject=view.scene.sources[target.key];
-    const selection=Object.entries(slots).map(([key,i])=>{
-      const {carriedIndex,...facts}=a.notes?.[key]?.[i]??{};
-      return [key,a.slots[key][i],facts];
-    });
+    const selection=Object.entries(slots).map(([key,i])=>option(a,key,i));
     return JSON.stringify([view.here?.place,target.kind,subject,selection]);
   }
   function currentBinding(a,view){
     const old=editing.view.menu.find(row=>row.actionId===editing.action);
     const link=old.bindings?.find(b=>b.slots===editing.slots);
-    if(!link)return;
-    const key=identity(editing.view,old,link);
-    if(old.bindings.filter(b=>identity(editing.view,old,b)===key).length!==1)return;
-    const matching=a.bindings?.filter(b=>identity(view,a,b)===key);
-    if(matching?.length===1)return matching[0].slots;
+    let slots={};
+    if(link){
+      const key=identity(editing.view,old,link);
+      if(old.bindings.filter(b=>identity(editing.view,old,b)===key).length!==1)return;
+      const matching=a.bindings?.filter(b=>identity(view,a,b)===key);
+      if(matching?.length!==1)return;
+      slots=matching[0].slots;
+    }else if(Object.keys(editing.slots).length)return;
+    // A picker can select a second lot in addition to the target that
+    // opened the editor. Check its full projection before restoring it.
+    const selected={...slots};
+    for(const input of editing.form.querySelectorAll('select')){
+      const key=input.dataset.code;
+      if(key in selected||!input.value)continue;
+      const before=JSON.stringify(option(old,key,Number(input.value)));
+      const matches=row=>(row.slots[key]??[]).flatMap((_,i)=>
+        JSON.stringify(option(row,key,i))===before?[i]:[]);
+      const current=matches(a);
+      if(current.length!==1||matches(old).length!==1)return;
+      selected[key]=current[0];
+    }
+    return {slots,selected};
   }
   function refresh(error,reply){
     const view=getView();
@@ -132,11 +151,11 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
     }
     if(!editing)return;
     const a=view.menu.find(m=>m.actionId===editing.action);
-    if(a&&(editing.view.stateSeq===view.stateSeq||!Object.keys(editing.slots).length))return edit(a,editing.slots,error);
+    if(a&&(editing.view.stateSeq===view.stateSeq||!Object.keys(a.slots).length))return edit(a,editing.slots,error);
     if(!error)return surfaces.close();
     if(a&&reply?.stateSeq===view.stateSeq&&reply.code!=='E-ACT-STALE'&&!reply.advancedMinutes){
-      const slots=currentBinding(a,view);
-      if(slots)return edit(a,slots,error);
+      const match=currentBinding(a,view);
+      if(match&&edit(a,match.slots,error,match.selected))return;
     }
     reselect(error);
   }

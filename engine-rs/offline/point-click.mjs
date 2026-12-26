@@ -17,6 +17,15 @@ export async function panel(page,key){
   if(await button.getAttribute('aria-pressed')!=='true')await button.click();
 }
 
+export async function inspectWait(page){
+  await panel(page,'time');
+  await page.locator('.drawer [data-command="act_wait"]:visible').click();
+  const form=page.locator('.order:visible form[data-action="act_wait"]');
+  await form.waitFor();
+  assert.ok(await form.locator('button[type="submit"]').isEnabled());
+  await page.keyboard.press('Escape');
+}
+
 export async function inspectPanel(page,key){
   const block=page.locator('#uitok_blk_'+key);
   if(!await block.isVisible()){
@@ -31,21 +40,27 @@ export async function inspectPanel(page,key){
 // Start on a fresh page. Each observation first checks the live toast,
 // then visits the notebook and remembers the actual newest DOM node.
 export function receiptHistory(page,rows){
-  let previous,history=[];
+  let previous,history=[],last,repeat=0;
   return async (op,result)=>{
     assert.ok(op);
     const toast=page.locator('.toast:visible');
     await toast.waitFor();
     assert.equal(await toast.count(),1);
     assert.equal(await toast.getAttribute('data-code'),op);
-    const kind=result.result==='ok'&&!result.stoppedByWatch?'ok':'bad';
+    const kind=result.result==='error'?'error':result.result==='ok'&&!result.stoppedByWatch?'ok':'bad';
     assert.equal(await toast.getAttribute('data-kind'),kind);
     const notice=toast.locator('.notice');
     await notice.waitFor();
     const text=(await notice.innerText()).trim();
     assert.ok(text,op);
     const count=(await toast.locator(':scope > b').innerText()).trim();
-    assert.equal(await toast.locator('.close').isVisible(),kind==='bad');
+    if(count){
+      assert.equal(last,text);
+      assert.equal(count,'× '+(repeat+1)+' 次');
+      repeat++;
+    }else repeat=1;
+    last=text;
+    assert.equal(await toast.locator('.close').isVisible(),kind!=='ok');
     await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
     await panel(page,'memory');
     await page.locator('.notebook .messages').click();

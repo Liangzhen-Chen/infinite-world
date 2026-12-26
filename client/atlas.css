@@ -148,5 +148,6 @@
  .visual.opening header{display:none!important}
 }
 @media(max-width:799px),(max-height:419px){
+ .visual > :not(.tiny){visibility:hidden}
  .visual .tiny{display:grid;place-content:center;position:fixed;inset:0;z-index:1000;background:var(--pine);color:var(--ivory);padding:1em;text-align:center}
 }

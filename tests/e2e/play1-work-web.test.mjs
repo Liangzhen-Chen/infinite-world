@@ -1,4 +1,4 @@
-import { prepare, receiptHistory, inspectPanel } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, receiptHistory, inspectPanel, inspectWait } from '../../engine-rs/offline/point-click.mjs';
 // 做工练艺 v1 网页端到端：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock。操作全经页面卡片：开局 → 拿起存放的燕麦 → 走到设施固定配着工具的地方 → 做工 → 身上与技能变化；再做一次缺料，记录栏说明原因。
 // 地点、配方、物品一律从世界数据与 view 回复里挑，期望件数取配方行。
 import { test } from 'node:test';
@@ -82,7 +82,7 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   const lodge = opening.slots.lodge.find((/** @type {string} */ id) => PLACES[id]?.parent === village && !equipped(id));
   assert.ok(village && lodge, '前提：有带灶房的可开局聚落与落脚处');
   assert.equal((await play(opening.act, { place: village, lodge })).result, 'ok');
-  await page.locator('[data-module="time"]').waitFor();
+  await inspectWait(page);
 
   const opened = await V();
   assert.equal(opened.menu.some((/** @type {any} */ m) => m.act === 'act_craft'), false, '开局住处没有工具，不列做工');

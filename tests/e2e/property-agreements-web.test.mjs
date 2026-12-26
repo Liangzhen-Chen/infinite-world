@@ -1,4 +1,4 @@
-import { prepare } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, inspectWait } from '../../engine-rs/offline/point-click.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -33,6 +33,8 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
     const reload = async () => {
       await page.goto(url + '/' + route.mount + '/');
       await page.locator('form[data-action]:visible, .pin.self:visible').first().waitFor();
+      if(await page.locator('.pin.self').isVisible())await inspectWait(page);
+      else await page.locator('form[data-action]:visible').first().waitFor();
     };
     await reload();
     const submit = async (act, targets={}, amounts={}) => {

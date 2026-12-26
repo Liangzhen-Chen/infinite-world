@@ -344,7 +344,7 @@ test('从存粮加工、取水、采柴到开火，回退只读已核验的存�
   const back=await p.slot('load');
   assert.equal(back.save.rollbackMinutes,latest.save.clockMinute-saved.save.clockMinute);
   assert.equal(back.save.clockMinute,saved.save.clockMinute);
-  const message=await p.page.locator('.feedback strong').innerText();
+  const message=await p.page.locator('.toast:visible .feedback strong:visible').innerText();
   assert.match(message,/第\d+天 · \d\d:\d\d.*早了1分钟/);
   assert.deepEqual(p.v.memory,rows);
   assert.deepEqual(await p.book(),dom);

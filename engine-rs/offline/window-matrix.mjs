@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {desktopBounds, worldBounds, panel, prepare, saveControl} from './point-click.mjs';
 
 const sizes=[[2048,1020],[1638,800],[1092,540],[2560,1275],[1366,650],[911,433],
-  [1200,700],[1280,650],[2400,1200],[3840,2000],[900,1000]];
+  [1200,700],[1280,650],[2400,1200],[3840,2000],[900,1000],[800,420]];
 
 async function checkSurface(page,expected=1,pack=null){
   if(pack){
@@ -76,11 +76,12 @@ export async function panels({page,shot,row}){
   await checkSurface(page,0);
   const a=row('time'),value=String(a.numbers.minutes.max);
   await prepare(page,a,{},{minutes:value});
-  for(const [width,height] of [...sizes,[700,400],[before.width,before.height]]){
+  for(const [width,height] of [...sizes,[700,400],[799,420],[800,419],[before.width,before.height]]){
     await page.setViewportSize({width,height});
-    if(width<800){
+    if(width<800||height<420){
       await page.locator('.tiny').waitFor();
-      await shot('window-tiny');
+      assert.equal(await page.locator('button:visible, .world:visible, .order:visible').count(),0);
+      await shot('window-tiny-'+width+'x'+height);
     }else{
       await checkSurface(page);
       assert.equal(await page.locator('.order:visible input[type=number]').inputValue(),value);

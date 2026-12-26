@@ -53,6 +53,28 @@ const walk=async site=>{const a=row('walk');await play(a,{place:a.slots.place.in
 const cash=r=>v.self.carried.filter(l=>l.resource===r).reduce((n,l)=>n+Number(l.balance),0);
 const level=k=>page.locator('[data-level="'+k+'"]').click();
 const inspect=async()=>{await page.keyboard.press('Escape');await page.locator('.inspect').click();};
+async function reopenSelf(){
+  const places=v.spatial.scene.exits.map(e=>e.id);
+  const crowd=Number(v.scene.people.length>0);
+  for(const other of ['pack','memory',null]){
+    await page.keyboard.press('Escape');
+    await page.locator('.pin.self').click();
+    const card=page.locator('.dialogue:visible');
+    await card.waitFor();
+    const exits=[];
+    let companies=0;
+    do{
+      companies+=await card.locator('.company:visible').count();
+      exits.push(...await card.locator('.exit:visible').evaluateAll(rows=>rows.map(row=>row.dataset.place)));
+      if(exits.length>=places.length&&companies>=crowd)break;
+      await card.locator('[data-next]:visible:enabled').click();
+    }while(true);
+    assert.equal(companies,crowd);
+    assert.deepEqual(exits,places);
+    if(other)await panel(page,other);
+  }
+  await page.keyboard.press('Escape');
+}
 const save=async(op,slot=1)=>{
   const control=await saveControl(page,op,slot);
   const result=await act(()=>control.click());
@@ -256,11 +278,13 @@ try{
   if(!smoke)await tryPlay('crossing',async()=>{
     const exits=v.spatial.scene.exits;
     assert.equal(exits.length,4);
+    await reopenSelf();
     await save('save');
     for(const [i,target] of exits.entries()){
       if(i)await save('load');
       const before=v.now.minute;
-      await page.locator('.pin.self').click();await page.locator('.exit[data-place="'+target.id+'"]').first().click();
+      await page.locator('.pin.self').click();
+      await (await reveal(page,page.locator('.exit[data-place="'+target.id+'"]:visible'))).click();
       await waitFor(()=>v.spatial.scene?.pos.x===target.x&&v.spatial.scene?.pos.y===target.y);
       assert.equal(v.here.place,target.id);
       assert.ok(v.now.minute>before);
@@ -314,6 +338,7 @@ try{
     const person=v.scene.people.find(p=>p.listings.includes(o.id));
     note('offer',o,person);
     note('depleted',original.filter(l=>cash(l.resource)===0));
+    await reopenSelf();
     await page.keyboard.press('Escape');await page.locator('.pin.self').click();await page.locator('.company').click();
     const seller=page.locator('.stall[data-place="'+person.id+'"]').first();
     await (await reveal(page,seller)).click();await page.locator('.choices [data-op="offer.accept"]').first().waitFor();
