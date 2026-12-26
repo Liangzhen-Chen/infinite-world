@@ -196,9 +196,11 @@ try{
 
   await walk(plan.home);
   // 和既有连续游玩验证一样，先把原料与盛水容器放在家里，腾出背柴的空间。
-  const vessels=[...new Set(v.self.carried.filter(l=>Number(c.items[l.resource]?.fits[plan.draw.product])>0).map(l=>l.resource))];
-  for(const vessel of vessels)while(balance(vessel)>0){
-    const put=row('stow','put');await form(put,{goods:put.slots.goods.indexOf(vessel)},{qty:1});
+  while(true){
+    const put=row('stow','put');
+    const goods=put?.slots.goods.findIndex(id=>Number(c.items[id]?.fits[plan.draw.product])>0);
+    if(goods===undefined||goods<0)break;
+    await form(put,{goods},{qty:1});
   }
   for(const out of c.recipes[plan.recipe].outputs)if(balance(out.resource)>0){
     const put=row('stow','put');await form(put,{goods:put.slots.goods.indexOf(out.resource)},{qty:balance(out.resource)});
