@@ -278,10 +278,13 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
     let mut c=county();
     let (id,..)=dweller(&c);
     let body=c.residents[&id].body.clone();
-    let food=body.needs.iter().position(|n|n.lethal.is_some()&&c.items.iter().any(|(name,it)|
+    let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|
         !c.products.needs_vessel(name)&&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))
         &&!c.items.iter().any(|(name,it)|c.products.needs_vessel(name)&&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
-    level(&mut c,&id,food,worst(&body,food));
+    let reserve=body.needs.iter().position(|n|Some(&n.id)==body.needs[food].overflow.as_ref()).unwrap();
+    assert!(body.needs[reserve].lethal.is_some());
+    level(&mut c,&id,food,UNIT);
+    level(&mut c,&id,reserve,worst(&body,reserve));
     let mut g=open(&c,&id);
     let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
     let sink=sink.as_str();
@@ -314,6 +317,13 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
     g.routes(&c,id.as_str(),&mut b);
     assert!(b.view.speed<b.view.motion.speed(&c.parameters.speed,c.scale,0),"cargo must slow the hungry seller");
     assert!(b.journey(food,&b.view.body.needs[food],b.left(&b.view.body.needs[food])).is_none(),"no reachable food before unloading");
-    assert!(b.shed(&[food]).is_none(),"unloading cannot manufacture a food source; keep the sale cargo");
+    assert!(b.shed(&[reserve]).is_none(),"unloading cannot manufacture a food source; keep the sale cargo");
+    drop(b);
+    let (key,resource)=g.ledger().held(sink).find(|(_,l)|l.spendable&&l.qty>0&&
+        c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0))
+        .map(|(k,l)|(k.clone(),l.resource.clone())).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(sink.to_owned(),key),resource,qty:1,to:Some((id.clone(),None))}]).unwrap();
+    assert!(matches!(plan(&c,&g,&id),Plan::Start(Action::Ingest{from:Source::Lot(ref owner,_),..},_) if owner==&id),
+        "food feeds the starving reserve through its upstream need; eat before shedding sale cargo");
     println!("P2-SHED actor={id} critical_hunger=true slowed=true reachable_food=false cargo_kept=true");
 }

@@ -1132,7 +1132,7 @@ impl Game{
             if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 let local_supply=c.geo.town[site.0]==belief.town&&!products.is_empty()&&{
                     let store=belief.store_goods();
-                    products.iter().any(|name|store.iter().any(|&(g,_)|c.products.name(g)==*name)||
+                    products.iter().any(|name|store.iter().any(|&(g,short)|c.products.name(g)==*name&&belief.store_load(g,short).is_some())||
                         !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name))
                 };
                 if !local_supply{

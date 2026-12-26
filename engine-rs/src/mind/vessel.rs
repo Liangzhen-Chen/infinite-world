@@ -272,7 +272,16 @@ impl Belief<'_>{
         let load=self.carried_mass();
         let speed=v.motion.speed(points,self.scale,load);
         if speed>=v.motion.speed(points,self.scale,0){return None;}
-        let helps=|name:&str|needs.iter().any(|&i|self.nutrition_at(i,name)>0);
+        // 体内储备可经饱腹等上游需要补回。保护食物和找补给都沿同一条 overflow 链，
+        // 不能因致死的末端本身没有摄入表，就把能救命的上游补给当作杂货卸掉。
+        let relief:Vec<_>=v.body.needs.iter().enumerate().filter_map(|(i,first)|{
+            let mut n=first;
+            loop{
+                if needs.iter().any(|&j|v.body.needs[j].id==n.id){return Some(i);}
+                n=v.body.needs.iter().find(|next|Some(&next.id)==n.overflow.as_ref())?;
+            }
+        }).collect();
+        let helps=|name:&str|relief.iter().any(|&i|self.nutrition_at(i,name)>0);
         let mut money=None;
         let mut best:Option<(&String,i128,i128)>=None;
         for &(key,l) in &v.lots{
@@ -294,7 +303,7 @@ impl Belief<'_>{
             known:vec![],recalled:v.recalled.clone(),offers:self.cap.visible_terms(self.county,&lots),lots,speed,minute:v.minute};
         let mut probe=self.cap.rebuild_belief(self.county,core,self,load-mass).ok()?;
         self.cap.fill_routes(self.county,&mut probe);
-        if !needs.iter().any(|&i|{
+        if !relief.iter().any(|&i|{
             let n=&probe.view.body.needs[i];
             probe.journey(i,n,probe.left(n)).is_some_and(|choice|matches!(choice.plan,
                 Plan::Start(Action::Walk{..},dt) if dt+p.stow_minutes<self.left(&v.body.needs[i])))
