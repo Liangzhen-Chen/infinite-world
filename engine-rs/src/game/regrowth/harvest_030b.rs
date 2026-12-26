@@ -39,7 +39,7 @@ fn remote_ripening_cannot_change_memories_or_next_decisions(){
     let away=*ids.iter().find(|&&i|i!=present&&home_town(&c,&g,i)==Some(town)).unwrap();
     let outsider=*ids.iter().find(|&&i|home_town(&c,&g,i).is_some_and(|t|t!=town)).unwrap();
     let taps=taps(&c,&unit);
-    let point=c.geo.name(c.geo.source(taps[0]).0).to_owned();
+    let point=c.geo.source(taps[0]).0.to_owned();
     let home=g.actors[present].home.clone().unwrap();
     let elsewhere=g.actors[outsider].home.clone().unwrap();
     for (i,destination) in [(present,home),(away,elsewhere.clone()),(outsider,elsewhere)]{
@@ -117,8 +117,8 @@ fn villagers_keep_carrying_a_ripe_crop_home_well_past_one_load(){
     let ripe=g.ledger.reserves()[&unit][&stock];
     assert!(ripe>0,"field did not ripen");
     // 正面用例明确给在场目击者；远方成熟本身不再通知全村。
-    let point=c.geo.name(c.geo.source(taps(&c,&unit)[0]).0).to_owned();
-    let witnesses:Vec<_>=g.actors.ids().filter(|&i|home_town(&c,&g,i)==Some(town)&&g.actors[i].able(&c)).collect();
+    let point=c.geo.source(taps(&c,&unit)[0]).0.to_owned();
+    let witnesses:Vec<_>=g.actors.ids().filter(|&i|home_town(&c,&g,i)==Some(town)&&g.actors[i].able(&c)&&!g.committed(&c,i)).collect();
     for i in witnesses{
         let name=g.actors.name(i).to_owned();
         g.interrupt(&c,name.as_str()).unwrap();
@@ -127,6 +127,7 @@ fn villagers_keep_carrying_a_ripe_crop_home_well_past_one_load(){
         g.land(&c,name.as_str(),point.clone(),landing,None);
         g.public_facts(&c,name.as_str(),true);
         assert_eq!(g.actors[i].recall.draw(taps(&c,&unit)[0],&c.parameters,g.minute),Some(ripe));
+        g.decide(&c,name.as_str()).unwrap();
     }
     let before=stored(&g);
     g.advance(&c,boundary+c.day/2,None).unwrap();

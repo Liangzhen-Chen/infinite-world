@@ -122,7 +122,7 @@ fn stale_empty_local_source_is_revisited_using_only_its_observation_clock(){
     let destinations=b.trips.iter().map(|t|t.place.to_owned()).collect::<Vec<_>>();
     let goods=b.store_goods().to_vec();
     drop(b);
-    g.actors[&id].expire_memories(&c.parameters,g.minute);
+    g.daily_memory(&c);
     assert!(g.actors()[&id].recall.stock.iter().all(|f|f.key!=tap));
     let mut b=g.projected(&c,&id).unwrap();
     g.routes(&c,id.as_str(),&mut b);
