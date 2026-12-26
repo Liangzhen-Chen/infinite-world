@@ -830,8 +830,8 @@ impl Belief<'_>{
         let v=&self.view;
         let at_market=self.recall.market==Some(self.location);
         let may_earn=!felt||broke||lacking;
-        // 饥饿但尚有钱时，闭市且眼前无人出价就不空挂单；实际接工和卖货仍照常判断。
-        let list_here=!felt||broke||lacking&&(self.hours.1.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy));
+        // 饥饿但尚有钱时，闭市就不空挂单；实际接工和卖货仍照常判断。
+        let list_here=!felt||broke||lacking&&self.hours.1.is_some();
         let materials=if at_market&&list_here{self.materials()}else{vec![]};
         self.bids(&shopping,intent,&materials);
         if at_market{
@@ -1094,7 +1094,8 @@ impl Game{
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
         let here_town=c.geo.town[a.location().0];
-        let public_here=here_town.is_some()&&here_town!=belief.town;
+        let public_here=here_town.is_some()&&here_town!=belief.town&&
+            (any_felt||delivery.is_some()||!belief.agreements.is_empty());
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
             let shop_site=delivery==Some(Some(site))||commerce&&(Some(site)==belief.recall.market||
