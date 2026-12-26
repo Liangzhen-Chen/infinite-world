@@ -577,6 +577,7 @@ original_mind=(mutant/'src/mind.rs').read_text()
 original_work=(mutant/'src/mind/work.rs').read_text()
 old_work=(old/'src/mind/work.rs').read_text()
 (mutant/'src/mind/work.rs').write_text(old_work)
+(mutant/'src/mind.rs').write_text((old/'src/mind.rs').read_text())
 target='a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting'
 assert run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-mutant.log')!=0
 result=(proof/'B1-mutant.log').read_text()
