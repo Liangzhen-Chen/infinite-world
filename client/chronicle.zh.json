@@ -1,10 +1,35 @@
 {
+  "trace": {
+    "map": "切换地图",
+    "cell": "点击地面",
+    "move": "按键移动",
+    "unknown": "原因不明",
+    "external": "外部资源",
+    "unknownFile": "未知资源",
+    "loadError": "资源加载失败",
+    "rejection": "未处理的异步错误",
+    "requestError": "请求失败",
+    "mark": "标记此刻",
+    "placeholder": "写一句想法，留空就记「这里感觉怪」",
+    "prompt": "想记下什么",
+    "save": "记下",
+    "cancel": "取消",
+    "saved": "已记入本次试玩日志",
+    "failed": "这次没记上，仍可继续玩",
+    "open": "打开窗口",
+    "click": "点击",
+    "choose": "选择"
+  },
   "unknownEvent": "发生了一件事，细节没有记下。",
   "agreementDue": "截止时刻为{time}。",
   "agreementDuration": "预计耗时{duration}。",
   "quantity": "{amount}{item}",
   "location": "这件事发生在{place}。",
   "tools": "这里有现成的工具可用：{tools}。",
+  "tradeLoad": {
+    "overloaded": "如果成交，你的负重预计会到{percent}%，已经超载，走路会变慢。你仍可以成交，也可以先放下一些东西。",
+    "stopped": "如果成交，你的负重预计会到{percent}%，会背得走不动。你仍可以成交，想继续走路就先放下一些东西。"
+  },
   "events": {
     "arrive": "{actor}来到了{place}。",
     "wait": "{actor}等了一会儿。",

@@ -9,7 +9,7 @@ import { loadLabels } from './labels.mjs';
 
 /** @typedef {{wireBody: string | null, bytes: Uint8Array, saveSlotCount?: number}} RawReply */
 /** @typedef {{post: (route: string, body: unknown) => Promise<RawReply>, getJson: (path: string) => Promise<any>, decode: (bytes: Uint8Array) => string}} Net */
-/** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void, viewport?: Window}} Dom */
+/** @typedef {{root: () => any, el: (tag: string) => any, setTitle: (text: string) => void, viewport?: Window, trace?: ReturnType<typeof import('./playtest-trace.mjs').installTrace>}} Dom */
 /** @typedef {{download: (name: string, bytes: Uint8Array) => void, pick: () => Promise<string | null>}} Files */
 /** @typedef {{net: Net, dom: Dom, files: Files, modules?: Array<{key:string, open:Function, render?:Function}>}} Caps */
 
@@ -111,6 +111,7 @@ export async function mount(caps) {
   const notice = el('span', { cls: 'notice' });
   head.append(logo, named('h1', layout.title), notice);
   root.append(head);
+  dom.trace?.mount(head);
   const main = el('main');
   root.append(main);
   /** @type {Record<string, any>} */
@@ -342,6 +343,13 @@ export async function mount(caps) {
     if (col.kind === 'amount' && isCount(v)) return amountNode(String(at(r, col.by)), v);
     if (col.kind === 'code' && typeof v === 'string') return named('span', v);
     if (col.kind === 'flag' && v === true) return named('span', col.token);
+    if (col.kind === 'tradeLoad' && v && chronicle) {
+      const warning = chronicle.formatTradeLoad(v);
+      if (!warning) return null;
+      const out = el('span', { cls: 'refusal' });
+      out.textContent = warning;
+      return out;
+    }
     // 写者的拒收（{code, facts}，如这张单此刻为什么成不了）：列的显示名后跟原因与数。
     // 列的显示名可随同一行的一项换（col.tokenWhen：那一项为真时用它的 token，如自己挂的单交不出时说「你这张单」，别人的说「摊主」）。
     if (col.kind === 'refusal' && v !== null && typeof v === 'object') {
@@ -846,7 +854,7 @@ export async function mount(caps) {
     displayView = view;
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     if (dom.viewport && view.visual && !stage) {
-      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,notice,show:()=>exclusive(refresh),
+      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,show:()=>exclusive(refresh),
         perform: async (a,params) => {
           if(params.stop&&inFlight){
             if(pendingStop)return null;
