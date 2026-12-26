@@ -34,7 +34,7 @@ fn estate_diagnostics_stay_local_when_a_relative_is_away(){
     let mut g=Game::new(&c);
     g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
     let (victim,peer)=g.actors.ids().find_map(|i|g.actors[i].family.iter().copied()
-        .find(|&peer|g.ledger.carried(g.actors.name(peer)).next().is_some()).map(|peer|(i,peer)))
+        .find(|&peer|peer!=i&&g.ledger.carried(g.actors.name(peer)).next().is_some()).map(|peer|(i,peer)))
         .expect("real household with a relative carrying goods");
     let here=g.actors[victim].location();
     let cluster=c.clusters.of(here);
@@ -49,6 +49,8 @@ fn estate_diagnostics_stay_local_when_a_relative_is_away(){
     let id=g.actors.name(victim).to_owned();
     // 与死亡结算外壳相同的分量视野。离场亲属的随身库存不在这份视野内。
     g.confine(Some(c.clusters.mask(cluster)));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(||g.ledger.held(&name).count())).is_err(),
+        "the away relative's whole account must remain inaccessible");
     g.trace_estate(&c,&id);
     g.confine(None);
     assert_eq!(g.blocks(&c).unwrap(),before,"diagnostics cannot change the world");
