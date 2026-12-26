@@ -360,7 +360,7 @@ impl Parting{
         self.leave();
         let seen=Trace{minute:self.left,repeats:0};
         // 又重温过一次，家人的近况先淡去，家仓还记得。
-        let o=crate::game::Observation{minute:self.left,encounters:1,sequence:None,opening:None,site:home,goods_seen:seen,stored:vec![],household:pantry.to_vec()};
+        let o=crate::game::Observation{goods_rev:None,minute:self.left,encounters:1,sequence:None,opening:None,site:home,goods_seen:seen,stored:vec![],household:pantry.to_vec()};
         self.edit(|a|{
             a["observations"]=json!([o]);
             a["trials"]=json!([]);

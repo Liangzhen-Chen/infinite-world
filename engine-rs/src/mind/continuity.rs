@@ -512,7 +512,7 @@ fn home_stock_replaces_the_common_draw_entry_as_a_whole(){
     }).expect("公共补给与家中另一种食物");
     let (id,home,need,common,other,qty)=fixture;
     for (good,expected) in [(&other,None),(&common,Some(common.as_str()))]{
-        let report=crate::game::Observation{minute:g.minute,encounters:0,sequence:None,opening:None,
+        let report=crate::game::Observation{goods_rev:None,minute:g.minute,encounters:0,sequence:None,opening:None,
             site:c.geo.by_name[&home],goods_seen:crate::memory::Trace{minute:g.minute,repeats:0},stored:vec![],
             household:vec![(c.products.id[good],qty)]};
         let mut b=g.projected(&c,&id).unwrap();

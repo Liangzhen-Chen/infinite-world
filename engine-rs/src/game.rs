@@ -157,6 +157,8 @@ fn emptied()->Value{json!({})}
 
 #[derive(Serialize, Clone,serde::Deserialize)]
 pub struct Observation {
+    #[serde(skip)]
+    pub(crate) goods_rev:Option<(u64,bool)>,
     pub minute: i64,
     pub encounters: u32,
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -168,7 +170,7 @@ pub struct Observation {
     pub stored:Vec<Stored>,
     pub household:Vec<(crate::index::Good,i128)>,
 }
-#[derive(Clone,PartialEq,Serialize,serde::Deserialize)]
+#[derive(Clone,Debug,PartialEq,Serialize,serde::Deserialize)]
 pub struct Stored{
     pub resource:String,pub purpose:String,pub balance:i128,pub spendable:bool
 }
@@ -369,7 +371,7 @@ impl Game {
     pub(crate) fn reclaim(&mut self,shell:&mut Self,shards:&[ShardId],due:&mut Returns){
         self.shards.reclaim(&mut shell.shards);
         self.ledger.reclaim(&mut shell.ledger,shards);
-        for key in shell.offers.withdrawn(){self.scratch.forget(key);}
+        for uid in shell.offers.withdrawn(){self.scratch.forget(&uid);}
         self.offers.reclaim(&mut shell.offers);
         let Diary{events,closed,cleared,..}=std::mem::take(shell.diary.as_mut().expect("shell"));
         let (agreed,rows)=self.obligations.reclaim(&mut shell.obligations);
@@ -579,12 +581,12 @@ impl Game {
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
-        if let Some(key)=change.removed(){self.scratch.forget(key);}
+        if let Some(uid)=change.removed().and_then(|key|self.offers.get(key)).map(|o|o.uid){self.scratch.forget(&uid);}
         change.apply(&mut self.offers,&self.actors,self.ledger.ids_mut());
     }
 
     pub fn expire(&mut self){
-        for key in self.offers.lapsed(self.minute){self.scratch.forget(key);}
+        for key in self.offers.lapsed(self.minute){self.scratch.forget(&self.offers[key.as_str()].uid);}
         self.metrics.expired+=self.offers.expire(&self.actors,self.minute);
     }
 
@@ -595,7 +597,11 @@ impl Game {
         let fields=self.fields();
         self.shards=Shards::open(c.shard_map.clone());
         self.plant_fields(fields);
-        for i in self.actors.ids(){self.actors[i].restore_names(c,self.minute)?;}
+        for i in self.actors.ids(){
+            let actor=&mut self.actors[i];
+            actor.restore_names(c,self.minute)?;
+            for o in &mut actor.observations{o.goods_rev=None;}
+        }
         self.restore_agreements(c);
         self.index_actors(c);
         self.reboard(c)?;
@@ -938,6 +944,7 @@ impl Game {
         let body=&mut self.actors[id].body;
         body.detach(&instance);
         if let Some(edge)=edge{body.attach(edge);}
+        for o in &mut self.actors[id].observations{o.goods_rev=None;}
         Ok(())
     }
     fn piece_edge(&self,c:&County,lot:&crate::ledger::Lot,instance:&str)->Value{
@@ -1051,6 +1058,7 @@ impl Game {
         a.anchor=None;
         a.body.meals.clear();
         a.body.leave_households();
+        for o in &mut a.observations{o.goods_rev=None;}
         a.body.retain_edges(|e|e["kind"]==c.parameters.seat);
         a.home=None;
         if clear{a.forget();self.clear_audience(id);}
@@ -1368,7 +1376,7 @@ impl County {
 #[cfg(test)]
 impl Game{
     // 某单挂单人腿的核验次数，依次为沿用缓存、重新核验。
-    pub(crate) fn checked_counts(&self,key:&str)->(usize,usize){self.scratch.checked_counts(key)}
+    pub(crate) fn checked_counts(&self,key:&str)->(usize,usize){self.offers.get(key).map_or((0,0),|o|self.scratch.checked_counts(&o.uid))}
     pub(crate) fn corrupt_site(&mut self,id:&str,site:String){
         self.actors.get_mut(id).unwrap().site=site;
     }

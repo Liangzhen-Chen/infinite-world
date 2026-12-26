@@ -830,13 +830,11 @@ impl Belief<'_>{
         let v=&self.view;
         let at_market=self.recall.market==Some(self.location);
         let may_earn=!felt||broke||lacking;
-        // 饥饿但尚有钱时，闭市就不空挂单；实际接工和卖货仍照常判断。
-        let list_here=!felt||broke||lacking&&self.hours.1.is_some();
-        let materials=if at_market&&list_here{self.materials()}else{vec![]};
+        let materials=if at_market&&may_earn{self.materials()}else{vec![]};
         self.bids(&shopping,intent,&materials);
         if at_market{
             self.missing_goods(intent,&materials);
-            if list_here{self.ask_listings(intent,&materials);}
+            if may_earn{self.ask_listings(intent,&materials);}
         }
         // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
         if v.site==self.home{
@@ -971,7 +969,7 @@ impl Game{
         #[cfg(test)]
         overlay_tests::core();
         let mut v={let _span=Phase::Perception.start();self.local_goods(c,id)};
-        v.offers={let _span=Phase::Quotes.start();self.visible_terms(c,id,v.site,&v.lots)};
+        v.offers={let _span=Phase::Quotes.start();self.ledger_terms(c,id,v.site,&v.lots)};
         v
     }
 
@@ -1094,8 +1092,7 @@ impl Game{
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
         let here_town=c.geo.town[a.location().0];
-        let public_here=here_town.is_some()&&here_town!=belief.town&&
-            (any_felt||delivery.is_some()||!belief.agreements.is_empty());
+        let public_here=here_town.is_some()&&here_town!=belief.town;
         for &site in &v.known{
             let taps=&c.geo.direct[site.0];
             let shop_site=delivery==Some(Some(site))||commerce&&(Some(site)==belief.recall.market||

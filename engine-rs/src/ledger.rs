@@ -681,6 +681,9 @@ impl Ledger {
     }
     pub(crate) fn issued(&self)->Issued<'_>{Issued(self)}
     // 全县合计。
+    pub(crate) fn site_goods_revision(&self,site:Site)->u64{
+        self.shards.at(self.shards.map().at(site)).site_revs.goods_revision(site)
+    }
     #[cfg(test)]
     pub(crate) fn revision(&self)->u64{self.shards.iter().map(|s|s.revision).fold(0,u64::wrapping_add)}
     // 手上各片的修订数之和，前后比较即知这一步有没有动过账。各片的修订数只增不减，和不变即每片都没变，

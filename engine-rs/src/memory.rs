@@ -440,7 +440,8 @@ impl Game{
         self.remember_stock(c,i,site,arrived);
         let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
         if personal{self.observe_people(c,&id);}
-        if self.offers().is_empty()&&self.actors()[i].recall.markets.is_empty(){return;}
+        if !personal&&!self.has_local_offers(site)&&!self.actors()[i].recall.markets.iter().any(|m|
+            m.key==site&&m.value!=Tally::default()&&m.time.fresh(&c.parameters,now)){return;}
         let mut prices=std::collections::BTreeMap::new();
         let mut tally=Tally::default();
         let sum=|rows:&mut Vec<(Good,i128)>,g:Good,n:i64|{
