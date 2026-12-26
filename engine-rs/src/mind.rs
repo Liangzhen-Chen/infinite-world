@@ -1136,11 +1136,11 @@ impl Game{
                         !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name))
                 };
                 if !local_supply{
-                if !any_felt{continue;}
-                let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
-                if !products.iter().any(|r|useful(r))&&
-                   !(visited&&a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute)))&&
-                   !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
+                    if !any_felt{continue;}
+                    let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
+                    if !products.iter().any(|r|useful(r))&&
+                       !(visited&&a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute)))&&
+                       !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
                 }
             }
             if let Some((time,landing))=journey(site).ok().filter(|(time,_)|*time<life){
