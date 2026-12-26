@@ -4,6 +4,18 @@ use crate::{body::curve,data::{Direction,Recipe},index::{Good,Site,Whom},memory:
 
 enum Pickup { Ingredient, FullBatch, ForSale }
 
+// 同一份不可变感知中的候选与载重投影一起失效，不跨决策保留。
+pub(super) struct Storage{
+    goods:Vec<(Good,i128)>,
+    room:Vec<std::cell::OnceCell<i128>>,
+}
+impl Storage{
+    fn new(goods:Vec<(Good,i128)>)->Self{
+        let room=(0..goods.len()).map(|_|std::cell::OnceCell::new()).collect();
+        Self{goods,room}
+    }
+}
+
 // 熟食只凭本集亲耳听到的需求备货。闭集后保留行情记忆，
 // 不再拿家中口粮反复做无人收取的批次。已经接下的工单按自身期限处理。
 fn prepared_food(products:&crate::index::Products,v:&super::SubjectiveView<'_>,g:Good)->bool{
@@ -495,6 +507,8 @@ impl<'a> Belief<'a>{
     // 一季按历法的一年算，与地块生长同一份年长。返回还缺的件数。
     // 赶集的那一天（开着市，或一天内开市）照常把余粮带去卖，收粮让给其余日子。
     pub(super) fn storing(&self,g:Good)->Option<i128>{
+        // 不在静态取用表里的货绝不可能成为储粮候选，不为它构造整份候选。
+        if !self.products.tap_good.contains(&g){return None;}
         self.store_goods().iter().find(|x|x.0==g).map(|x|x.1)
     }
 
@@ -509,7 +523,8 @@ impl<'a> Belief<'a>{
     pub(super) fn store_load(&self,g:Good,short:i128)->Option<i128>{
         if self.order_qty(g)>0{return None;}
         let name=self.products.name(g);
-        let room=self.spare(name);
+        let room=self.storage.get().and_then(|store|store.goods.iter().position(|row|row.0==g)
+            .map(|k|*store.room[k].get_or_init(||self.spare(name)))).unwrap_or_else(||self.spare(name));
         (room>0&&short-self.carried(name)>=room).then_some(room)
     }
 
@@ -541,9 +556,9 @@ impl<'a> Belief<'a>{
     // 来源只用亲见或已知地标的记忆；到场后的真实存量仍由正常观察入口更新。
     // 眼前和记得的本聚落取用点里，正该往家收的货。
     pub(super) fn store_goods(&self)->&[(Good,i128)]{
-        self.storage.get_or_init(||{
+        &self.storage.get_or_init(||{
         let mut rows:Vec<(Good,i128)>=Vec::new();
-        if !self.store_open(){return rows;}
+        if !self.store_open(){return Storage::new(rows);}
         let c=self.county;
         let now=self.view.minute;
         let here=self.view.here.iter().filter(|s|self.local_town==self.town&&s.available>0).map(|s|(s.tap,false));
@@ -565,8 +580,8 @@ impl<'a> Belief<'a>{
             tried.push(g);
             if let Some(short)=self.store_short(g){rows.push((g,short));}
         }
-        rows
-        })
+        Storage::new(rows)
+        }).goods
     }
 
     // 头一种该往家收的货就在脚下，本人还背得动：收粮只需脚下这一步，不必算路。

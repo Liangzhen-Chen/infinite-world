@@ -86,7 +86,7 @@ pub(crate) struct Belief<'a>{
     routes_ready:bool,
     can_gather:bool,
     harvest:std::cell::OnceCell<Result<Vec<(Draw<'a>,i64,&'a str,i64)>,Refusal>>,
-    storage:std::cell::OnceCell<Vec<(crate::index::Good,i128)>>,
+    storage:std::cell::OnceCell<work::Storage>,
 }
 
 
