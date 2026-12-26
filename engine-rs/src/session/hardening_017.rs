@@ -82,7 +82,21 @@ fn halt_and_invalid_reply_quarantine_every_non_recovery_request(){
             assert!(!s.game.panicked);
         }
         let failed=json!({"result":"error","code":FAULT});
-        assert_eq!(snapshot(&mut s),failed);
+        if invalid_reply{
+            // 只读快照的回复校验失败不毁世界、不锁会话：回 FAULT 带边界序号，恢复契约后照常存档。
+            let seq=s.game.seq();
+            assert_eq!(snapshot(&mut s),json!({"result":"error","code":FAULT,"stateSeq":seq}));
+            assert!(s.fault.is_none());
+            let broken=s.d.wire.clone();
+            s.d.wire=wire.clone();
+            assert_eq!(s.dispatch("act",json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0}})).unwrap()["result"],"ok");
+            assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
+            s.d.wire=broken;
+            // 写操作的回复校验失败照旧隔离。
+            assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap(),failed);
+        }else{
+            assert_eq!(snapshot(&mut s),failed);
+        }
         assert!(s.fault.is_some());
         s.d.wire=wire;
         for (method,params) in [
