@@ -1,0 +1,39 @@
+name: 030B 性能门禁同机对照（一次性，不合入）
+on:
+  push:
+    branches: ['ci-run/030b-3']
+permissions: {contents: read}
+env:
+  BASE: ffe4094c1
+  FIX: 2b648db2d
+defaults:
+  run: {shell: bash}
+jobs:
+  pace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@v4
+        with: {node-version: '24'}
+      - name: 两侧编译与创世
+        run: |
+          set -euo pipefail
+          for side in base fix; do
+            case $side in base) sha=$BASE;; *) sha=$FIX;; esac
+            mkdir -p ../w/$side; git archive $sha | tar x -C ../w/$side
+          done
+          for side in base fix; do (cd ../w/$side/engine-rs; cargo build --release --locked -q; target/release/county --day0 ../world target/day0 > /dev/null); done
+      - name: 同机交替跑性能门禁（90 天）
+        run: |
+          set -uo pipefail
+          lscpu | grep 'Model name'
+          mkdir -p ev
+          for i in 1 2 3; do for side in base fix; do
+            (cd ../w/$side/engine-rs; COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days 90 > "$GITHUB_WORKSPACE/ev/$side-$i.log" 2>&1; echo "$side $i exit=$?")
+            grep -aoE '"windows":\[[^]]*\]' "ev/$side-$i.log" | tail -1 | sed "s/^/$side $i /"
+          done; done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: {name: pace3, path: ev/}
