@@ -125,7 +125,7 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     trace?.notice(line).then(ok=>{if(!ok)root.dataset.logFailed='';});
     if(kind==='ok'||kind==='bad')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
   }
-  return {say,hide,messages,action(text){clicked=text;trace?.ui(text);},
+  return {say,hide,messages,toast,action(text){clicked=text;trace?.ui(text);},
     reset(){messages.replaceChildren();clicked='';hide();},
     connected(){if(toast.dataset.kind==='offline')hide();},
     restored(op){if(toast.dataset.kind==='error'&&toast.dataset.code===op)hide();},

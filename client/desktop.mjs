@@ -60,11 +60,15 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const layers=surfaces({viewport,root,node,button,dock,stop});
   const alerts=makeAlerts({viewport,root,node,button,trace,feedback,notice});
   const positionNotice=()=>{
-    const lower=Math.max(...[bar,corner,tabs].map(box=>box.getBoundingClientRect().bottom));
-    root.style.setProperty('--below-status',Math.ceil(lower+4)+'px');
+    const [left,right,levels]=[bar,corner,tabs].map(box=>box.getBoundingClientRect());
+    const gap=right.left-left.right;
+    const fits=!levels.width&&gap>=alerts.toast.offsetWidth+8;
+    const lower=Math.max(left.bottom,right.bottom,levels.bottom);
+    alerts.toast.style.setProperty('--notice-top',fits?'var(--pad)':Math.ceil(lower+4)+'px');
+    alerts.toast.style.setProperty('--notice-center',fits?(left.right+gap/2)+'px':'50%');
   };
   const statusSize=new viewport.ResizeObserver(positionNotice);
-  for(const box of [bar,corner,tabs])statusSize.observe(box);
+  for(const box of [bar,corner,tabs,canvas,alerts.toast])statusSize.observe(box);
   const clock=()=>view?.now&&formatGameTime(view.now);
   const say=(text,kind)=>alerts.say(text,kind,clock());
   function reselect(reason){

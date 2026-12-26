@@ -38,6 +38,14 @@ export async function windows({page,shot,save,run,kind}){
     await save('save',2);
     await run(async()=>{
       await checkSurface(page);
+      const overlaps=await page.evaluate(()=>{
+        const toast=document.querySelector('.toast').getBoundingClientRect();
+        return Array.from(document.querySelectorAll('.vitals,.compass,.levels,.order[open] input,.order[open] button')).filter(el=>{
+          const r=el.getBoundingClientRect();
+          return r.width&&r.height&&r.left<toast.right&&r.right>toast.left&&r.top<toast.bottom&&r.bottom>toast.top;
+        }).map(el=>el.className||el.tagName);
+      });
+      assert.deepEqual(overlaps,[],kind+' '+width+'x'+height);
       await shot('window-'+width+'x'+height+'-'+kind);
     });
     await save('load',2);

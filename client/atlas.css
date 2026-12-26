@@ -119,7 +119,7 @@
 .journey progress{width:100%;accent-color:#88522e}
 .visual .toast{position:fixed;top:var(--pad);left:50%;transform:translateX(-50%);max-width:min(44vw,38em);color:var(--ivory);background:#18312df2;border-radius:8px;padding:.6em 2.5em .6em 1em;pointer-events:none;z-index:12}
 .visual .toast .close{pointer-events:auto;top:0;color:inherit}
-.visual.inworld .toast{top:var(--below-status,var(--pad));overflow-wrap:anywhere}
+.visual.inworld .toast{top:var(--notice-top,var(--pad));left:var(--notice-center,50%);width:max-content;overflow-wrap:anywhere}
 .visual .toast:not([data-kind=ok]){background:#862e20}
 .visual .feedback{display:none}
 .visual .toast .feedback{display:inline;position:static;background:none;color:inherit;padding:0;border:0}
