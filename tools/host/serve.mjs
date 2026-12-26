@@ -25,7 +25,7 @@ const posts = new Map();
 /** @type {Array<{path: RegExp | string, fn: Handler}>} GET 路由 */
 const gets = [];
 const router = {
-  observe: trace?.observe,
+  playtest: trace,
   /** @param {string} path @param {Handler} fn */
   post(path, fn) { posts.set(path, fn); },
   /** @param {RegExp | string} path @param {Handler} fn */

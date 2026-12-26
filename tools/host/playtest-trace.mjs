@@ -16,7 +16,7 @@ const stamp = () => {
 // 浏览器只报可见控件与短消息，不接收任意对象、网址、堆栈或表单内容。
 function clean(text) {
   return text.replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/(?:https?|file):\/\/\S+|(?:bearer\s+|(?:token|key|password|secret|cookie|authorization)["']?\s*[:=]\s*).*/gi, '[已隐去]')
+    .replace(/(?:https?|file):\/\/\S+|(?:bearer\s+|(?:token|key|password|secret|cookie|authorization)["']?\s*[:=]\s*|\b[A-Z_][A-Z_0-9]+=\S).*/gi, '[已隐去]')
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[已隐去]').trim();
 }
 const scalarMap = obj => Object.fromEntries(Object.entries(obj ?? {}).slice(0, 24)
@@ -26,7 +26,7 @@ const scalarMap = obj => Object.fromEntries(Object.entries(obj ?? {}).slice(0, 2
 function project(view) {
   const { self, here, now, spatial, scene } = view;
   const travel = spatial?.county.travel;
-  const items = {};
+  const items = Object.create(null);
   for (const { resource, balance } of self?.carried ?? []) {
     items[resource] = String(BigInt(items[resource] ?? 0) + BigInt(balance));
   }
@@ -41,7 +41,7 @@ function project(view) {
     ...people.slice(0, 4).map(p => name(p.id)),
     ...(scene?.goods ?? []).slice(0, 4).map(g => name(g.resource) + ' × ' + g.qty),
     ...(scene?.sources ?? []).slice(0, 3).map(s => name(s.product)),
-  ].filter(Boolean).join('、');
+  ].filter(Boolean).join('、') || (scene ? '身边没看到人或物品' : '当前没有街景');
   return {
     stateSeq: view.stateSeq, subject: self?.subject, day: now?.day, minuteOfDay: now?.minuteOfDay,
     time: now && formatGameTime(now), place: here?.place, location, cell: spatial?.scene?.pos,
@@ -69,22 +69,25 @@ function changes(before, after) {
 const xy = cell => [cell.x, cell.y].join(',');
 const locationOf = state => state ? [state.time, state.location].join(' · ') : '等待画面';
 
-function describe(route, body, result, menu, before) {
+function describe(route, body, result, choices, before) {
   const act = clean(body.actionId ?? body.act ?? body.save ?? body.command ?? route);
   const label = route === 'save_import' ? '导入存档' : route === 'save_export' ? '导出存档'
     : body.save ? name(layout.enumKeys.save + '.' + body.save)
-    : body.payload === 'ui' ? (body.panel === 'restart' ? '重新开局' : '查看画面') : name(act);
+    : body.payload === 'ui' ? (body.panel === 'restart' ? '重新开局' : '查看画面')
+    : body.payload === 'report' ? '上报问题' : displayLabel(labels, act) ?? '提交操作';
   const slot = body.slot ?? body.saveSlot;
   const targets = scalarMap(body.targets);
   const slots = scalarMap(body.slots);
-  const row = menu?.find(a => a.actionId === act);
+  const row = choices?.menu?.find(a => a.actionId === act);
   for (const [key, index] of Object.entries(slots)) {
     const id = row?.slots[key]?.[index];
     if (id && !Object.hasOwn(targets, key)) targets[key] = id;
   }
   const numbers = scalarMap(body.numbers);
+  const offer = choices?.offers?.find(o => o.id === targets.offer);
+  const lot = item => name(item.resource) + ' × ' + item.qty;
   const hints = [
-    ...Object.values(targets).map(name),
+    ...Object.values(targets).map(id => offer && id === offer.id ? lot(offer.give) + ' 换 ' + lot(offer.want) : name(id)),
     ...Object.entries(numbers).map(([key, v]) => name(layout.facts[key] ?? key) + ' ' + v),
     slot != null && '第' + slot + '格', body.cell && '目标 ' + xy(body.cell), body.stop && '停下',
   ].filter(Boolean);
@@ -93,11 +96,14 @@ function describe(route, body, result, menu, before) {
   const success = result.result === 'ok' || result.result === 'received';
   const outcome = success ? (stoppedByWatch ? '中途停下' : save?.previous ? '读回上一份进度' : '成功')
     : [result.result === 'rejected' ? '拒绝' : '失败', reason, code].filter(Boolean).join(' · ');
-  const description = [label, ...hints, outcome, advancedMinutes && '用时 ' + advancedMinutes + ' 分钟'].filter(Boolean).join(' · ');
+  const facts = scalarMap(result.facts);
+  const details = Object.entries(facts).filter(([key]) => Object.hasOwn(layout.facts, key))
+    .map(([key, value]) => name(layout.facts[key]) + ' ' + value);
+  const description = [label, ...hints, outcome, advancedMinutes && '用时 ' + advancedMinutes + ' 分钟', ...details].filter(Boolean).join(' · ');
   return {
     kind:'action', route, act, label, description, slot, targets, slots, numbers, cell:body.cell, leg:body.leg,
     stop:body.stop, panel:body.panel && clean(body.panel), requestedSeq:body.stateSeq, stateSeq,
-    result:result.result, code, reason, facts:scalarMap(result.facts), save, advancedMinutes, stoppedByWatch, watchSeat, before,
+    result:result.result, code, reason, facts, save, advancedMinutes, stoppedByWatch, watchSeat, before,
   };
 }
 
@@ -108,7 +114,7 @@ function markdown(row) {
     line.push(row.description, ...row.changes);
     if (!row.after) line.push('未取得操作后的画面');
   } else if (row.kind === 'mark') {
-    line.push('**标记此刻**', row.text, state?.nearby, ...row.recent);
+    line.push('**标记此刻**', row.text, state?.nearby, row.recent.length && '刚才做过　' + row.recent.join(' → '));
   } else if (row.kind === 'error') line.push('**网页报错**', row.text);
   else line.push(row.text);
   const text = line.filter(Boolean).join(' ｜ ').replace(/[<>\[\]\x60\\]/g, '\\$&');
@@ -141,7 +147,7 @@ export async function startTrace(dir) {
     tail = done.then(() => { queued--; });
     return done;
   }
-  let current, menu, pending, timer, origin, endpoint;
+  let current, choices, pending, timer, origin, snapshot;
   const recent = [];
   // act 只返回回执。优先复用桌面随后的 view；页面关闭或只调动作接口时才补读。
   function finish(after) {
@@ -151,9 +157,11 @@ export async function startTrace(dir) {
     pending = undefined;
     void write({...step, after, changes:changes(step.before, after)});
   }
-  function snapshot() {
-    return fetch(endpoint, { method:'POST', body:'{"payload":"ui","command":"view"}', redirect:'error' })
-      .then(r => r.arrayBuffer()).catch(() => finish(null));
+  function needsView(route, raw) {
+    if (failed || current && !pending) return false;
+    if (route !== 'menu' || raw.length > 4096) return true;
+    try { return JSON.parse(raw)?.payload !== 'ui'; }
+    catch { return true; }
   }
   function observe(route, body = {}, result) {
     if (failed) return;
@@ -165,11 +173,11 @@ export async function startTrace(dir) {
           void write({...stamp(), kind:'view', context:after, text:body.panel === 'restart' ? '重新开局' : '打开游戏'});
         }
         current = after;
-        menu = result.menu;
+        choices = {menu:result.menu, offers:result.offers};
         return;
       }
       finish(null);
-      pending = {...stamp(), ...describe(route, body, result, menu, current)};
+      pending = {...stamp(), ...describe(route, body, result, choices, current)};
       recent.push(pending.description);
       if (recent.length > 3) recent.shift();
       if (body.payload === 'ui' || body.payload === 'report' || body.save === 'save' || route === 'save_export' || !body.payload && route === 'menu') {
@@ -199,18 +207,17 @@ export async function startTrace(dir) {
       if (Date.now() >= reset) { reset = Date.now() + 60000; errors = events = marks = 0; }
       if (kind === 'error' ? ++errors > 30 : kind === 'mark' ? ++marks > 60 : ++events > 300) return reply(429);
       const at = stamp(), last = recent.slice();
-      if (pending) await snapshot();
+      if (pending || !current && kind === 'mark') await snapshot();
       const ok = await write({...at, kind, text:clean(text) || '这里感觉怪', context:current, recent:kind === 'mark' ? last : undefined});
       reply(ok ? 204 : 503);
     } catch { if (!res.headersSent) reply(400); }
   }
   return {
-    base, observe, receive,
+    base, observe, receive, needsView,
+    attach(refresh) { snapshot = refresh; },
     listen(ready) {
-      endpoint = new URL('../menu', ready);
-      origin = endpoint.origin;
+      origin = new URL(ready).origin;
       void write({...stamp(), kind:'start', text:'开局时间 ' + start.toLocaleString('zh-CN') + ' · 本机试玩 ' + origin});
-      void snapshot();
     },
     async close() {
       finish(null);

@@ -17,7 +17,8 @@ function reportError(e) {
 /** @typedef {(raw: unknown, reply: ReplyHandle) => unknown} EntryHandler 入口处理函数：收请求体原文（unknown）与句柄 */
 /** @typedef {{body?: unknown, setEncoding: (enc: string) => void, on: (event: string, fn: (chunk?: unknown) => void) => void, pause: () => void, complete?: boolean, destroyed?: boolean}} HostRequest 宿主请求（只用到的部分；complete/destroyed 可缺） */
 /** @typedef {{set: (name: string, value: string) => HostResponse, send: (body: string | Uint8Array) => void, on?: (event: string, fn: () => void) => unknown, writableEnded?: boolean, destroyed?: boolean}} HostResponse 宿主响应（只用到的部分；on/writableEnded/destroyed 可缺，缺时不识别断连） */
-/** @typedef {{post: (path: string, fn: (req: HostRequest, res: HostResponse) => void) => void, observe?: (route:string, body:object | undefined, result:ReplyResult) => void}} HostRouter 宿主路由（只用到的部分） */
+/** @typedef {{observe:(route:string, body:object | undefined, result:ReplyResult) => void, needsView:(route?:string, raw?:string) => boolean, attach:(refresh:()=>Promise<void>)=>void}} Trace */
+/** @typedef {{post: (path: string, fn: (req: HostRequest, res: HostResponse) => void) => void, playtest?: Trace}} HostRouter 宿主路由（只用到的部分） */
 /** @typedef {{discriminator?: string, variants?: Record<string, Record<string, unknown>>} & Record<string, unknown>} WireSchema */
 /** @typedef {{enums: Record<string, string[]>, exportFormat: string, schemas: Record<string, WireSchema>}} WireDoc world/schema/wire-v1.json */
 /** @typedef {{wire: WireDoc, maxBodyBytes: number}} WireContract 一条路由的合同：本局的 wire 文档与请求体字节上限（rules.host.saveImportMaxBytes） */
@@ -133,11 +134,14 @@ function narrow(wire, name, raw) {
  * @param {HostRouter} router 宿主（SillyTavern）交入的 express Router
  */
 export function createRouterCaps(router) {
-  /** @typedef {{route:string, body?:object, res:HostResponse, contract:WireContract | null}} Entry */
+  const trace = router.playtest;
+  /** @typedef {{route:string, body?:object, res?:HostResponse, contract:WireContract | null}} Entry */
   /** @type {Map<ReplyHandle, Entry>} 未回应的句柄 → 宿主响应对象与这次请求的合同 */
   const pending = new Map();
   /** 只有 inTurn 正在执行的入口可交出已校验的参数。 @type {Entry | undefined} */
   let current;
+  /** @type {()=>Promise<void>} */
+  let refresh;
   let responseId = 0;
   /** 队尾：只增长的一条 Promise 链；前一个失败不拖累后一个。 @type {Promise<unknown>} */
   let tail = Promise.resolve();
@@ -158,13 +162,13 @@ export function createRouterCaps(router) {
   const take = (reply, result) => {
     const { res, route, body } = peek(reply);
     pending.delete(reply);
-    router.observe?.(route, body, result);
+    trace?.observe(route, body, result);
     return res;
   };
   /** @param {ReplyHandle} reply @param {string | Uint8Array} body 字节须是 Buffer（express 原样发） @param {string} wireBody */
   const send = (reply, body, wireBody) => {
     if (!['bytes','envelope'].includes(wireBody)) throw new WireError('E-WIRE-ENVELOPE', 'wire_body must be a wire_body code');
-    take(reply, {result:'ok'}).set('wire_body', wireBody).send(body);
+    take(reply, {result:'ok'})?.set('wire_body', wireBody).send(body);
   };
   /** @param {ReplyHandle} reply @param {ReplyResult} result */
   const postReply = (reply, result) => {
@@ -174,6 +178,7 @@ export function createRouterCaps(router) {
     // 核的是真正发出去的那份 JSON；核不过时句柄还没用掉。
     if (contract !== null) checkWire(contract.wire, REPLY_SCHEMA, JSON.parse(text));
     const res = take(reply, result);
+    if (!res) return;
     responseId += 1;
     res.set('wire_body', 'envelope').set('responseId', String(responseId)).send(text);
   };
@@ -223,7 +228,11 @@ export function createRouterCaps(router) {
       await inTurn(async () => {
         if (gone) { drop(); return; }
         entry.contract = contractOf === undefined ? null : contractOf();
-        if (router.observe) current = entry;
+        if (trace) {
+          if (refresh && trace.needsView(route, raw)) await refresh();
+          if (gone) { drop(); return; }
+          current = entry;
+        }
         try { await handler(raw, reply); }
         finally { current = undefined; }
       });
@@ -240,6 +249,19 @@ export function createRouterCaps(router) {
     /** @param {string} route @param {EntryHandler} handler @param {ContractOf} [contract] */
     on(route, handler, contract) {
       if (!Object.hasOwn(routes,route)) throw new WireError('E-WIRE-ENVELOPE', 'route must be a wire_route code');
+      if (trace && route === routes.menu) {
+        // 若两次写操作间没有桌面刷新，从同一串行入口补读一次。绝不重放玩家的请求。
+        refresh = async () => {
+          const reply = Object.freeze({});
+          const body = {payload:'ui', command:'view'};
+          try {
+            pending.set(reply, {route, body, contract:contract?.() ?? null});
+            await handler(JSON.stringify(body), reply);
+          } catch { trace.observe(route, body, {result:'error'}); }
+          finally { pending.delete(reply); }
+        };
+        trace.attach(() => inTurn(async () => { if (trace.needsView()) await refresh(); }));
+      }
       // 兜底回包本身也可能抛（如连接已断）：接住并记账，不让未处理的拒绝带垮进程。
       router.post(`/${route}`, (req, res) => { run(route, handler, contract, req, res).catch(failed); });
     },
@@ -247,7 +269,7 @@ export function createRouterCaps(router) {
     narrow(wire, name, raw) {
       /** @type {B} */
       const body = narrow(wire, name, raw);
-      if (current) current.body = body;
+      if (current) current.body = current.route === routes.save_import ? {slot:Reflect.get(body,'slot')} : body;
       return body;
     },
   });

@@ -96,6 +96,23 @@ test('真宿主记录动作与随后的权威视图、拒因和存读档，不�
   assert.doesNotMatch(md, /"stateSeq"|"\w+":/);
 });
 
+test('只发动作且没有网页刷新的连续请求也能逐步还原', async t => {
+  const h = await launch(t);
+  const before = await openWorld(h.base);
+  for (const minutes of [10, 20]) {
+    assert.equal((await act(h.base, 'act_wait', {}, {minutes})).json.result, 'ok');
+  }
+  assert.equal((await h.report({kind:'mark'})).status, 204);
+  const rows = h.rows();
+  const [first, second] = rows.filter(row => row.act === 'act_wait');
+  assert.equal(first.before.minuteOfDay, before.now.minuteOfDay);
+  assert.equal(first.after.minuteOfDay, before.now.minuteOfDay + 10);
+  assert.deepEqual(first.after, second.before);
+  assert.equal(second.after.minuteOfDay, before.now.minuteOfDay + 30);
+  assert.deepEqual(rows.at(-1).context, second.after);
+  assert.equal(rows.at(-1).recent.length, 3);
+});
+
 test('日志接口限定来源、大小和频率，忽略路径和无关字段', async t => {
   const h = await launch(t);
   const mark = {kind:'mark', text:'想买光全镇盐', path:'../outside.md', token:'should-never-appear'};

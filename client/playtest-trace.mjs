@@ -90,13 +90,20 @@ export function installTrace(viewport) {
     timer = viewport.setTimeout(() => { toast.hidden = true; }, 2200);
   };
 
+  doc.addEventListener('toggle', e => {
+    if (e.target.matches?.('dialog[open]')) {
+      const title = e.target.getAttribute('aria-label') || e.target.querySelector('h2')?.textContent;
+      if (title) ui('打开窗口 · ' + title);
+    }
+  }, true);
   doc.addEventListener('click', e => {
     const hit = e.target.closest('button,summary');
     if (!hit || hit === button || form.contains(hit)) return;
-    const parent = hit.closest('dialog,section,form');
+    const parent = hit.closest('dialog,section,form,article');
     const what = hit.getAttribute('aria-label') ?? hit.textContent.trim();
     const {place, level, module, op} = hit.dataset;
-    ui(['点击', parent?.querySelector('h2,h3')?.textContent, what, place ?? level ?? module ?? op].filter(Boolean).join(' · '));
+    const item = hit.closest('.item')?.querySelector('span')?.textContent;
+    ui(['点击', parent?.querySelector('h2,h3')?.textContent, item, what, place ?? level ?? module ?? op].filter(Boolean).join(' · '));
   }, true);
   doc.addEventListener('change', e => {
     if (e.isTrusted && e.target.matches('select[data-code]')) {
