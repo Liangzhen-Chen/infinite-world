@@ -166,9 +166,10 @@ impl Belief<'_>{
             let terms=deal.map(|d|(d.currency.as_str(),i128::from(d.pieces))).or_else(||{
                 let public=||v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy);
                 public().find(|o|o.goods.want==good&&o.goods.gives_money).map(|o|(o.give,i128::from(o.want_qty).min(l.qty)))
-                    .or_else(||public().find(|o|o.goods.wants_money).map(|o|(o.want,l.qty)))
             });
             let Some((coin,qty))=terms else{continue;};
+            let qty=v.offers.iter().find(|o|o.mine&&!o.reply&&!o.busy&&o.goods.give==good&&o.want==coin&&
+                i128::from(o.qty)<=available).map_or(qty,|o|i128::from(o.qty));
             // 沿用成交或公开整批的数量。自留量逐分钟变化时不拆出越来越小的新单。
             if available<qty{continue;}
             let Some(qty)=quantity(qty) else{continue;};
@@ -321,8 +322,7 @@ impl Belief<'_>{
         })
     }
 
-    // 只折算自留之外的余货。有卖方参考价就以它为锚，缺少时才参考公开买单。
-    // 买方任意压低出价不能改写已有卖方参考；余量比例与最小币单位决定折价。
+    // 只对本人历史成交或首次公开买价折算余货，公开卖价不能反复叠乘折扣。
     fn glut(&self,name:&str,coin:&str,qty:i128,seen:Option<i128>)->Option<i128>{
         let b=&self.view.body;
         if !b.needs.iter().any(|n|self.items[name].supply[&b.species].get(&n.id).is_some_and(|&u|u>0)){return None;}
@@ -340,11 +340,13 @@ impl Belief<'_>{
 
     // 一口价守保留价。当面还价另计开口和底价。
     fn reserve(&self,name:&str,coin:&str,qty:i128)->Option<(i128,i128,i128)>{
-        let seen=self.prior(name,coin,qty,true);
+        let mine=self.sale_history(name,coin,qty);
+        let market_ask=self.public_price(name,coin).map(|(p,q)|ceil(p*qty,q));
+        let seen=market_ask.into_iter().chain(mine).min();
         let material=self.material_cost(name,coin,qty);
-        let glut=self.glut(name,coin,qty,seen);
-        let base=seen.or(glut).or_else(||self.buy_back(name,coin,qty))?;
-        let price=glut.map_or(base,|g|base.min(g)).max(material).max(1);
+        let glut=if mine.is_some()||market_ask.is_none(){self.glut(name,coin,qty,mine)}else{None};
+        let price=market_ask.into_iter().chain(glut).chain(mine).min()
+            .or_else(||self.buy_back(name,coin,qty))?.max(material).max(1);
         let floor=glut.map_or_else(||if seen.is_some(){price}else{material.max(1)},|g|g.min(price).max(material).max(1));
         let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin&&self.recent(d))
             .map_or(seen.unwrap_or(price),|d|ceil(d.amount as i128*qty,d.pieces.into())).max(floor);
@@ -357,22 +359,25 @@ impl Belief<'_>{
 
     pub(super) fn prior(&self,good:&str,coin:&str,qty:i128,seller:bool)->Option<i128>{
         if !seller{return self.reference(good,coin).map(|(p,q)|ceil(p*qty,q));}
+        self.public_price(good,coin).map(|(p,q)|ceil(p*qty,q)).into_iter()
+            .chain(self.sale_history(good,coin,qty)).min()
+    }
+
+    fn sale_history(&self,good:&str,coin:&str,qty:i128)->Option<i128>{
         let v=&self.view;
         let mut units=0i128;
         let mut money=0i128;
         let mut last=None;
         for d in self.recall.deals{
-            if d.sold!=seller || d.item!=good || d.currency!=coin || !self.recent(d){continue;}
+            if !d.sold || d.item!=good || d.currency!=coin || !self.recent(d){continue;}
             units+=d.pieces as i128;
             money+=d.amount as i128;
             last=Some(d.minute);
         }
-        let mine=last.map(|t|{
-            let age=if seller{(v.minute-t)/self.day}else{0};
+        last.map(|t|{
+            let age=(v.minute-t)/self.day;
             ceil(qty*money,units*(1+age) as i128)
-        });
-        // 对正数量先取最低单价再整笔向上取整，与每单取整后取最低值相同。
-        self.public_price(good,coin).map(|(p,q)|ceil(p*qty,q)).into_iter().chain(mine).min()
+        })
     }
 
     fn concede(&self,o:&Quote<'_>,pressure:i64)->i64{

@@ -233,7 +233,7 @@ impl<'a> Belief<'a>{
         self.margin(g).map(|(i,p)|{
             // 基础储备必须已在仓；取出销售载量不会改变全户盈余和释放比例。
             let excess=self.over(i);
-            if excess-p*self.carried_good(g)<=0{return 0;}
+            if excess-p*self.carried_good(g)<p{return 0;}
             let safe=i128::from(ratio(self.daily(i),self.recall.buffer.unwrap_or(0),UNIT));
             let span=(i128::from(self.daily(i))*self.parameters.year_period.unwrap_or(0)-safe).max(1);
             spare*excess.min(span)/span
@@ -242,6 +242,7 @@ impl<'a> Belief<'a>{
 
     // 仅满一趟不减速载量才打断年度收储。口粮不够、无需求、滞销均走原回仓路径。
     pub(super) fn storage_sale(&self,g:Good)->i128{
+        if self.hours.1.is_none()&&!self.goods.offers(self,g).buyer{return 0;}
         if self.supply_contract||self.agreements.iter().any(|r|r.status=="active"){return 0;}
         if self.order_qty(g)>0||self.storing(g).is_none_or(|short|short<=0){return 0;}
         let spare=self.sale_surplus(g);
@@ -942,8 +943,16 @@ impl<'a> Belief<'a>{
                 if o.mine||o.reply||o.busy||o.goods.want!=g||qty<=have{return None;}
                 let run=self.parameters.production(self.scale,r,*s,out.qty,qty-have)?;
                 let total=travel+i128::from(run.minutes);
-                if total>=i128::from(o.expires-self.view.minute)||!self.earnings_safe(i64::try_from(total).ok()?){return None;}
-                self.may_sell(Order::seen(self,o),&[(g,run.expected-qty)],run.minutes).then_some(run.batches)
+                let safe=self.earnings_safe(i64::try_from(total).ok()?);
+                let paid=self.may_sell(Order::seen(self,o),&[(g,run.expected-qty)],i64::try_from(total).ok()?);
+                #[cfg(test)]
+                if self.view.body.needs.iter().any(super::critical)&&(!safe||!paid){
+                    eprintln!("MATERIAL-030C {}",serde_json::json!({"id":self.view.id,"good":name,"travel":travel,
+                        "work":run.minutes,"total":total,"life":self.view.body.lifetime(self.day,false),"safe":safe,
+                        "paid":paid,"ask":self.ask(name,o.give,qty),"bid":o.qty}));
+                }
+                if total>=i128::from(o.expires-self.view.minute)||!safe{return None;}
+                paid.then_some(run.batches)
             }) else{continue;};
             for group in r.inputs.iter().filter(|group|group.iter().all(|x|x.consumed)){
                 let mut options=group.iter().flat_map(|o|o.items.iter().filter_map(|item|

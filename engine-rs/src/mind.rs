@@ -847,7 +847,16 @@ impl Belief<'_>{
         self.bids(&shopping,intent,&materials);
         if at_market{
             self.missing_goods(intent,&materials);
-            if may_earn{self.ask_listings(intent,&materials);}
+            if may_earn{
+                if self.hours.1.is_some(){self.ask_listings(intent,&materials);}
+                else if v.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.goods.gives_money){
+                    let mut asks=work::Intent::default();
+                    self.ask_listings(&mut asks,&materials);
+                    intent.listings.extend(asks.listings.into_iter().filter(|(_,s)|
+                        v.lots.iter().find(|(k,_)|**k==s.from).and_then(|(_,l)|l.good).is_some_and(|good|
+                            v.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy&&o.goods.gives_money&&o.goods.want==good))));
+                }
+            }
         }
         // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
         if v.site==self.home{

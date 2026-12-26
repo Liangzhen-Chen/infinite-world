@@ -1119,7 +1119,11 @@ impl Game {
                 s.want==o.want&&(
                     hold&&o.goods().gives_money&&self.ledger().lot(&id,&s.from).is_some_and(|l|c.items[&l.resource].medium)||
                     // 同批易物换相同件数时，原价仍在本轮愿付量内就续期，不跟自己抬价。
-                    s.from==o.from&&s.want_qty==o.want_qty&&
+                    s.from==o.from&&(s.want_qty==o.want_qty||
+                        o.goods().wants_money&&!o.goods().gives_money&&s.qty==o.qty&&{
+                            let difference=(i128::from(o.want_qty)-i128::from(s.want_qty)).abs();
+                            difference<=1||difference*10<=i128::from(o.want_qty)
+                        })&&
                         (s.qty==o.qty||!o.goods().gives_money&&!o.goods().wants_money&&o.qty<s.qty)));
             if let Some(i)=found{
                 if o.expires>=until{desired.remove(i);continue;}

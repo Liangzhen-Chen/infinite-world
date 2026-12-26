@@ -495,7 +495,7 @@ impl Game{
             if now-f.time.minute>c.parameters.stability{return false;}
             match b.markets.binary_search_by_key(&f.key,|r|r.key){
                 Ok(k)=>b.markets[k].time.minute<f.time.minute&&(f.value!=Tally::default()||
-                    b.markets[k].time.fresh(&c.parameters,now)&&b.markets[k].value!=Tally::default()),
+                    b.markets[k].value!=Tally::default()),
                 Err(_)=>f.value!=Tally::default(),
             }
         }).cloned().collect();
