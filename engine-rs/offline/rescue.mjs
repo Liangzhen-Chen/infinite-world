@@ -23,6 +23,24 @@ assert.equal(src.split(marker).length,2);
 writeFileSync(session,src.replace(marker,`
         if params["body"]["save"]=="save" && params["body"]["saveSlot"]==0 {panic!("write fault");}
         ${marker}`));
+// 在临时副本的落盘与接管之间注入故障。另在宿主收到成功回执后关掉候选连接。
+const adopting='||self.adopt(restored)';
+const patched=readFileSync(session,'utf8');
+assert.equal(patched.split(adopting).length,2);
+writeFileSync(session,patched.replace(adopting,`||{
+    match std::env::var("IMPORT_INTERRUPT").as_deref(){
+        Ok("adopt")=>panic!("adoption fault"),
+        Ok("exit")=>std::process::exit(1),
+        _=>self.adopt(restored),
+    }
+}`));
+const bridge=join(crate,'bridge.mjs');
+const attaching='if (stopped || next.closed)';
+const hostSource=readFileSync(bridge,'utf8');
+assert.equal(hostSource.split(attaching).length,2);
+writeFileSync(bridge,hostSource.replace(attaching,`
+        if (route === routes.save_import && process.env.IMPORT_INTERRUPT === 'attach') next.close();
+        ${attaching}`));
 execFileSync('cargo',['build','--release','--locked','--target-dir',join(crate,'target')],{cwd:crate,stdio:'inherit'});
 symlinkSync(resolve('target/day0'),join(crate,'target/day0'),'dir');
 const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
@@ -97,3 +115,83 @@ async function exercise(fault){
   }finally{host.kill();await page.close();}
 }
 try{await exercise(false);await exercise(true);}finally{await browser.close();}
+
+async function recoveryImport(phase){
+  const save=mkdtempSync(join(tmpdir(),'county-import-'));
+  const host=spawn(process.execPath,['../tools/host/serve.mjs'],{cwd:crate,
+    env:{...process.env,PORT:'0',IF_SAVE_ROOT:save,IMPORT_INTERRUPT:phase},stdio:['ignore','pipe','inherit']});
+  try{
+    const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('host');})]);
+    const {ready}=JSON.parse(line.toString());
+    const send=async(body,route='menu')=>{
+      const response=await fetch(new URL('../'+route,ready),{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
+      assert.equal(response.status,200);
+      return response.json();
+    };
+    const show={payload:'ui',command:'view'};
+    const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+    assert.equal((await send({payload:'act',act:opening.act,slots:{place:0,lodge,species:0,origin:0}})).result,'ok');
+    const initial=await send(show);
+    const store={payload:'act',save:'save',saveSlot:1};
+    const dir=join(save,'county','slot-1');
+    assert.equal((await send(store)).result,'ok');
+    const original=readSlot(dir);
+    const wait=initial.menu.find(r=>r.op==='time');
+    assert.equal((await send({payload:'act',act:wait.act,numbers:{minutes:wait.numbers.minutes.min}})).result,'ok');
+    const live=await send(show);
+    assert.ok(live.now.minute>initial.now.minute);
+    assert.equal((await send(store)).result,'ok');
+    const incoming=readSlot(dir);
+    const upload=bytes=>send({slot:1,bytes:bytes.toString('base64')},'save_import');
+    const healthy=await upload(original);
+    assert.equal(healthy.result,'ok');
+    assert.equal(healthy.facts.switched,false);
+    assert.deepEqual(await send(show),live);
+    assert.deepEqual(readSlot(dir),original);
+    const isolated=phase==='quarantine';
+    if(isolated){
+      assert.equal((await send({...store,saveSlot:0})).code,'E-ENGINE-FAULT');
+    }else{
+      const child=Number(readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim());
+      assert.ok(child>0);
+      assert.equal(readlinkSync('/proc/'+child+'/exe'),resolve(crate,'target/release/county'));
+      process.kill(child,'SIGKILL');
+    }
+    const code=isolated?'E-ENGINE-FAULT':'E-ENGINE-LOST';
+    assert.equal((await send(show)).code,code);
+    assert.equal((await upload(incoming.subarray(0,-1))).result,'rejected');
+    assert.equal((await send(show)).code,code);
+    assert.deepEqual(readSlot(dir),original);
+    const result=await upload(incoming);
+    const switched=isolated||phase==='recover';
+    assert.equal(result.result,switched?'ok':'error');
+    assert.equal(result.facts.switched,switched);
+    if(switched)assert.deepEqual(await send(show),live);
+    else{
+      assert.equal(result.code,phase==='adopt'?'E-ENGINE-FAULT':'E-ENGINE-LOST');
+      assert.equal((await send(show)).code,'E-ENGINE-LOST');
+    }
+    if(phase==='exit'){
+      assert.equal(result.facts.slot,1);
+      assert.equal(result.facts.written,'unknown');
+      assert.equal(result.facts.backupAvailable,'unknown');
+    }else{
+      assert.equal(result.save.slot,1);
+      assert.equal(result.save.clockMinute,live.now.minute);
+      assert.equal(result.facts.written,true);
+      assert.equal(result.facts.backupAvailable,true);
+    }
+    assert.deepEqual(readSlot(dir),incoming);
+    // 不再导入。损坏新主档后，从轮换出的旧主档恢复并实际推进。
+    writeFileSync(join(dir,'manifest.json'),'{}');
+    const rollback=await send({...store,save:'load'});
+    assert.equal(rollback.save.previous,true);
+    assert.deepEqual(await send(show),initial);
+    assert.equal((await send(store)).result,'ok');
+    assert.deepEqual(readSlot(dir),original);
+    assert.equal((await send({payload:'act',act:wait.act,numbers:{minutes:wait.numbers.minutes.min}})).result,'ok');
+    assert.deepEqual(await send(show),live);
+    console.log('IMPORT-RECOVERY',phase,JSON.stringify(result),'previous restored and advanced');
+  }finally{host.kill();}
+}
+for(const phase of ['recover','quarantine','adopt','attach','exit'])await recoveryImport(phase);
