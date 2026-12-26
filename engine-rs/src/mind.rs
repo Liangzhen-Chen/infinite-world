@@ -861,7 +861,7 @@ impl Belief<'_>{
         if self.recall.job().is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
             if !self.routes_ready{return None;}
             if may_earn{
-                let safe=|step:&Plan|!broke||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
+                let safe=|step:&Plan|!(broke||lacking)||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
                 if let Some((step,job))=self.work_order().filter(|(step,_)|safe(step)){
                     intent.job=Some(job);
                     return Some(step);

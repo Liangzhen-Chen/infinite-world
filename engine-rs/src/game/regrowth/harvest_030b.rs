@@ -27,6 +27,148 @@ fn home_town(c:&County,g:&Game,i:crate::index::Person)->Option<Site>{
     g.actors[i].home.as_ref().and_then(|h|c.geo.by_name.get(h)).and_then(|s|c.geo.town[s.0])
 }
 
+// 对照场景只改变身体当前缺口；货物始终取自真实成熟地块并经账本移交。
+fn storage_scene()->(County,Game,String,Site,String){
+    let (c,unit,town)=ripening();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    g.minute=(g.minute/c.day+1)*c.day;
+    g.grow_fields(&c).unwrap();
+    for i in g.actors.ids().collect::<Vec<_>>(){
+        g.actors[i].project_body(&c,g.minute,false,true);
+        for n in &mut g.actors[i].body.needs{n.severity=0;}
+    }
+    let point=c.geo.source(taps(&c,&unit)[0]).0.to_owned();
+    assert!(c.parameters.market.hours(g.minute,c.day).1.is_none());
+    assert!(c.parameters.market.hours(g.minute,c.day).0-g.minute>=c.day);
+    (c,g,unit,town,point)
+}
+
+fn visit(c:&County,g:&mut Game,id:&str,place:&str){
+    let a=&g.actors[id];
+    let (_,landing)=c.walk(a.site(),a.pos(),place,g.minute,a.body.speed).unwrap();
+    g.land(c,id,place.to_owned(),landing,None);
+    g.public_facts(c,id,true);
+}
+
+#[test]
+fn comfortable_storage_decisions_cannot_read_remote_crop_balances(){
+    let (c,mut full,unit,town,point)=storage_scene();
+    let stock=c.regrowth.plots[&unit].stock.clone();
+    let id=full.actors.ids().find(|&i|home_town(&c,&full,i)==Some(town)&&full.actors[i].able(&c)
+        &&full.actors[i].recall.buffer.is_some()&&full.actors[i].recall.wants.iter().all(|(g,_)|!c.products.fuel[g.0]))
+        .map(|i|full.actors.name(i).to_owned()).expect("healthy local household without a fuel errand");
+    let home=full.actors[&id].home.clone().unwrap();
+    visit(&c,&mut full,&id,&point);
+    visit(&c,&mut full,&id,&home);
+    // 正见闻过期后仍认得地标。两世界只改远田的物理存量，不改人物或记忆。
+    full.minute+=c.parameters.stability+1;
+    let now=full.minute;
+    for i in full.actors.ids().collect::<Vec<_>>(){
+        full.actors[i].project_body(&c,now,false,true);
+        for n in &mut full.actors[i].body.needs{n.severity=0;}
+    }
+    // 年内非集日从真实历法选择，不把集市屏蔽成测试特例。
+    while {let (next,close)=c.parameters.market.hours(full.minute,c.day);close.is_some()||next-full.minute<c.day}{
+        full.minute+=c.day;
+    }
+    let i=full.actors.id(&id);
+    full.actors[i].project_body(&c,full.minute,false,true);
+    for n in &mut full.actors[i].body.needs{n.severity=0;}
+    assert!(full.actors[&id].body.needs.iter().all(|n|n.severity==0));
+    assert!(full.actors[&id].recall.job.is_none()&&full.actors[&id].recall.orders.is_empty());
+    assert!(!taps(&c,&unit).iter().any(|tap|c.geo.nearby[full.actors[&id].location().0].contains(tap)));
+    let mut empty:Game=serde_json::from_slice(&serde_json::to_vec(&full).unwrap()).unwrap();
+    empty.restore_indexes(&c).unwrap();
+    let amount=empty.ledger.reserves()[&unit][&stock];
+    let product=c.geo.stock_source(&unit,&stock).unwrap().product.clone();
+    let elsewhere=c.residents.keys().find(|&other|other!=&id).unwrap().clone();
+    empty.post(&c,&[crate::ledger::Leg{from:crate::ledger::Source::Field(unit.clone(),stock.clone()),
+        resource:product,qty:amount,to:Some((elsewhere,None))}]).unwrap();
+    assert!(full.ledger.reserves()[&unit][&stock]>0);
+    assert_eq!(empty.ledger.reserves()[&unit][&stock],0);
+    assert_eq!(serde_json::to_vec(&full.actors[&id]).unwrap(),serde_json::to_vec(&empty.actors[&id]).unwrap());
+    for game in [&mut full,&mut empty]{
+        game.cancel_wake(i);
+        game.decide(&c,id.as_str()).unwrap();
+    }
+    let a=&full.actors[&id];
+    assert!(matches!(a.activity().as_ref().map(|a|&a.action),Some(crate::game::Action::Walk{place,..}) if place==&point),
+        "a comfortable resident with no job or fuel errand must enter the storage trip: {}",serde_json::to_string(a.activity()).unwrap());
+    assert_eq!(serde_json::to_vec(a).unwrap(),serde_json::to_vec(&empty.actors[&id]).unwrap(),"remote crop balance changed a storage decision or memory");
+    println!("A6-STORAGE actor={id} comfortable=true market=false storage_trip={point} remote_full={amount} remote_empty=0 actor_and_memory_bytes_equal=true");
+}
+
+#[test]
+fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting(){
+    use crate::{body::{ratio,UNIT},ledger::{Leg,Source}};
+    let (c,mut g,unit,town,point)=storage_scene();
+    let product=c.geo.stock_source(&unit,&c.regrowth.plots[&unit].stock).unwrap().product.clone();
+    let good=c.products.id[&product];
+    let id=g.actors.ids().find(|&i|home_town(&c,&g,i)==Some(town)&&g.actors[i].able(&c)&&g.actors[i].family.len()>1
+        &&g.actors[i].recall.buffer.is_some()&&g.actors[i].recall.wants.iter().all(|(g,_)|!c.products.fuel[g.0]))
+        .map(|i|g.actors.name(i).to_owned()).expect("healthy local resident with family consumption");
+    let home=g.actors[&id].home.clone().unwrap();
+    visit(&c,&mut g,&id,&home);
+    let (missing,daily,load)={
+        let v=g.local_goods(&c,id.as_str());
+        let kin=g.household(&c,id.as_str());
+        let mut inventory=Vec::new();
+        v.inventory(&c,&kin,|g,q|inventory.push((g,q)));
+        let period=(c.parameters.year["num"].as_i64().unwrap()-1)/c.parameters.year["den"].as_i64().unwrap()+1;
+        let gaps:Vec<_>=v.body.needs.iter().enumerate().filter_map(|(i,n)|{
+            let piece=ratio(*c.items[&product].supply[&v.body.species].get(&n.id)?,UNIT,n.reserve);
+            if piece<=0{return None;}
+            let daily=n.awake+kin.iter().map(|k|ratio(k.courses[i].daily(),UNIT,n.reserve)).sum::<i64>();
+            let worth=|k:crate::index::Good,q:i128|c.items.at(k.0).supply[&v.body.species].get(&n.id)
+                .map_or(0,|&p|i128::from(ratio(p,UNIT,n.reserve))*q);
+            let held=inventory.iter().map(|&(k,q)|worth(k,q)).sum::<i128>()
+                -kin.iter().flat_map(|k|&k.carried).map(|&(k,q)|worth(k,q)).sum::<i128>();
+            Some(((i128::from(daily)*i128::from(period)-held+i128::from(piece)-1)/i128::from(piece),
+                (i128::from(daily)+i128::from(piece)-1)/i128::from(piece)))
+        }).collect();
+        let (missing,daily)=*gaps.iter().max_by_key(|r|r.0).unwrap();
+        let load=v.motion.unslowed(&c.parameters.speed,c.scale,g.ledger.mass(&c,&id),c.items[&product].mass,i64::MAX.into());
+        (missing,daily,load)
+    };
+    assert!(load>2&&missing>load);
+    let hand=load/2;
+    let house=g.actors[&id].body.household[0].clone();
+    let stock=c.regrowth.plots[&unit].stock.clone();
+    g.post(&c,&[Leg{from:Source::Field(unit.clone(),stock.clone()),resource:product.clone(),qty:missing-hand,to:Some((house.clone(),Some(home.clone())))},
+        Leg{from:Source::Field(unit.clone(),stock),resource:product.clone(),qty:hand,to:Some((id.clone(),None))}]).unwrap();
+    visit(&c,&mut g,&id,&home);
+    visit(&c,&mut g,&id,&point);
+    let before=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
+    let start=g.minute;
+    g.advance(&c,start+1,Some(id.as_str())).unwrap();
+    g.decide(&c,id.as_str()).unwrap();
+    let mut consecutive=0;
+    let mut work_seen=None;
+    let mut deposits=0i128;
+    let end=start+c.day/4;
+    while g.minute<end{
+        if let Some(a)=g.actors[&id].activity().as_ref().filter(|a|work_seen!=Some(a.started)){
+            work_seen=Some(a.started);
+            if let crate::game::Action::Work{point:p,asked,..}=&a.action{
+                let micro=p==&point&&i128::from(*asked)*i128::from(c.day)<=daily*i128::from(a.due-a.started);
+                if micro{consecutive+=1;}else{consecutive=0;}
+                assert!(consecutive<2,"consecutive household-consumption-sized harvests at {}: asked={asked}",g.minute);
+            }else{consecutive=0;}
+        }
+        let moves=g.metrics.moves.len();
+        g.advance(&c,g.minute+1,Some(id.as_str())).unwrap();
+        for (actor,resource,qty,put,_) in &g.metrics.moves[moves..]{
+            if actor==&id&&resource==&product&&*put&&g.actors[&id].site()==home{deposits+=qty;}
+        }
+        if !g.actors[&id].busy()&&g.actors[&id].alarm_time().is_none_or(|at|at<=g.minute){g.decide(&c,id.as_str()).unwrap();}
+    }
+    assert!(deposits>=hand,"the carried crop never reached its household: {deposits} of {hand}");
+    let after=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
+    println!("B1-TRIP actor={id} minutes={} one_load={load} carried={hand} deposited={deposits} pantry_before={before} pantry_after={after} consecutive_micro_harvests={consecutive}",end-start);
+    g.verify_invariants(&c).unwrap();
+}
+
 #[test]
 fn estate_diagnostics_stay_local_when_a_relative_is_away(){
     let mut day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
@@ -204,10 +346,23 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
     let mut deposited_mass=0i128;
     for day in 1..=140{
         let end=c.at+day*c.day;
+        let mut walks=std::collections::BTreeMap::<String,u64>::new();
         if day<116{g.advance(&c,end,None).unwrap();}
         else{
             // 逐分钟观察真实开工与成功交割；只计本户归仓，不把救命卸在路边算入。
             while g.minute<end{
+                for i in g.actors.ids(){
+                    let a=&g.actors[i];
+                    let Some(act)=a.activity().as_ref().filter(|act|act.started==g.minute) else{continue};
+                    if let crate::game::Action::Walk{place,..}=&act.action{
+                        let felt=a.body.needs.iter().filter(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0))
+                            .map(|n|n.id.as_str()).collect::<Vec<_>>().join("+");
+                        let cargo=g.ledger.carried(g.actors.name(i)).filter(|l|crops.contains(l.resource.as_str()))
+                            .map(|l|l.qty).sum::<i128>();
+                        let key=format!("{} -> {} felt={felt} crop={} job={}",a.site(),place,cargo>0,a.recall.job.is_some());
+                        *walks.entry(key).or_default()+=1;
+                    }
+                }
                 let next=g.minute+1;
                 let due:Vec<_>=g.actors.ids().filter_map(|i|{
                     let a=&g.actors[i];
@@ -234,6 +389,12 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
                     }
                 }
             }
+        }
+        if day>=116{
+            let mut walks:Vec<_>=walks.into_iter().collect();
+            walks.sort_by_key(|(_,n)|std::cmp::Reverse(*n));
+            println!("B1-DAY {}",serde_json::json!({"day":day,"metrics":g.metrics,
+                "walk_samples":walks.iter().map(|(_,n)|n).sum::<u64>(),"top_walk_paths":walks.into_iter().take(40).collect::<Vec<_>>()}));
         }
         if day==115{before_harvest=Some((warehouse(&g),taken(&g)));}
         if [45,90,116,140].contains(&day){

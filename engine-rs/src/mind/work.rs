@@ -390,7 +390,10 @@ impl<'a> Belief<'a>{
             let kept=v.lots[..index].iter().filter(|(_,p)|p.good==l.good&&p.loose&&p.owner==v.id&&p.place.is_none())
                 .map(|(_,p)|p.qty).sum::<i128>();
             let g=self.products.id[&l.resource];
-            let qty=if self.fuel_for_home(g)||self.order_qty(g)==0&&self.storing(g).is_some(){l.qty}
+            let qty=if self.fuel_for_home(g){l.qty}
+                else if let Some(short)=self.store_short(g).filter(|_|self.order_qty(g)==0&&self.store_open()){
+                    (short-kept).max(0).min(l.qty)
+                }
                 else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
             (qty>0).then_some((key,l,qty))
         })
@@ -413,6 +416,13 @@ impl<'a> Belief<'a>{
         let rows:Vec<_>=self.deliveries().filter_map(|(_,l,qty)|Some((l.good?,l.qty,qty))).collect();
         if rows.is_empty(){return false;}
         if rows.iter().any(|&(g,..)|self.fuel_for_home(g)){return true;}
+        // 本趟已装足，或余缺已小于剩余不减速载重，就先归仓。
+        // 家人在途中吃掉的零头不会把已收足的一趟变回逐分钟追补。
+        if rows.iter().any(|&(g,..)|self.order_qty(g)==0&&self.store_open()&&{
+            let name=self.products.name(g);
+            let room=self.unslowed(name,i64::MAX.into());
+            self.store_short(g).is_some_and(|short|room==0||short-self.carried(name)<room)
+        }){return true;}
         let v=&self.view;
         let day=i128::from(self.day);
         let seen=v.recalled.iter().find(|(place,_)|Some(*place)==self.residence).map(|&(_,o)|o);
@@ -487,7 +497,8 @@ impl<'a> Belief<'a>{
             &&!(self.recall.market.is_some()&&(close.is_some()||next-self.view.minute<self.day))
     }
 
-    // 家里的存量撑不到下一季时还缺的件数。不看眼前有没有。
+    // 家仓撑不到下一季时还缺的件数，包含本人尚未归仓的同种货。
+    // 交货只问这个缺口，不能因本趟手里的货已够而丢失入仓资格。
     fn store_short(&self,g:Good)->Option<i128>{
         if !self.products.solid[g.0]||!self.items.at(g.0).trade{return None;}
         let mut margins=self.margin(g).peekable();
@@ -497,7 +508,8 @@ impl<'a> Belief<'a>{
         let period=i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1);
         margins.filter_map(|(i,p)|{
             let daily=i128::from(self.daily(i));
-            let missing=daily*period-self.over(i)-i128::from(ratio(self.daily(i),days,UNIT));
+            let missing=daily*period-self.over(i)-i128::from(ratio(self.daily(i),days,UNIT))
+                +p*self.carried(self.products.name(g));
             (missing>0).then(||(missing+p-1)/p)
         }).max()
     }
@@ -528,7 +540,14 @@ impl<'a> Belief<'a>{
             if tried.contains(&g){continue;}
             if revisit&&(self.view.here.iter().any(|s|s.tap==tap)||self.recall.draw(tap,self.parameters,now)==Some(0)){continue;}
             tried.push(g);
-            if let Some(short)=self.store_short(g){rows.push((g,short));}
+            if let Some(short)=self.store_short(g){
+                let name=self.products.name(g);
+                let missing=short-self.carried(name);
+                let room=self.unslowed(name,i64::MAX.into());
+                // 专程储粮至少要有一趟不减速载重的缺口。到场也按本趟收，
+                // 不随家仓记忆每分钟的日耗滴漏追加一两件。
+                if room>0&&missing>=room{rows.push((g,room));}
+            }
         }
         rows
         })
