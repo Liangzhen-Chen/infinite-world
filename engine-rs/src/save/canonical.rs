@@ -23,7 +23,7 @@ const VARIANT:u8=12;
 // serde_json 任意精度数字对外的结构名与字段名。
 const RAW_NUMBER:&str="$serde_json::private::Number";
 // 整包共享额度，包括列的逻辑行、容器槽位和展开后的字典文字。
-// 实测白石县 752 人/15 片开局约 30.2 万值、21.1 MiB 计费量；这里分别留约 26/12 倍。
+// 实测白石县 752 人/15 片开局约 30.2 万值、22.2 MiB 计费量；这里分别留约 26/11 倍。
 // 容器计费包含倍增扩容余量；140 天存读及分片等价仍由完整 CI 验证。
 const DEPTH:usize=64;
 const VALUES:u64=8_000_000;
@@ -606,7 +606,10 @@ impl<'de> de::MapAccess<'de> for Fields<'_,'de>{
     type Error=Error;
     fn next_key_seed<T:de::DeserializeSeed<'de>>(&mut self,seed:T)->Result<Option<T::Value>,Error>{
         while let Some((name,column))=self.rows.get_mut(*self.at){
-            if !column.skip_absent()?{return seed.deserialize(de::value::BorrowedStrDeserializer::new(name)).map(Some);}
+            if !column.skip_absent()?{
+                column.budget.borrow_mut().bytes(name.len()).ok_or_else(||broken("field name budget"))?;
+                return seed.deserialize(de::value::BorrowedStrDeserializer::new(name)).map(Some);
+            }
             *self.at+=1;
         }
         Ok(None)
@@ -687,7 +690,7 @@ mod tests{
         // 列元数据能放下，但展开的 Value 槽位不够。
         let mut at=Cursor(&blocks["core"]);
         let mut rows=Rows::open(&mut at,&dict,DEPTH,&from.budget).unwrap();
-        from.budget.borrow_mut().allocation=std::mem::size_of::<(Value,Value)>()+1;
+        from.budget.borrow_mut().allocation=std::mem::size_of::<(Value,Value)>()+"inputs".len()+1;
         assert!(Core::deserialize(&mut rows).is_err());
         assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),0);
         let from=Decoder::new(&blocks,&dict);
@@ -725,6 +728,20 @@ mod tests{
         bytes.extend([60,1,b'b',61,1,b'c']);
         assert_eq!(lot_codec::open(&bytes).unwrap().len(),3);
         assert!(lot_codec::open_bounded(&bytes,&mut Budget{values:10,allocation:500}).is_none());
+    }
+    #[test]
+    fn bounded_decode_struct_field_names_spend_text_budget(){
+        #[derive(Serialize)] struct Record{repeated_dictionary_field_name:()}
+        let mut out=Encoder::default();
+        out.block("record",&Record{repeated_dictionary_field_name:()}).unwrap();
+        let blocks=out.seal();
+        let dict=Decoder::dictionary(&blocks).unwrap();
+        let from=Decoder::new(&blocks,&dict);
+        let mut at=Cursor(&blocks["record"]);
+        let mut rows=Rows::open(&mut at,&dict,DEPTH,&from.budget).unwrap();
+        from.budget.borrow_mut().allocation=std::mem::size_of::<(Value,Value)>();
+        let error=Value::deserialize(&mut rows).unwrap_err();
+        assert!(error.to_string().contains("field name budget"));
     }
     #[test]
     fn bounded_decode_real_county_roundtrip_and_budget_calibration(){
