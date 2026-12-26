@@ -129,7 +129,8 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
         if !r.supply.contains_key(cargo){return None;}
         let cash=&r.currency;
         let available=|good:&str|g.ledger.carried(seller).filter(|l|l.resource==good&&l.spendable).map(|l|l.qty).sum::<i128>();
-        let [price,n]=r.supply[cargo];
+        let [_,n]=r.supply[cargo];
+        let price=g.caravan_quote(&c,seller,r,cargo)?.ask(n)?;
         let freight=available(cargo)-i128::from(r.equipment.get(cargo).copied().unwrap_or(0));
         if freight<2*i128::from(n){return None;}
         // 逐位核真实钱包与收货能力，不要求同一居民付完整车货款。
@@ -137,9 +138,9 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
             let buyer=&g.actors()[*id];
             buyer.visible_at(a.site())&&!buyer.busy()&&buyer.able(&c)
         }).map(|id|{
-            let Some(key)=g.payment(id,cash,price+1) else{return 0;};
-            let mut packs=(g.ledger.goods()[id][&key].qty/i128::from(price+1)).min(freight/i128::from(n)) as i64;
-            while packs>0&&g.mobile_exchange(&c,id,&key,packs*(price+1),cargo,packs*n,false).is_err(){packs-=1;}
+            let Some(key)=g.payment(id,cash,price) else{return 0;};
+            let mut packs=(g.ledger.goods()[id][&key].qty/i128::from(price)).min(freight/i128::from(n)) as i64;
+            while packs>0&&g.mobile_exchange(&c,id,&key,packs*price,cargo,packs*n,false).is_err(){packs-=1;}
             packs
         }).sum::<i64>();
         if i128::from(funded)<freight/i128::from(n){return None;}
@@ -182,10 +183,11 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
     let mut others=vec![0i128;goods.len()];
     let mut bought=vec![0i128;goods.len()];
     let mut paid=0;
+    let mut quoted=0;
     let mut payers=BTreeSet::new();
     for (i,good) in goods.iter().enumerate(){
-        let [price,n]=r.supply[*good];
-        assert!(n>0&&price+1>0&&initial[i]>=2*i128::from(n));
+        let [_,n]=r.supply[*good];
+        assert!(n>0&&initial[i]>=2*i128::from(n));
         loop{
             assert!(g.minute<close,"all loads must sell within the first market");
             let taken=step(&mut g);
@@ -198,7 +200,11 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
                 break;
             }
             let offer=offer.expect("saleable stock must be posted after every caravan step");
-            assert_eq!([offer.qty,offer.want_qty],[n,price+1]);
+            // 挂出的每一包都按此刻的统一估值叫价，严格高于估值，也不是写死的价目加一。
+            let quote=g.caravan_quote(&c,&seller,r,good).unwrap();
+            assert_eq!([offer.qty,offer.want_qty],[n,quote.ask(n).unwrap()]);
+            assert!(quote.above(offer.want_qty,n));
+            quoted+=offer.want_qty;
             assert_eq!(offer.want,r.currency);
             let buyer=c.residents.keys().find(|id|{
                 let a=&g.actors()[*id];
@@ -232,7 +238,7 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
         }
         assert!(bought[i]>=2,"test buyer must buy multiple loads of {good}");
     }
-    assert_eq!(i128::from(paid),bought[0]*i128::from(r.supply[cargo][0]+1));
+    assert_eq!(paid,quoted);
     println!("MULTILOAD024 {}",json!({"cargo":cargo,"seller":seller,"buyers":payers,"manual_loads":bought[0],"paid":paid}));
     let accept=g.metrics.accept;
     for _ in 0..3{assert_eq!(step(&mut g),vec![0;goods.len()]);}
@@ -253,8 +259,9 @@ fn baishi_013b_one_market_sells_multiple_salt_and_cloth_loads_then_stops(){
     assert!(g.actors[&seller].activity().is_none());
     assert!(!g.actors[&seller].busy());
     assert!(r.supply.iter().any(|(good,[_,n])|available(&g,good)>=i128::from(*n))||
-        r.demand.iter().any(|(good,[price,n])|*price>1&&g.payment(&seller,&r.currency,price-1).is_some_and(|key|
-            g.mobile_exchange(&c,&seller,&key,price-1,good,*n,false).is_ok())),"续营必须有整包余货或真实可买的一份货");
+        r.demand.iter().any(|(good,[_,n])|g.caravan_quote(&c,&seller,r,good).and_then(|q|q.bid(*n)).is_some_and(|price|
+            g.payment(&seller,&r.currency,price).is_some_and(|key|g.mobile_exchange(&c,&seller,&key,price,good,*n,false).is_ok()))),
+        "续营必须有整包余货或真实可买的一份货");
     assert!(g.cash_continuation(&c,&seller));
     assert!(c.parameters.tick>0);
     g.begin(&c,&seller,Action::Sleep,now+c.parameters.tick).unwrap();
@@ -897,4 +904,138 @@ fn outland_025b_settlement_outlasts_its_opening_stock(){
     g.verify_routes(&c).unwrap();
     g.verify_invariants(&c).unwrap();
     assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+}
+
+// 025a-2：外埠清到期初两成后再动身，同一包货的叫价严格高于满仓那一趟。囤多了、现钱紧了，估值可以跌破价目，没有加价下限。
+#[test]
+fn caravan_025a2_scarce_depot_quotes_strictly_higher(){
+    let c=outland();
+    let mut g=opening(&c);
+    let arrival=c.routes[0].arrival(&c,c.at);
+    g.advance(&c,arrival,None).unwrap();
+    let total=g.ledger.opening_totals(&c).unwrap();
+    let u=i128::from(crate::body::UNIT);
+    for r in &c.routes{
+        let id=r.party[0].id.clone();
+        let depot=g.actors[&id].visit.as_ref().unwrap().depot.clone();
+        let fund=depot[&r.currency];
+        let mut before=vec![];
+        for (good,&[p,n]) in &r.supply{
+            let held=depot[good];
+            // 首趟动身时外埠存量正是期初水位，估值就是价目。
+            assert_eq!(held[0],held[1],"{} {good}",r.node);
+            let q=g.caravan_quote(&c,&id,r,good).unwrap();
+            assert_eq!(q.value*i128::from(n),i128::from(p)*u,"{} {good}",r.node);
+            // 囤到十倍或现钱见底，估值都跌破价目。
+            let base=held.map(i128::from);
+            let glut=g.quote_with(&c,&id,r,good,[base[1]*10,base[1]],fund.map(i128::from)).unwrap();
+            let broke=g.quote_with(&c,&id,r,good,base,[0,i128::from(fund[1])]).unwrap();
+            assert!(glut.value<q.value&&broke.value<q.value,"{} {good}",r.node);
+            assert!(glut.ask(n).unwrap()<=q.ask(n).unwrap());
+            before.push((good.clone(),n,q));
+        }
+        // 外仓里这些货照常过账耗掉，只剩期初的两成。
+        let mut legs=vec![];
+        for (good,_,_) in &before{
+            let left=i128::from(depot[good][1])/5;
+            let mut over=g.route_stock(r,good)-left;
+            for (key,l) in g.ledger.held(&r.node).filter(|(_,l)|l.resource==*good){
+                let qty=l.qty.min(over);
+                if qty>0{legs.push(Leg{from:Source::Lot(r.node.clone(),key.clone()),resource:good.clone(),qty,to:None});over-=qty;}
+            }
+            assert_eq!(over,0,"{} {good}",r.node);
+        }
+        g.post(&c,&legs).unwrap();
+        let eaten=&mut g.actors.get_mut(&id).unwrap().visit.as_mut().unwrap().eaten;
+        for l in &legs{*eaten.entry(l.resource.clone()).or_default()+=l.qty as i64;}
+        g.verify_routes(&c).unwrap();
+        let low=before.iter().map(|(good,..)|i128::from(depot[good][1])/5).collect::<Vec<_>>();
+        before.iter().zip(low).for_each(|((good,..),left)|assert_eq!(g.route_stock(r,good),left));
+    }
+    // 下一趟动身清点的就是只剩两成的外埠。
+    let trips=g.actors[&c.routes[0].party[0].id].visit.as_ref().unwrap().trips;
+    while g.actors[&c.routes[0].party[0].id].visit.as_ref().unwrap().trips==trips{nightfall(&c,&mut g);}
+    for r in &c.routes{
+        let id=&r.party[0].id;
+        for (good,&[_,n]) in &r.supply{
+            let first=g.quote_with(&c,id,r,good,[1,1],[1,1]).unwrap();
+            let now=g.caravan_quote(&c,id,r,good).unwrap();
+            let held=g.actors[id].visit.as_ref().unwrap().depot[good];
+            assert!(held[0]*5<=held[1],"{} {good} {held:?}",r.node);
+            assert!(now.value>first.value,"{} {good}",r.node);
+            assert!(now.ask(n).unwrap()>first.ask(n).unwrap(),"{} {good} {:?} {:?}",r.node,now,first);
+        }
+    }
+    // nightfall 只推进过境，不经调度器，这里只核外埠实物账。
+    g.verify_routes(&c).unwrap();
+    assert_eq!(g.ledger.opening_totals(&c).unwrap(),total);
+}
+
+// 025a-2：同一时刻同一商队，任何存量与现钱下，收购价都严格低于估值、叫卖价严格高于估值。
+// 实际从商队买下一包再按原价甚至更低反卖给它，它一概不收。
+#[test]
+fn caravan_025a2_no_round_trip_profit_against_one_caravan(){
+    let c=outland();
+    let mut g=opening(&c);
+    let arrival=c.routes[0].arrival(&c,c.at);
+    let open=arrival+c.parameters.market.open_minute;
+    let close=arrival+c.parameters.market.close_minute;
+    g.advance(&c,arrival,None).unwrap();
+    for r in &c.routes{
+        assert!(r.supply.keys().all(|k|!r.demand.contains_key(k)));
+        let id=&r.party[0].id;
+        let depot=&g.actors[id].visit.as_ref().unwrap().depot;
+        for (good,&[_,n]) in r.supply.iter().chain(&r.demand){
+            let base=i128::from(depot[good][1]);
+            let fund=i128::from(depot[&r.currency][1]);
+            for held in [0,base/5,base,base*2,base*10]{
+                for cash in [0,fund/5,fund,fund*5]{
+                    let q=g.quote_with(&c,id,r,good,[held,base],[cash,fund]).unwrap();
+                    let ask=q.ask(n).unwrap();
+                    assert!(q.above(ask,n),"{} {good} {held} {cash}",r.node);
+                    if let Some(bid)=q.bid(n){assert!(q.below(bid,n)&&bid<ask,"{} {good} {held} {cash}",r.node);}
+                }
+            }
+        }
+    }
+    g.advance(&c,open,None).unwrap();
+    let stock=|g:&Game,id:&str,good:&str|g.ledger.carried(id).filter(|l|l.resource==good&&l.spendable).map(|l|l.qty).sum::<i128>();
+    let mut tried=0;
+    while g.minute<close&&tried==0{
+        for (seller,t) in &c.visitors{
+            let r=&c.routes[t.route.unwrap()];
+            let Some(offer)=g.posted(g.actors.id(seller)).find(|o|r.supply.contains_key(&o.give)).cloned() else{continue};
+            let site=g.actors[seller].site().clone();
+            let Some(buyer)=c.residents.keys().find(|id|{
+                let a=&g.actors()[*id];
+                a.visible_at(&site)&&!a.busy()&&a.able(&c)&&g.payment(id,&r.currency,offer.want_qty).is_some_and(|key|
+                    g.mobile_exchange(&c,id,&key,offer.want_qty,&offer.give,offer.qty,false).is_ok())
+            }).cloned() else{continue};
+            let mut s=Selection::default();
+            s.targets.insert("offer".into(),offer.id.clone());
+            g.trade(&c,&buyer,"offer.accept",&s).unwrap();
+            let cash=stock(&g,&buyer,&r.currency);
+            // 原价、低一枚、只要一枚，挂回给同一商队。
+            for price in [offer.want_qty,offer.want_qty-1,1].into_iter().filter(|p|*p>=1){
+                let mut post=Selection::default();
+                post.lot=Some((buyer.clone(),g.payment(&buyer,&offer.give,offer.qty).unwrap()));
+                post.targets.insert("want".into(),r.currency.clone());
+                post.numbers.extend([("qty".into(),offer.qty),("wantQty".into(),price),("minutes".into(),c.parameters.expiry)]);
+                g.trade(&c,&buyer,"offer.post",&post).unwrap();
+                let mine=g.posted(g.actors.id(&buyer)).max_by_key(|o|o.seq).unwrap().id.clone();
+                for m in &r.party{
+                    if g.actors.find(&m.id).is_some_and(|a|!a.outside()&&!a.busy()){g.caravan_step(&c,&m.id,None).unwrap();}
+                }
+                assert!(g.offers().contains_key(mine.as_str()),"{} bought back {} at {price}",r.node,offer.give);
+                assert_eq!(stock(&g,&buyer,&r.currency),cash);
+                g.withdraw(&buyer);
+            }
+            tried+=1;
+            break;
+        }
+        if tried==0{g.advance(&c,g.minute+1,None).unwrap();}
+    }
+    assert_eq!(tried,1,"no caravan sale to try");
+    g.verify_routes(&c).unwrap();
+    g.verify_invariants(&c).unwrap();
 }
