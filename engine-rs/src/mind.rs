@@ -593,8 +593,8 @@ impl Belief<'_>{
     fn here_has(&self,g:crate::index::Good)->bool{self.goods.here(self,g)}
     fn for_money_sale(&self,g:crate::index::Good)->bool{self.goods.offers(self,g).sale}
     fn carried_mass(&self)->i128{
-        self.load.unwrap_or_else(||self.view.lots.iter().filter(|(_,l)|l.place.is_none())
-            .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum())
+        self.load.unwrap_or_else(||*self.mass.get_or_init(||self.view.lots.iter().filter(|(_,l)|l.place.is_none())
+            .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum()))
     }
 
     // 本人第 idx 项需要按货种编号排的原始补给量。
@@ -803,15 +803,18 @@ impl Belief<'_>{
     fn cannot_buy_here(&self,unmet:&[(usize,i64)],at_market:bool)->bool{
         if unmet.is_empty()||!at_market&&self.hours.1.is_some(){return false;}
         let v=&self.view;
+        let offers=v.offers.iter().filter(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money&&
+            unmet.iter().any(|&(i,_)|self.nutrition_at(i,o.give)>0));
+        // 没有眼前能补这些缺口的卖单，就不用清点钱袋。闭集后的日常决定多数走这里。
+        if offers.clone().next().is_none(){return true;}
         // 身上可花的钱按币种只汇总一次。
         let mut purse:Vec<(crate::index::Good,i128)>=Vec::new();
         for (_,l) in v.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==v.id&&l.spendable){
-            let Some(g)=l.good else{continue};
+            let Some(g)=l.good.filter(|g|self.products.medium[g.0]) else{continue};
             match purse.iter_mut().find(|x|x.0==g){Some(x)=>x.1+=l.qty,None=>purse.push((g,l.qty))}
         }
         let wallet=|g|purse.iter().find(|x|x.0==g).map_or(0,|x|x.1);
-        !v.offers.iter().any(|o|!o.mine&&!o.busy&&o.goods.wants_money&&!o.goods.gives_money&&
-            unmet.iter().any(|&(i,_)|self.nutrition_at(i,o.give)>0)&&i128::from(o.want_qty)<=wallet(o.goods.want))
+        !offers.into_iter().any(|o|i128::from(o.want_qty)<=wallet(o.goods.want))
     }
 
     fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{

@@ -60,6 +60,7 @@ fn equivalent(g:&Game,c:&County,seed:i64,phase:&str)->usize{
     for id in c.residents.keys().filter(|id|!g.actors()[*id].lost){
         let b=g.projected(c,id).unwrap();
         assert_eq!(b.builds.values(),[0;6],"eager component in constructor");
+        assert_eq!(b.carried_mass(),g.ledger().mass(c,id),"subjective carried mass differs from actual carried goods");
         let eager=g.eager_023(c,id,g.perceive_core(c,id),RecallView::new(&g.actors()[id].recall,None)).unwrap();
         assert_eq!(snapshot(&b).unwrap(),eager,"seed={seed} phase={phase} id={id}");
         assert_eq!(snapshot(&b).unwrap(),eager,"repeat seed={seed} phase={phase} id={id}");
