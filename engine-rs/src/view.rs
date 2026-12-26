@@ -304,8 +304,19 @@ impl Game {
             if !a.lost && !travelling {
                 let terms:Vec<_>=self.known_agreements(id).map(|r|r.shown()).collect();
                 if !terms.is_empty(){out["obligations"]=json!(terms);}
+                // 仅整屏玩家视图预测收货后的负重，不进入居民报价与决策路径。
+                let motion=a.effective_motion(c,self.minute);
+                let held_mass=self.ledger().mass(c,id);
                 out["offers"]=json!(v.offers.iter().map(|o|{
                     let mut row=o.shown(v.minute);
+                    if row["cannot"].is_null()&&row["makerCannot"].is_null(){
+                        let extra=if o.mine{crate::trade::extra_mass(c,o.give,o.qty,o.want,o.want_qty)}
+                            else{crate::trade::extra_mass(c,o.want,o.want_qty,o.give,o.qty)};
+                        let mass=held_mass+extra;
+                        let (load,factor)=motion.load(&c.parameters.speed,c.scale,mass);
+                        row["afterTrade"]=json!({"loadRatio":load as f64/c.scale as f64,"speedFactor":factor as f64/c.scale as f64,
+                            "speed":motion.speed(&c.parameters.speed,c.scale,mass) as f64/c.parameters.metre as f64});
+                    }
                     let targets=json!({"offer":o.id});
                     for key in ["makerCannot","cannot"]{
                         if row[key].is_object(){self.explain_refusal(c,id,&mut row[key],&targets);}
