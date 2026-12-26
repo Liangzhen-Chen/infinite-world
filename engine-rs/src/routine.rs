@@ -1,6 +1,6 @@
 //! 例行层的日结。零点先补结刚过去的一段，再试算新的一天，撑不到底就约好在断档的那一分钟叫醒。
 //! 吃喝、采收、制作、取暖都走逐分钟细算用的同一批结算口，这里只管按计划排时刻。
-use crate::{body::{afflict::incapacitated,Body,UNIT,ratio},data::County,game::{Action,Activity,Game},index::Person,ledger::{precondition,Leg,Refusal,Source,UNKNOWN}};
+use crate::{body::{afflict::incapacitated,Body,UNIT,ratio},data::{Cell,County},game::{Action,Activity,Game},index::{Person,Site},ledger::{precondition,Leg,Refusal,Source,UNKNOWN}};
 use crate::{shard::ShardId,tier::{AuthKind,Hardship,HardshipKind,LegKind,Plan,RoutineLeg,StayKind,Trigger},view::Selection};
 use std::collections::{BTreeMap,BTreeSet};
 
@@ -16,25 +16,24 @@ trait Desk{
     fn body(&self,k:usize)->&Body;
     fn stock(&self,from:&Source)->i128;
     fn pass(&mut self,c:&County,k:usize,from:i64,to:i64,asleep:bool);
-    fn eat(&mut self,c:&County,k:usize,at:i64,from:Source,resource:&str,n:i64)->Result<(),Refusal>;
-    // 走到这一段所在的地方。
-    fn arrive(&mut self,c:&County,k:usize,at:i64,site:crate::index::Site)->Result<(),Refusal>;
+    fn eat(&mut self,c:&County,k:usize,at:i64,site:Site,from:Source,resource:&str,n:i64)->Result<bool,Refusal>;
+    fn arrive(&mut self,c:&County,k:usize,at:i64,site:Site,landing:Option<Cell>)->Result<(),Refusal>;
     // 这份活从 start 开工会在哪一分钟断料。撑得完或此处看不出则为空。
     fn outlook(&self,c:&County,k:usize,leg:&RoutineLeg,start:i64)->Result<Option<i64>,Refusal>;
     // 做到 at 为止。没做足时给出断档的分钟。
     fn work(&mut self,c:&County,k:usize,leg:&RoutineLeg,start:i64,due:i64,at:i64)->Result<Option<i64>,Refusal>;
 }
 
-struct Seat{at:i64,done:bool,begun:Option<i64>,levels:Vec<i64>,short:bool}
+struct Seat{at:i64,site:Site,done:bool,begun:Option<i64>,levels:Vec<i64>,short:bool}
 pub(crate) struct Member<'a>{pub who:Person,pub plan:&'a Plan,pub from:i64}
 
 // 一户几口按时刻先后同步推进，同刻按编号，家里的存粮因此先到先得。
 // 每口人只在需要越档、换段或胃里腾出地方的时刻停下，两次停顿之间一步算到底。
 fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mut impl Desk)->Result<Vec<Shortfall>,Refusal>{
     let mut seats:Vec<_>=members.iter().enumerate().map(|(k,m)|Seat{at:m.from,done:m.from>=until||desk.body(k).fatal(),begun:None,short:false,
-        levels:desk.body(k).needs.iter().map(|n|n.severity).collect()}).collect();
+        site:desk.game().actors()[m.who].location(),levels:desk.body(k).needs.iter().map(|n|n.severity).collect()}).collect();
     let mut found=Vec::new();
-    while let Some(k)=(0..seats.len()).filter(|&k|!seats[k].done).min_by_key(|&k|(seats[k].at,members[k].who)){
+    'next: while let Some(k)=(0..seats.len()).filter(|&k|!seats[k].done).min_by_key(|&k|(seats[k].at,members[k].who)){
         let Member{who,plan,..}=members[k];
         let v=seats[k].at;
         let day=v-v%c.day;
@@ -43,12 +42,30 @@ fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mu
         let end=day+i64::from(span.end_offset);
         let mut miss=|minute,kind,severity_band|found.push(Shortfall{who,minute,hardship:Some(Hardship{day:minute/c.day,kind,severity_band,cause_site:span.site})});
         let trouble=|leg:&RoutineLeg|if leg.kind==LegKind::Work{HardshipKind::Source}else{HardshipKind::Input};
-        if v<until&&seats[k].begun.is_none(){
-            desk.arrive(c,k,v,span.site)?;
-            seats[k].begun=Some(v);
-            seats[k].short=false;
-            if let Some(leg)=leg{
-                if let Some(at)=desk.outlook(c,k,leg,v)?.filter(|&at|at<=until){miss(at,trouble(leg),0);seats[k].short=true;}
+        if seats[k].begun.is_none(){
+            // 试算和真账共用落脚判据。恰在换段时被唤醒也要查断档，尚未动身不能用下一站的设施。
+            let landing=if seats[k].site==span.site{None}else{
+                match c.arrive(desk.game().actors().name(who),c.geo.name(span.site),v){
+                    Ok(cell)=>Some(cell),
+                    Err(why) if precondition(why)||why=="E-GRID-LAND-UNKNOWN"=>{
+                        miss(v,HardshipKind::Source,0);
+                        // 若补结时才发现失效，只补原地清醒的身体耗用，升层时不能再结同一段。
+                        if v<until{desk.pass(c,k,v,until,false);}
+                        seats[k].done=true;
+                        continue;
+                    }
+                    Err(why)=>return Err(why),
+                }
+            };
+            if v==until&&landing.is_some(){seats[k].done=true;continue;}
+            if v<until{
+                desk.arrive(c,k,v,span.site,landing)?;
+                seats[k].site=span.site;
+                seats[k].begun=Some(v);
+                seats[k].short=false;
+                if let Some(leg)=leg{
+                    if let Some(at)=desk.outlook(c,k,leg,v)?.filter(|&at|at<=until){miss(at,trouble(leg),0);seats[k].short=true;}
+                }
             }
         }
         let mut wait=None;
@@ -58,6 +75,12 @@ fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mu
                 Meal::Fed=>{}
                 Meal::Full(t)=>wait=Some(wait.map_or(t,|w:i64|w.min(t))),
                 Meal::Bare=>miss(v,HardshipKind::Need(i as u8),desk.body(k).gravity(i) as u8),
+                Meal::Blocked=>{
+                    miss(v,HardshipKind::Source,0);
+                    if v<until{desk.pass(c,k,v,until,false);}
+                    seats[k].done=true;
+                    continue 'next;
+                }
             }
         }
         if v==until{seats[k].done=true;continue;}
@@ -86,7 +109,7 @@ fn routine_day_household_core(c:&County,members:&[Member<'_>],until:i64,desk:&mu
     Ok(found)
 }
 
-enum Meal{Fed,Full(i64),Bare}
+enum Meal{Fed,Full(i64),Bare,Blocked}
 // 有感觉就吃到没感觉为止，每次挑最顶用的一样。睡着时只在难受得越了档才起来找。
 // 手边没有而计划里要去的别处有，只是觉出来就忍到那里再补。难受得越了档，或哪里都没有，才算断档。
 #[allow(clippy::too_many_arguments)]
@@ -115,7 +138,7 @@ fn dine(c:&County,desk:&mut impl Desk,k:usize,who:Person,plan:&Plan,i:usize,befo
         if let Some((n,_,(from,resource,_)))=best{
             let ration=plan.crisis().map(|x|x.ration_fraction);
             let n=ration.map_or(n,|share|ratio(n,share,UNIT).max(1));
-            desk.eat(c,k,v,from.clone(),resource,n)?;
+            if !desk.eat(c,k,v,site,from.clone(),resource,n)?{return Ok(Meal::Blocked);}
             ate=true;
             if ration.is_some()||!felt(&desk.body(k).needs[i]){return Ok(Meal::Fed);}
             continue;
@@ -160,26 +183,22 @@ impl Desk for Books<'_>{
     fn body(&self,k:usize)->&Body{&self.g.actors()[self.who[k]].body}
     fn stock(&self,from:&Source)->i128{on_hand(self.g,from)}
     fn pass(&mut self,c:&County,k:usize,_:i64,to:i64,asleep:bool){self.g.pass_routine(c,self.who[k],to,asleep);}
-    fn eat(&mut self,c:&County,k:usize,at:i64,from:Source,resource:&str,n:i64)->Result<(),Refusal>{
+    fn eat(&mut self,c:&County,k:usize,at:i64,site:Site,from:Source,resource:&str,n:i64)->Result<bool,Refusal>{
+        if self.g.actors()[self.who[k]].location()!=site{return Ok(false);}
         let id=self.name(k);
         self.g.at_minute(at,|g|{
+            if let Source::Field(unit,stock)=&from{
+                if !g.directly_available(c,&id,unit,stock,resource){return Ok(false);}
+            }
             g.post(c,&[Leg{from,resource:resource.to_owned(),qty:n.into(),to:None}])?;
             g.consume(c,&id,resource,n);
-            Ok(())
+            Ok(true)
         })
     }
-    fn arrive(&mut self,c:&County,k:usize,at:i64,site:crate::index::Site)->Result<(),Refusal>{
+    fn arrive(&mut self,c:&County,k:usize,at:i64,site:Site,landing:Option<Cell>)->Result<(),Refusal>{
         let id=self.name(k);
         self.g.at_minute(at,|g|{
-            if g.actors()[&id].location()!=site{
-                let place=c.geo.name(site).to_owned();
-                // 今天去不成的地方不硬去，那里的活自然做不成。
-                match c.arrive(&id,&place,at){
-                    Ok(landing)=>g.land(c,&id,place,landing,None),
-                    Err(why) if precondition(why)=>{}
-                    Err(why)=>return Err(why),
-                }
-            }
+            if let Some(cell)=landing{g.land(c,&id,c.geo.name(site).to_owned(),cell,None);}
             g.stash(c,&id)
         })
     }
@@ -243,13 +262,13 @@ impl Desk for Draft<'_>{
         self.bodies[k].settle(to-from,c.day,asleep);
         self.bodies[k].settle_statuses(&c.statuses,to-from);
     }
-    fn eat(&mut self,c:&County,k:usize,at:i64,from:Source,resource:&str,n:i64)->Result<(),Refusal>{
+    fn eat(&mut self,c:&County,k:usize,at:i64,_:Site,from:Source,resource:&str,n:i64)->Result<bool,Refusal>{
         *self.used.entry(slot(&from)).or_default()+=i128::from(n);
         let (body,item)=(&mut self.bodies[k],&c.items[resource]);
         body.consume(at,n,&item.supply[&body.species],item,&c.parameters.emptying);
-        Ok(())
+        Ok(true)
     }
-    fn arrive(&mut self,_:&County,_:usize,_:i64,_:crate::index::Site)->Result<(),Refusal>{Ok(())}
+    fn arrive(&mut self,_:&County,_:usize,_:i64,_:Site,_:Option<Cell>)->Result<(),Refusal>{Ok(())}
     // 工具和材料要站在那里才看得清。眼下不在那里的制作不预判，到时没料照样会断。
     fn outlook(&self,c:&County,k:usize,leg:&RoutineLeg,start:i64)->Result<Option<i64>,Refusal>{
         let i=self.who[k];
@@ -319,6 +338,15 @@ impl Game{
     // 同户一起从各自结清的时刻试算到下一个零点，家底不重复指望。谁先断档就约谁在那一分钟醒来。
     // 家里又有人转入例行就重排。有人醒了不重排，他照样要吃家里的。只试算，不入账，做到一半的活不打断。
     pub(crate) fn foresee(&mut self,c:&County,who:&[Person])->Result<(),Refusal>{
+        self.schedule_shortfalls(c,who,true)
+    }
+    // 2A-5b：细算者动用家底后，在过账成功的当前分钟通知。同户合算，只提前叫醒，不能撤掉别的唤醒。
+    pub(crate) fn routine_stock_changed(&mut self,c:&County,by:Person)->Result<(),Refusal>{
+        let who=self.routine_house(by);
+        if who.is_empty(){return Ok(());}
+        self.schedule_shortfalls(c,&who,false)
+    }
+    fn schedule_shortfalls(&mut self,c:&County,who:&[Person],replace:bool)->Result<(),Refusal>{
         let now=self.minute;
         let members=who.iter().map(|&i|{let a=&self.actors()[i];Ok(Member{who:i,plan:a.routine().ok_or(UNKNOWN)?,from:a.settled})}).collect::<Result<Vec<_>,Refusal>>()?;
         let mut desk=Draft{g:self,who:who.to_vec(),bodies:who.iter().map(|&i|self.actors()[i].body.clone()).collect(),used:BTreeMap::new()};
@@ -329,7 +357,7 @@ impl Game{
             *at=x.minute.min(*at);
         }
         let names=self.names().clone();
-        for &i in who{self.cancel_wake(i);}
+        if replace{for &i in who{self.cancel_wake(i);}}
         for (i,at) in first{
             // 重排后才发现早该断档的，下一分钟就醒。
             let soonest=if self.actors()[i].settled==now{now}else{now+1};
@@ -608,6 +636,96 @@ mod tests{
     fn material(c:&County,recipe:&str)->(String,i128){
         let o=c.recipes[recipe].inputs.iter().flatten().find(|o|o.consumed).unwrap();
         (c.items.iter().find(|(_,it)|o.items.contains(&it.item)).unwrap().0.clone(),o.qty.into())
+    }
+
+    #[test]
+    fn routine_recheck_blocked_well_wakes_without_remote_intake(){
+        let (mut c,mut g)=crate::shard::tests::world(0,0);
+        let h=homestead(&c,&g);
+        let tap=c.sources[&h.water.0].iter().find(|s|s.stock==h.water.1).unwrap();
+        let source=Source::Field(tap.unit.clone(),tap.stock.clone());
+        let water=&h.water.3;
+        assert!(!g.directly_available(&c,&h.id,&tap.unit,&tap.stock,water));
+        let mut body=g.actors()[h.i].body.clone();
+        let (k,_)=need(&g,h.i,water);
+        let n=&body.needs[k];
+        let at=(1..c.day-5).find(|&t|n.severity+n.asleep*t/c.day>=n.feel.unwrap()).unwrap()+1;
+        body.settle(at,c.day,true);
+        assert!(body.serving(k,&c.items[water],on_hand(&g,&source),body.room(at,&c.parameters.emptying)).is_some());
+        let acts=[act(h.home,0,at,Action::Sleep),meal(h.well,at)];
+        let plan=Plan::compile_from_f_day(&c,h.i,None,0,&acts,None).unwrap();
+        let before=(on_hand(&g,&source),used(&g,water));
+        // 一人站在井边但选择记的是家中，另一人在家但水井不在手边。两道检查单独生效。
+        let mate=g.actors().name(h.mate).to_owned();
+        g.land(&c,&mate,c.geo.name(h.well).into(),c.arrive(&mate,c.geo.name(h.well),0).unwrap(),None);
+        assert!(g.directly_available(&c,&mate,&tap.unit,&tap.stock,water));
+        let mut desk=Books{g:&mut g,who:vec![h.i,h.mate]};
+        for i in 0..2{assert!(!desk.eat(&c,i,0,h.home,source.clone(),water,1).unwrap());}
+        // 落脚格可用时，真账会在到达时饮水。
+        let mut open=Game::new(&c);
+        open.resident_start(&c,[first().to_owned()].into()).unwrap();
+        open.demote_to_d(&c,h.i,plan.clone()).unwrap();
+        open.minute=at+1;
+        open.promote_to_f(&c,h.i,Trigger::Directed).unwrap();
+        assert_eq!(open.actors()[h.i].location(),h.well);
+        assert!(open.metrics.eaten.iter().any(|r|r.0==at&&r.1==h.id&&r.2==*water));
+        // 编好计划后，井仍有水但落脚格全部失效。
+        c.places.get_mut(c.geo.name(h.well)).unwrap().targets.clear();
+        g.demote_to_d(&c,h.i,plan).unwrap();
+        assert_eq!(g.actors()[h.i].alarm_time(),Some(at));
+        g.minute=at;
+        assert!(g.due_at(at).contains(&h.i));
+        g.promote_to_f(&c,h.i,Trigger::Due).unwrap();
+        let a=&g.actors()[h.i];
+        assert_eq!((a.tier(),a.location()),((Tier::F,at),h.home));
+        assert_eq!(a.hardships(),[Hardship{day:0,kind:HardshipKind::Source,severity_band:0,cause_site:h.well}]);
+        assert_eq!(g.metrics.trigger_counts[Trigger::Shortfall as usize],1);
+        assert_eq!((on_hand(&g,&source),used(&g,water)),before);
+        assert!(!g.metrics.eaten.iter().any(|r|r.1==h.id));
+    }
+
+    #[test]
+    fn routine_recheck_household_withdrawal_advances_alarm(){
+        let (c,mut g)=opening(first());
+        let h=homestead(c,&g);
+        let mate=g.actors().name(h.mate).to_owned();
+        let house=g.actors()[h.i].body.household[0].clone();
+        let home=c.geo.name(h.home);
+        carry_vessels(c,&mut g,&h.id,&h.water.3,6000);
+        fetch(c,&mut g,&h.id,&h.water,6000);
+        let acts=[act(h.home,0,1,Action::Sleep),meal(h.home,1)];
+        g.demote_to_d(c,h.i,Plan::compile_from_f_day(c,h.i,None,0,&acts,None).unwrap()).unwrap();
+        let a=&g.actors()[h.i];
+        assert_eq!(a.alarm_time(),None);
+        let take:Vec<_>=g.ledger().reachable(&h.id,&a.body,home,a.home.as_deref()).into_iter()
+            .filter(|(_,l)|l.owner==house&&l.loose&&c.items[&l.resource].supply[&a.body.species].values().any(|&n|n>0))
+            .map(|(key,l)|Leg{from:Source::Lot(house.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((mate.clone(),Some(home.into())))}).collect();
+        assert!(!take.is_empty());
+        let before=totals(c,&g);
+        g.minute=1;
+        g.routine_stock_changed(c,h.mate).unwrap();
+        assert_eq!(g.actors()[h.i].alarm_time(),None);
+        g.post(c,&take).unwrap();
+        assert_eq!(g.actors()[h.i].alarm_time(),None);
+        g.routine_stock_changed(c,h.mate).unwrap();
+        let at=g.actors()[h.i].alarm_time().unwrap();
+        assert!(g.minute<at&&at<c.day&&g.due_at(at).contains(&h.i));
+        assert_eq!(totals(c,&g),before);
+        assert_eq!(g.actors()[h.i].settled,0);
+        // 别的事件已约好更早唤醒时，重复通知不能把它推迟。
+        g.wake(&h.id,at-1);
+        g.routine_stock_changed(c,h.mate).unwrap();
+        assert_eq!(g.actors()[h.i].alarm_time(),Some(at-1));
+        g.cancel_wake(h.i);
+        g.routine_stock_changed(c,h.mate).unwrap();
+        assert_eq!(g.actors()[h.i].alarm_time(),Some(at));
+        g.minute=at;
+        g.promote_to_f(c,h.i,Trigger::Due).unwrap();
+        let a=&g.actors()[h.i];
+        assert_eq!(a.tier(),(Tier::F,at));
+        assert!(a.hardships().iter().any(|h|matches!(h.kind,HardshipKind::Need(_))));
+        assert_eq!(g.metrics.trigger_counts[Trigger::Shortfall as usize],1);
+        assert_eq!(totals(c,&g),before);
     }
 
     #[test]

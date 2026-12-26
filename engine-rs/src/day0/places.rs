@@ -1,5 +1,5 @@
 use super::{world::*,grid::Grid,catalog::Catalog,Context,Error,ensure};
-use crate::body::Table;
+use crate::body::{Table,UNIT};
 use serde_json::{json,Value};
 use std::collections::{BTreeSet,BTreeMap};
 
@@ -17,11 +17,45 @@ pub(super) fn land(seed:i64,id:&str,minute:i64,place:&Value)->Result<Value,Error
     Ok(crate::travel::landing(seed,id,minute,targets.into_iter())
         .cloned().map(|mut p|{p["coarse"]=json!(true);p}).unwrap_or_default())
 }
-fn real(v:&Value)->Result<f64,Error>{v.as_f64().ok_or_else(||format!("expected number, found {v}").into())}
-fn fraction(v:&Value)->Result<f64,Error>{
-    let (num,den)=(v.field("num",real)?,v.field("den",real)?);
-    ensure(den>0.,format_args!("den: expected positive number, found {den}"))?;
-    Ok(num/den)
+fn fraction(v:&Value)->Result<(i64,i64),Error>{
+    let (num,den)=(v.int("num")?,v.int("den")?);
+    ensure(den>0,format_args!("den: expected positive number, found {den}"))?;
+    Ok((num,den))
+}
+fn before((a,b):(i64,i64),(x,y):(i64,i64))->bool{
+    i128::from(a)*i128::from(y)<i128::from(x)*i128::from(b)
+}
+// 面积、单产、单件质量同用 UNIT 标度。正数逐次整除与最后一次向下取整等价。
+fn crop_capacity(area:i64,yield_kg:i64,kg:i64,count:i64)->Result<i64,Error>{
+    ensure(area>0&&yield_kg>=0&&kg>0&&count>0,"invalid crop area, yield or stock mass")?;
+    let cap=i128::from(area)*i128::from(yield_kg)/10_000/i128::from(UNIT)/i128::from(kg)/i128::from(count);
+    Ok(i64::try_from(cap).at("crop capacity")?)
+}
+// 保留季长的精确分母。返回各季增长率按季长加权的和，以及一年所含的相位格数。
+fn seasonal_sum(seasons:&Value,scheme:&Value)->Result<(i128,i64),Error>{
+    let (mut sum,mut ticks)=(0i128,1);
+    for (id,s) in obj(seasons)?.iter().filter(|(_,s)|s["scheme"]==*scheme){
+        let add=||{
+            let (a,b)=s.field("phaseFrom",fraction)?;
+            let (x,y)=s.field("phaseTo",fraction)?;
+            let next=lcm(ticks,lcm(b,y)?)?;
+            let span=i128::from(x)*i128::from(next/y)-i128::from(a)*i128::from(next/b);
+            let growth=s.fine("growth")?;
+            ensure(span>0&&growth>=0,"invalid season span or growth")?;
+            let weight=span.checked_mul(growth.into()).ok_or("season weight overflow")?;
+            let total=sum.checked_mul((next/ticks).into()).and_then(|n|n.checked_add(weight)).ok_or("season sum overflow")?;
+            Ok::<_,Error>((total,next))
+        };
+        (sum,ticks)=add().at(format_args!("season.{id}"))?;
+    }
+    ensure(sum>0,format_args!("season: scheme {scheme} never grows"))?;
+    Ok((sum,ticks))
+}
+// 增长率乘完整个有理系数再四舍五入。比较余数避免给大分子加半个分母溢出。
+fn daily_growth(growth:i64,num:i128,den:i128)->Result<i64,Error>{
+    ensure(growth>=0&&num>=0&&den>0,"invalid growth rate")?;
+    let n=num.checked_mul(growth.into()).ok_or("daily growth overflow")?;
+    Ok(i64::try_from(n/den+i128::from(n%den>=den-den/2)).at("daily growth")?)
 }
 impl World<'_>{
     pub fn chain<'a>(&'a self,id:&'a str)->Result<Vec<&'a str>,Error>{
@@ -52,21 +86,21 @@ impl World<'_>{
         if plant["kind"]!=kind&&wild.is_null(){return Ok(None);}
         let pair=lookup(&catalog.pairs,"stock",stock)?;
         let seasons=self.vocab("season")?;
-        let daily=|f:&dyn Fn(f64)->i64|rows(seasons,|_,s|Ok(json!(f(s.field("growth",real)?)))).at("season");
+        let daily=|num,den|rows(seasons,|_,s|Ok(json!(daily_growth(s.fine("growth")?,num,den)?))).at("season");
         let mut plot=json!({"kind":kind,"stock":stock,"ratio":pair.count});
         if plant["kind"]==kind{
             let place=format!("growth.crop.byMaterial.{stock}");
             let spec=&plant["byMaterial"][stock];
             let item=catalog.good(&pair.product)?.text("item")?;
-            let kg=self.row("item",item)?.field("massKg",real).at(format_args!("item.{item}"))?;
-            let cap=(source.field("targetAreaM2",real)?/10000.*spec.field("yieldKgPerHa",real).at(&place)?/(pair.count as f64*kg)).floor() as i64;
+            let kg=self.row("item",item)?.fine("massKg").at(format_args!("item.{item}"))?;
+            let cap=crop_capacity(source.fine("targetAreaM2")?,spec.fine("yieldKgPerHa").at(&place)?,kg,pair.count)?;
             ensure(cap>0,format_args!("targetAreaM2: crop plot below one stock unit {source}"))?;
             let milli=|key:&str|spec.int(key).and_then(|n|n.checked_mul(1000).ok_or_else(||format!("{key}: out of range").into())).at(&place);
             let floor=milli("activeMinGdd")?;
             plot["cap"]=json!(cap);
             plot["crop"]=json!({"floor":floor,"ripe":milli("maturityGdd")?});
-            let gdd=spec.field("gddPerGrowth",real).at(&place)?;
-            plot["daily"]=daily(&|g|(g*gdd*1000.).round() as i64)?;
+            let gdd=spec.fine("gddPerGrowth").at(&place)?;
+            plot["daily"]=daily(i128::from(gdd)*1000,i128::from(UNIT).pow(2))?;
             let mut phase=None;
             for id in self.chain(source.text("parent")?)?{
                 let row=self.row("place",id)?;
@@ -75,25 +109,24 @@ impl World<'_>{
             let phase=phase.ok_or_else(||format!("parent: no ancestor in season scheme {scheme}"))?;
             let mut today=None;
             for (id,s) in obj(seasons)?{
-                let span=||Ok::<_,Error>(s.field("phaseFrom",fraction)?<=phase&&phase<s.field("phaseTo",fraction)?);
+                let span=||Ok::<_,Error>(!before(phase,s.field("phaseFrom",fraction)?)&&before(phase,s.field("phaseTo",fraction)?));
                 if s["scheme"]==*scheme&&span().at(format_args!("season.{id}"))?{today=Some(id);break;}
             }
-            let today=today.ok_or_else(||format!("season: scheme {scheme} does not cover phase {phase}"))?;
+            let today=today.ok_or_else(||format!("season: scheme {scheme} does not cover phase {phase:?}"))?;
             plot["initial"]=json!({"stage":if plot["daily"].int(today)?>=floor{"growing"}else{"dormant"},"milli":0});
         }else{
-            let mut terms=vec![];
-            for (id,v) in obj(seasons)?.iter().filter(|(_,v)|v["scheme"]==*scheme){
-                let weight=||Ok::<_,Error>(v.field("growth",real)?*(v.field("phaseTo",fraction)?-v.field("phaseFrom",fraction)?));
-                terms.push(weight().at(format_args!("season.{id}"))?);
-            }
-            let mean:f64=terms.into_iter().sum();
+            let (sum,ticks)=seasonal_sum(seasons,scheme)?;
             let scale=1_000_000_000i64;
-            let year=self.read_rule("astro","yearDays",fraction)?;
-            ensure(mean>0.,format_args!("season: scheme {scheme} never grows"))?;
-            let share=wild.field("yearFraction",real).at(format_args!("growth.wild.{kind}"))?;
+            let (days,years)=self.read_rule("astro","yearDays",fraction)?;
+            ensure(days>0,"astro.yearDays: expected positive year length")?;
+            let share=wild.fine("yearFraction").at(format_args!("growth.wild.{kind}"))?;
+            // 当季增长率与全年均值的 UNIT 约去，年再生比例还须除一次 UNIT。
+            let num=(i128::from(share)*i128::from(scale)).checked_mul(ticks.into())
+                .and_then(|n|n.checked_mul(years.into())).ok_or("wild growth numerator overflow")?;
+            let den=sum.checked_mul(i128::from(days)*i128::from(UNIT)).ok_or("wild growth denominator overflow")?;
             plot["cap"]=json!(amount);
             plot["scale"]=json!(scale);
-            plot["daily"]=daily(&|g|(share*g/mean/year*scale as f64).round() as i64)?;
+            plot["daily"]=daily(num,den)?;
             plot["initial"]=json!({"rem":"0"});
         }
         Ok(Some(plot))
@@ -340,5 +373,96 @@ impl World<'_>{
             road().at(format_args!("routes.{i}"))?;
         }
         Ok(Geography{places:Value::Object(places),terrain,backdrop,homes,sources,plots,phases,orgs,roads,climate})
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+
+    #[test]
+    fn plot_capacity_and_growth_boundaries()->Result<(),Error>{
+        // 每个存量单位两件、每件半公斤，单产一公斤。跨过一公顷才足一整份。
+        for (area,cap) in [(9999.9999,0),(10000.,1),(10000.0001,1),(20000.,2)]{
+            assert_eq!(crop_capacity(fine(&json!(area))?,UNIT,UNIT/2,2)?,cap);
+            assert_eq!((area/10000_f64).floor() as i64,cap);
+        }
+        for (rate,want) in [(0.,0),(0.1249,62),(0.125,63),(0.1251,63)]{
+            let got=daily_growth(fine(&json!(rate))?,i128::from(UNIT/2)*1000,i128::from(UNIT).pow(2))?;
+            assert_eq!(got,want);
+            assert_eq!((rate*0.5_f64*1000.).round() as i64,want);
+        }
+        assert_eq!(daily_growth(1,1,3)?,0);
+        assert_eq!(daily_growth(1,2,3)?,1);
+        assert!(daily_growth(1,1,0).is_err());
+        assert!(daily_growth(2,i128::MAX,1).is_err());
+        assert!(daily_growth(1,i128::MAX,1).is_err());
+        assert!(crop_capacity(UNIT,UNIT,0,1).is_err());
+        assert!(crop_capacity(i64::MAX,i64::MAX,1,1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn season_weights_keep_fractional_phase_boundaries()->Result<(),Error>{
+        // 同一分界写成 1/3 和 2/6。按相位加权为 1/4 × 1/3 + 1 × 2/3 = 3/4。
+        let scheme=json!("test");
+        let mut seasons=json!({
+            "first":{"scheme":scheme,"growth":0.25,"phaseFrom":{"num":0,"den":1},"phaseTo":{"num":1,"den":3}},
+            "last":{"scheme":scheme,"growth":1,"phaseFrom":{"num":2,"den":6},"phaseTo":{"num":1,"den":1}}
+        });
+        let (sum,ticks)=seasonal_sum(&seasons,&scheme)?;
+        assert_eq!(sum*4,i128::from(ticks)*i128::from(UNIT)*3);
+        assert!(!before((1,3),(2,6))&&!before((2,6),(1,3)));
+        assert!(before((1,3),(2,5)));
+        seasons["last"]["phaseTo"]["den"]=json!(0);
+        assert!(seasonal_sum(&seasons,&scheme).is_err());
+        Ok(())
+    }
+
+    // 逐地块对照迁移前的公式，含外埠地块。旧浮点口径只用于核对现行世界资料。
+    #[test]
+    fn opening_plots_match_previous_arithmetic()->Result<(),Error>{
+        let root=std::path::Path::new("../world");
+        let day=crate::day0::Day0::read(root,None)?;
+        let w=World::read(root,&day.rules)?;
+        let catalog=w.catalog(&w.playable()?)?;
+        let county=&day.initial.county;
+        let plots=county["regrowth"].obj("plots")?;
+        let seasons=obj(w.vocab("season")?)?;
+        let real=|v:&Value|v.as_f64().unwrap();
+        let frac=|v:&Value|real(&v["num"])/real(&v["den"]);
+        let year=frac(w.get("astro","yearDays")?);
+        let mut crops=0;
+        for (id,p) in plots{
+            let scheme=&county["places"][id]["scheme"];
+            let local=||seasons.iter().filter(|(_,s)|s["scheme"]==*scheme);
+            let daily=|f:&dyn Fn(f64)->f64|for (key,s) in seasons{
+                assert_eq!(p["daily"][key],f(real(&s["growth"])).round() as i64,"{id} {key}");
+            };
+            if let Some(crop)=p.get("crop"){
+                crops+=1;
+                let stock=p.text("stock")?;
+                let spec=&w.get("growth","crop")?["byMaterial"][stock];
+                let pair=&catalog.pairs[stock];
+                let item=catalog.good(&pair.product)?.text("item")?;
+                let kg=real(&w.row("item",item)?["massKg"]);
+                let area=w.table("place")?.get(id).or_else(||w.get("economyLedger","externalMarkets").ok()?.as_array()?.iter()
+                    .flat_map(|r|r["settlement"]["plots"].as_array().into_iter().flatten()).find(|r|r["id"]==*id)).unwrap();
+                let cap=real(&area["targetAreaM2"])/10000.*real(&spec["yieldKgPerHa"])/(pair.count as f64*kg);
+                assert_eq!(p["cap"],cap.floor() as i64,"{id}");
+                daily(&|g|g*real(&spec["gddPerGrowth"])*1000.);
+                let phase=frac(&county["phases"][id]["value"]);
+                let (today,_)=local().find(|(_,s)|frac(&s["phaseFrom"])<=phase&&phase<frac(&s["phaseTo"])).unwrap();
+                let stage=if p["daily"].int(today)?>=crop.int("floor")?{"growing"}else{"dormant"};
+                assert_eq!(p["initial"],json!({"stage":stage,"milli":0}),"{id}");
+            }else{
+                let mean:f64=local().map(|(_,s)|real(&s["growth"])*(frac(&s["phaseTo"])-frac(&s["phaseFrom"]))).sum();
+                let share=real(&w.get("growth","wild")?[p.text("kind")?]["yearFraction"]);
+                daily(&|g|share*g/mean/year*1_000_000_000.);
+            }
+        }
+        assert!(crops>0&&crops<plots.len());
+        println!("seed {} plots {} crops {crops} seasons {} digest {}",w.seed,plots.len(),seasons.len(),day.manifest.state_digest);
+        Ok(())
     }
 }
