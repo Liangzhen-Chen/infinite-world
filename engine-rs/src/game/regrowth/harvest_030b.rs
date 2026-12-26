@@ -31,10 +31,10 @@ fn home_town(c:&County,g:&Game,i:crate::index::Person)->Option<Site>{
 fn remote_ripening_cannot_change_memories_or_next_decisions(){
     let (c,unit,town)=ripening();
     let mut g=Game::new(&c);
-    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
     let stock=c.regrowth.plots[&unit].stock.clone();
     assert_eq!(g.ledger.reserves()[&unit][&stock],0,"crop field starts empty");
-    let ids:Vec<_>=g.actors.ids().collect();
+    let ids:Vec<_>=g.actors.ids().filter(|&i|g.actors[i].autonomous.is_some()&&g.actors[i].able(&c)).collect();
     let present=*ids.iter().find(|&&i|home_town(&c,&g,i)==Some(town)&&c.geo.town[g.actors[i].location().0]==Some(town)).unwrap();
     let away=*ids.iter().find(|&&i|i!=present&&home_town(&c,&g,i)==Some(town)).unwrap();
     let outsider=*ids.iter().find(|&&i|home_town(&c,&g,i).is_some_and(|t|t!=town)).unwrap();
@@ -80,6 +80,8 @@ fn remote_ripening_cannot_change_memories_or_next_decisions(){
                 zero.actors[i].expire_memories(&c.parameters,zero.minute);
             }
             let name=g.actors.name(i).to_owned();
+            // 去掉开局已到期的唤醒，使 Idle 的下一次唤醒也由这次真实自主决定写出。
+            full.cancel_wake(i);zero.cancel_wake(i);
             assert_eq!(serde_json::to_value(&full.actors[i].recall.stock).unwrap(),serde_json::to_value(&zero.actors[i].recall.stock).unwrap());
             full.decide(&c,name.as_str()).unwrap();zero.decide(&c,name.as_str()).unwrap();
             // 整个人物逐字段一致，含行动、到期时刻、唤醒和全部 recall，不能只比较动作种类。
