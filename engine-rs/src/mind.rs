@@ -1084,7 +1084,8 @@ impl Game{
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
         // 熟了、正该往家收的本聚落主粮，与补柴一样只在本聚落取用。
-        let store:Vec<&str>=belief.store_goods().iter().map(|&(g,_)|c.products.name(g)).collect();
+        belief.store_goods();
+        let store=belief.storage.get().expect("storage candidates initialized");
         let here_town=c.geo.town[a.location().0];
         let public_here=here_town.filter(|&t|Some(t)!=belief.town).and_then(|t|c.geo.adjacent[t.0].get(1..));
         for &site in &v.known{
@@ -1131,7 +1132,7 @@ impl Game{
             // 外地的非食用原料不能在本地备货。只影响此处择路，已知取用点仍按原逻辑计入。
             if !feeds&&!shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()&&!visited{continue;}
             // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
-            let local_supply=c.geo.town[site.0]==belief.town&&products.iter().any(|name|store.contains(name)||
+            let local_supply=c.geo.town[site.0]==belief.town&&products.iter().any(|name|store.iter().any(|&(g,_)|c.products.name(g)==*name)||
                 !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
             if !shop_site&&!local_supply&&!(commerce&&!products.is_empty())&&Some(site)!=home{
                 if !any_felt{continue;}

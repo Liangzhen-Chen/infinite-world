@@ -489,11 +489,13 @@ impl<'a> Belief<'a>{
 
     // 家里的存量撑不到下一季时还缺的件数。不看眼前有没有。
     fn store_short(&self,g:Good)->Option<i128>{
-        if !self.store_open()||!self.products.solid[g.0]||!self.items.at(g.0).trade{return None;}
+        if !self.products.solid[g.0]||!self.items.at(g.0).trade{return None;}
+        let mut margins=self.margin(g).peekable();
+        margins.peek()?;
         let days=self.recall.buffer?;
         let year=&self.parameters.year;
         let period=i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1);
-        self.margin(g).filter_map(|(i,p)|{
+        margins.filter_map(|(i,p)|{
             let daily=i128::from(self.daily(i));
             let missing=daily*period-self.over(i)-i128::from(ratio(self.daily(i),days,UNIT));
             (missing>0).then(||(missing+p-1)/p)
@@ -502,38 +504,29 @@ impl<'a> Belief<'a>{
 
     // 旧见闻过期后只知道该再看看，不知道远处是否有货。空田和熟田按同一时钟再访。
     // 来源只用亲见或已知地标的记忆；到场后的真实存量仍由正常观察入口更新。
-    fn store_sources(&self,mut visit:impl FnMut(&str)->bool)->bool{
-        let c=self.county;
-        let now=self.view.minute;
-        if self.local_town==self.town&&self.view.here.iter().any(|s|s.available>0&&!s.row.vessel&&visit(&s.row.product)){return true;}
-        if self.recall.stock.iter().any(|f|f.value>0&&f.time.fresh(self.parameters,now)&&{
-            let (site,row)=&c.geo.sources[f.key.0];
-            !row.vessel&&c.geo.town[site.0]==self.town&&visit(&row.product)
-        }){return true;}
-        // 长期熟悉的地标不因库存见闻过期而消失。清扫或存读剔掉旧见闻前后采用同一判断。
-        self.familiar.iter().filter(|s|self.town.is_some()&&c.geo.town[s.0]==self.town).any(|site|{
-            c.geo.direct[site.0].iter().any(|&tap|{
-                let row=c.geo.source(tap).1;
-                !row.vessel&&!self.view.here.iter().any(|s|s.tap==tap)
-                    &&self.recall.draw(tap,self.parameters,now)!=Some(0)&&visit(&row.product)
-            })
-        })
-    }
-
     // 眼前和记得的本聚落取用点里，正该往家收的货。
     pub(super) fn store_goods(&self)->&[(Good,i128)]{
         self.storage.get_or_init(||{
         let mut rows:Vec<(Good,i128)>=Vec::new();
         if !self.store_open(){return rows;}
+        let c=self.county;
+        let now=self.view.minute;
+        let here=self.view.here.iter().filter(|s|self.local_town==self.town&&s.available>0).map(|s|(s.tap,false));
+        let remembered=self.recall.stock.iter().filter(|f|f.value>0&&f.time.fresh(self.parameters,now)).map(|f|(f.key,false));
+        // 长期地标不因库存记忆过期而消失；只用自身时钟判断是否值得再看。
+        let familiar=self.familiar.iter().filter(|s|self.town.is_some()&&c.geo.town[s.0]==self.town)
+            .flat_map(|site|c.geo.direct[site.0].iter().map(|&tap|(tap,true)));
         let mut tried:Vec<Good>=Vec::new();
-        self.store_sources(|name|{
-            let g=self.products.id[name];
-            if !tried.contains(&g){
-                tried.push(g);
-                if let Some(short)=self.store_short(g){rows.push((g,short));}
-            }
-            false
-        });
+        for (tap,revisit) in here.chain(remembered).chain(familiar){
+            let (site,row)=c.geo.source(tap);
+            if row.vessel||c.geo.town[site.0]!=self.town{continue;}
+            let g=self.products.tap_good[tap.0];
+            // 同货种已有合格来源后，不为每个地标重复查库存记忆或计算家户缺口。
+            if tried.contains(&g){continue;}
+            if revisit&&(self.view.here.iter().any(|s|s.tap==tap)||self.recall.draw(tap,self.parameters,now)==Some(0)){continue;}
+            tried.push(g);
+            if let Some(short)=self.store_short(g){rows.push((g,short));}
+        }
         rows
         })
     }
