@@ -254,6 +254,9 @@ fn real_county_140_days(){
     let mut max_day=0;
     let mut times=vec![];
     let mut bytes_45=0;
+    let mut deaths=Vec::new();
+    let food:BTreeSet<_>=c.products.id.iter().filter(|(_,g)|c.products.solid[g.0]
+        &&c.products.nourishing.values().any(|row|row[g.0])).map(|(name,_)|name.clone()).collect();
     for day in 1..=140usize{
         let c=&s.data;
         let g=&mut s.game;
@@ -264,6 +267,27 @@ fn real_county_140_days(){
         assert_eq!(result["result"],"ok","day {day} {result}");
         assert_eq!(g.minute,c.at+day as i64*c.day);
         g.verify_invariants(c).unwrap_or_else(|e|panic!("day {day}: {e}"));
+        deaths.extend(g.metrics.deaths.iter().cloned());
+        if day>=110{
+            let mut bought=BTreeMap::<String,BTreeMap<String,i128>>::new();
+            for (_,buyer,good,n,money) in &g.metrics.sales{
+                if *money&&food.contains(good){
+                    if let Some(house)=houses.get(buyer){*bought.entry(house.clone()).or_default().entry(good.clone()).or_default()+=i128::from(*n)*i128::from(c.items[good].mass);}
+                }
+            }
+            println!("MARKET-030C day={day} post={} accept={} renew={}",g.metrics.post,g.metrics.accept,g.metrics.renew);
+            println!("CROP-BUY-030C {}",json!({"day":day,"mass_units_per_kg":c.scale,"households":bought,"salt_merchants":merchants,"resident_towns":towns}));
+        }
+        if day==140{
+            let mut groups=BTreeMap::<String,usize>::new();
+            for row in &deaths{
+                let asks=row["food_asks"].as_array().unwrap();
+                let key=format!("funded={} personal_funded={} skilled={} food_asks={} affordable={} at_market={}",row["funded"],row["personal_funded"],row["skilled"],!asks.is_empty(),
+                    asks.iter().any(|o|o["affordable"]==true),row["at_market"]);
+                *groups.entry(key).or_default()+=1;
+            }
+            println!("DEATH-030C {}",json!({"groups":groups,"deaths":deaths,"basis":"snapshot before estate transfer; listed supply is not proof of affordability"}));
+        }
         assert_eq!(g.ledger().opening_totals(c).unwrap(),before);
         let alive=c.residents.keys().filter(|id|!g.actors()[id.as_str()].lost).count();
         times.push(elapsed);

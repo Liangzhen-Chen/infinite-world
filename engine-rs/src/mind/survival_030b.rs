@@ -378,3 +378,298 @@ fn a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment(){
         "sale cargo must not be sent home by the storage fallback before preparing its real trip");
     println!("B1-SALE actor={id} cargo={load} well={well} order_heard=true storage_return=false");
 }
+
+// 两种真实散货各自重到能压停脚步，必须累计卸下才可能开路。
+fn two_heavy_lots(tight:bool,money:bool,starving:bool)->(County,Game,String,usize,String){
+    let mut c=county();
+    let (id,well,_,need)=dweller(&c);
+    let home=c.residents[&id].home.clone().unwrap();
+    let town=town_of(&c,&home);
+    let homes:std::collections::BTreeSet<_>=c.residents.values().filter_map(|r|r.home.clone()).collect();
+    let spot=c.places.keys().find(|p|town_of(&c,p)==town&&!homes.contains(*p)&&*p!=&well
+        &&!c.sources.get(*p).is_some_and(|rows|rows.iter().any(|s|c.products.needs_vessel(&s.product)))).unwrap().clone();
+    let body=c.residents[&id].body.clone();
+    level(&mut c,&id,need,worst(&body,need));
+    if tight{
+        let probe=open(&c,&id);
+        let speed=probe.actors()[&id].motion(&c,&probe.actors()[&id].body).speed(&c.parameters.speed,c.scale,0);
+        let mut probe=probe;put(&c,&mut probe,&id,&spot);
+        let a=&probe.actors()[&id];
+        let dt=c.walk(a.site(),a.pos(),&well,probe.minute,speed).unwrap().0;
+        let limit=dt+2*c.parameters.stow_minutes;
+        let n=&body.needs[need];
+        let severity=n.lethal.unwrap()-i64::try_from(i128::from(limit)*i128::from(n.awake)/i128::from(c.day)).unwrap();
+        level(&mut c,&id,need,severity.max(worst(&body,need)).min(n.lethal.unwrap()-1));
+    }
+    if starving{
+        let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
+            &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+        let reserve=body.needs.iter().position(|n|Some(&n.id)==body.needs[food].overflow.as_ref()).unwrap();
+        level(&mut c,&id,food,UNIT);level(&mut c,&id,reserve,body.needs[reserve].lethal.unwrap()-1);
+    }
+    let mut g=open(&c,&id);
+    if starving{
+        let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
+            &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+        let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
+        let own:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
+        let remove:Vec<_>=own.iter().flat_map(|owner|g.ledger().held(owner).map(move |(key,l)|(owner,key,l))).filter(|(_,_,l)|l.spendable
+            &&c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0))
+            .map(|(owner,key,l)|Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.clone(),None))}).collect();
+        g.post(&c,&remove).unwrap();put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    }
+    put(&c,&mut g,&id,&spot);
+    let motion=g.actors()[&id].motion(&c,&g.actors()[&id].body);
+    let stop=i128::from(motion.capacity)*i128::from(c.parameters.speed.last().unwrap()[0])/i128::from(c.scale)+1;
+    let owners:std::collections::BTreeSet<_>=g.ledger().accounts().cloned().collect();
+    let mut goods=std::collections::BTreeMap::<String,i128>::new();
+    for owner in &owners{for (_,l) in g.ledger().held(owner){
+        let Some(good)=l.good else{continue};
+        if !l.spendable||!l.loose||c.products.container[good.0]||c.products.vessel[good.0]
+            ||c.items[&l.resource].supply[&body.species].get(&body.needs[need].id).is_some_and(|&q|q>0){continue;}
+        if starving&&body.needs.iter().any(|n|n.overflow.is_some()&&c.items[&l.resource].supply[&body.species].get(&n.id).is_some_and(|&q|q>0)){continue;}
+        *goods.entry(l.resource.clone()).or_default()+=l.qty;
+    }}
+    let mut chosen=Vec::new();
+    let mut goods:Vec<_>=goods.into_iter().collect();
+    goods.sort_by_key(|(name,_)|c.items[name].medium);
+    for (resource,available) in goods{
+        let good=c.products.id[&resource];
+        let piece=i128::from(c.products.mass[good.0]);
+        if piece<=0||available*piece<stop||c.products.medium[good.0]!=(money&&chosen.len()==1){continue;}
+        let mut left=(stop+piece-1)/piece;
+        let mut legs=Vec::new();
+        for owner in &owners{for (key,l) in g.ledger().held(owner).filter(|(_,l)|l.resource==resource&&l.spendable&&l.loose){
+            let qty=left.min(l.qty);left-=qty;
+            if qty>0{legs.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:resource.clone(),qty,to:Some((id.clone(),None))});}
+        }}
+        assert_eq!(left,0);
+        g.post(&c,&legs).unwrap();chosen.push(resource);
+        if chosen.len()==2{break;}
+    }
+    assert_eq!(chosen.len(),2,"two independently stopping real goods; money={money}");
+    let b=g.projected(&c,&id).unwrap();
+    let load=b.carried_mass();
+    assert_eq!(b.view.motion.speed(&c.parameters.speed,c.scale,load),0);
+    for name in &chosen{
+        let mass=b.view.lots.iter().filter(|(_,l)|l.place.is_none()&&l.owner==id&&l.resource==*name)
+            .map(|(_,l)|l.qty*i128::from(c.items[name].mass)).sum::<i128>();
+        assert_eq!(b.view.motion.speed(&c.parameters.speed,c.scale,load-mass),0,"one lot alone cannot open a route");
+    }
+    drop(b);
+    (c,g,id,need,well)
+}
+
+#[test]
+fn a_parched_carrier_sheds_across_multiple_heavy_lots_to_reach_water(){
+    let (c,mut g,id,need,_)=two_heavy_lots(false,false,false);
+    let before=g.ledger().opening_totals(&c).unwrap();
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    assert!(matches!(b.shed(&[need]),Some(Plan::Start(Action::Stow{direction:Direction::Put,to:None,..},_))));drop(b);
+    live(&c,&mut g,&id,1);
+    assert!(!g.actors()[&id].lost,"cumulative unloading must reach water");
+    assert!(g.metrics.stow>=2&&g.metrics.ingest>0);
+    assert_eq!(g.ledger().opening_totals(&c).unwrap(),before);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn a_starving_carrier_keeps_multiple_lots_when_full_unload_opens_no_route(){
+    let (c,g,id,_,_)=two_heavy_lots(true,false,true);
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    let food=b.view.body.needs.iter().position(|n|n.lethal.is_some()&&n.overflow.is_none()
+        &&!c.items.iter().any(|(name,it)|c.products.needs_vessel(name)&&it.supply[&b.view.body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+    // 没有补得了末端储备的直接来源，全卸也不能凭空造出食物路线。
+    let before=serde_json::to_vec(g.ledger()).unwrap();
+    assert!(b.shed(&[food]).is_none());
+    assert_eq!(serde_json::to_vec(g.ledger()).unwrap(),before);
+}
+
+#[test]
+fn shed_accounts_for_multi_step_stow_time_and_protects_money(){
+    let (c,g,id,need,_)=two_heavy_lots(true,false,false);
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    assert!(b.shed(&[need]).is_none(),"the complete unload prefix must fit the remaining lifetime");
+    let (c,mut g,id,need,_)=two_heavy_lots(false,true,false);
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    let Some(Plan::Start(Action::Stow{key,..},_))=b.shed(&[need]) else{panic!("money fallback must open the route")};
+    assert!(!c.items[&g.ledger().lot(&id,&key).unwrap().resource].medium,"non-money is always unloaded first");drop(b);
+    live(&c,&mut g,&id,1);
+    assert!(!g.actors()[&id].lost);
+    g.verify_invariants(&c).unwrap();
+    let (c,mut g,id,need,_)=two_heavy_lots(false,true,false);
+    let sink=c.residents.keys().find(|other|**other!=id).unwrap().clone();
+    let coins:Vec<_>=g.ledger().held(&id).filter(|(_,l)|l.place.is_none()&&c.items[&l.resource].medium&&l.qty>1)
+        .map(|(key,l)|Leg{from:Source::Lot(id.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty-1,to:Some((sink.clone(),None))}).collect();
+    g.post(&c,&coins).unwrap();
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    let Some(Plan::Start(action@Action::Stow{..},dt))=b.shed(&[need]) else{panic!("non-money alone opens the route")};
+    let Action::Stow{ref key,..}=action else{unreachable!()};
+    assert!(!c.items[&g.ledger().lot(&id,key).unwrap().resource].medium);drop(b);
+    let end=g.minute+dt;g.begin(&c,&id,action,end).unwrap();g.advance(&c,end,Some(id.as_str())).unwrap();
+    assert!(g.ledger().carried(&id).any(|l|c.items[&l.resource].medium&&l.qty>0),"money remains in hand when non-money suffices");
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn storage_030c_releases_excess_gradually_while_preserving_the_food_buffer(){
+    let c=county();
+    let mut g=open(&c,c.residents.keys().next().unwrap());
+    let (id,good)=c.residents.keys().find_map(|id|{
+        let b=g.projected(&c,id).ok()?;
+        b.store_goods().iter().find(|(_,short)|*short>0).map(|&(good,_)|(id.clone(),good))
+    }).expect("a household with an active local storage opportunity");
+    let home=g.actors()[&id].home.clone().unwrap();
+    put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    let b=g.projected(&c,&id).unwrap();
+    let name=c.products.name(good).to_owned();
+    let margins:Vec<_>=b.view.body.needs.iter().enumerate().filter_map(|(i,n)|{
+        let p=ratio(*c.items[&name].supply[&b.view.body.species].get(&n.id)?,UNIT,n.reserve);
+        (p>0&&b.daily(i)>0).then_some((i,p))
+    }).collect();
+    let safe=margins.iter().filter_map(|&(i,p)|b.buffer(i,p)).max().unwrap();
+    let rich=margins.iter().map(|&(i,p)|i128::from(b.daily(i))*c.parameters.year_period.unwrap()/i128::from(p)/2).max().unwrap();
+    let hand=b.spare(&name).min(safe);
+    assert!(rich>safe&&safe>0&&hand>0);drop(b);
+    let house=g.actors()[&id].body.household[0].clone();
+    let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
+    let owners:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
+    let remove:Vec<_>=owners.iter().flat_map(|owner|g.ledger().held(owner).map(move |(k,l)|(owner,k,l))).filter(|(_,_,l)|l.spendable
+        &&margins.iter().any(|&(i,_)|c.items[&l.resource].supply[&g.actors()[&id].body.species]
+            .get(&g.actors()[&id].body.needs[i].id).is_some_and(|&q|q>0)))
+        .map(|(owner,k,l)|Leg{from:Source::Lot(owner.clone(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.clone(),None))}).collect();
+    g.post(&c,&remove).unwrap();
+    let mut remaining=rich+hand;
+    let stores:std::collections::BTreeSet<_>=c.residents.keys().cloned().chain(c.residents.values().flat_map(|r|r.body.household.iter().cloned())).collect();
+    let mut supplies=Vec::new();
+    for owner in stores{for (key,l) in g.ledger().held(&owner).filter(|(_,l)|l.resource==name&&l.spendable){
+        let qty=remaining.min(l.qty);remaining-=qty;
+        if qty>0{supplies.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:name.clone(),qty,to:Some((house.clone(),Some(home.clone())))});}
+    }}
+    assert_eq!(remaining,0,"real county food supplies for the pantry comparison");
+    g.post(&c,&supplies).unwrap();
+    let key=g.ledger().held(&house).find(|(_,l)|l.resource==name).unwrap().0.clone();
+    g.post(&c,&[Leg{from:Source::Lot(house.clone(),key),resource:name.clone(),qty:hand,to:Some((id.clone(),None))}]).unwrap();
+    let buyer=c.residents.keys().find_map(|buyer|{
+        if *buyer==id{return None;}
+        g.ledger().held(buyer).find(|(_,l)|l.place.is_none()&&l.spendable&&c.items[&l.resource].medium&&l.qty>0)
+            .map(|(k,l)|(buyer.clone(),k.clone(),l.resource.clone()))
+    }).unwrap();
+    let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
+    put(&c,&mut g,&buyer.0,&market);
+    let mut bid=Selection::default();bid.lot=Some((buyer.0.clone(),buyer.1));bid.targets.insert("want".into(),name.clone());
+    bid.numbers.extend([("qty".into(),1),("wantQty".into(),hand as i64),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer.0,"offer.post",&bid).unwrap();
+    put(&c,&mut g,&id,&market);g.public_facts(&c,&id,true);
+    put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    let b=g.projected(&c,&id).unwrap();
+    assert!(b.storing(good).is_some_and(|n|n>hand));
+    let released=b.ready_to_sell(good);
+    assert!(released>0&&released<b.surplus(&name),"surplus should be released continuously before the annual target: {released}");
+    assert!(b.storage_sale(good)>=hand,"a full sales load remains available before the annual target");
+    if let Some(Plan::Start(Action::Stow{key,direction:Direction::Put,..},_))=b.deliver(){
+        assert_ne!(g.ledger().lot(&id,&key).unwrap().good,Some(good),"released sale cargo must not be immediately returned");
+    }
+    drop(b);
+    let key=g.ledger().held(&house).find(|(_,l)|l.resource==name).unwrap().0.clone();
+    g.post(&c,&[Leg{from:Source::Lot(house,key),resource:name.clone(),qty:rich-safe,to:Some((sink,None))}]).unwrap();
+    g.public_facts(&c,&id,true);
+    let b=g.projected(&c,&id).unwrap();
+    assert!(b.storing(good).is_some_and(|n|n>hand));
+    assert_eq!(b.ready_to_sell(good),0,"a pantry at the basic buffer must keep the entire incoming load");drop(b);
+    g.verify_invariants(&c).unwrap();
+}
+
+#[test]
+fn critical_030c_earnings_fit_real_lifetime_and_yield_to_immediate_relief(){
+    let mut c=county();let (id,well,_,thirst)=dweller(&c);
+    let body=c.residents[&id].body.clone();
+    let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
+        &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+    let reserve=body.needs.iter().position(|n|Some(&n.id)==body.needs[food].overflow.as_ref()).unwrap();
+    level(&mut c,&id,food,UNIT);level(&mut c,&id,reserve,worst(&body,reserve));
+    let mut g=open(&c,&id);
+    let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
+    let owners:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
+    let remove:Vec<_>=owners.iter().flat_map(|o|g.ledger().held(o).map(move |(k,l)|(o,k,l))).filter(|(_,_,l)|l.spendable&&
+        c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0))
+        .map(|(o,k,l)|Leg{from:Source::Lot(o.clone(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.clone(),None))}).collect();
+    g.post(&c,&remove).unwrap();
+    let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();put(&c,&mut g,&id,&market);
+    let b=g.projected(&c,&id).unwrap();let life=b.view.body.lifetime(c.day,false).unwrap();
+    assert!(critical(&b.view.body.needs[reserve])&&life>1);
+    assert!(!b.affords(1),"ordinary travel retains its conservative safety line");
+    assert!(b.earnings_safe(life-1),"a hungry worker may finish before the real lethal boundary");
+    assert!(!b.earnings_safe(life),"completion exactly at the lethal boundary is too late");drop(b);
+    // 同一个人眼前有井且正快渴死时，工作不能抢在喝水前面。
+    level(&mut c,&id,thirst,worst(&body,thirst));
+    let mut thirsty=open(&c,&id);thirsty.post(&c,&remove).unwrap();put(&c,&mut thirsty,&id,&well);
+    assert!(!thirsty.projected(&c,&id).unwrap().earnings_safe(1));
+    // 食物送到眼前也立即停止挣钱准备。
+    let (key,resource)=g.ledger().held(&sink).find(|(_,l)|l.spendable&&c.items[&l.resource].supply[&body.species]
+        .get(&body.needs[food].id).is_some_and(|&q|q>0)).map(|(k,l)|(k.clone(),l.resource.clone())).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(sink,key),resource,qty:1,to:Some((id.clone(),None))}]).unwrap();
+    assert!(!g.projected(&c,&id).unwrap().earnings_safe(1));
+}
+
+#[test]
+fn critical_030c_crafter_buys_real_materials_for_a_visible_paid_order(){
+    let mut c=county();let initial=open(&c,c.residents.keys().next().unwrap());
+    let (id,recipe,input,output)=c.residents.keys().find_map(|id|{
+        initial.available_crafts(&c,id).into_iter().filter(|(_,r,skill)|*skill>=r.minimum).find_map(|(name,r,_)|{
+            let groups:Vec<_>=r.inputs.iter().filter(|g|g.iter().all(|i|i.consumed)).collect();
+            if groups.len()!=1||groups[0].len()!=1||groups[0][0].items.len()!=1{return None;}
+            let input=&groups[0][0];let &good=c.products.physical.get(&input.items[0])?;
+            if !c.products.solid[good.0]||c.products.nourishing[&c.residents[id].body.species][good.0]
+                ||!initial.ledger().lots().any(|l|l.good==Some(good)&&l.spendable&&l.qty>=i128::from(input.qty)){return None;}
+            let output=r.outputs.iter().find(|o|!c.products.nourishing[&c.residents[id].body.species][c.products.id[&o.resource].0])?;
+            Some((id.clone(),name.to_owned(),c.products.name(good).to_owned(),output.resource.clone()))
+        })
+    }).expect("a skilled crafter with a real, single-input nonfood recipe");drop(initial);
+    let body=c.residents[&id].body.clone();
+    let food=body.needs.iter().position(|n|n.overflow.is_some()&&c.items.iter().any(|(name,it)|!c.products.needs_vessel(name)
+        &&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+    let reserve=body.needs.iter().position(|n|Some(&n.id)==body.needs[food].overflow.as_ref()).unwrap();
+    level(&mut c,&id,food,UNIT);level(&mut c,&id,reserve,worst(&body,reserve));
+    let mut g=open(&c,&id);
+    let coin=g.ledger().carried(&id).find(|l|c.items[&l.resource].medium).unwrap().resource.clone();
+    let buyer=c.residents.keys().find(|other|**other!=id&&g.payment(other,&coin,4).is_some()).unwrap().clone();
+    let seller=c.residents.keys().find(|other|**other!=id&&**other!=buyer&&g.actors()[*other].able(&c)).unwrap().clone();
+    let owners:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
+    let remove:Vec<_>=owners.iter().flat_map(|o|g.ledger().held(o).map(move |(k,l)|(o,k,l))).filter(|(_,_,l)|l.spendable&&
+        (l.resource==input||l.resource==output||c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0)))
+        .map(|(o,k,l)|Leg{from:Source::Lot(o.clone(),k.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((seller.clone(),None))}).collect();
+    g.post(&c,&remove).unwrap();
+    let r=&c.recipes[&recipe];
+    for group in r.inputs.iter().filter(|g|g.iter().all(|i|!i.consumed)){
+        let tool=group.iter().find_map(|i|i.items.iter().find_map(|it|{
+            let &good=c.products.physical.get(it)?;
+            g.ledger().accounts().find_map(|owner|g.ledger().held(owner).find(|(_,l)|l.spendable&&l.good==Some(good)&&l.qty>=i128::from(i.qty))
+                .map(|(key,l)|Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:i128::from(i.qty),to:Some((id.clone(),None))}))
+        })).expect("real portable recipe tool");g.post(&c,&[tool]).unwrap();
+    }
+    let amount=r.inputs.iter().flatten().find(|i|i.consumed).unwrap().qty;
+    let (owner,key)=g.ledger().accounts().find_map(|owner|g.ledger().held(owner).find(|(_,l)|l.spendable&&l.resource==input&&l.qty>=i128::from(amount))
+        .map(|(key,_)|(owner.clone(),key.clone()))).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(owner,key),resource:input.clone(),qty:amount.into(),to:Some((seller.clone(),None))}]).unwrap();
+    let home=g.actors()[&id].home.clone().unwrap();put(&c,&mut g,&id,&home);g.public_facts(&c,&id,true);
+    let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
+    for who in [&id,&buyer,&seller]{put(&c,&mut g,who,&market);}
+    let mut bid=Selection::default();bid.lot=Some((buyer.clone(),g.payment(&buyer,&coin,4).unwrap()));bid.targets.insert("want".into(),output.clone());
+    bid.numbers.extend([("qty".into(),4),("wantQty".into(),r.outputs.iter().find(|o|o.resource==output).unwrap().qty),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer,"offer.post",&bid).unwrap();
+    let mut ask=Selection::default();ask.lot=Some((seller.clone(),g.payment(&seller,&input,amount).unwrap()));ask.targets.insert("want".into(),coin.clone());
+    ask.numbers.extend([("qty".into(),amount),("wantQty".into(),1),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&seller,"offer.post",&ask).unwrap();
+    let offer=g.posted(g.actors().id(&seller)).next().unwrap().id.clone();
+    let mut b=g.projected(&c,&id).unwrap();
+    let heard=g.order_update(&c,&id,&mut b).unwrap();drop(b);g.recall_mut(&id).orders=heard.1;
+    let mut b=g.projected(&c,&id).unwrap();g.routes(&c,&id,&mut b);
+    assert!(b.view.body.needs.iter().any(critical));
+    assert!(b.materials().iter().any(|(good,n)|*good==c.products.id[&input]&&*n>0),"critical hunger must not suppress a timely paid material requirement");
+    assert!(matches!(b.buy(&[],false),Some(Plan::Negotiate("offer.accept",ref s)) if s.targets.get("offer")==Some(&offer)),"buy the real input before working");
+    drop(b);
+    let mut accept=Selection::default();accept.targets.insert("offer".into(),offer);g.trade(&c,&id,"offer.accept",&accept).unwrap();
+    let b=g.projected(&c,&id).unwrap();assert!(b.earnings_safe(r.minutes));
+    g.verify_invariants(&c).unwrap();
+}

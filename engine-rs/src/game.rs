@@ -1058,6 +1058,8 @@ impl Game {
         let facts=self.interrupt(c,id)?;
         // 停脚处要再走一分钟才到，落脚后再了结后事。
         if self.actors[id].activity.is_some(){return Ok(facts);}
+        #[cfg(test)]
+        self.observe_death(c,id);
         if self.metrics.flow&&!self.actors[id].visiting(){self.trace_estate(c,id);}
         self.terminate_agreements(c,id)?;
         self.ledger.leave_estate(c,id,&corpse,&self.actors[id].site)?;
