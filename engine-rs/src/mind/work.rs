@@ -442,10 +442,12 @@ impl<'a> Belief<'a>{
         // 本趟已装足，或余缺已小于剩余不减速载重，就先归仓。
         // 家人在途中吃掉的零头不会把已收足的一趟变回逐分钟追补。
         if rows.iter().any(|&(g,..)|{
-            let name=self.products.name(g);
-            let room=self.spare(name);
-            let carried=self.carried(name);
-            self.store_delivery(g).is_some_and(|short|short>=carried&&(room==0||short-carried<room))
+            self.store_delivery(g).is_some_and(|short|{
+                let carried=self.carried(self.products.name(g));
+                if short<carried{return false;}
+                let room=self.store_room(g);
+                room==0||short-carried<room
+            })
         }){return true;}
         let v=&self.view;
         let day=i128::from(self.day);
@@ -526,10 +528,16 @@ impl<'a> Belief<'a>{
     // 已经在手的货仍按家仓缺口交付，不依赖还能否开下一趟。
     pub(super) fn store_load(&self,g:Good,short:i128)->Option<i128>{
         if self.order_qty(g)>0{return None;}
+        let left=short-self.carried(self.products.name(g));
+        if left<=0{return None;}
+        let room=self.store_room(g);
+        (room>0&&left>=room).then_some(room)
+    }
+
+    fn store_room(&self,g:Good)->i128{
         let name=self.products.name(g);
-        let room=self.storage.get().and_then(|store|store.goods.iter().position(|row|row.0==g)
-            .map(|k|*store.room[k].get_or_init(||self.spare(name)))).unwrap_or_else(||self.spare(name));
-        (room>0&&short-self.carried(name)>=room).then_some(room)
+        self.storage.get().and_then(|store|store.goods.iter().position(|row|row.0==g)
+            .map(|k|*store.room[k].get_or_init(||self.spare(name)))).unwrap_or_else(||self.spare(name))
     }
 
     // 不收粮的情形先挡掉：没有备货天数、没有住处，或正逢赶集。
