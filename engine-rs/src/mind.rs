@@ -776,7 +776,7 @@ impl Belief<'_>{
         let felt=v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0));
         let at_market=self.recall.market==Some(self.location);
         let broke=!unmet.is_empty()&&!self.has_money();
-        let lacking=!broke&&!dying&&self.cannot_buy_here(&unmet,at_market);
+        let lacking=felt&&!broke&&!dying&&self.cannot_buy_here(&unmet,at_market);
         let may_earn=!felt||broke||lacking;
         let pressure=if broke{unmet.iter().map(|x|x.1).max().unwrap_or(0)}else{0};
         let shopping=self.shopping(unmet);
@@ -848,7 +848,7 @@ impl Belief<'_>{
             }
             if homeward.is_none(){
                 // 熟了的主粮要算去田里的路。已站在田里、还背得动就在脚下收，不必算路。
-                if !self.routes_ready&&!self.store_here()&&self.wants_store(){return None;}
+                if !self.routes_ready&&self.wants_store()&&!self.store_here(){return None;}
                 if let Some(step)=self.replenish(){return Some(step);}
             }
         }
