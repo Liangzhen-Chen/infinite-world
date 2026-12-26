@@ -158,6 +158,18 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
         "slots":{"place":0,"species":0,"origin":0,"lodge":lodge}}))["result"],"ok");
     let crops:BTreeSet<_>=c.regrowth.plots.iter().filter(|(_,p)|p.crop.is_some())
         .filter_map(|(unit,p)|c.geo.stock_source(unit,&p.stock).map(|s|s.product.as_str())).collect();
+    let houses:BTreeSet<_>=c.residents.values().flat_map(|r|r.body.household.iter().cloned()).collect();
+    let towns:BTreeSet<_>=c.residents.values().filter_map(|r|r.home.as_ref().and_then(|h|c.geo.by_name.get(h))
+        .and_then(|s|c.geo.town[s.0])).collect();
+    let warehouse=|g:&Game|houses.iter().flat_map(|h|g.ledger.held(h)).filter(|(_,l)|l.spendable&&crops.contains(l.resource.as_str()))
+        .map(|(_,l)|l.qty*i128::from(c.items[&l.resource].mass)).sum::<i128>();
+    let taken=|g:&Game|c.regrowth.plots.iter().filter(|(unit,p)|p.crop.is_some()&&c.geo.by_name.get(*unit)
+        .and_then(|s|c.geo.town[s.0]).is_some_and(|t|towns.contains(&t))).map(|(unit,p)|{
+            let src=c.geo.stock_source(unit,&p.stock).unwrap();
+            (src.qty.parse::<i128>().unwrap()+g.ledger.credited(&c,unit)-g.ledger.reserves()[unit][&p.stock])
+                *i128::from(c.items[&src.product].mass)
+        }).sum::<i128>();
+    let mut before_harvest=None;
     let mut deposited_grams=0i128;
     for day in 1..=140{
         let end=c.at+day*c.day;
@@ -192,6 +204,7 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
                 }
             }
         }
+        if day==115{before_harvest=Some((warehouse(&g),taken(&g)));}
         if [45,90,116,140].contains(&day){
             let mut towns=std::collections::BTreeMap::<String,serde_json::Value>::new();
             for id in c.residents.keys(){
@@ -209,7 +222,11 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
             }
             g.verify_invariants(&c).unwrap();
             println!("TAKEOVER-CENSUS {}",serde_json::json!({"day":day,"towns":towns,
-                "household_deposits_grams_since_day116":deposited_grams}));
+                "household_deposits_grams_since_day116":deposited_grams,
+                "deposit_basis":"gross successful stows, including repeated returns",
+                "household_crop_mass_grams":warehouse(&g),
+                "household_crop_net_grams_since_day116":before_harvest.map(|(stock,_)|warehouse(&g)-stock),
+                "county_crop_taken_grams_since_day116":before_harvest.map(|(_,harvest)|taken(&g)-harvest)}));
         }
         g.metrics=Default::default();
     }
