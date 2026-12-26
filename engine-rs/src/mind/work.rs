@@ -516,11 +516,14 @@ impl<'a> Belief<'a>{
         // 长期地标不因库存记忆过期而消失；只用自身时钟判断是否值得再看。
         let familiar=self.familiar.iter().filter(|s|self.town.is_some()&&c.geo.town[s.0]==self.town)
             .flat_map(|site|c.geo.direct[site.0].iter().map(|&tap|(tap,true)));
+        let nourishing=self.products.nourishing.get(&self.view.body.species);
         let mut tried:Vec<Good>=Vec::new();
         for (tap,revisit) in here.chain(remembered).chain(familiar){
             let (site,row)=c.geo.source(tap);
             if row.vessel||c.geo.town[site.0]!=self.town{continue;}
             let g=self.products.tap_good[tap.0];
+            // 静态补给表已证明没有任何摄入收益的原料，不会产生储粮缺口。
+            if nourishing.is_some_and(|supply|!supply[g.0]){continue;}
             // 同货种已有合格来源后，不为每个地标重复查库存记忆或计算家户缺口。
             if tried.contains(&g){continue;}
             if revisit&&(self.view.here.iter().any(|s|s.tap==tap)||self.recall.draw(tap,self.parameters,now)==Some(0)){continue;}
