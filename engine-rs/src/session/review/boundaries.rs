@@ -351,11 +351,14 @@ fn last_fill_loses_both_old_and_new_water_after_restore(){
     }
     let end=s.game.minute+1;
     s.game.begin(c,&id,work,end).unwrap();
-    let mut resume=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    let pending=s.encode(&s.game,0).unwrap();
+    let wants=s.game.actors()[&id].recall.wants.clone();
+    let mut resume=s.restore(&pending).unwrap();
     for g in [&mut s.game,&mut resume]{
         let old=balance(g);
         let f=g.advance(c,end,Some(&id)).unwrap();
         assert_eq!(f,json!({"asked":1,"qty":1-uses,"broken":1,"spill":uses}));
+        assert_eq!(g.actors()[&id].recall.wants,wants);
         assert_eq!(balance(g)-old,i128::from(1-uses));
         assert_eq!(balance(g),0);
         assert_eq!(before-stock(g),i128::from(uses));
@@ -364,7 +367,35 @@ fn last_fill_loses_both_old_and_new_water_after_restore(){
         println!("BROKEN {id} {point} {f}");
     }
     assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
-    s.restore(&s.encode(&s.game,0).unwrap()).unwrap().check_replacement_offer(c,&id);
+    // 从同一次取水完成前分支。交回自主资格后才会记补购，保留碎罐和回家两段读档对照。
+    s.game=s.restore(&pending).unwrap();
+    s.controls.remove(&id);
+    s.game.seats.remove(&id);
+    s.game.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
+    let mut resume=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    for g in [&mut s.game,&mut resume]{
+        g.advance(c,end,None).unwrap();
+        assert_eq!(g.metrics.broken,1);
+        assert_eq!(g.metrics.spilled,uses as u64);
+        assert_eq!(balance(g),0);
+        assert_eq!(before-stock(g),i128::from(uses));
+        assert_eq!(g.ledger().opening_totals(c).unwrap(),initial);
+        assert_eq!(g.actors()[&id].recall.wants.len(),wants.len()+1);
+        // 下一项自主活动尚未耗时，停在这里分别核对报价和家中补货。
+        g.interrupt(c,&id).unwrap();
+        g.verify_invariants(c).unwrap();
+    }
+    assert_eq!(s.encode(&s.game,0).unwrap(),s.encode(&resume,0).unwrap());
+    // 报价副本由用例逐步驱动。到集后若同时自主开工，忙碌时的易物单会被推迟。
+    // 只暂停决策，碎罐后读回的需求、库存与报价条件均保留。返家分支仍自主。
+    let mut quote=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
+    assert!(quote.actors()[&id].autonomous.is_some());
+    quote.cancel_wake(quote.actors().id(&id));
+    let mut state=json!(quote);
+    state["actors"][&id]["autonomous"]=Value::Null;
+    let quote=s.checked_state(serde_json::from_value(state).unwrap()).unwrap();
+    assert_eq!(quote.actors()[&id].recall.wants,s.game.actors()[&id].recall.wants);
+    quote.check_replacement_offer(c,&id);
     for g in [&mut s.game,&mut resume]{
         let &(good,n)=g.actors()[&id].recall.wants.first().unwrap();
         assert!(n>0);
