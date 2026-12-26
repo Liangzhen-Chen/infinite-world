@@ -830,11 +830,13 @@ impl Belief<'_>{
         let v=&self.view;
         let at_market=self.recall.market==Some(self.location);
         let may_earn=!felt||broke||lacking;
-        let materials=if at_market&&may_earn{self.materials()}else{vec![]};
+        // 饥饿但尚有钱时，闭市且眼前无人出价就不空挂单；实际接工和卖货仍照常判断。
+        let list_here=!felt||broke||lacking&&(self.hours.1.is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply&&!o.busy));
+        let materials=if at_market&&list_here{self.materials()}else{vec![]};
         self.bids(&shopping,intent,&materials);
         if at_market{
             self.missing_goods(intent,&materials);
-            if may_earn{self.ask_listings(intent,&materials);}
+            if list_here{self.ask_listings(intent,&materials);}
         }
         // 在家先归户；在外已有更优先的去处时，不必清点要带回家的货。
         if v.site==self.home{

@@ -780,8 +780,7 @@ impl Game {
         let me_lost=a.lost;
         let me_site=a.site();
         let me_able=OnceCell::new();
-        let mut able_small:[Option<(Person,bool)>;4]=[None;4];
-        let mut able_extra=Vec::<(Person,bool)>::new();
+        let mut last_maker:Option<(Person,bool)>=None;
         let mut append=|o:&'a Offer|{
             let maker=o.publisher.expect("indexed offer");
             if !o.shown_to(maker==me,&id,site,self.minute){return;}
@@ -799,11 +798,10 @@ impl Game {
                     if me_lost||other.lost{return Err("why_maker_unable");}
                     if let Some((c,_))=terms{
                         if !*me_able.get_or_init(||a.able(c)){return Err("why_maker_unable");}
-                        let able=if let Some(row)=able_small.iter().flatten().chain(able_extra.iter()).find(|r|r.0==maker){row.1}
+                        let able=if let Some((_,able))=last_maker.filter(|r|r.0==maker){able}
                         else{
                             let able=other.able(c);
-                            if let Some(slot)=able_small.iter_mut().find(|r|r.is_none()){*slot=Some((maker,able));}
-                            else{able_extra.push((maker,able));}
+                            last_maker=Some((maker,able));
                             able
                         };
                         if !able{return Err("why_maker_unable");}
