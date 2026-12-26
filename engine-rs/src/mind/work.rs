@@ -490,6 +490,14 @@ impl<'a> Belief<'a>{
         self.store_goods().iter().find(|x|x.0==g).map(|x|x.1)
     }
 
+    // 专程储粮至少要有一趟不减速载重的缺口。采收和择路共用这个口径，
+    // 已经在手的货仍按 storing 的家仓缺口交付，不依赖还能否开下一趟。
+    pub(super) fn store_load(&self,g:Good,short:i128)->Option<i128>{
+        let name=self.products.name(g);
+        let room=self.unslowed(name,i64::MAX.into());
+        (room>0&&short-self.carried(name)>=room).then_some(room)
+    }
+
     // 不收粮的情形先挡掉：没有备货天数、没有住处，或正逢赶集。
     fn store_open(&self)->bool{
         let (next,close)=self.hours;
@@ -540,14 +548,7 @@ impl<'a> Belief<'a>{
             if tried.contains(&g){continue;}
             if revisit&&(self.view.here.iter().any(|s|s.tap==tap)||self.recall.draw(tap,self.parameters,now)==Some(0)){continue;}
             tried.push(g);
-            if let Some(short)=self.store_short(g){
-                let name=self.products.name(g);
-                let missing=short-self.carried(name);
-                let room=self.unslowed(name,i64::MAX.into());
-                // 专程储粮至少要有一趟不减速载重的缺口。到场也按本趟收，
-                // 不随家仓记忆每分钟的日耗滴漏追加一两件。
-                if room>0&&missing>=room{rows.push((g,room));}
-            }
+            if let Some(short)=self.store_short(g){rows.push((g,short));}
         }
         rows
         })
@@ -556,7 +557,7 @@ impl<'a> Belief<'a>{
     // 头一种该往家收的货就在脚下，本人还背得动：收粮只需脚下这一步，不必算路。
     pub(super) fn store_here(&self)->bool{
         if !self.store_open()||self.local_town!=self.town{return false;}
-        self.store_goods().first().is_some_and(|&(g,_)|{
+        self.store_goods().iter().find(|&&(g,short)|self.store_load(g,short).is_some()).is_some_and(|&(g,_)|{
             let name=self.products.name(g);
             self.unslowed(name,1)>0&&self.view.here.iter().any(|s|s.available>0&&!s.row.vessel&&s.row.product==name)
         })
@@ -564,15 +565,15 @@ impl<'a> Belief<'a>{
 
     pub(super) fn wants_store(&self)->bool{
         if !self.store_open(){return false;}
-        !self.store_goods().is_empty()
+        self.store_goods().iter().any(|&(g,short)|self.store_load(g,short).is_some())
     }
 
     fn harvest_for_store(&self)->Option<Plan>{
         let v=&self.view;
         for &(g,short) in self.store_goods(){
             let name=self.products.name(g);
-            if self.unslowed(name,1)>0{
-                if let Some(step)=self.gather(name,short){return Some(step);}
+            if let Some(load)=self.store_load(g,short){
+                if let Some(step)=self.gather(name,load){return Some(step);}
             }else if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good==Some(g)){
                 return self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)).map(Self::go);
             }
