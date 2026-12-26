@@ -328,3 +328,50 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
         "food feeds the starving reserve through its upstream need; eat before shedding sale cargo");
     println!("P2-SHED actor={id} critical_hunger=true slowed=true reachable_food=false cargo_kept=true");
 }
+
+#[test]
+fn a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment(){
+    let c=county();
+    let mut g=open(&c,c.residents.keys().next().unwrap());
+    let (id,well,good)=c.residents.keys().find_map(|id|{
+        let b=g.projected(&c,id).ok()?;
+        let &(good,_)=b.store_goods().first()?;
+        let well=wells(&c,&b.view.body.species).into_iter().find(|(place,..)|town_of(&c,place)==b.town.map(|t|c.geo.name(t).to_owned()))?.0;
+        Some((id.clone(),well,good))
+    }).expect("local household with a storage opportunity and a public well");
+    let product=c.products.name(good).to_owned();
+    let home=g.actors()[&id].home.clone().unwrap();
+    let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
+    if g.actors()[&id].site()!=&home{put(&c,&mut g,&id,&home);}
+    g.public_facts(&c,id.as_str(),true);
+    let load=g.projected(&c,&id).unwrap().spare(&product);
+    let (owner,key)=c.residents.keys().flat_map(|id|g.actors()[id].body.household.iter()).find_map(|owner|
+        g.ledger().held(owner).find(|(_,l)|l.resource==product&&l.spendable&&l.qty>=load)
+            .map(|(key,_)|(owner.clone(),key.clone()))).unwrap();
+    assert!(load>0);
+    g.post(&c,&[Leg{from:Source::Lot(owner,key),resource:product.clone(),qty:load,to:Some((id.clone(),None))}]).unwrap();
+    let buyer=c.residents.keys().filter(|other|**other!=id).find_map(|other|g.ledger().held(other)
+        .find(|(_,l)|l.place.is_none()&&l.spendable&&c.items[&l.resource].medium&&l.qty>0)
+        .map(|(key,_)|(other.clone(),key.clone()))).unwrap();
+    if g.actors()[&buyer.0].site()!=&market{put(&c,&mut g,&buyer.0,&market);}
+    let mut bid=Selection::default();
+    bid.lot=Some(buyer.clone());bid.targets.insert("want".into(),product.clone());
+    bid.numbers.extend([("qty".into(),1),("wantQty".into(),i64::try_from(load+1).unwrap()),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer.0,"offer.post",&bid).unwrap();
+    put(&c,&mut g,&id,&market);g.public_facts(&c,id.as_str(),true);
+    let mut b=g.projected(&c,&id).unwrap();
+    // 需求来自真实当面报价，只提交正常观察的投影，仍未接下本单。
+    let heard=g.order_update(&c,id.as_str(),&mut b);drop(b);
+    if let Some((job,orders))=heard{
+        assert!(job.is_none());g.recall_mut(id.as_str()).orders=orders;
+    }
+    put(&c,&mut g,&id,&well);g.public_facts(&c,id.as_str(),true);
+    let b=g.projected(&c,&id).unwrap();
+    assert!(b.order_qty(good)>0&&b.storing(good).is_some_and(|short|short>load));
+    assert_eq!(b.spare(&product),0,"the sale load fills the actual unslowed allowance");
+    assert!(!b.homebound(false),"the household has no urgent delivery need");drop(b);
+    g.decide(&c,id.as_str()).unwrap();
+    assert!(!matches!(g.actors()[&id].activity().as_ref().map(|a|&a.action),Some(Action::Walk{place,..}) if place==&home),
+        "sale cargo must not be sent home by the storage fallback before preparing its real trip");
+    println!("B1-SALE actor={id} cargo={load} well={well} order_heard=true storage_return=false");
+}

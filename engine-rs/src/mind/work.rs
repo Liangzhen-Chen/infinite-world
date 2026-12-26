@@ -507,6 +507,7 @@ impl<'a> Belief<'a>{
     // 专程储粮至少要有一趟不减速载重的缺口。采收和择路共用这个口径，
     // 已经在手的货仍按家仓缺口交付，不依赖还能否开下一趟。
     pub(super) fn store_load(&self,g:Good,short:i128)->Option<i128>{
+        if self.order_qty(g)>0{return None;}
         let name=self.products.name(g);
         let room=self.spare(name);
         (room>0&&short-self.carried(name)>=room).then_some(room)
@@ -588,7 +589,7 @@ impl<'a> Belief<'a>{
             let name=self.products.name(g);
             if let Some(load)=self.store_load(g,short){
                 if let Some(step)=self.gather(name,load){return Some(step);}
-            }else if v.site!=self.home&&self.carried(name)>0&&short>=self.carried(name){
+            }else if v.site!=self.home&&self.carried(name)>0&&self.store_delivery(g).is_some_and(|need|need>=self.carried(name)){
                 return self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)).map(Self::go);
             }
         }
