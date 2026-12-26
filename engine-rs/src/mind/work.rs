@@ -519,7 +519,7 @@ impl<'a> Belief<'a>{
         let nourishing=self.products.nourishing.get(&self.view.body.species);
         let mut tried:Vec<Good>=Vec::new();
         for (tap,revisit) in here.chain(remembered).chain(familiar){
-            let (site,row)=c.geo.source(tap);
+            let (site,row)=&c.geo.sources[tap.0];
             if row.vessel||c.geo.town[site.0]!=self.town{continue;}
             let g=self.products.tap_good[tap.0];
             // 静态补给表已证明没有任何摄入收益的原料，不会产生储粮缺口。
