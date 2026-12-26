@@ -214,7 +214,7 @@ jobs:
         run: |
           out=target/evidence
           replay="$RUNNER_TEMP/county-replay.log"
-          trap 'tail -n 12 "$replay"' ERR
+          trap 'tail -n 200 "$replay" > "$out/replay-failure.log" 2>/dev/null || true; tail -n 80 "$replay"' ERR
           COUNTY_FLOW=1 node offline/harvest.mjs "$out/140.log" > "$replay" 2>&1
           tail -1 "$replay" | tee "$out/replay.log"
           node offline/agreements.mjs "$replay" | tee "$out/agreements.log"
