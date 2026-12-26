@@ -4,7 +4,7 @@ use crate::{trade::{Listing,Quote,quantity},memory::Order};
 fn ceil(x:i128,y:i128)->i128{(x+y-1)/y}
 
 // 只在本轮感知里按支付物和交付物合并最低公开单价，保留同价时第一张单的分子分母。
-pub(super) type Prices=std::collections::BTreeMap<(crate::index::Good,crate::index::Good),Option<(i128,i128)>>;
+pub(super) type Prices=Vec<((crate::index::Good,crate::index::Good),Option<(i128,i128)>)>;
 
 pub(super) fn bid_total(wallet:i128,qty:i128,need:i128,reference:Option<i128>,severity:i64)->i128{
     let cap=wallet.min(ceil(wallet*qty,need));
@@ -176,7 +176,7 @@ impl Belief<'_>{
 
     fn public_price(&self,good:&str,coin:&str)->Option<(i128,i128)>{
         let pair=(*self.products.id.get(good)?,*self.products.id.get(coin)?);
-        if let Some(&price)=self.prices.borrow().get(&pair){
+        if let Some(&(_,price))=self.prices.borrow().iter().find(|(key,_)|*key==pair){
             #[cfg(test)]
             streaming_022::price(self,pair,price,false);
             return price;
@@ -197,7 +197,7 @@ impl Belief<'_>{
         let price=best.map(|(_,p,q)|(p,q));
         #[cfg(test)]
         streaming_022::price(self,pair,price,true);
-        self.prices.borrow_mut().insert(pair,price);
+        self.prices.borrow_mut().push((pair,price));
         price
     }
 

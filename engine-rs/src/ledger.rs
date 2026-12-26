@@ -1232,11 +1232,17 @@ impl Ledger {
     }
 
     pub fn reachable<'a>(&'a self, actor: &str, body: &Body, place: &str, home:Option<&str>) -> Vec<(&'a String, &'a Lot)> {
-        let rows:Vec<_>=Self::read_accounts(actor,body,place,home).map(|holder|self.row(holder)).collect();
+        let n=1+if home==Some(place){body.household.len()}else{0};
+        let mut small=[Row{first:None,rest:None};4];
+        let mut large;
+        let rows=if n<=small.len(){
+            for (i,holder) in Self::read_accounts(actor,body,place,home).enumerate(){small[i]=self.row(holder);}
+            &small[..n]
+        }else{large=Self::read_accounts(actor,body,place,home).map(|holder|self.row(holder)).collect::<Vec<_>>();large.as_mut_slice()};
         // 一次申请够用的容量，不逐户扩。
         let mut out:Vec<(&String,&Lot)>=Vec::with_capacity(rows.iter().filter_map(|row|row.first).map(|row|row.len()).sum());
         // 首户是本人，随身货也可取。其余各户只取放在此地的。
-        for (k,row) in rows.into_iter().enumerate(){
+        for (k,row) in rows.iter().copied().enumerate(){
             let here=|(_,l):&(&'a String,&'a Lot)|l.spendable&&l.place.as_deref().map_or(k==0,|p|p==place);
             let Some(rest)=row.rest else{
                 out.extend(row.first.into_iter().flatten().filter(here));

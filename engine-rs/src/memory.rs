@@ -17,7 +17,7 @@ impl crate::view::SubjectiveView<'_>{
         for (_,o) in recalled{
             if o.goods_seen.fresh(&c.parameters,now){
                 for l in o.stored.iter().filter(|l|l.spendable){
-                    if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
+                    if let Some(g)=l.good.or_else(||c.products.id.get(&l.resource).copied()){add(g,l.balance);}
                 }
             }
             Self::pantry_left(c,now,o,body,kin,&mut add);
@@ -28,20 +28,28 @@ impl crate::view::SubjectiveView<'_>{
     // 一件货能补几种需要时，按剩得最多的那种算。补不了任何需要的货原样记着。
     pub(crate) fn pantry_left(c:&County,now:i64,o:&crate::game::Observation,body:&Body,kin:&[Cow<'_,Kin>],mut add:impl FnMut(Good,i128)){
         if o.household.is_empty(){return;}
-        let mut rows=o.household.clone();
-        merge(&mut rows);
+        let mut unmerged;
+        let rows=if o.merged_household.is_empty(){
+            unmerged=o.household.clone();merge(&mut unmerged);&unmerged
+        }else{&o.merged_household};
         let table=c.products.supply.get(&body.species).map_or(&[][..],Vec::as_slice);
-        let used:Vec<_>=body.needs.iter().enumerate().filter_map(|(i,n)|{
-            let (_,units)=table.iter().find(|(id,_)|*id==n.id)?;
+        let mut small=[(0usize,0i128,0i128);8];
+        let mut large=Vec::new();
+        let mut count=0;
+        for (i,n) in body.needs.iter().enumerate(){
+            let Some((index,(_,units)))=table.iter().enumerate().find(|(_, (id,_))|*id==n.id) else{continue;};
             // 家仓里没有补得了这一项的货，就不必合计家人的日耗。
-            if !rows.iter().any(|(g,_)|units[g.0]>0){return None;}
+            if !rows.iter().any(|(g,_)|units[g.0]>0){continue;}
             let daily=kin.iter().map(|k|i128::from(k.courses[i].daily())).sum::<i128>();
-            if daily<=0{return None;}
+            if daily<=0{continue;}
             let held=rows.iter().map(|&(g,q)|i128::from(units[g.0])*q).sum::<i128>();
-            Some((units,held,held.min(daily*i128::from(now-o.minute)/i128::from(c.day))))
-        }).collect();
-        for (g,q) in rows{
-            let gone=used.iter().filter(|(units,..)|units[g.0]>0).map(|&(_,held,eaten)|if held>0{q*eaten/held}else{0}).min();
+            let used=(index,held,held.min(daily*i128::from(now-o.minute)/i128::from(c.day)));
+            if body.needs.len()<=small.len(){small[count]=used;}else{large.push(used);}
+            count+=1;
+        }
+        let used=if body.needs.len()<=small.len(){&small[..count]}else{large.as_slice()};
+        for &(g,q) in rows{
+            let gone=used.iter().filter(|(index,..)|table[*index].1[g.0]>0).map(|&(_,held,eaten)|if held>0{q*eaten/held}else{0}).min();
             add(g,q-gone.unwrap_or(0));
         }
     }
@@ -52,7 +60,7 @@ impl crate::view::SubjectiveView<'_>{
         products:&'a crate::index::Products,p:&Parameters,site:Site,need:usize)->(bool,Option<&'a str>){
         let held=self.lots.iter().map(|(_,l)|(l.resource.as_str(),l.good));
         let stored=self.recalled.iter().filter(|(_,o)|o.goods_seen.fresh(p,self.minute))
-            .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|(l.resource.as_str(),products.id.get(&l.resource).copied())));
+            .flat_map(|(_,o)|o.stored.iter().filter(|l|l.spendable).map(|l|(l.resource.as_str(),l.good.or_else(||products.id.get(&l.resource).copied()))));
         let house=self.recalled.iter().filter(|(_,o)|o.site==site)
             .flat_map(|(_,o)|o.household.iter().map(|&(g,_)|(products.name(g),Some(g))));
         let mut stocked=false;
@@ -126,6 +134,7 @@ impl Reported{
     pub(crate) fn daily(&self)->i64{ratio(self.awake,self.reserve,UNIT)}
 }
 
+#[derive(Clone,Copy)]
 struct Current<'a>{row:&'a crate::body::Need,values:Reported,asleep:i64}
 impl crate::body::Course for Current<'_>{
     fn row(&self)->&crate::body::Need{self.row}
@@ -134,17 +143,25 @@ impl crate::body::Course for Current<'_>{
 }
 impl Actor{
     fn reported(&self,c:&County,listener:&Body,at:i64)->Vec<Reported>{
-        let mut rows:Vec<_>=self.body.needs.iter().enumerate().map(|(i,row)|Current{
+        let mut small=self.body.needs.first().map(|row|[Current{row,values:Reported::default(),asleep:0};8]);
+        let mut large;
+        let build=|i:usize|{let row=&self.body.needs[i];Current{
             row,asleep:row.asleep,values:Reported{severity:self.anchor.as_ref().map_or(row.severity,|(_,s)|s[i]),
                 reserve:row.reserve,awake:row.awake,felt:false}
-        }).collect();
+        }};
+        let n=self.body.needs.len();
+        let rows=if n<=8{
+            let rows=small.as_mut().map_or(&mut [][..],|rows|&mut rows[..n]);
+            for (i,row) in rows.iter_mut().enumerate(){*row=build(i);}
+            rows
+        }else{large=(0..n).map(build).collect::<Vec<_>>();large.as_mut_slice()};
         c.growth.rates(self.body.profile,at,Some(self.settled),c.scale,|i,_,reserve,rates,_|{
             rows[i].values.reserve=reserve;
             if let Some((awake,asleep))=rates{rows[i].values.awake=awake;rows[i].asleep=asleep;}
         });
         let start=self.anchor.as_ref().map_or(self.settled,|(t,_)|*t);
         let asleep=self.activity().as_ref().is_some_and(|a|matches!(a.action,crate::game::Action::Sleep));
-        crate::body::settle_needs(&mut rows,at-start,c.day,asleep);
+        crate::body::settle_needs(rows,at-start,c.day,asleep);
         listener.needs.iter().enumerate().map(|(i,n)|{
             let Some(r)=rows.get(i).filter(|r|r.row.id==n.id).or_else(||rows.iter().find(|r|r.row.id==n.id)) else{return Reported::default()};
             let mut v=r.values;
@@ -323,7 +340,7 @@ impl Game{
         for o in &b.observations{
             if o.site==b.location()||!o.goods_seen.fresh(&c.parameters,self.minute){continue;}
             for l in o.stored.iter().filter(|l|l.spendable){
-                if let Some(&g)=c.products.id.get(&l.resource){add(g,l.balance);}
+                if let Some(g)=l.good.or_else(||c.products.id.get(&l.resource).copied()){add(g,l.balance);}
             }
         }
         medium

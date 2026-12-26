@@ -158,7 +158,10 @@ impl Game {
         let chain=&c.geo.chain[a.location().0];
         // 只合并本次能看见和记得的地点。编号升序就是地名字典序，
         // 同一地点经多个地标出现时只置一次位，不反复排序整个地标表。
-        let mut bits=vec![0u64;c.geo.names.len().div_ceil(u64::BITS as usize)];
+        let mut small=[0u64;16];
+        let mut large;
+        let words=c.geo.names.len().div_ceil(u64::BITS as usize);
+        let bits=if words<=small.len(){&mut small[..words]}else{large=vec![0u64;words];large.as_mut_slice()};
         let mut include=|s:Site|bits[s.0/64]|=1u64<<(s.0%64);
         for &site in a.familiar.iter().chain(chain){include(site);}
         // 亲见或当面听来的存量也指明了取用点。原事发时刻到期后不再据此指路。
@@ -180,7 +183,7 @@ impl Game {
             }
         }
         v.known.reserve(bits.iter().map(|word|word.count_ones() as usize).sum());
-        for (i,mut word) in bits.into_iter().enumerate(){
+        for (i,mut word) in bits.iter().copied().enumerate(){
             while word!=0{
                 v.known.push(Site(i*64+word.trailing_zeros() as usize));
                 word&=word-1;

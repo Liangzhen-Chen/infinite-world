@@ -954,7 +954,10 @@ impl Game{
     pub(crate) fn available_crafts<'a>(&self,c:&'a County,id:impl Whom)->Vec<(&'a str,&'a crate::data::Recipe,i64)>{
         let id=id.whom(self.actors());
         let a=&self.actors()[id];
-        let mut skills=vec![None;c.products.skills];
+        let mut small=[None;16];
+        let mut large;
+        let skills=if c.products.skills<=small.len(){&mut small[..c.products.skills]}
+            else{large=vec![None;c.products.skills];large.as_mut_slice()};
         c.recipes.iter().zip(&c.products.recipe_skill).filter(|((_,r),_)|!r.outputs.is_empty()).filter_map(|((name,r),&k)|{
             let skill=(*skills[k].get_or_insert_with(||a.score(c,&r.skill,self.minute).1))?;
             c.parameters.craft_minutes(c.scale,r,skill,1).ok()?;
@@ -1000,7 +1003,7 @@ impl Game{
         let open=hours.1.is_some();
         let visit=open||recall.remembers_market(&c.parameters,self.minute);
         // 同一份感知只筛一次本人可见的条款。交易或签约后与报价一起重新投影。
-        let agreements:Vec<_>=self.known_agreements(id.name()).collect();
+        let agreements=self.known_agreements_for(id);
         let supply=agreements.iter().any(|r|r.issuer!=id.name()&&r.deliver.source.is_none());
         let order_active=recall.orders().iter().any(|&(g,_,t)|t.fresh(&c.parameters,self.minute)&&work::current(&c.products,&v,c.day,hours.1,g,t));
         let orders=supply||recall.job().is_some()||order_active;
@@ -1065,11 +1068,12 @@ impl Game{
         let commerce=delivery.is_some()||belief.supply_contract||
             belief.market_active||!belief.craft().is_empty()||!v.offers.is_empty()||belief.recall.job().is_some()||belief.order_active;
         // 备粮已用此刻的出发格、负重和步速算过赶集路程，只在这次感知内使用。
-        let journey=|site|{
+        let mut query=self.travel.query(c,a.location(),a.pos(),v.minute,v.speed);
+        let mut journey=|site|{
             if let Some((_,time,cell))=belief.itinerary.as_ref().filter(|p|p.0==site){
                 return Ok((*time,cell.clone()));
             }
-            c.journey_in(Some(&self.travel),a.location(),a.pos(),site,v.minute,v.speed)
+            query.journey(site)
         };
         let felt=|i:usize|{
             let n=&v.body.needs[i];
@@ -1083,9 +1087,15 @@ impl Game{
         // 多数已知地点不会成行，按常见的去处数预留。
         let mut trips=Vec::with_capacity(v.known.len().div_ceil(4));
         // 去过且还记得的地点，与已知地点同为升序。
-        let mut tried:Vec<_>=a.trials.iter().filter(|t|t.seen.fresh(&c.parameters,v.minute)).map(|t|t.site).collect();
+        let mut small=[crate::index::Site(0);16];
+        let mut large;
+        let tried=if a.trials.len()<=small.len(){
+            let mut n=0;
+            for t in a.trials.iter().filter(|t|t.seen.fresh(&c.parameters,v.minute)){small[n]=t.site;n+=1;}
+            &mut small[..n]
+        }else{large=a.trials.iter().filter(|t|t.seen.fresh(&c.parameters,v.minute)).map(|t|t.site).collect::<Vec<_>>();large.as_mut_slice()};
         tried.sort_unstable();
-        let mut tried=tried.into_iter().peekable();
+        let mut tried=tried.iter().copied().peekable();
         let job=belief.recall.job().map(|j|j.site);
         let crafts=commerce&&!belief.craft().is_empty();
         // 路上吃喝不了。以眼下的脚力，活着走不到的地方不算去处。

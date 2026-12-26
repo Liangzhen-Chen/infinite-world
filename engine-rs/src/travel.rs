@@ -27,12 +27,57 @@ impl TravelMemo{
     pub(crate) fn segment_count(&self)->usize{self.segments.borrow().iter().flatten().map(|(_,v)|v.len()).sum()}
 }
 
+pub(crate) struct RouteQuery<'a>{
+    county:&'a County,
+    segments:Option<std::cell::RefMut<'a,Vec<Vec<(Site,Vec<Segment>)>>>>,
+    distances:Option<std::cell::RefMut<'a,Distances>>,
+    from:Site,pos:&'a Cell,at:i64,speed:i64,
+    out_to_gate:Option<Result<i64,Refusal>>,
+}
+impl TravelMemo{
+    pub(crate) fn query<'a>(&'a self,county:&'a County,from:Site,pos:&'a Cell,at:i64,speed:i64)->RouteQuery<'a>{
+        RouteQuery{county,segments:Some(self.segments.borrow_mut()),distances:Some(self.distances.borrow_mut()),
+            from,pos,at,speed,out_to_gate:None}
+    }
+}
+impl RouteQuery<'_>{
+    pub(crate) fn journey(&mut self,to:Site)->Result<(i64,Cell),Refusal>{
+        let Self{county:c,from,pos,at,speed,..}=self;
+        let (from,pos,at,speed)=(*from,&**pos,*at,*speed);
+        if from==to||speed<=0{return Err(DENIED);}
+        let origin=c.geo.town[from.0].ok_or(DENIED)?;
+        let end=c.geo.town[to.0].ok_or(DENIED)?;
+        if origin==end{
+            if c.geo.chain[from.0].contains(&to){return Ok((0,pos.clone()));}
+            return c.segment_cached(self.segments.as_deref_mut(),from,pos,to,speed);
+        }
+        let road=c.distance_cached(self.distances.as_deref_mut(),origin,end,at)?;
+        let gate=c.geo.gates[end.0].as_ref().ok_or(UNKNOWN)?;
+        let (into,landing)=if end==to{(0,gate.clone())}else{
+            c.segment_cached(self.segments.as_deref_mut(),end,gate,to,speed)?
+        };
+        let outgoing=if let Some(result)=self.out_to_gate{result}else{
+            let result=c.segment_cached(self.segments.as_deref_mut(),from,pos,origin,speed).map(|r|r.0);
+            self.out_to_gate=Some(result);result
+        }?;
+        let result=(outgoing+(road+speed-1)/speed+into,landing);
+        #[cfg(test)]
+        if self.segments.is_some(){
+            let expected=c.journey(from,pos,to,at,speed)?;
+            assert_eq!(result.0,expected.0);
+            assert_eq!([result.1.w,result.1.x,result.1.y],[expected.1.w,expected.1.x,expected.1.y]);
+        }
+        Ok(result)
+    }
+}
+
 struct Segment{start:[i64;3],landing:Cell,metres_before_end:Option<i64>}
 
 #[derive(Default)]
 struct Distances{
     // 估算跨日返程时不淘汰全县今天的路网。每条起终点只保存最近两次日期的静态里程。
-    pairs:BTreeMap<(Site,Site),[Option<(i64,Result<i64,Refusal>)>;2]>,
+    pairs:Vec<[Option<(i64,Result<i64,Refusal>)>;2]>,
+    index:Vec<usize>,width:usize,
 }
 impl Ground {
     pub fn compile(c:&mut County)->Self {
@@ -226,16 +271,15 @@ impl County{
         self.places.get(name).and_then(|p|p.town.as_deref()).ok_or(DENIED)
     }
 
-    fn segment(&self,memo:Option<&TravelMemo>,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
+    fn segment_cached(&self,segments:Option<&mut Vec<Vec<(Site,Vec<Segment>)>>>,from:Site,pos:&Cell,to:Site,speed:i64)->Result<(i64,Cell),Refusal>{
         let start=[pos.w,pos.x,pos.y];
         let build=||->Result<Segment,Refusal>{
             let line=self.line(pos,self.geo.name(to))?;
             let metres_before_end=(line.squared>0).then(||(line.squared-1).isqrt() as i64);
             Ok(Segment{start,landing:line.to.clone(),metres_before_end})
         };
-        let (fresh,mut segments);
-        let s=if let Some(memo)=memo{
-            segments=memo.segments.borrow_mut();
+        let fresh;
+        let s=if let Some(segments)=segments{
             if segments.len()<=from.0{segments.resize_with(from.0+1,Vec::new);}
             let row=&mut segments[from.0];
             let k=match row.binary_search_by_key(&to,|r|r.0){
@@ -269,13 +313,24 @@ impl County{
         Ok((time,s.landing.clone()))
     }
 
+    #[cfg(test)]
     fn distance(&self,memo:Option<&TravelMemo>,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
+        self.distance_cached(memo.map(|memo|memo.distances.borrow_mut()).as_deref_mut(),start,end,at)
+    }
+    fn distance_cached(&self,cache:Option<&mut Distances>,start:Site,end:Site,at:i64)->Result<i64,Refusal>{
         let reckon=||self.road(self.geo.name(start),self.geo.name(end),at).and_then(|path|
             i64::try_from(path.last().ok_or(DENIED)?.1).map_err(|_|UNKNOWN));
-        let Some(memo)=memo else{return reckon();};
+        let Some(cache)=cache else{return reckon();};
+        if cache.index.is_empty(){
+            let mut towns:Vec<_>=self.geo.town.iter().flatten().copied().collect();
+            towns.sort_unstable();towns.dedup();
+            cache.width=towns.len();
+            cache.index=vec![usize::MAX;self.geo.names.len()];
+            for (i,site) in towns.into_iter().enumerate(){cache.index[site.0]=i;}
+            cache.pairs.resize(cache.width*cache.width,[None;2]);
+        }
         let day=at/self.day;
-        let mut cache=memo.distances.borrow_mut();
-        let pair=cache.pairs.entry((start,end)).or_default();
+        let pair=&mut cache.pairs[cache.index[start.0]*cache.width+cache.index[end.0]];
         if let Some((_,result))=pair.iter().flatten().find(|(date,_)|*date==day){return *result;}
         let result=reckon();
         pair.rotate_right(1);
@@ -289,19 +344,8 @@ impl County{
     }
     // 备忘录只省重算，有无备忘录走同一套算式。
     pub(crate) fn journey_in(&self,memo:Option<&TravelMemo>,from:Site,pos:&Cell,to:Site,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
-        if from==to||speed<=0{return Err(DENIED);}
-        let origin=self.geo.town[from.0].ok_or(DENIED)?;
-        let end=self.geo.town[to.0].ok_or(DENIED)?;
-        if origin==end{
-            if self.geo.chain[from.0].contains(&to){return Ok((0,pos.clone()));}
-            return self.segment(memo,from,pos,to,speed);
-        }
-        let road=self.distance(memo,origin,end,at)?;
-        let gate=self.geo.gates[end.0].as_ref().ok_or(UNKNOWN)?;
-        let (into,landing)=if end==to{(0,gate.clone())}else{
-            self.segment(memo,end,gate,to,speed)?
-        };
-        Ok((self.segment(memo,from,pos,origin,speed)?.0+(road+speed-1)/speed+into,landing))
+        if let Some(memo)=memo{return memo.query(self,from,pos,at,speed).journey(to);}
+        RouteQuery{county:self,segments:None,distances:None,from,pos,at,speed,out_to_gate:None}.journey(to)
     }
 
     pub fn walk(&self,from:&str,pos:&Cell,to:&str,at:i64,speed:i64)->Result<(i64,Cell),Refusal>{
@@ -484,7 +528,15 @@ mod tests{
             else if at==later&&c.journey_in(None,from,&pos,to,c.at,speed).is_ok(){shut+=1;}
         }
         // 差几米会被整分钟盖住，记得的里程要逐条对上重算。
-        let kept:Vec<_>=memo.distances.borrow().pairs.iter().flat_map(|(&pair,days)|days.iter().flatten().map(move |&(day,_)|(pair,day))).collect();
+        let kept:Vec<_>={
+            let cache=memo.distances.borrow();
+            let mut towns=vec![Site(0);cache.width];
+            for (site,&i) in cache.index.iter().enumerate(){if i!=usize::MAX{towns[i]=Site(site);}}
+            cache.pairs.iter().enumerate().flat_map(|(i,days)|{
+                let pair=(towns[i/cache.width],towns[i%cache.width]);
+                days.iter().flatten().map(move |&(day,_)|(pair,day))
+            }).collect()
+        };
         for ((start,end),day) in kept{
             let at=day*c.day;
             assert_eq!(c.distance(Some(&memo),start,end,at),c.distance(None,start,end,at),"{start:?} {end:?} {at}");

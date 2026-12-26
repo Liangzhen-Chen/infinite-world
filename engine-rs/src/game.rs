@@ -159,6 +159,8 @@ fn emptied()->Value{json!({})}
 pub struct Observation {
     #[serde(skip)]
     pub(crate) goods_rev:Option<(u64,bool)>,
+    #[serde(skip)]
+    pub(crate) merged_household:Vec<(crate::index::Good,i128)>,
     pub minute: i64,
     pub encounters: u32,
     #[serde(default,skip_serializing_if="Option::is_none")]
@@ -170,9 +172,22 @@ pub struct Observation {
     pub stored:Vec<Stored>,
     pub household:Vec<(crate::index::Good,i128)>,
 }
-#[derive(Clone,Debug,PartialEq,Serialize,serde::Deserialize)]
+#[derive(Clone,Debug,Serialize,serde::Deserialize)]
 pub struct Stored{
+    #[serde(skip)]
+    pub(crate) good:Option<crate::index::Good>,
     pub resource:String,pub purpose:String,pub balance:i128,pub spendable:bool
+}
+impl PartialEq for Stored{
+    fn eq(&self,other:&Self)->bool{
+        self.resource==other.resource&&self.purpose==other.purpose&&self.balance==other.balance&&self.spendable==other.spendable
+    }
+}
+impl Observation{
+    pub(crate) fn merge_household(&mut self){
+        self.merged_household.clone_from(&self.household);
+        crate::memory::merge(&mut self.merged_household);
+    }
 }
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Experience{
@@ -600,7 +615,10 @@ impl Game {
         for i in self.actors.ids(){
             let actor=&mut self.actors[i];
             actor.restore_names(c,self.minute)?;
-            for o in &mut actor.observations{o.goods_rev=None;}
+            for o in &mut actor.observations{
+                o.goods_rev=None;o.merge_household();
+                for l in &mut o.stored{l.good=c.products.id.get(&l.resource).copied();}
+            }
         }
         self.restore_agreements(c);
         self.index_actors(c);
