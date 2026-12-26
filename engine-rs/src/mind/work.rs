@@ -201,8 +201,12 @@ impl<'a> Belief<'a>{
 
     fn surplus_of(&self,g:Good)->i128{
         let stock=self.stock(g);
-        let spare=self.margin(g).map(|(i,p)|stock.min(self.over(i).max(0)/p)).min()
-            .unwrap_or_else(||self.goods_spare(g));
+        self.margin(g).map(|(i,p)|stock.min(self.over(i).max(0)/p)).min()
+            .unwrap_or_else(||self.goods_spare(g))
+    }
+
+    fn sale_surplus(&self,g:Good)->i128{
+        let spare=self.surplus_of(g);
         // 已在收储的货，出门卖多少与归仓留多少使用同一目标。
         // 达到目标只表示可以卖超出的部分，不能把整趟口粮又从家里取走。
         if self.order_qty(g)==0&&self.products.solid[g.0]&&self.items.at(g.0).trade&&
@@ -251,7 +255,7 @@ impl<'a> Belief<'a>{
     }
 
     pub(super) fn ready_to_sell(&self,g:Good)->i128{
-        self.hand_limit(g,self.surplus_of(g))
+        self.hand_limit(g,self.sale_surplus(g))
     }
 
     fn actionable(&self,g:Good,t:Trace)->bool{
@@ -1017,8 +1021,8 @@ impl<'a> Belief<'a>{
                 if !it.trade||it.medium{continue;}
                 let food=!it.supply[&v.body.species].is_empty();
                 if !food&&(!open||self.order_qty(g)==0){continue;}
-                let spare=self.surplus_of(g);
-                // surplus 已扣同一份家仓目标，只带真正超出的部分。
+                let spare=self.sale_surplus(g);
+                // 销售余量已扣同一份家仓目标，只带真正超出的部分。
                 if spare<=0||self.stalled(g,spare){continue;}
                 let carried=v.lots.iter().any(|(k,l)|l.good==Some(g)&&self.sale_lot(k,l));
                 if carried{

@@ -284,7 +284,7 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
     let reserve=body.needs.iter().position(|n|Some(&n.id)==body.needs[food].overflow.as_ref()).unwrap();
     assert!(body.needs[reserve].lethal.is_some());
     level(&mut c,&id,food,UNIT);
-    level(&mut c,&id,reserve,worst(&body,reserve));
+    level(&mut c,&id,reserve,body.needs[reserve].lethal.unwrap()-1);
     let mut g=open(&c,&id);
     let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
     let sink=sink.as_str();
