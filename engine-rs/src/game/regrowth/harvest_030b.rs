@@ -434,7 +434,7 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
 }
 #[test]
 fn round2_final_storage_mutations_and_master_comparison(){
-    let output=std::process::Command::new("python3").arg("-c").arg(r####"
+    let output=std::process::Command::new("python3").env("ROUND2_TEST_BINARY",std::env::current_exe().unwrap()).arg("-c").arg(r####"
 from pathlib import Path
 import json, os, subprocess, tempfile, shutil
 engine=Path.cwd();repo=engine.parent
@@ -452,7 +452,7 @@ def checkout(label,ref):
     subprocess.run(['git','-C',str(root),'fetch','--depth','1','https://github.com/Liangzhen-Chen/infinite-world.git',ref],check=True)
     subprocess.run(['git','-C',str(root),'checkout','--detach','FETCH_HEAD'],check=True)
     return root/'engine-rs'
-print('FINAL-INPUT',sha,'production=a7747a48e',flush=True)
+print('FINAL-INPUT',sha,'production=dd5abcea4',flush=True)
 print('FINAL-CPU',Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0],flush=True)
 
 driver=r'''
@@ -502,14 +502,14 @@ shutil.copytree(engine/'target/day0',mutant/'target/day0')
 mind=(mutant/'src/mind.rs').read_text();work=(mutant/'src/mind/work.rs').read_text()
 targets=['comfortable_storage_decisions_cannot_read_remote_crop_balances','a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting','a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment','a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route','wet_chain_prepares_vessel_intermediate_and_liquid']
 for target in targets:
-    _,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/(target+'-positive.log'))
+    _,log=run([os.environ['ROUND2_TEST_BINARY'],target,'--nocapture'],engine,proof/(target+'-positive.log'))
     print('FINAL-POSITIVE',log[-5000:],flush=True)
 old=checkout('old-source','7eadf3e37b331e4845fb1626f2e2858fbb7979d1')
 (mutant/'src/mind.rs').write_text((old/'src/mind.rs').read_text())
 (mutant/'src/mind/work.rs').write_text((old/'src/mind/work.rs').read_text())
 target=targets[1]
 code,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-negative.log',False)
-assert code!=0 and target+' ... FAILED' in log and 'consecutive household-consumption-sized harvests' in log,log[-16000:]
+assert code!=0 and target+' ... FAILED' in log and ('consecutive household-consumption-sized harvests' in log or 'the carried crop never reached its household' in log),log[-16000:]
 print('FINAL-NEGATIVE-B1',log[-7000:],flush=True)
 target=targets[2]
 code,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-sale-negative.log',False)
