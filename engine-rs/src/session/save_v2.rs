@@ -40,6 +40,85 @@ fn import(s:&mut Session,bytes:&str)->Value{
     s.dispatch("act",json!({"route":"save_import","body":{"slot":0,"bytes":bytes}})).unwrap()
 }
 
+#[test]
+fn import_switches_only_for_recovery_and_preserves_the_last_good_slot(){
+    let mut s=open("import-switch");
+    let original=s.encode(&s.game,0).unwrap();
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+    let later=s.encode(&s.game,0).unwrap();
+    assert!(original!=later);
+    let saved=import(&mut s,&original);
+    assert_eq!(saved["result"],"ok");
+    assert_eq!(saved["facts"],json!({"written":true,"switched":false,"backupAvailable":false}));
+    assert!(s.encode(&s.game,0).unwrap()==later);
+    assert!(s.stored(0,&s.layout.manifest).unwrap()==original);
+
+    let request=|bytes:&str|json!({"route":"save_import","body":{"slot":0,"bytes":bytes}});
+    let files=s.files(0);
+    let mut bad=s.pack(&s.game,0).unwrap();
+    bad.manifest.seed^=1;
+    let wrong=save::to_base64(&bad.bytes());
+    let mut inconsistent=s.restore(&later).unwrap();
+    inconsistent.corrupt_quantity();
+    let broken=s.encode(&inconsistent,0).unwrap();
+    for (text,code) in [(&wrong,MISMATCH),(&broken,CORRUPT)]{
+        assert_eq!(s.dispatch("recoverImport",request(text)).unwrap()["code"],code);
+        assert!(s.files(0)==files);
+        assert!(s.encode(&s.game,0).unwrap()==later);
+    }
+    let non_import=json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0}});
+    assert!(matches!(s.dispatch("recoverImport",non_import),Err((-32602,_))));
+    assert!(s.files(0)==files);
+
+    // 重建进程只有一个导入请求。接管后活动局面与主档逐字节一致。
+    assert_eq!(act(&mut s,"load")["result"],"ok");
+    let recovered=s.dispatch("recoverImport",request(&later)).unwrap();
+    assert_eq!(recovered["result"],"ok");
+    assert_eq!(recovered["facts"],json!({"written":true,"switched":true,"backupAvailable":true}));
+    assert!(s.encode(&s.game,0).unwrap()==later);
+    assert!(s.stored(0,&s.layout.manifest).unwrap()==later);
+    assert!(s.stored(0,&s.layout.prev_manifest).unwrap()==original);
+
+    s.game.panicked=true;
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["code"],FAULT);
+    let files=s.files(0);
+    assert_eq!(import(&mut s,&broken)["code"],CORRUPT);
+    assert!(s.fault.is_some() && s.files(0)==files);
+    let restored=import(&mut s,&original);
+    assert_eq!(restored["facts"],recovered["facts"]);
+    assert!(s.fault.is_none() && s.encode(&s.game,0).unwrap()==original);
+    assert!(s.stored(0,&s.layout.prev_manifest).unwrap()==later);
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+}
+
+#[test]
+fn recovery_checks_playability_and_the_reply_before_rotating_either_manifest(){
+    let mut s=open("import-preflight");
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    let original=s.encode(&s.game,0).unwrap();
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    let files=s.files(0);
+    // 真实调度中断产生的快照可以解码，但带停机记录，dispatch 无法接管。
+    let mut candidate=s.restore(&original).unwrap();
+    let id=s.data.residents.keys().find(|id|!s.controls.contains(*id)).unwrap().clone();
+    let site=candidate.actors()[&id].site().clone();
+    candidate.wake(&id,candidate.minute+1);
+    let place=s.data.places.remove(&site).unwrap();
+    candidate.step(&s.data,1);
+    s.data.places.insert(site,place);
+    assert!(candidate.halt.is_some());
+    let halted=s.encode(&candidate,0).unwrap();
+    assert!(s.restore(&halted).unwrap().halt.is_some());
+    let request=|bytes:&str|json!({"route":"save_import","body":{"slot":0,"bytes":bytes}});
+    assert_eq!(s.dispatch("recoverImport",request(&halted)).unwrap()["code"],CORRUPT);
+    assert!(s.fault.is_none() && s.files(0)==files);
+    s.d.wire["schemas"]["reply-result-v1"]["fields"]["facts"]=json!({"type":"integer"});
+    assert_eq!(s.dispatch("recoverImport",request(&original)).unwrap()["code"],FAULT);
+    assert!(s.fault.is_some() && s.files(0)==files);
+    assert_eq!(act(&mut s,"load")["result"],"ok");
+}
+
 // 每次拒读都核当前未保存的世界、槽文件和后续继续能力。
 fn assert_import_preserves_live(s:&mut Session,bytes:&str){
     let before=s.encode(&s.game,0).unwrap();
