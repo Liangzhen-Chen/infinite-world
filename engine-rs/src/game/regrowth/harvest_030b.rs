@@ -432,3 +432,120 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
         g.metrics=Default::default();
     }
 }
+
+#[test]
+fn round2_final_storage_mutations_and_master_comparison(){
+    let output=std::process::Command::new("python3").arg("-c").arg(r####"
+from pathlib import Path
+import json, os, subprocess, tempfile, shutil
+engine=Path.cwd();repo=engine.parent
+proof=engine/'target/round2-final';proof.mkdir(parents=True,exist_ok=True)
+sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
+def run(args,cwd,log,expect=True,env=None):
+    with log.open('w') as f:p=subprocess.run(args,cwd=cwd,stdout=f,stderr=subprocess.STDOUT,env=env)
+    result=log.read_text()
+    if expect and p.returncode:print(result[-18000:],flush=True)
+    if expect:assert p.returncode==0,(args,p.returncode)
+    return p.returncode,result
+def checkout(label,ref):
+    root=Path(tempfile.mkdtemp(prefix='round2-final-'+label+'-'))
+    subprocess.run(['git','init',str(root)],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run(['git','-C',str(root),'fetch','--depth','1','https://github.com/Liangzhen-Chen/infinite-world.git',ref],check=True)
+    subprocess.run(['git','-C',str(root),'checkout','--detach','FETCH_HEAD'],check=True)
+    return root/'engine-rs'
+print('FINAL-INPUT',sha,'production=e1c3388d5cb799fff29202eb2b677d9fe8ff36cf',flush=True)
+print('FINAL-CPU',Path('/proc/cpuinfo').read_text().split('model name')[1].splitlines()[0],flush=True)
+
+driver=r'''
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {connect} from './bridge.mjs';
+import {inspect} from './offline/save.mjs';
+import {c,opening} from './offline/browser.mjs';
+const root=mkdtempSync(join(tmpdir(),'round2-'));
+const rpc=connect(root);
+const ok=x=>{assert.equal(x.result,'ok',JSON.stringify(x));return x;};
+const crops=new Set(Object.entries(c.regrowth.plots).filter(([,p])=>p.crop).flatMap(([unit])=>Object.values(c.sources).flat().filter(s=>s.unit===unit).map(s=>s.product)));
+const houses=new Set(Object.values(c.residents).flatMap(r=>r.body.household));
+let autumn;
+try{
+ await rpc.call('createSession',{});
+ const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+ ok(await rpc.call('act',{route:'menu',body:{payload:'act',act:opening.act,slots:{place:0,lodge,species:0,origin:0}}}));
+ for(let day=1;day<=Number(process.env.ROUND2_DAYS??140);day++){
+  const start=performance.now();
+  ok(await rpc.call('step',{minutes:c.day}));
+  console.log('ROUND2-TIME',JSON.stringify({day,seconds:(performance.now()-start)/1000}));
+  if(![45,90,115,116,140].includes(day))continue;
+  ok(await rpc.call('act',{route:'menu',body:{payload:'act',save:'save',saveSlot:0}}));
+  const {state}=inspect(join(root,'county','slot-0'));
+  const towns={},deaths=[];
+  for(const [id,r] of Object.entries(c.residents)){
+   const a=state.actors[id],home=r.home??r.place,town=c.places[home]?.town??home;
+   const t=towns[town]??={live:0,lost:0,thirst:0};t[a.lost?'lost':'live']++;
+   if(a.lost){
+    const cause=a.body.needs.filter(n=>n.lethal!==null&&n.severity>=n.lethal).map(n=>n.status);
+    if(cause.some(x=>x.includes('thirst')))t.thirst++;
+    deaths.push({id,at:a.settled,site:a.site,cause});
+   }
+  }
+  const cropMass=[...houses].flatMap(h=>Object.values(state.ledger.goods[h]??{})).filter(l=>l.spendable&&crops.has(l.resource))
+    .reduce((s,l)=>s+Number(l.qty)*c.items[l.resource].mass,0);
+  if(day===115)autumn=cropMass;
+  console.log('ROUND2-CENSUS',JSON.stringify({day,towns,deaths,cropMass,netAutumn:autumn===undefined?null:cropMass-autumn,scale:c.scale}));
+ }
+}finally{rpc.close();}
+'''
+mutant=checkout('mutations',sha)
+shutil.copytree(engine/'target/day0',mutant/'target/day0')
+mind=(mutant/'src/mind.rs').read_text();work=(mutant/'src/mind/work.rs').read_text()
+targets=['comfortable_storage_decisions_cannot_read_remote_crop_balances','a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesting']
+for target in targets:
+    _,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/(target+'-positive.log'))
+    print('FINAL-POSITIVE',log[-5000:],flush=True)
+old=checkout('old-source','7eadf3e37b331e4845fb1626f2e2858fbb7979d1')
+(mutant/'src/mind.rs').write_text((old/'src/mind.rs').read_text())
+(mutant/'src/mind/work.rs').write_text((old/'src/mind/work.rs').read_text())
+target=targets[1]
+code,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'B1-negative.log',False)
+assert code!=0 and target+' ... FAILED' in log and 'consecutive household-consumption-sized harvests' in log,log[-16000:]
+print('FINAL-NEGATIVE-B1',log[-7000:],flush=True)
+(mutant/'src/mind.rs').write_text(mind.replace("pub(crate) struct Belief<'a>{","pub(crate) struct Belief<'a>{\n    remote_stock:crate::ledger::Reserves<'a>,").replace('Ok(Belief{cap,county:c,','Ok(Belief{cap,county:c,remote_stock:self.ledger().reserves(),'))
+(mutant/'src/mind/work.rs').write_text(work.replace('let (site,row)=&c.geo.sources[tap.0];','let (site,row)=&c.geo.sources[tap.0];\n            if self.remote_stock[&row.unit][&row.stock]<=0{continue;}'))
+target=targets[0]
+code,log=run(['cargo','test','--release','--locked',target,'--','--nocapture'],mutant,proof/'A6-negative.log',False)
+assert code!=0 and target+' ... FAILED' in log and 'remote crop balance changed a storage decision or memory' in log,log[-16000:]
+print('FINAL-NEGATIVE-A6',log[-7000:],flush=True)
+
+base=checkout('master','cbdd63f171e163daaab8850682294c54dde0518c')
+run(['cargo','build','--release','--locked'],base,proof/'master-build.log')
+run(['target/release/county','--day0','../world','target/day0'],base,proof/'master-day0.log')
+data={}
+for label,where in [('master',base),('candidate',engine)]:
+    env=os.environ.copy();env['COUNTY_METRICS']='1';env['ROUND2_DAYS']='140'
+    _,log=run(['node','--input-type=module','--eval',driver],where,proof/(label+'-140.log'),env=env)
+    lines=log.splitlines()
+    counts=[json.loads(l[7:])['counts'] for l in lines if l.startswith('COUNTY ')]
+    timing=[json.loads(l[12:]) for l in lines if l.startswith('ROUND2-TIME ')]
+    census=[json.loads(l[14:]) for l in lines if l.startswith('ROUND2-CENSUS ')]
+    assert len(counts)==len(timing)==140
+    data[label]=(counts,timing)
+    for row in census:print('FINAL-CENSUS',label,json.dumps(row),flush=True)
+keys=['walk','take_solid','stow','decisions','routes']
+for day in range(116,141):
+    print('FINAL-DAY',json.dumps({'day':day,**{label:{k:data[label][0][day-1][k] for k in keys} for label in data}}),flush=True)
+for lo,hi in [(1,30),(31,60),(61,90),(91,120),(116,140),(121,140),(122,124)]:
+    row={'from':lo,'through':hi}
+    for label,(counts,timing) in data.items():
+        row[label]={k:sum(r[k] for r in counts[lo-1:hi])/(hi-lo+1) for k in keys}
+        row[label]['seconds']=sum(r['seconds'] for r in timing[lo-1:hi])/(hi-lo+1)
+    print('FINAL-WINDOW',json.dumps(row),flush=True)
+print('FINAL-FORENSICS-DONE',sha,flush=True)
+
+"####).output().unwrap();
+    println!("{}\n{}",String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(),"final cloud evidence failed: {}",output.status);
+}
+
