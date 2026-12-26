@@ -329,7 +329,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       const text=t('offer',lot(o.give),lot(o.want));
       facts.append(node('p','',text));
       for(const [key,caption] of [['makerCannot',o.mine?'uitok_fld_own_cannot':'uitok_fld_maker_cannot'],['cannot','uitok_fld_cannot']]){
-        if(o[key])facts.append(node('p','refusal',name(caption)+'：'+refused(o[key])));
+        if(o[key])facts.append(node('p','refusal',name(caption)+' · '+refused(o[key])));
       }
       for(const a of view.menu){
         const i=a.slots.offer?.indexOf(o.id)??-1;
