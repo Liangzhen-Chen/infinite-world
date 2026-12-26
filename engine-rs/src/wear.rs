@@ -203,6 +203,7 @@ impl Game{
 
 impl Game{
     pub(crate) fn replacement(&mut self,c:&County,id:&str,name:&str,count:i128){
+        if self.actors()[id].autonomous.is_none(){return;}
         let g=c.products.id[name];
         let n=i64::try_from(count).expect("inventory quantity");
         let wants=&mut self.recall_mut(id).wants;
@@ -557,7 +558,7 @@ fn sleeping_without_a_hearth_is_never_warmer_than_a_cold_home(){
     let [bare,heated,outdoors,homeless]:[i128;4]=std::array::from_fn(|i|winter[i].0-mild[i].0);
     assert!(bare>0&&heated==0);
     assert!(outdoors>=bare&&homeless>=bare,"{outdoors} {homeless} {bare}");
-    assert_eq!((winter[0].1,winter[0].2,winter[0].3),(0,1,1));
+    assert_eq!((winter[0].1,winter[0].2,winter[0].3),(0,1,0));
     assert!(winter[1].1>0&&winter[1].2==0);
     // 屋里有柴也不替外宿的人烧，也不替他挂补柴单。
     for night in &winter[2..]{assert_eq!((night.1,night.2,night.3),(0,1,0));}
@@ -565,4 +566,51 @@ fn sleeping_without_a_hearth_is_never_warmer_than_a_cold_home(){
     c.places.get_mut(&out).unwrap().town=None;
     assert_eq!(c.climate_site(&out),Some(town.as_str()));
     assert_eq!(run(&c,Bed::Outdoors,0),winter[2]);
+}
+
+#[cfg(test)]
+#[test]
+fn only_autonomous_residents_request_replacements_after_cold_and_breakage(){
+    use crate::{day0::Day0,game::Action};
+    use std::path::Path;
+    let mut c=County::take(&mut Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap()).unwrap();
+    c.usage.home.comfort=UNIT;
+    let id=c.residents.iter().filter(|(_,r)|!r.body.household.is_empty())
+        .max_by_key(|(_,r)|r.body.capacity).unwrap().0;
+    for autonomous in [false,true]{
+        let mut g=Game::new(&c);
+        g.resident_start(&c,c.residents.keys().filter(|k|!autonomous||*k!=id).cloned().collect()).unwrap();
+        let actor=&g.actors()[id];
+        assert_eq!(actor.autonomous.is_some(),autonomous);
+        assert_eq!(actor.home.as_ref(),Some(actor.site()));
+        assert!(!g.ledger().within(&actor.body.household[0],actor.site()).any(|(_,l)|c.usage.home.fuels.contains_key(&l.resource)));
+        let orders=|g:&Game|g.actors()[id].recall.wants.iter().filter(|(k,_)|c.products.fuel[k.0]).count();
+        assert_eq!(orders(&g),0);
+        let end=g.minute+60;
+        g.begin(&c,id,Action::Sleep,end+1).unwrap();
+        g.advance(&c,end,None).unwrap();
+        // 自主居民的私人体感不向玩家广播，用同段睡眠多耗的能量核验受寒。
+        let energy=|b:&crate::body::Body|b.needs.iter().find(|n|n.id==c.usage.home.energy_need).unwrap().severity;
+        let baseline=energy(&g.actors()[id].body_at(&c,end));
+        g.interrupt(&c,id).unwrap();
+        let cold=usize::from(energy(&g.actors()[id].body)>baseline);
+        let burned=g.metrics.combustion.len();
+        if autonomous{assert_eq!((burned,cold,orders(&g)),(0,1,1));}
+        else{assert_eq!((burned,cold,orders(&g)),(0,1,0));}
+
+        let (key,l)=g.ledger().in_hand(id).find(|(_,l)|c.usage.rules.get(&l.resource).is_some_and(|r|r.days)
+            &&l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)).unwrap();
+        let good=c.products.id[&l.resource];
+        let requested=|g:&Game|g.actors()[id].recall.wants.iter().any(|(k,_)|*k==good);
+        assert!(!requested(&g));
+        let per=c.usage.rules[&l.resource].per;
+        let days=(l.wear.map_or(c.scale,|w|w.0)+per-1)/per;
+        let piece=[(id.clone(),key.clone(),1)];
+        for _ in 0..days{
+            g.minute+=c.day;
+            g.use_pieces(&c,id,vec![],&piece).unwrap();
+        }
+        assert!(g.ledger().lot(id,&piece[0].1).is_none());
+        assert_eq!(requested(&g),autonomous);
+    }
 }
