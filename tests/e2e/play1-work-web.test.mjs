@@ -1,4 +1,4 @@
-import { prepare } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
 // 做工练艺 v1 网页端到端：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock。操作全经页面卡片：开局 → 拿起存放的燕麦 → 走到设施固定配着工具的地方 → 做工 → 身上与技能变化；再做一次缺料，记录栏说明原因。
 // 地点、配方、物品一律从世界数据与 view 回复里挑，期望件数取配方行。
 import { test } from 'node:test';
@@ -59,16 +59,16 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('requestfailed', (r) => errors.push(r.url()));
   const logRows = page.locator(`[data-code="${LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block}"] li`);
+  const receipt = receiptHistory(page,logRows);
   /** 在页面卡片上选候选（按 view 里的编号）、填数、提交；返回回包。 @param {string} act @param {Record<string, string>} targets @param {Record<string, number>} [numbers] */
   const play = async (act, targets, numbers = {}) => {
     const entry = (await V()).menu.find((/** @type {any} */ m) => m.act === act);
     assert.ok(entry, `菜单应有 ${act}`);
     const confirm = await prepare(page,entry,targets,numbers);
-    const rows = await logRows.count();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await confirm.click();
     const reply = await (await replied).json();
-    await logRows.nth(rows).waitFor({state:'attached'});
+    await receipt(act,reply);
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };

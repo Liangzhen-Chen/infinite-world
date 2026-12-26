@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
+import { prepare, panel, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
 import { ROOT, testTempRoot, writeUnderTempRoot } from '../support/temp-root.mjs';
 import { act, view, menu, saveAt, loadAt, exportAt, importAt } from '../support/wire-host.mjs';
 
@@ -55,6 +56,137 @@ async function openWorld(base) {
   assert.equal((await act(base, opening.act, slots)).json.result, 'ok');
   return (await view(base)).json;
 }
+
+test('浏览器断网时保留一条可关闭的提示，恢复后只重读画面并补记提示',async t=>{
+  const h=await launch(t),start=await openWorld(h.base);
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(h.ready);
+  const wait=start.menu.find(a=>a.op==='time');
+  const confirm=await prepare(page,wait,{},{minutes:1});
+  const toast=page.locator('.toast[data-kind="offline"]:visible');
+  for(const dismiss of [false,true]){
+    await page.context().setOffline(true);
+    await confirm.click();
+    await toast.waitFor();
+    const text=await toast.locator('.notice').innerText();
+    assert.ok(text.length>0);
+    assert.ok(await toast.locator('.close').isVisible());
+    if(dismiss)await toast.locator('.close').click();
+    await page.waitForTimeout(4100);
+    assert.equal(await toast.count(),dismiss?0:1);
+    const log=page.waitForResponse(r=>r.url()===h.base+'/playtest-trace'&&r.request().postDataJSON().text.includes(' · offline · '));
+    const recovered=page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().payload==='ui');
+    await page.context().setOffline(false);
+    assert.equal((await log).status(),204);
+    assert.equal((await (await recovered).json()).stateSeq,start.stateSeq);
+    await toast.waitFor({state:'hidden'});
+    assert.ok(h.rows().some(row=>row.kind==='ui'&&row.text.includes(text)));
+    assert.deepEqual((await view(h.base)).json.now,start.now);
+  }
+});
+
+test('连续相同操作填满记事本后，最新一条仍来自本次点击',async t=>{
+  const h=await launch(t);
+  const start=await openWorld(h.base);
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(h.ready);
+  const verify=receiptHistory(page,page.locator('.messages-list li'));
+  const wait=start.menu.find(a=>a.op==='time');
+  for(let i=0;i<21;i++){
+    const control=await prepare(page,wait,{},{minutes:1});
+    const sent=page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().payload==='act');
+    await control.click();
+    const reply=await (await sent).json();
+    assert.equal(reply.advancedMinutes,1);
+    await verify(wait.act,reply);
+  }
+  assert.equal((await view(h.base)).json.now.minute,start.now.minute+21);
+});
+
+test('真实点击的即时提示、记事本与本地日志逐条一致，拒绝、过期和刷新均不重放', async t => {
+  const h = await launch(t);
+  const start = await openWorld(h.base);
+  const browser = await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL || 'chrome'});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:1366,height:650}});
+  page.setDefaultTimeout(15000);
+  const sent = [];
+  page.on('request', r => {
+    if (r.url() === h.base+'/menu' && r.postDataJSON().payload === 'act') sent.push(r.postDataJSON());
+  });
+  await page.goto(h.ready);
+  const toast = page.locator('.toast:visible');
+  const expected = [];
+  async function click(control, kind) {
+    const index = sent.length;
+    const [action, written] = await Promise.all([
+      page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().payload==='act'),
+      page.waitForResponse(r=>r.url()===h.base+'/playtest-trace'&&r.request().postDataJSON().text.includes(' · '+kind+' · ')),
+      control.click(),
+    ]);
+    assert.equal(written.status(),204);
+    await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
+    assert.equal(sent.length,index+1);
+    assert.equal(await toast.count(),1);
+    assert.equal(await toast.getAttribute('data-kind'),kind);
+    assert.equal(await toast.getAttribute('data-code'),sent[index].act);
+    const message=await toast.locator(':scope > span').innerText();
+    const count=await toast.locator(':scope > b').innerText();
+    assert.ok(message.length>0);
+    const text=written.request().postDataJSON().text;
+    assert.ok(text.includes(message)&&text.includes(count)&&text.endsWith('1366×650'),text);
+    assert.ok(h.rows().some(row=>row.kind==='ui'&&row.text===text));
+    expected.unshift({message,count});
+    return action.json();
+  }
+  const wait=start.menu.find(a=>a.op==='time');
+  const ok=await click(await prepare(page,wait,{},{minutes:1}),'ok');
+  assert.equal(ok.advancedMinutes,1);
+  assert.equal(await toast.locator('.close').isVisible(),false);
+  await toast.waitFor({state:'hidden',timeout:4000});
+  const before=(await view(h.base)).json;
+  const put=before.menu.find(a=>a.direction==='put');
+  const qty=before.self.accounts.reduce((n,a)=>n+Number(a.balance),1);
+  const confirm=await prepare(page,put,{},{qty});
+  const refused=await click(confirm,'bad');
+  assert.equal(refused.result,'rejected');
+  assert.ok(expected[0].message.includes(labels[refused.code].hint));
+  await page.locator('.order:visible .refusal').waitFor();
+  assert.equal((await click(confirm,'bad')).code,refused.code);
+  assert.equal(expected[0].message,expected[1].message);
+  assert.match(expected[0].count,/2\s*次/);
+  assert.deepEqual((await view(h.base)).json.now,before.now);
+  await toast.locator('.close').click();
+  assert.equal(await toast.count(),0);
+  const pending=await prepare(page,wait,{},{minutes:1});
+  assert.equal((await act(h.base,wait.act,{},{minutes:2})).json.result,'ok');
+  const moved=(await view(h.base)).json;
+  const stale=await click(pending,'bad');
+  assert.equal(stale.code,'E-ACT-STALE');
+  assert.equal(stale.stateSeq,moved.stateSeq);
+  assert.equal(expected[0].message,labels[JSON.parse(read(join(ROOT,'client/layout.json'))).notices.stale].label);
+  await toast.waitFor({state:'hidden',timeout:4000});
+  await panel(page,'memory');
+  await page.locator('.notebook .messages').click();
+  const rows=page.locator('.messages-list:visible li');
+  assert.equal(await rows.count(),expected.length);
+  for (const [i,{message,count}] of expected.entries()) {
+    const entry=rows.nth(i);
+    assert.ok(await entry.isVisible());
+    const text=await entry.innerText();
+    assert.ok(text.includes(message)&&text.includes(count),text);
+  }
+  await page.reload();
+  await page.locator('.world').waitFor();
+  assert.equal(await toast.count(),0);
+  assert.equal(sent.length,4);
+  assert.deepEqual((await view(h.base)).json.now,moved.now);
+  assert.equal(h.rows().filter(row=>row.kind==='ui'&&/ · (ok|bad) · /.test(row.text)).length,expected.length);
+});
 
 test('真宿主记录动作与随后的权威视图、拒因和存读档，不保存文件内容', async t => {
   const h = await launch(t);

@@ -7,6 +7,11 @@ export function surfaces({viewport,root,node,button,dock,stop}){
   let active,position,resize;
   const tiny=node('div','tiny',words.tiny);
   root.append(tiny);
+  root.addEventListener('click',event=>{
+    if(event.detail>1&&event.target.closest('[type=submit],[data-immediate],[data-storage],[data-remedy],.quick')){
+      event.preventDefault();event.stopImmediatePropagation();
+    }
+  },true);
   function place(){
     if(!active)return;
     const {box,anchor}=active;
@@ -78,40 +83,52 @@ export function surfaces({viewport,root,node,button,dock,stop}){
   return {open,close,place,pages,dismiss,current:()=>active?.key,box:()=>active?.box};
 }
 
-export function alerts({viewport,root,node,button,trace,feedback}){
-  const toast=node('aside','toast'),text=node('span',''),count=node('b','');
+export function alerts({viewport,root,node,button,trace,feedback,notice}){
+  const toast=node('aside','toast'),text=notice,count=node('b','');
   toast.setAttribute('role','status');
   const dismiss=button('×',hide,'close');
   dismiss.setAttribute('aria-label',words.dismiss);
   toast.append(text,count,dismiss);root.append(toast);
   toast.hidden=true;
-  const messages=[];
+  const messages=node('ol','sheet-list messages-list');
   let timer,last,repeat=0,failed=false,clicked='';
   root.addEventListener('click',event=>{
     const b=event.target.closest('button');
     if(b)clicked=b.getAttribute('aria-label')||b.title||b.textContent.trim();
   },true);
   function hide(){toast.hidden=true;last=null;viewport.clearTimeout(timer);}
-  function say(message,kind='ok',at,detail=false){
+  function say(message,kind='ok',at,detail=false,op,code){
     if(!message)return;
     viewport.clearTimeout(timer);
-    repeat=last===message?repeat+1:1;last=message;
+    repeat=last===message&&toast.dataset.kind===kind?repeat+1:1;last=message;
     toast.hidden=false;toast.dataset.kind=kind;
-    if(feedback){
-      if(detail)text.replaceChildren(feedback);
-      else{if(text.contains(feedback))root.append(feedback);text.textContent=message;}
-    }else text.textContent=message;
+    if(op)toast.dataset.code=op;
+    else delete toast.dataset.code;
+    if(detail)text.replaceChildren(feedback);
+    else{
+      if(feedback&&text.contains(feedback))root.append(feedback);
+      const line=node('span','',message);
+      if(code)line.dataset.code=code;
+      text.replaceChildren(line);
+    }
     count.textContent=repeat>1?' × '+repeat+' '+words.again:'';
     dismiss.hidden=kind==='ok';
-    const line=[at,kind,message+count.textContent,clicked,viewport.innerWidth+'×'+viewport.innerHeight].filter(Boolean).join(' · ');
-    messages.unshift(line);messages.length=Math.min(20,messages.length);
+    const shown=text.textContent+count.textContent;
+    const line=[at,kind,shown,clicked,viewport.innerWidth+'×'+viewport.innerHeight].filter(Boolean).join(' · ');
+    const entry=node('li','',[at,shown].filter(Boolean).join(' · '));
+    entry.title=entry.textContent;
+    if(op)entry.dataset.code=op;
+    entry.dataset.kind=kind;
+    messages.prepend(entry);
+    while(messages.childElementCount>20)messages.lastElementChild.remove();
     trace?.notice(line).then(ok=>{if(!ok){failed=true;root.dataset.logFailed='';}});
     if(kind!=='offline')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
   }
-  return {say,hide,messages,failed:()=>failed,reset(){messages.length=0;hide();},
+  return {say,hide,messages,failed:()=>failed,reset(){messages.replaceChildren();hide();},
     connected(){if(toast.dataset.kind==='offline')hide();},
     exportLog(){
-      const file=new Blob([messages.slice().reverse().join('\n')],{type:'text/plain;charset=utf-8'});
+      const lines=Array.from(messages.children,item=>item.textContent).reverse();
+      const file=new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'});
       const a=node('a','');a.href=viewport.URL.createObjectURL(file);a.download='playtest.txt';a.click();
       viewport.setTimeout(()=>viewport.URL.revokeObjectURL(a.href),1000);
     }};

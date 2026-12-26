@@ -1,3 +1,4 @@
+import {windows} from './window-matrix.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
 // PR smoke and manual evidence share real Chrome and the default host. No request interception.
 import { chromium } from 'playwright-core';
@@ -297,6 +298,17 @@ try{
     assert.ok((await page.locator('.speech').textContent()).includes(name('atlas_dayGreeting')));
     await shot('12-offer');
     const before=[cash(o.give.resource),cash(o.want.resource)];
+    if(!smoke){
+      await windows({page,shot,save,kind:'trade',run:async capture=>{
+        const buy=row('offer.accept'),choice=buy.slots.offer.indexOf(o.id);
+        const confirm=await prepare(page,buy,{offer:choice});
+        await capture();
+        await act(()=>confirm.click());
+        assert.ok(!v.offers.some(q=>q.id===o.id));
+        assert.deepEqual([cash(o.give.resource),cash(o.want.resource)],[before[0]+Number(o.give.qty),before[1]-Number(o.want.qty)]);
+      }});
+      await (await prepare(page,row('offer.accept'),{offer:o.id})).waitFor();
+    }
     await act(()=>page.locator('.choices [data-op="offer.accept"]').first().click());
     note('exchange',before,[cash(o.give.resource),cash(o.want.resource)]);
     assert.ok(!v.offers.some(q=>q.id===o.id));

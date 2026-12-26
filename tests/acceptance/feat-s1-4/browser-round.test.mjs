@@ -8,6 +8,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright-core';
+import { panel } from '../../../engine-rs/offline/point-click.mjs';
 import { cpSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,7 +121,7 @@ async function view(menuUrl) {
   return res.json();
 }
 
-const cardSel = (act) => `[data-code="${act}"]`;
+const cardSel = (act) => `form[data-code="${act}"]`;
 const blockSel = (b) => `[data-code="${b.block}"], #${b.block}`;
 /** @param {LayoutBlock[]} layout @param {string} prefix @returns {LayoutBlock} */
 const blockWithPath = (layout, prefix) => {
@@ -153,8 +154,10 @@ async function fire(target, posts, menuUrl) {
 /** @param {import("playwright-core").Locator} blk @param {string|number} slot */
 async function pickSlot(blk, slot) {
   const idx = await blk.evaluate((el, s) => [...el.querySelectorAll('option')].findIndex((o) => o.getAttribute('data-value') === s || o.value === s), String(slot));
-  if (idx >= 0) { await blk.locator('select').first().selectOption({ index: idx }); return; }
-  await blk.locator(`[data-value="${slot}"]`).first().click();
+  assert.ok(idx>=0);
+  const choice=blk.locator(`[data-save-slot="${idx}"]`);
+  await choice.click();
+  assert.equal(await choice.getAttribute('aria-pressed'),'true');
 }
 
 // 一局：开局（每个槽都选） → 看此刻/我在哪/身上 → 等待 → 存档 → 再等待 → 读档。
@@ -199,9 +202,12 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     for (const slot of slotNames) {
       const sel = card.locator(`select[data-code="${slot}"]`);
       assert.equal(await sel.locator('option').count(), openAct.slots[slot].length, `槽 ${slot} 的选项数应等于回复里的候选数`);
-      await sel.selectOption({ index: 0 });
+      const pick=card.locator(`[data-pick="${slot}"]`);
+      await pick.click();
+      await card.locator('[data-choice="0"]').click();
+      assert.equal(await pick.getAttribute('data-index'),'0');
     }
-    const opened = await fire(card.locator('button').last(), posts, menuUrl);
+    const opened = await fire(card.locator('button[type=submit]'), posts, menuUrl);
     assert.equal(opened.body.act, openAct.act, '上行的动作代号应为所点卡片的代号');
     for (const slot of slotNames) assert.equal(opened.body.slots[slot], 0, `槽 ${slot} 应上行候选序号 0`);
     assert.equal(opened.reply.result, 'ok', `开局动作应成功：${JSON.stringify(opened.reply).slice(0, 300)}`);
@@ -250,6 +256,11 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     const waitAct = v.menu.find((e) => e.op === 'time' && Object.keys(e.numbers ?? {}).length > 0);
     assert.ok(waitAct, '开局后应出现带数字框的动作');
     const wcard = page.locator(cardSel(waitAct.act)).first();
+    const openWait=async()=>{
+      await panel(page,'time');
+      await page.locator(`[data-command="${waitAct.actionId}"]`).click();
+    };
+    await openWait();
     await wcard.waitFor();
     const [numName] = Object.keys(waitAct.numbers);
     const { min, max } = waitAct.numbers[numName];
@@ -257,8 +268,9 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     assert.equal(await input.getAttribute('min'), String(min), '数字框的 min 应取自回复');
     assert.equal(await input.getAttribute('max'), String(max), '数字框的 max 应取自回复');
     const waitBy = async (n) => {
+      if(!await wcard.isVisible())await openWait();
       await input.fill(String(n));
-      const r = await fire(wcard.locator('button').last(), posts, menuUrl);
+      const r = await fire(wcard.locator('button[type=submit]'), posts, menuUrl);
       assert.equal(r.body.numbers[numName], n, '上行的数值应为所填');
       assert.equal(r.reply.result, 'ok', `等待应成功：${JSON.stringify(r.reply).slice(0, 300)}`);
     };
@@ -282,6 +294,7 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     const saveDef = layout.find((b) => b.kind === 'save');
     assert.ok(saveDef, 'layout.json 应有 kind=save 的存档块');
     const saveB = page.locator(blockSel(saveDef)).first();
+    await panel(page,'save');
     const hostRules = JSON.parse(readFileSync(join(REPO, 'world/rules/tables/host.json'), 'utf8'));
     const count = hostRules.rows.find(r => r.key === 'saveSlotCount').value;
     assert.deepEqual(await saveB.locator('select option').evaluateAll(options => options.map(o => o.getAttribute('value'))),
@@ -298,8 +311,10 @@ async function playRound(browser, ready, { layout, removedUrls = null }) {
     const afterWait = (await view(menuUrl)).now;
     assert.ok(afterWait.minute > savedNow.minute, '再等之后绝对分钟应前进');
 
+    await panel(page,'save');
     await pickSlot(saveB, 1);
-    const loaded = await fire(saveB.locator(`[data-code="${saveDef.buttons.load}"]`).first(), posts, menuUrl);
+    await saveB.locator(`[data-code="${saveDef.buttons.load}"]`).first().click();
+    const loaded = await fire(page.locator('[data-confirm="load"]'), posts, menuUrl);
     assert.equal(loaded.body.save, 'load');
     assert.equal(Number(loaded.body.saveSlot), 1);
     assert.equal(loaded.reply.result, 'ok', `读档应成功：${JSON.stringify(loaded.reply).slice(0, 300)}`);

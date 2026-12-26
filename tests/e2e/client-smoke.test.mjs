@@ -1,4 +1,4 @@
-import { panel, saveControl } from '../../engine-rs/offline/point-click.mjs';
+import { panel, saveControl, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
 // 浏览器菜单前端冒烟（S1-4 写码方单测；草案 §5 第 1、2 条；主会话裁定 Q5 甲、Q10 甲）。
 // 子进程起 npm start 同一入口 tools/host/serve.mjs（PORT=0、IF_SAVE_ROOT 指临时目录），读 stdout 的 ready 行；playwright-core 以系统浏览器
 // channel 启动（默认 chrome，环境变量 IF_BROWSER_CHANNEL 覆盖），不下载浏览器；没有浏览器即红，不 skip。
@@ -57,10 +57,12 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
   };
   const minuteOfDay = async () => Number(await page.locator('[data-code="uitok_fld_minute_of_day"] [data-value]').getAttribute('data-value'));
   // 一次操作完成 = 记录栏多一行且页面不再处于等待（回复记下后还会重发 view 重画，body 的 data-state 在请求途中是 waiting）。
+  let receipt;
   const act = async (/** @type {() => Promise<void>} */ click) => {
-    const before = await page.locator('[data-code="uitok_blk_log"] li').count();
+    const pending=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().payload==='act');
     await click();
-    await page.locator('[data-code="uitok_blk_log"] li').nth(before).waitFor({state:'attached'});
+    const response=await pending,body=response.request().postDataJSON();
+    await receipt(body.save?'save_op.'+body.save:body.act,await response.json());
     await page.waitForFunction(() => document.body.dataset.state === '');
   };
   const submitCard = (/** @type {any} */ card) => act(() => card.locator('button[type="submit"]').click());
@@ -69,6 +71,7 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
     host = await startServe(root);
     browser = await chromium.launch({ channel: process.env.IF_BROWSER_CHANNEL ?? 'chrome', headless: true });
     page = await browser.newPage();
+    receipt=receiptHistory(page,page.locator('[data-code="uitok_blk_log"] li'));
     page.on('console', (/** @type {any} */ m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
     page.on('pageerror', (/** @type {any} */ e) => errors.push(`pageerror: ${e.message}`));
     page.on('requestfailed', (/** @type {any} */ r) => errors.push(`requestfailed: ${r.url()}`));
@@ -104,6 +107,8 @@ test('浏览器菜单前端：开局 → 选来历 → 等待 → 存档 → 再
   });
 
   await step(5, '再等 30 分钟后读档槽 1，此刻回到 30', async () => {
+    await panel(page,'time');
+    await page.locator('.drawer [data-command="act_wait"]').click();
     const card = page.locator('[data-code="uitok_blk_menu"] form[data-action="act_wait"]');
     await card.locator('input[type="number"]').fill('30');
     await submitCard(card);

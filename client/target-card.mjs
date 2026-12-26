@@ -31,14 +31,17 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
     if(!form)return;
     const box=form.parentElement;
     surfaces.open(box,'edit',null,()=>{editing=null;});
-    editing={action:a.actionId,slots,seq:getView().stateSeq,
-      targets:Object.fromEntries(Object.entries(slots).map(([k,i])=>[k,a.slots[k][i]]))};
+    editing={action:a.actionId,slots,seq:getView().stateSeq};
     form.querySelector('.picker')?.remove();
     form.querySelector('.close')?.remove();
     form.querySelector('.refusal')?.remove();
     form.classList.remove('choosing');
     if(!a.resumable&&getView().self)form.prepend(surfaces.dismiss());
     if(error)form.append(node('p','refusal',error));
+    const heading=form.querySelector('h3');
+    const subject=Object.keys(slots).map(k=>labelFor(form,k).selectedOptions[0].textContent);
+    heading.textContent=[name(a.act),...subject].join(' · ');
+    heading.title=heading.textContent;
     const show=()=>{
       for(const input of form.querySelectorAll('select')){
         const slot=input.dataset.code;
@@ -46,7 +49,8 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
         input.hidden=true;
         const search=label.querySelector('input[type=search]');
         if(search)search.hidden=true;
-        const pick=label.querySelector('button')??button('',()=>choose(input),'pick');
+        const pick=label.querySelector('button')??button('',null,'pick');
+        pick.onclick=()=>choose(input);
         pick.dataset.pick=slot;
         pick.dataset.index=input.value;
         pick.textContent=input.selectedOptions[0]?.textContent||words.choose;
@@ -108,15 +112,8 @@ export function actionCards({main,node,button,surfaces,viewport,name,trace,getVi
     // No numeric slot or target reference survives a different snapshot.
     if(!a)return surfaces.close();
     if(editing.seq===view.stateSeq||!Object.keys(editing.slots).length)return edit(a,editing.slots,error);
-    if(error){
-      const fresh={};
-      for(const [key,value] of Object.entries(editing.targets)){
-        const values=a.slots[key]??[];
-        if(values.filter(x=>x===value).length!==1)return surfaces.close();
-        fresh[key]=values.indexOf(value);
-      }
-      return edit(a,fresh,error);
-    }
+    // A resource name can outlive its owner or lot. Never substitute a
+    // same-named item from the new menu for the rejected selection.
     surfaces.close();
   }
   function quick(a){

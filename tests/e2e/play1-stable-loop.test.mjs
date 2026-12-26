@@ -1,4 +1,4 @@
-import { prepare, panel } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, panel, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
 // PLAY1 稳定线（李白 12-02 全甲）端到端：真宿主（express + init，零 mock）只走线上新协议（actionId + targets + stateSeq），
 // 跑一局基础生存循环：选来历 → 看状态 → 等待 → 取水 → 喝 → 走开 → 吃家里存放的东西被拒（带事实）→ 走回 → 吃 → 休息 → 过期画面被拒 → 存读档复演 saveDigest 一致。
 // 另一条用真浏览器看极简操作台：快捷按钮由 layout 的菜单组驱动、按 actionId 提交；画面过期时亮提示、世界不变，再点即成。
@@ -224,13 +224,13 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   const quickDef = LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'quick');
   const quick = page.locator(`[data-code="${quickDef.block}"] button`);
   const logRows = page.locator(`[data-code="${LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block}"] li`);
+  const receipt = receiptHistory(page,logRows);
   const press = async (/** @type {string} */ actionId) => {
-    const n = await logRows.count();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await panel(page,'time');
     await page.locator(`[data-code="${quickDef.block}"] button[data-action="${actionId}"]`).click();
     const res = await replied;
-    await logRows.nth(n).waitFor({state:'attached'});
+    await receipt(actionId,await res.json());
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return { body: res.request().postDataJSON(), reply: await res.json() };
   };
@@ -240,7 +240,9 @@ test('PLAY1 操作台：快捷按钮由菜单组驱动、按 actionId 提交；�
   let v = await V();
   // 开局：建档组不在快捷组里，快捷栏为空。
   assert.equal(await quick.count(), v.menu.filter((/** @type {any} */ m) => quickDef.groups.includes(m.group)).length);
+  const opening=page.waitForResponse(r=>r.url()===menuUrl&&r.request().postDataJSON().payload==='act');
   await page.locator('form').first().locator('button[type="submit"]').click();
+  await receipt(v.menu[0].act,await (await opening).json());
   await page.locator('[data-module="time"]').waitFor();await panel(page,'time');
   await quick.first().waitFor();
 

@@ -1,3 +1,4 @@
+import {panels,windows} from './window-matrix.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
 // 云端首次上手验收：真实宿主与 Chrome，所有改变世界的操作都由页面控件提交。
 import assert from 'node:assert/strict';
@@ -127,6 +128,29 @@ try{
   assert.equal(denied.result,'rejected');
   check('birth-visibility',{publicBuildings:v.spatial.settlement.buildings.length,foreignPrivateRefused:denied.code,sceneKeys:Object.keys(v.scene)});
 
+  const born=identity(),beforeActions=report.actions.length;
+  await panels({page,shot,row});
+  assert.equal(report.actions.length,beforeActions);
+  assert.deepEqual(identity(),born);
+  check('panel-cycles-cancel-and-resize');
+  await save('save',1);
+  const put=row('stow','put'),goods=put.slots.goods.findIndex(id=>!c.items[id].medium);
+  assert.ok(goods>=0);
+  const resource=put.slots.goods[goods],initialBalance=balance(resource);
+  await play(put,{goods},{qty:1});
+  assert.equal(balance(resource),initialBalance-1);
+  await windows({page,shot,save,kind:'pick',run:async capture=>{
+    const pick=row('stow','pick');
+    const binding=pick.bindings.find(({target,slots})=>pick.slots.goods[slots.goods]===resource&&v.scene.goods[target.key].mine);
+    assert.ok(binding);
+    const confirm=await prepare(page,pick,binding.slots,{qty:1});
+    await capture();
+    await act(()=>confirm.click());
+    assert.equal(balance(resource),initialBalance);
+  }});
+  await save('load',1);
+  assert.deepEqual(identity(),born);
+  check('window-pick-and-save');
   await desktopBounds(page);await panel(page,"pack");
   const grip=await page.locator('.split').boundingBox(),oldRail=await page.locator('.rail').boundingBox();
   await page.mouse.move(grip.x+3,grip.y+80);await page.mouse.down();
@@ -309,6 +333,12 @@ try{
   const lost=response('menu','act');await (await prepare(page,row('time'))).click();
   const failed=await lost;assert.equal(failed.code,'E-ENGINE-LOST');
   await page.locator('.recovery[open]').waitFor();await shot('18-disconnected');
+  const recovery=page.locator('.recovery[open]');
+  for(const code of [layout.recovery.restart,saveBlock.buttons.load])await recovery.locator('[data-code="'+code+'"]').waitFor();
+  const logDownload=page.waitForEvent('download');
+  await recovery.locator('.export-log').click();
+  const path=await (await logDownload).path();
+  assert.ok(readFileSync(path,'utf8').includes(await recovery.locator('p').innerText()));
   await act(()=>page.locator('.recovery button[data-code="'+saveBlock.buttons.load+'"]').click());
   assert.deepEqual(identity(),saved);await shot('19-recovered');check('real-engine-disconnect-and-restore');
 

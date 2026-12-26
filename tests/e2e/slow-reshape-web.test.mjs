@@ -63,7 +63,7 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   };
 
   await page.goto(ready);
-  await page.waitForSelector('body.visual');
+  await page.locator('form[data-action]').first().waitFor();
   assert.equal((await click('act_choose_origin')).result, 'ok');
   let view = await V();
   assert.ok(view.self, JSON.stringify(view).slice(0, 600));
@@ -139,7 +139,9 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   const woke = await audit(2);
   assert.equal(Object.keys(woke.reshape ?? {}).length, 0, '重塑走完，聚拢记录已清');
   await page.reload();
-  await page.waitForSelector('body.visual');
+  await page.locator('[data-module="time"]').click();
+  await page.locator('.drawer [data-command="act_wait"]').click();
+  await page.locator('form[data-action="act_wait"]').waitFor();
   assert.equal(await rows.count(), 0);
   assert.equal(view.self.subject, avatar);
   assert.equal((await click('act_wait')).result, 'ok');

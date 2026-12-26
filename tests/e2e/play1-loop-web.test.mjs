@@ -1,4 +1,4 @@
-import { prepare } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
 // 首片五类动作网页闭环端到端（李白 12-02）：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock、不改任何数值。操作全经页面卡片：
 // 开局 → 等 → 睡到不困、再点给拒因 → 吃喝 → 走到居民家门口挂单、撤单、再挂单收面粉，居民自己去舂了回来卖给化身 → 走到灶房自己做工长技能。
 // 地点、配方、物品从世界数据与 view 回复里挑。
@@ -61,17 +61,17 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('requestfailed', (r) => errors.push(r.url()));
   const logRows = page.locator(`[data-code="${LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block}"] li`);
+  const receipt = receiptHistory(page,logRows);
   const entryOf = async (/** @type {string} */ act) => (await V()).menu.find((/** @type {any} */ m) => m.act === act);
   /** 在页面卡片上选候选（按 view 里的编号）、填数、提交；返回回包。 @param {string} act @param {Record<string, string>} [targets] @param {Record<string, number>} [numbers] */
   const play = async (act, targets = {}, numbers = {}) => {
     const entry = await entryOf(act);
     assert.ok(entry, `菜单应有 ${act}`);
     const confirm = await prepare(page,entry,targets,numbers);
-    const rows = await logRows.count();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await confirm.click();
     const reply = await (await replied).json();
-    await logRows.nth(rows).waitFor({state:'attached'});
+    await receipt(act,reply);
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };

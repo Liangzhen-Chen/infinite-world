@@ -17,6 +17,46 @@ export async function panel(page,key){
   if(await button.getAttribute('aria-pressed')!=='true')await button.click();
 }
 
+// Start on a fresh page. Each observation first checks the live toast,
+// then visits the notebook and remembers the actual newest DOM node.
+export function receiptHistory(page,rows){
+  let previous,history=[];
+  return async (op,result)=>{
+    assert.ok(op);
+    const toast=page.locator('.toast:visible');
+    await toast.waitFor();
+    assert.equal(await toast.count(),1);
+    assert.equal(await toast.getAttribute('data-code'),op);
+    const kind=result.result==='ok'&&!result.stoppedByWatch?'ok':'bad';
+    assert.equal(await toast.getAttribute('data-kind'),kind);
+    const notice=toast.locator('.notice');
+    await notice.waitFor();
+    const text=(await notice.innerText()).trim();
+    assert.ok(text,op);
+    const count=(await toast.locator(':scope > b').innerText()).trim();
+    assert.equal(await toast.locator('.close').isVisible(),kind==='bad');
+    await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
+    await panel(page,'memory');
+    await page.locator('.notebook .messages').click();
+    const first=rows.first();
+    await first.waitFor();
+    assert.equal(await rows.count(),Math.min(20,history.length+1));
+    assert.equal(await first.getAttribute('data-code'),op);
+    assert.equal(await first.getAttribute('data-kind'),kind);
+    const fresh=(await first.innerText()).trim();
+    assert.ok(fresh.endsWith([text,count].filter(Boolean).join(' ')),JSON.stringify({op,text,count,fresh}));
+    if(previous){
+      assert.equal(await first.evaluate((row,old)=>row===old,previous),false);
+      assert.equal(await rows.nth(1).evaluate((row,old)=>row===old,previous),true);
+      await previous.dispose();
+    }
+    previous=await first.elementHandle();
+    history=[fresh,...history].slice(0,20);
+    assert.deepEqual(await rows.allTextContents(),history);
+    await page.keyboard.press('Escape');
+  };
+}
+
 export async function saveControl(page,op,slot=0){
   await panel(page,'save');
   await page.locator('[data-save-slot="'+slot+'"]').click();
@@ -61,7 +101,7 @@ export async function prepare(page,a,choices={},numbers={}){
     else if(kind==='self')await page.locator('.pin.self').click();
     else await page.locator('.inspect').click();
     if(!['place','time','self'].includes(kind)){
-      const hit=page.locator('[data-target="'+kind+'"][data-key="'+key+'"]:visible');
+      const hit=page.locator((kind==='carried'?'.kit ':'.choices ')+'[data-target="'+kind+'"][data-key="'+key+'"]:visible');
       await (await reveal(page,hit)).click();
     }
     const slotSelector=Object.entries(link.slots).map(([k,i])=>'[data-bind-'+k+'="'+i+'"]').join('');

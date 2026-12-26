@@ -52,6 +52,7 @@ export async function mount(caps) {
   const logBlock = layout.blocks.find((/** @type {any} */ b) => b.kind === 'log');
   /** @type {number | undefined} 上次 view 回复的世界状态序号；动作上行带它，服务端据此拒过期画面上的点选 */
   let stateSeq;
+  /** @type {ReturnType<typeof import('./desktop.mjs').desktop> | undefined} */
   let stage;
   let displayView;
   /** @type {typeof import('./chronicle.mjs')} */
@@ -173,7 +174,7 @@ export async function mount(caps) {
 
   /** 页头提示（R29-7.8 四条之一，或清空）。 @param {string | null} key */
   const setNotice = (key) => {
-    notice.replaceChildren(...(key === null ? [] : [named('span', layout.notices[key])]));
+    if(!stage)notice.replaceChildren(...(key === null ? [] : [named('span', layout.notices[key])]));
     root.dataset.state = key ?? '';
     stage?.notify(key,notice.textContent);
   };
@@ -306,9 +307,8 @@ export async function mount(caps) {
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
     feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
     feedback.replaceChildren(...outcome({ op, ...reply }));
-    stage?.receipt(op,reply);
-    // 只保留本页操作的文字回执，不持有事件批次或历史回复。
-    if (logBlock) {
+    if (stage) stage.receipt(op,reply);
+    else if (logBlock) {
       const panel = bodies[logBlock.block];
       const list = panel.firstElementChild ?? el('ul');
       const li = el('li', { code: op });
@@ -723,7 +723,10 @@ export async function mount(caps) {
       const panel = bodies[block.block];
       const valid = Number.isSafeInteger(view.saveSlotCount) && view.saveSlotCount > 0;
       // 槽配置错误不占用请求状态，其他菜单动作仍可正常结束。
-      if (!valid) notice.replaceChildren(named('span', layout.notices.slots));
+      if (!valid) {
+        if(stage)stage.notify('slots',labels.labelOf(layout.notices.slots).text);
+        else notice.replaceChildren(named('span', layout.notices.slots));
+      }
       if (valid && panel.dataset.count === String(view.saveSlotCount)) return;
       panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });
@@ -786,6 +789,7 @@ export async function mount(caps) {
       const b = block.buttons;
       showRecovery = (code) => {
         looping.clear();
+        label.hidden=false;
         const message = named('p', code, HINT);
         const restart = button(layout.recovery.restart, async () => {
           await exclusive(() => refresh(true));
@@ -842,6 +846,7 @@ export async function mount(caps) {
     // 纯菜单宿主只提供动作表。世界视图和故障恢复页才需要时钟及其语言包。
     if (!chronicle && (view.visual || view.now || view.result !== RESULT_OK)) await loadDisplay();
     travellingTo = view.spatial?.county?.travel?.to;
+    if (dom.viewport && !stage && (view.visual || view.result !== RESULT_OK)) mountDesktop();
     for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
@@ -863,7 +868,11 @@ export async function mount(caps) {
     }
     displayView = view;
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
-    if (dom.viewport && view.visual && !stage) {
+    stage?.update(view);
+    return view;
+  };
+
+  function mountDesktop() {
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,show:()=>exclusive(refresh),
         saveInfo:async()=>{
           const raw=await net.post(layout.routes.menu,{payload:'ui',command:'view',panel:'save'});
@@ -887,10 +896,7 @@ export async function mount(caps) {
         }
       });
       for(const mod of caps.modules??[])stage.register(mod.key,mod.open,mod.render);
-    }
-    stage?.update(view);
-    return view;
-  };
+  }
 
   await exclusive(refresh);
 }

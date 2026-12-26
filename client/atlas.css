@@ -2,7 +2,8 @@
    clicks, except for the dock and the dismiss control on a notice. */
 .visual{--u:1;--pad:calc(12px * var(--u));--bottom:calc(78px * var(--u));--pine:#17302f;--gold:#dfbe81;--ivory:#f6edda;--wine:#8f3925;--ink:#382d20;--paper:#fbf0d9;--accent:#794123;--muted:#766448;height:100dvh;overflow:hidden;background:radial-gradient(ellipse at top,#506553,#112a29);color:var(--ink);font:calc(16px * var(--u))/1.45 "IF Body",serif;font-variant-numeric:tabular-nums}
 .visual *{box-sizing:border-box}
-.visual [hidden],.visual dialog:not([open]),.visual .block:not(.reading,.shortcuts,#uitok_blk_menu),.visual header,.visual .notice,.visual .hint,.visual .journal,.visual .trace-missing{display:none!important}
+.visual [hidden],.visual dialog:not([open]),.visual .block:not(.reading,.shortcuts,#uitok_blk_menu),.visual header,.visual .hint,.visual .trace-missing{display:none!important}
+.visual .toast .notice{color:inherit;margin:0}
 .visual[data-log-failed] .trace-missing{display:block!important;color:var(--wine)}
 .visual main,.visual .col,.visual #uitok_blk_menu,.visual #uitok_blk_menu>.body{display:contents}
 .visual #uitok_blk_menu>h2{display:none}
@@ -17,9 +18,14 @@
 .pins{pointer-events:none}
 .visual .pin{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;max-width:16em;padding:2px .5em;background:#263832ed;color:#ffefc3;border:1px solid #ceaf74;box-shadow:0 2px 4px #311b1844;font:calc(15px * var(--u))/1.3 "IF Title",serif}
 .pin:hover{z-index:5}
+.site-items{position:absolute;top:calc(50% + 60px * var(--u));left:50%;display:flex;transform:translateX(-50%);gap:4px;max-width:58vw}
+.visual .site-items button{pointer-events:auto;background:#354b3fee;color:var(--ivory);max-width:11em}
+.visual .site-items button:hover{background:#915032}
+.visual .pin.self,.visual .pin.inspect{max-width:calc(60px * var(--u))}
+
 .visual .pin.seller{background:#873b22}
-.visual .pin.self,.visual .pin.inspect{top:calc(50% + 30px);left:calc(50% - 35px);background:#1b4a48}
-.visual .pin.inspect{left:calc(50% + 32px)}
+.visual .pin.self,.visual .pin.inspect{top:calc(50% + 30px * var(--u));left:calc(50% - 35px * var(--u));background:#1b4a48}
+.visual .pin.inspect{left:calc(50% + 32px * var(--u))}
 .visual .pin.town,.visual .pin.district{background:#fff2d2;color:#59331f}
 .visual .pin.plot{font-size:0;background:#71482eb0;width:12px;min-height:12px;padding:0}
 .visual .pin.plot:hover,.visual .pin.plot:focus-visible{width:auto;min-height:36px;font-size:15px;padding:4px 9px}
@@ -57,6 +63,8 @@
 .operation-guide p{margin:2px}
 .guide-body b{display:none}
 .sheet-list{flex:1;min-height:0;overflow:hidden}
+.messages-list{margin:0;padding:0;list-style:none}
+.visual .messages-list li{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:calc(49px * var(--u))}
 .visual .sheet-list>*{display:flex;align-items:center;gap:.35em;margin:0;width:100%;height:calc(49px * var(--u));border-bottom:1px solid #cbb993}
 .visual .sheet-list>button,.visual .sheet-list>p{display:block;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .visual .sheet-list>button{height:calc(46px * var(--u));margin-bottom:calc(4px * var(--u))}
@@ -73,7 +81,7 @@
 .facts p{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .visual .order[open],.visual .unload[open],.journey{inset:0 0 var(--bottom);margin:auto;height:fit-content;width:min(calc(500px * var(--u)),90vw)}
 .visual .order[open]{padding:0}
-.visual .order .card{display:grid;grid-template-columns:1fr 1fr;gap:.5em;padding:1em;margin:0;border:0;background:none;min-height:0}
+.visual .order .card{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5em;padding:1em;margin:0;border:0;background:none;min-height:0}
 .order .card h3,.order .card p,.order .card button[type=submit],.order .card label:has(select),.picker{grid-column:1/-1}
 .visual .order .card label{display:flex;gap:.4em;align-items:center;margin:0;min-width:0}
 .visual .order label:has(.pick:disabled){display:none}
@@ -95,6 +103,12 @@
 .visual .reading .body>*:not(button){width:100%}
 .save-list{flex-direction:column}
 .visual .reading button[data-storage]{flex:1}
+.visual #uitok_blk_save{gap:.35em}
+.visual #uitok_blk_save .save-list{order:1;padding-right:2.5em}
+.visual #uitok_blk_save .body{order:2;flex-shrink:0}
+.visual #uitok_blk_save .trace-mark,.visual #uitok_blk_save .trace-missing{order:3}
+.visual #uitok_blk_save h2{order:0}
+.visual .reading>.body label[hidden]{display:none!important}
 .visual .bookmark,.visual .bookmarks button{padding:.2em .35em}
 .bookmarks{padding-right:2.4em}
 .pages h2,.pages h3,.pages h4{margin:.4em 0;white-space:normal}

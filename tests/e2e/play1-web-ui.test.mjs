@@ -1,4 +1,4 @@
-import { prepare } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
 // PLAY-1 网页端：真宿主子进程加真浏览器（零 mock），走开局、打水、被拒、放下、等待。
 // 动作按 view 回复的结构挑选，不写死动作代号；期望值由同一时刻的 view 回复与语言包推出。
 // 判定：此刻块的环境读数与 view 一致；被拒时反馈区显示该错误码在语言包里的 hint；被拒后填写仍在；没有显示名的持有按种类计数；
@@ -53,14 +53,15 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const feedback = page.locator('.feedback');
   const logBlock = LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block;
   const rows = page.locator(`[data-code="${logBlock}"] li`);
+  const receipt = receiptHistory(page,rows);
   const noCodes = async (/** @type {string} */ when) => assert.deepEqual((await page.locator('body').textContent() ?? '').match(CODE) ?? [], [], `${when}页面文字里不应有代号`);
   const formOf = (/** @type {string} */ act) => page.locator(`form[data-code="${act}"]`);
   const submit = async (/** @type {string} */ act) => {
-    const before = await rows.count();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await formOf(act).locator('button[type="submit"]').click();
     const reply = await (await replied).json();
-    await rows.nth(before).waitFor({state:'attached'});
+    if(reply.result==='rejected')await page.locator('.order:visible .refusal').waitFor();
+    await receipt(act,reply);
     await page.waitForFunction(() => document.body.dataset.state === '');
     return reply;
   };
@@ -135,6 +136,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   assert.equal(refused.result, 'rejected', JSON.stringify(refused));
   assert.equal(await feedback.getAttribute('data-result'), 'rejected');
   assert.equal(await feedback.locator(`[data-code="${refused.code}"]`).textContent(), LABELS[refused.code].hint);
+  await prepare(page,goods);
   assert.equal(await formOf(goods.act).locator('input').inputValue(), String(tooMany), '被拒后数值应保留，方便改了再试');
   assert.deepEqual((await view()).now, v.now, '被拒后此刻不变');
 

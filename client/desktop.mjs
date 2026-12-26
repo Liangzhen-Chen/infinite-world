@@ -1,7 +1,7 @@
 import {surfaces,alerts as makeAlerts} from './surfaces.mjs';
 import {actionCards} from './target-card.mjs';
 import { paintMap } from './landscape.mjs';
-import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
+import { assertDay, formatGameTime, formatGameDuration, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -35,10 +35,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const dock=node('nav','dock'),stage=node('div','desktop'),field=node('div','field');
   const bar=node('div','vitals'),sidebar=node('aside','rail sheet'),grip=node('div','split');
   const bag=section('pack','pack'),list=node('div','kit sheet-list'),pager=node('nav','pager');
-  const journal=section('journal','journal'),entries=node('ol','entries');
   const stowAll=button(t('stowAll'),()=>unload(),'use');
   bag.querySelector('h2').append(stowAll);
-  bag.append(list,pager);journal.append(entries);sidebar.append(grip,bag);
+  bag.append(list,pager);sidebar.append(grip,bag);
   const canvas=node('canvas','world'),pins=node('div','pins'),tabs=node('div','levels');
   const corner=button('',()=>switchTo('settlement'),'compass'),mini=node('canvas','mini');
   const title=node('b','map-title'),hint=node('div','hint'),nearby=node('div','nearby');
@@ -55,12 +54,12 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const panel=code=>root.querySelector('#uitok_blk_'+code);
   const stop=()=>{held.clear();destination=null;running=false;};
   const layers=surfaces({viewport,root,node,button,dock,stop});
-  const alerts=makeAlerts({viewport,root,node,button,trace,feedback});
+  const alerts=makeAlerts({viewport,root,node,button,trace,feedback,notice});
   const clock=()=>view?.now&&formatGameTime(view.now);
   const say=(text,kind)=>alerts.say(text,kind,clock());
   const cards=actionCards({main,node,button,surfaces:layers,viewport,name,trace,getView:()=>view});
   const batches=node('dialog','unload');
-  const notebook=node('dialog','notebook sheet'),pages=node('div','pages'),nav=node('nav','bookmarks');
+  const notebook=node('dialog','notebook sheet'),pages=node('div','pages entries'),nav=node('nav','bookmarks');
   notebook.setAttribute('aria-label',copy.memory.title);
   const close=layers.dismiss();close.setAttribute('aria-label',copy.memory.close);
   notebook.append(close,nav,pages);
@@ -68,7 +67,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   sidebar.append(layers.dismiss());
   sidebar.hidden=drawer.hidden=dialogue.hidden=notebook.hidden=true;
   const details=()=>view?.spatial;
-  const row=op=>view.menu.find(a=>a.op===op);
+  const row=op=>view?.menu?.find(a=>a.op===op);
   const register=(key,open,render)=>{
     if(addOns.has(key))throw Error(key);
     addOns.set(key,{open,render});
@@ -83,6 +82,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function sheet(key,title,rows){
     const list=node('div','sheet-list'),nav=node('nav','pager');
     list.append(...rows);
+    layers.close();
     drawer.replaceChildren(layers.dismiss(),node('h2','',title),list,nav);
     layers.open(drawer,key);
     layers.pages(list,nav);
@@ -97,6 +97,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function infoButton(key,caption){
     const b=button(caption,()=>info(key));b.dataset.info=key;return b;
   }
+  function bodyToggle(){if(layers.current()==='body')layers.close();else body();}
   function body(){
     const rows=[];
     for(const n of view.self.needs){
@@ -146,12 +147,17 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function memory(){
     layers.open(notebook,'memory');showMemory();
   }
+  const historyPanel=panel('log'),historyPager=node('nav','pager'),empty=node('p','',words.noMessages);
+  if(historyPanel)historyPanel.replaceChildren(layers.dismiss(),node('h2','',words.messages),empty,alerts.messages,historyPager);
   function messages(){
-    const rows=alerts.messages.map(text=>{const line=node('p','',text);line.title=text;return line;});
-    sheet('messages',words.messages,rows.length?rows:[node('p','',words.noMessages)]);
+    if(!historyPanel)return;
+    empty.hidden=!!alerts.messages.childElementCount;
+    layers.open(historyPanel,'messages',null,()=>historyPanel.classList.remove('reading'));
+    historyPanel.classList.add('reading');
+    layers.pages(alerts.messages,historyPager);
   }
   const history=button(words.messages,messages,'messages');
-  notebook.append(history,journal);
+  notebook.append(history);
   register('pack',()=>{layers.open(sidebar,'pack');layers.pages(list,pager);});
   register('memory',memory);
   register('map',map);
@@ -171,7 +177,10 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     }
     if(select)select.parentElement.hidden=true;
     for(const b of block.querySelectorAll('[data-storage]'))b.hidden=!view.self&&b.dataset.storage==='save';
-    layers.open(block,'save',null,()=>block.classList.remove('reading'));
+    layers.open(block,'save',null,()=>{
+      block.classList.remove('reading');
+      if(!view.self)viewport.queueMicrotask(()=>{if(!view.self&&!layers.current())cards.refresh();});
+    });
     block.classList.add('reading');
     const pick=i=>{
       select.value=String(i);
@@ -184,7 +193,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(!select)return;
     pick(Number(select.value));
     const items=Array.from(slots.children);
-    saveInfo().then(rows=>{
+    const read=view.saveInfo?Promise.resolve(view.saveInfo):saveInfo();
+    read.then(rows=>{
       for(const [i,r] of (rows??[]).entries()){
         if(!items[i])continue;
         items[i].textContent+=' · '+(r.code?(r.code==='E-SAVE-EMPTY'?words.noSave:words.damaged):
@@ -193,6 +203,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     }).catch(()=>say(words.failed,'bad')).finally(()=>items.forEach(b=>{b.disabled=false;}));
   }
   function confirmLoad(){
+    if(!view.self)return Promise.resolve(true);
     return new Promise(resolve=>{
       const confirm=button(words.read,()=>{resolve(true);layers.close();},'use');
       confirm.dataset.confirm='load';
@@ -250,18 +261,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         incomplete=true;
         console.warn('memory',{observerId:id,code:error.code,field:error.field,id:error.id,error});
       });
-      const keep=layout.blocks.find(b=>b.kind==='log').keep;
-      const latest=book.recent.flatMap(group=>group.events).slice(0,keep);
-      const lines=latest.map(row=>node('li','',formatGameTime(row.at)+'  '+formatObservation(row,words).text));
-      if(incomplete)lines.unshift(node('li','',copy.memory.partial));
-      entries.replaceChildren(...lines);
-      if(notebook.open){
-        renderPages(book,words);
-        if(incomplete)pages.prepend(node('p','',copy.memory.partial));
-      }
+      if(notebook.open)renderPages(book,words);
+      else pages.replaceChildren();
+      if(incomplete)pages.prepend(node('p','',copy.memory.partial));
     }catch(error){
       console.warn('memory', {observerId:id,code:error.code,field:error.field,id:error.id,error});
-      entries.replaceChildren(node('li','',copy.memory.invalid));
       pages.replaceChildren(node('p','',copy.memory.invalid));
       nav.hidden=true;
     }
@@ -321,7 +325,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function status(){
     const {self,now,here}=view, data=details();
     const weather=name(now.weather?.state,night()?t('moon'):t('sun'));
-    const at=button('',body,'where');
+    const at=button('',bodyToggle,'where');
     const district=here?.chain.find(id=>data.settlement?.districts.some(d=>d.id===id));
     const placeName=here?.place!==district&&district?t('position',name(district),name(here.place)):name(here?.place,t('continuing'));
     at.append(node('b','',placeName),node('small','',formatGameTime(now)+'  ·  '+weather));
@@ -332,7 +336,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       const meter=spec.meters[need.status];
       if(!meter)continue;
       const {key}=meter;
-      const m=button('',body,'meter '+key+(pressing(need)?' low':'')+(meter.reserve?' reserve':''));
+      const m=button('',bodyToggle,'meter '+key+(pressing(need)?' low':'')+(meter.reserve?' reserve':''));
       const percent=Math.round((1-need.severity)*100);
       m.append(node('span','',t(key)),node('em','',' '+percent+'%'),node('i',''));
       m.style.setProperty('--fill',percent+'%');
@@ -345,7 +349,6 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const coins=self.carried.filter(l=>data.currencies.includes(l.resource));
     const funds=node('strong','coins',coins.map(l=>name(l.resource)+' '+l.balance).join(' · ')||t('money')+' 0');
     corner.append(funds,load);
-    bar.append(notice);
     list.replaceChildren();
     const puts=stowable(), seen=new Map();
     stowAll.hidden=puts.length<2;
@@ -405,7 +408,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function inspect(kind,key=null){
     const caption=targetName(kind,key);
     if(!caption)return layers.close();
-    focus={kind,key};
+    focus={kind,key,snapshot:view.stateSeq};
     conversation();
   }
   function crowd(){
@@ -476,6 +479,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       choices.append(infoButton('here',words.here),infoButton('scene',words.near),infoButton('offers',t('selling')));
     }
     if(kind==='self'){
+      controls();
       choices.prepend(...Array.from(nearby.children));
       choices.append(infoButton('self',words.possessions),infoButton('unavailable',words.unavailable));
       for(const a of view.menu.filter(a=>!a.bindings?.length)){
@@ -543,7 +547,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(arrivals){arrivals.f=Math.min(1,(now-arrivals.start)/450);if(arrivals.f===1)arrivals=null;}
     const theme={...spec,name,night:night(),arrivals}, dpr=Math.min(2,viewport.devicePixelRatio);
     cursor=paintMap(canvas,view,level,pose,theme,dpr);
-    if(level==='street')paintMap(mini,view,'mini',pose,theme,dpr);
+    if(level==='street'&&mini.clientWidth)paintMap(mini,view,'mini',pose,theme,dpr);
     const markers=[], spaced=[];
     // Keep labels close to their owners. The complete local roster remains
     // available in the crowd drawer, even at a packed market.
@@ -565,7 +569,23 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(level==='street'){
       const me=button(words.self,()=>inspect('self'),'pin self');
       const here=button(words.here,()=>inspect('here'),'pin inspect');
+      me.title=words.self;here.title=name(view.here?.place,words.here);
       markers.push(me,here);
+      // No world coordinates are exposed for site inventory. Keep these
+      // targets at the location label instead of inventing map positions.
+      const shelf=node('div','site-items');
+      for(const [kind,values] of [['source',view.scene.sources],['tool',view.scene.tools],['ground',view.scene.goods]]){
+        if(!values.length)continue;
+        const key=kind==='tool'?values[0]:0;
+        const label=targetName(kind,key);
+        if(values.length===1)shelf.append(targetButton(kind,key,label));
+        else{
+          const b=button(label+' +'+(values.length-1),()=>sheet('objects',words.local,
+            values.map((value,i)=>targetButton(kind,kind==='tool'?value:i))));
+          b.title=label;b.dataset.objects=kind;shelf.append(b);
+        }
+      }
+      if(shelf.childElementCount)markers.push(shelf);
     }
     pins.replaceChildren(...markers);
     layers.place();
@@ -577,6 +597,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function blockedWalk(){
     const reason=view.unavailable?.find(r=>r.op==='walk');
     hint.textContent=reason?refused(reason,true):t('unreachable');
+    say(hint.textContent,'bad');
   }
   function go(target){
     // 赶路途中停下时没有街景，也没有所在聚落，县图仍须能点镇子继续或改道。
@@ -648,7 +669,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           break;
         }
         if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
-          destination=null;break;
+          destination=null;blockedWalk();break;
         }
         if(destination===goal&&lastReply?.pathDone&&!goal.place&&!goal.person)destination=null;
         const segment=trail;
@@ -669,7 +690,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   };
   const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
   viewport.addEventListener('keydown',e=>{
-    if(batches.open||root.querySelector('.recovery[open]')||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(tinyWindow()||batches.open||root.querySelector('.recovery[open]')||e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.code==='Escape'&&!e.isComposing){
       if(!details()&&layers.current()==='edit')return;
       layers.close();stop();if(details())switchTo('street');
@@ -693,23 +714,21 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function notify(key,text){
     if(key==='offline'){
       stop();
-      say(words.offline,'offline');
+      if(!reconnect)say(words.offline,'offline');
       viewport.clearTimeout(reconnect);
       reconnect=viewport.setTimeout(()=>show(),2000);
     }else if(!key){
-      viewport.clearTimeout(reconnect);alerts.connected();
-    }else if(key!=='waiting'&&key!=='stale')say(text,'bad');
+      viewport.clearTimeout(reconnect);reconnect=undefined;alerts.connected();
+    }else if(!['waiting','stale','interrupted'].includes(key))alerts.say(text,'bad',clock(),false,null,layout.notices[key]);
   }
   function receipt(op,reply){
     lastReply=reply;
     const walking=op===row('walk')?.act;
     error=reply.result==='rejected'||reply.result==='error'?refused(reply,walking):
       reply.stoppedByWatch?interruption(reply):'';
-    if(error||!walking||reply.save){
-      const detail=feedback?.textContent&&!reply.stoppedByWatch&&reply.code!=='E-ACT-STALE'&&!walking;
-      const text=detail?feedback.textContent:error||name(op);
-      alerts.say(text,error?'bad':'ok',clock(),detail);
-    }
+    const detail=feedback?.textContent&&!reply.stoppedByWatch&&reply.code!=='E-ACT-STALE'&&!(walking&&error);
+    const text=detail?feedback.textContent:error||name(op);
+    alerts.say(text,error?'bad':'ok',clock(),detail,op);
     const recovery=root.querySelector('.recovery[open]');
     if(recovery&&!recovery.querySelector('.export-log')){
       recovery.append(button(words.exportLog,alerts.exportLog,'export-log'));
@@ -722,7 +741,6 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       held.clear();destination=trail=focus=null;running=false;
       if(op===layout.enumKeys.save+'.load'){
         lastTown=lastSite=undefined;
-        entries.replaceChildren();
         pages.replaceChildren();
         turn(0);
         notebook.close();
@@ -745,7 +763,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     arrivals=null;
     if(view?.self?.subject!==next.self?.subject||loaded){
       if(view?.self&&view.self.subject!==next.self?.subject){
-        panel('log')?.querySelector('ul')?.replaceChildren();alerts.reset();
+        alerts.reset();
       }
       layers.close();
       notebook.close();batches.close();pages.replaceChildren();turn(0);
@@ -771,7 +789,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     openSave.hidden=!!view.self;
     root.classList.toggle('reshaping',!!view.self?.reshape);
     cards.refresh(error);
-    if(!details()){stop();lastSite=lastTown=undefined;trail=focus=null;entries.replaceChildren();return;}
+    if(!details()){stop();lastSite=lastTown=undefined;trail=focus=null;pages.replaceChildren();return;}
     showMemory();
     if(!lastTown||lastTown!==details().county.from){
       level='street';focus=null;trail=null;
@@ -781,10 +799,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
 
     lastTown=details().county.from;lastSite=view.here?.place??null;
     status();controls();draw();
+    if(focus&&['source','ground','carried'].includes(focus.kind)&&focus.snapshot!==view.stateSeq)layers.close();
     if(focus)conversation(error);
-    if(layers.current()==='save')storage();
+    if(layers.current()==='save'&&view.saveInfo)storage();
     if(layers.current()==='time'){layers.close();time();}
     error='';
   }
-  return {update,receipt,register,confirmLoad,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>level==='county'?{panel:level}:{}};
+  return {update,receipt,register,confirmLoad,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>layers.current()==='save'?{panel:'save'}:level==='county'?{panel:level}:{}};
 }

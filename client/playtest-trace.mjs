@@ -21,6 +21,16 @@ export function installTrace(viewport) {
     } catch { return false; }
   }
   const ui = text => { void post('ui', text); };
+  // While the browser knows it is offline, retain just the unsent notices.
+  // No game request or previously submitted write is retried.
+  const unsent=[];
+  viewport.addEventListener('online',()=>{
+    for(const {line,resolve} of unsent.splice(0))resolve(post('ui',line));
+  });
+  function notice(line){
+    if(viewport.navigator.onLine)return post('ui',line);
+    return new Promise(resolve=>unsent.push({line,resolve}));
+  }
   const error = text => { void post('error', text); };
   const message = value => typeof value === 'string' ? value : value?.message ?? words.unknown;
   const source = value => {
@@ -117,7 +127,7 @@ export function installTrace(viewport) {
   }, true);
   return {
     ui,
-    notice:line=>post('ui',line),
+    notice,
     onMark(fn){report=fn;},
     mount(head) { head.append(button); doc.body.append(form, toast); },
     place(bar) { bar.append(button); },

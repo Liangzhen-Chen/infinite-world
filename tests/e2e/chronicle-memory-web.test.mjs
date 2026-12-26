@@ -231,9 +231,11 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
     await route.fulfill({response,json});
   },{times:1});
   await b.page.reload();
-  await b.page.locator('.entries').getByText(/有些记录没能读出来/).waitFor({state:'attached'});
+  await b.page.locator('[data-module="memory"]').click();
+  await b.page.locator('.entries').getByText(/有些记录没能读出来/).waitFor();
   const diagnostic=await (await warning).args()[1].evaluate(({field,id})=>({field,id}));
   assert.deepEqual(diagnostic,{field:'at.day',id:damaged.id});
+  await b.page.locator('.notebook .close').click();
   const partial=await b.book();
   assert.match(partial[0],/等了1分钟/);
   assert.notEqual(partial[0],pages[0]);

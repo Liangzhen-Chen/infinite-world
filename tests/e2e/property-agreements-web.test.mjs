@@ -32,7 +32,7 @@ test('真实网页以开局实物锁款撤约，接约交割，再出售原件',
     const V = async () => (await view(url)).json;
     const reload = async () => {
       await page.goto(url + '/' + route.mount + '/');
-      await page.waitForSelector('body.visual');
+      await page.locator('form[data-action]:visible, .pin.self:visible').first().waitFor();
     };
     await reload();
     const submit = async (act, targets={}, amounts={}) => {
