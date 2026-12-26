@@ -685,8 +685,10 @@ mod tests{
         assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),0);
         let from=Decoder::new(&blocks,&dict);
         // 列元数据能放下，但展开的 Value 槽位不够。
-        *from.budget.borrow_mut()=Budget{values:100,allocation:3*std::mem::size_of::<Rows>()+256};
-        assert!(from.block::<Core>("core").is_err());
+        let mut at=Cursor(&blocks["core"]);
+        let mut rows=Rows::open(&mut at,&dict,DEPTH,&from.budget).unwrap();
+        from.budget.borrow_mut().allocation=std::mem::size_of::<(Value,Value)>()+1;
+        assert!(Core::deserialize(&mut rows).is_err());
         assert_eq!(CONSTRUCTED.load(Ordering::SeqCst),0);
         let from=Decoder::new(&blocks,&dict);
         assert_eq!(from.block::<Core>("core").unwrap().inputs.len(),32);
