@@ -181,6 +181,7 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
                 }).collect();
                 let before=g.metrics.moves.len();
                 g.advance(&c,next,None).unwrap();
+                assert_eq!(g.minute,next,"unwatched minute must finish before counting deposits");
                 for (id,resource,extra) in due{
                     for (actor,good,qty,put,at) in &g.metrics.moves[before..]{
                         if *put&&*at==next&&*actor==id&&*good==resource{
@@ -210,6 +211,6 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
             println!("TAKEOVER-CENSUS {}",serde_json::json!({"day":day,"towns":towns,
                 "household_deposits_grams_since_day116":deposited_grams}));
         }
-        g.metrics.moves.clear();
+        g.metrics=Default::default();
     }
 }
