@@ -359,7 +359,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   function switchTo(next){
     if(!details()||(!details().scene&&next!=='county'))return;
-    if(next!==level)trace?.ui('切换地图 · '+t(next));
+    if(next!==level)trace?.ui(copy.trace.map + ' · '+t(next));
     destination=null;held.clear();level=next;focus=null;conversation();controls();draw();
     if(next==='county'&&!details().county.backdrop)show();
   }
@@ -514,7 +514,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   canvas.onclick=e=>{
     const p=cursor?.from(e.offsetX,e.offsetY);
-    if(p)trace?.ui('点击地面 · '+t(level)+' · '+p.x+','+p.y);
+    if(p)trace?.ui(copy.trace.cell + ' · '+t(level)+' · '+p.x+','+p.y);
     if(p&&level!=='county')go(p);
   };
   canvas.onpointermove=e=>{
@@ -530,7 +530,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(e.code==='Escape'){running=false;switchTo('street');scroll(stage);return;}
     if(!keys[e.code]||level!=='street')return;
     e.preventDefault();if(e.repeat)return;
-    trace?.ui('按键移动 · '+e.code);
+    trace?.ui(copy.trace.move + ' · '+e.code);
     held.set(e.code,keys[e.code]);destination=null;focus=null;conversation();move();
   });
   viewport.addEventListener('keyup',e=>held.delete(e.code));
