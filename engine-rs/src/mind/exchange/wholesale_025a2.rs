@@ -167,3 +167,55 @@ fn surplus_025a2_seller_floor_ignores_a_tenfold_wallet(){
     let rich=after.rebuy(&good,&coin,qty).unwrap();
     assert!(rich>old&&floor<rich,"wallet-based buy-back should have risen past the floor: {old} -> {rich}, floor {floor}");
 }
+
+#[test]
+fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
+    let c=county();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    let coin=c.items.iter().find(|(_,it)|it.trade&&it.medium).unwrap().0.clone();
+    let (seller,buyer,good,qty)=c.residents.keys().find_map(|id|{
+        let b=g.projected(&c,id.as_str()).ok()?;
+        let (good,qty)=c.items.iter().find_map(|(name,it)|{
+            if !c.products.id.contains_key(name.as_str()){return None;}
+            let qty=b.surplus(name)/8;
+            (it.trade&&!it.medium&&qty>0&&b.glut(name,&coin,qty).is_none()
+                &&b.view.body.needs.iter().any(|n|it.supply[&b.view.body.species].get(&n.id).is_some_and(|&q|q>0)))
+                .then(||(name.clone(),qty))
+        })?;
+        let buyer=c.residents.keys().find(|other|*other!=id&&g.actors()[*other].visible_at(g.actors()[id].site())
+            &&g.payment(other,&coin,4).is_some())?.clone();
+        Some((id.clone(),buyer,good,qty))
+    }).expect("funded neighbours with surplus provisions");
+    // 将真实家仓货物拿到手，完成一笔高价成交，不能直接伪造价格记忆。
+    let owners:Vec<_>=g.actors()[&seller].body.household.iter().cloned().chain(std::iter::once(seller.clone())).collect();
+    let mut short=qty*3;
+    let legs:Vec<_>=owners.iter().flat_map(|owner|g.ledger().held(owner).map(move |(key,l)|(owner,key,l)))
+        .filter(|(_,_,l)|l.resource==good&&l.spendable&&l.place.is_some()).filter_map(|(owner,key,l)|{
+            let n=short.min(l.qty);short-=n;
+            (n>0).then(||Leg{from:Source::Lot(owner.clone(),key.clone()),resource:good.clone(),qty:n,to:Some((seller.clone(),None))})
+        }).collect();
+    assert_eq!(short,0);
+    g.post(&c,&legs).unwrap();
+    let mut s=Selection::default();
+    s.lot=Some((seller.clone(),g.payment(&seller,&good,qty as i64).unwrap()));
+    s.targets.insert("want".into(),coin.clone());
+    s.numbers.extend([("qty".into(),qty as i64),("wantQty".into(),4),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&seller,"offer.post",&s).unwrap();
+    let offer=g.posted(g.actors().id(&seller)).next().unwrap().id.clone();
+    accept(&c,&mut g,&buyer,&offer);
+    let b=g.projected(&c,seller.as_str()).unwrap();
+    let (price,open,floor)=b.reserve(&good,&coin,qty).unwrap();
+    assert!(b.surplus(&good)>=qty&&b.glut(&good,&coin,qty).is_some());
+    assert!(price<4&&floor<open&&floor>=b.material_cost(&good,&coin,qty).max(1));
+    let mut intent=super::super::work::Intent::default();
+    b.ask_listings(&mut intent,&[]);
+    let listing=intent.listings.iter().find(|(_,l)|l.want==coin&&l.qty==qty as i64).expect("repriced ask");
+    assert_eq!(listing.1.want_qty,i64::try_from(price).unwrap());
+    // 超过余量就涉及自留，余货折扣不再适用。
+    let ration=b.surplus(&good)+1;
+    assert!(b.glut(&good,&coin,ration).is_none());
+    assert_eq!(b.buy_back(&good,&coin,ration),b.rebuy(&good,&coin,ration));
+    drop(b);
+    g.verify_invariants(&c).unwrap();
+}

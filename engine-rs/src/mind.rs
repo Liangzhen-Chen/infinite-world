@@ -778,7 +778,7 @@ impl Belief<'_>{
         let felt=v.body.needs.iter().any(|n|n.severity>0&&n.severity>=n.feel.unwrap_or(0));
         let at_market=self.recall.market==Some(self.location);
         let broke=!unmet.is_empty()&&!self.has_money();
-        let lacking=felt&&!broke&&!dying&&self.cannot_buy_here(&unmet,at_market);
+        let lacking=felt&&!broke&&self.cannot_buy_here(&unmet,at_market)&&self.earnings_safe(0);
         let may_earn=!felt||broke||lacking;
         let pressure=if broke{unmet.iter().map(|x|x.1).max().unwrap_or(0)}else{0};
         let shopping=self.shopping(unmet);
@@ -825,6 +825,19 @@ impl Belief<'_>{
         true
     }
 
+    // 工单用真实余命核算整段成本，普通出行仍走 affords 的保守警戒线。
+    // 接受交易即时过账；加工、取料与往返时间由调用者合计。
+    fn earnings_safe(&self,minutes:i64)->bool{
+        let body=&self.view.body;
+        if !body.needs.iter().any(critical){return true;}
+        if minutes<0||body.needs.iter().any(|n|n.lethal.is_some_and(|m|n.severity>=m))
+            ||body.lifetime(self.day,false).is_some_and(|life|minutes>=life){return false;}
+        let urgent:Vec<_>=body.needs.iter().enumerate().filter(|(_,n)|n.severity>0&&n.severity>=n.feel.unwrap_or(0)&&self.deadly(n))
+            .map(|(i,n)|(i,n.severity)).collect();
+        if urgent.iter().any(|&(i,_)|self.local_relief(i,&body.needs[i],self.left(&body.needs[i]),true,None).is_some()){return false;}
+        self.cannot_buy_here(&urgent,self.recall.market==Some(self.location))
+    }
+
     fn after_talk(&self,intent:&mut work::Intent,state:AfterSale)->Option<Plan>{
         let AfterSale{choice,shopping,felt,broke,lacking}=state;
         let v=&self.view;
@@ -869,7 +882,11 @@ impl Belief<'_>{
         if self.recall.job().is_some()||v.offers.iter().any(|o|!o.mine&&!o.reply)||self.market_active||self.order_active{
             if !self.routes_ready{return None;}
             if may_earn{
-                let safe=|step:&Plan|!(broke||lacking)||!matches!(step,Plan::Start(Action::Walk{..},dt) if !self.affords(*dt));
+                let safe=|step:&Plan|match step{
+                    Plan::Start(_,dt) if v.body.needs.iter().any(critical)=>self.earnings_safe(*dt),
+                    Plan::Start(Action::Walk{..},dt) if broke||lacking=>self.affords(*dt),
+                    _=>true,
+                };
                 if let Some((step,job))=self.work_order().filter(|(step,_)|safe(step)){
                     intent.job=Some(job);
                     return Some(step);

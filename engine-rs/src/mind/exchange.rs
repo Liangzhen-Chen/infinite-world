@@ -153,16 +153,24 @@ impl Belief<'_>{
     }
 
     pub(super) fn ask_listings(&self,intent:&mut super::work::Intent,materials:&[(crate::index::Good,i128)]){
-        if self.recall.deals.is_empty(){return;}
         let v=&self.view;
         for (key,l) in &v.lots{
             if !self.sale_lot(key,l)||intent.listings.iter().any(|(_,s)|s.from==**key||v.lots.iter().any(|(k,a)|a.good==l.good&&**k==s.from)){continue;}
-            let Some(deal)=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d)) else{continue;};
             let good=self.products.id[&l.resource];
             if self.job_uses(good)||materials.iter().any(|(g,_)|*g==good){continue;}
             let committed=self.kin().iter().flat_map(|k|&k.asks).filter(|(g,_)|*g==good).map(|(_,q)|*q as i128).sum::<i128>();
-            if l.qty<deal.pieces.into()||self.ready_to_sell(good)-committed<deal.pieces.into(){continue;}
-            intent.listings.push((false,Listing::new(key,&deal.currency,deal.pieces,deal.amount)));
+            let available=l.qty.min(self.ready_to_sell(good)-committed);
+            if available<=0{continue;}
+            let deal=self.recall.deals.iter().rev().find(|d|d.site==self.location&&d.item==l.resource&&self.recent(d));
+            let public=v.offers.iter().filter(|o|!o.mine&&!o.reply&&!o.busy).find_map(|o|{
+                if o.goods.want==good&&o.goods.gives_money{Some((o.give,i128::from(o.want_qty)))}
+                else if o.goods.wants_money{Some((o.want,available))}else{None}
+            });
+            let terms=deal.map(|d|(d.currency.as_str(),i128::from(d.pieces))).or_else(||public);
+            let Some((coin,qty))=terms else{continue;};
+            let Some(qty)=quantity(qty.min(available)) else{continue;};
+            let Some(price)=self.ask(&l.resource,coin,qty.into()).and_then(quantity) else{continue;};
+            intent.listings.push((false,Listing::new(key,coin,qty,price)));
         }
     }
 
@@ -328,8 +336,10 @@ impl Belief<'_>{
     fn reserve(&self,name:&str,coin:&str,qty:i128)->Option<(i128,i128,i128)>{
         let seen=self.prior(name,coin,qty,true);
         let material=self.material_cost(name,coin,qty);
-        let price=seen.or_else(||self.buy_back(name,coin,qty))?.max(material);
-        let floor=if seen.is_some(){price}else{material.max(1)};
+        let glut=self.glut(name,coin,qty);
+        let base=seen.or_else(||self.buy_back(name,coin,qty))?;
+        let price=glut.map_or(base,|g|base.min(g)).max(material).max(1);
+        let floor=glut.map_or_else(||if seen.is_some(){price}else{material.max(1)},|g|g.min(price).max(material).max(1));
         let open=self.recall.deals.iter().rev().find(|d|d.sold&&d.item==name&&d.currency==coin&&self.recent(d))
             .map_or(price,|d|ceil(d.amount as i128*qty,d.pieces.into())).max(floor);
         Some((price,open,floor))

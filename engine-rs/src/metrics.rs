@@ -8,6 +8,9 @@ pub(crate) struct Storage{
 
 #[derive(Default, serde::Serialize)]
 pub struct Counts {
+    #[cfg(test)]
+    #[serde(skip)]
+    pub deaths:Vec<serde_json::Value>,
     #[serde(skip)]
     pub last_completed:Option<(i64,crate::index::Person,&'static str)>,
     pub work:u64,
@@ -99,6 +102,31 @@ pub struct Counts {
     pub flow:bool,
     #[serde(skip)]
     pub focus:std::collections::BTreeSet<String>,
+}
+
+#[cfg(test)]
+impl crate::game::Game{
+    // 遗产过账之前截取现金和公开供给，避免用死后钱袋或日末市场倒推死因。
+    pub(crate) fn observe_death(&mut self,c:&crate::data::County,id:&str){
+        let a=&self.actors()[id];
+        if !c.residents.contains_key(id){return;}
+        let body=&a.body;
+        let owners:Vec<_>=body.household.iter().map(String::as_str).chain(std::iter::once(id)).collect();
+        let cash=owners.iter().flat_map(|h|self.ledger().held(h)).filter(|(_,l)|l.spendable&&l.qty>0&&c.items[&l.resource].medium)
+            .map(|(_,l)|(l.resource.clone(),l.qty)).collect::<Vec<_>>();
+        let market=a.recall.market.map(|s|c.geo.name(s));
+        let food_asks=self.offers().values().filter(|o|Some(o.place.as_str())==market&&o.expires>self.minute&&c.items[&o.want].medium
+            &&self.actors()[&o.maker].visible_at(&o.place)&&!self.actors()[&o.maker].busy()
+            &&body.needs.iter().any(|n|c.items[&o.give].supply[&body.species].get(&n.id).is_some_and(|&q|q>0)
+                &&(n.lethal.is_some()||n.overflow.is_some())))
+            .map(|o|serde_json::json!({"good":o.give,"qty":o.qty,"coin":o.want,"price":o.want_qty})).collect::<Vec<_>>();
+        let skilled=c.recipes.values().any(|r|body.skills.get(&r.skill).is_some_and(|s|s.peak>=r.minimum));
+        let row=serde_json::json!({"minute":self.minute,"id":id,"town":c.residents[id].home.as_ref().and_then(|h|c.places[h].town.as_ref()),
+            "household":body.household,"cash":cash,"funded":!cash.is_empty(),"skilled":skilled,"market":market,
+            "market_open":c.parameters.market.hours(self.minute,c.day).1.is_some(),"food_asks":food_asks,
+            "cause":body.needs.iter().filter(|n|n.lethal.is_some_and(|m|n.severity>=m)).map(|n|n.status.as_str()).collect::<Vec<_>>()});
+        self.metrics.deaths.push(row);
+    }
 }
 
 impl crate::game::Game {

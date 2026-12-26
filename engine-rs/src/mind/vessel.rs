@@ -282,33 +282,45 @@ impl Belief<'_>{
             }
         }).collect();
         let helps=|name:&str|relief.iter().any(|&i|self.nutrition_at(i,name)>0);
-        let mut money=None;
-        let mut best:Option<(&String,i128,i128)>=None;
+        let mut money=Vec::new();
+        let mut candidates=Vec::new();
         for &(key,l) in &v.lots{
             let Some(g)=l.good else{continue};
             if !l.can_put(v.id,p,self.products)||self.products.container[g.0]||helps(&l.resource){continue;}
             let mass=l.qty*i128::from(self.products.mass[g.0]);
             if mass<=0{continue;}
-            let slot=if self.products.medium[g.0]{&mut money}else{&mut best};
-            if slot.is_none_or(|(_,_,m)|mass>m){*slot=Some((key,l.qty,mass));}
+            let slot=if self.products.medium[g.0]{&mut money}else{&mut candidates};
+            slot.push((key,l.qty,mass));
         }
-        let (key,qty,mass)=best.or(money.filter(|_|speed<=0))?;
-        let speed=v.motion.speed(points,self.scale,load-mass);
-        if speed<=v.speed{return None;}
+        candidates.sort_by_key(|&(key,_,mass)|(std::cmp::Reverse(mass),key));
+        money.sort_by_key(|&(key,_,mass)|(std::cmp::Reverse(mass),key));
+        let non_money_mass=candidates.iter().map(|r|r.2).sum::<i128>();
+        if v.motion.speed(points,self.scale,(load-non_money_mass).max(0))<=0{candidates.extend(money);}
+        let &(key,qty,_)=candidates.first()?;
+        let mut dropped=0;
+        let mut prev_speed=speed;
+        for (index,&(_,_,mass)) in candidates.iter().enumerate(){
+        dropped+=mass;
+        let speed=v.motion.speed(points,self.scale,(load-dropped).max(0));
+        if speed<=prev_speed{continue;}
+        prev_speed=speed;
         // 卸货只有在确实打开一条救命补给路线时才有用。
         // 没有可达补给的饿急卖家仍要保留货物，不能先把挣钱的本钱丢在地上。
-        let lots:Vec<_>=v.lots.iter().copied().filter(|(k,l)|*k!=key||l.owner!=v.id).collect();
+        let lots:Vec<_>=v.lots.iter().copied().filter(|(k,l)|l.owner!=v.id||!candidates[..=index].iter().any(|r|r.0==*k)).collect();
         let core=SubjectiveView{id:v.id,site:v.site,body:v.body.clone(),motion:v.motion,
             here:v.here.iter().map(|s|crate::view::LocalStock{point:s.point,tap:s.tap,row:s.row,available:s.available}).collect(),
             known:vec![],recalled:v.recalled.clone(),offers:self.cap.visible_terms(self.county,&lots),lots,speed,minute:v.minute};
-        let mut probe=self.cap.rebuild_belief(self.county,core,self,load-mass).ok()?;
+        let mut probe=self.cap.rebuild_belief(self.county,core,self,(load-dropped).max(0)).ok()?;
         self.cap.fill_routes(self.county,&mut probe);
+        let unload_cost=(index as i64+1).saturating_mul(p.stow_minutes);
         if !relief.iter().any(|&i|{
             let n=&probe.view.body.needs[i];
             probe.journey(i,n,probe.left(n)).is_some_and(|choice|matches!(choice.plan,
-                Plan::Start(Action::Walk{..},dt) if dt+p.stow_minutes<self.left(&v.body.needs[i])))
-        }){return None;}
+                Plan::Start(Action::Walk{..},dt) if dt.saturating_add(unload_cost)<self.left(&v.body.needs[i])))
+        }){continue;}
         let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key:key.clone(),qty:i64::try_from(qty).ok()?,to:None};
-        Some(Plan::Start(put,p.stow_minutes))
+        return Some(Plan::Start(put,p.stow_minutes));
+        }
+        None
     }
 }

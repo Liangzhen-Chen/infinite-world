@@ -192,7 +192,7 @@ fn absorb(into:&mut Counts,from:Counts){
             due,idle,walk,sleep,stow,event_count,stow_settled,stow_refused,pick_declined,ingest,ingest_stock,local_rows,county_rows,routes,
             f_actor_days,d_actor_days,s_slot_days,expanded_households,routine_leg_failures,standing_auth_execs]
         list[storage,trace]
-        test_list[combustion,moves,at_stall,lost_pieces,transformed,sales,eaten]);
+        test_list[combustion,moves,at_stall,lost_pieces,transformed,sales,eaten,deaths]);
 }
 
 // 只借一只外壳的守卫，直接当局部世界用。

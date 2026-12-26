@@ -215,7 +215,23 @@ impl<'a> Belief<'a>{
         // 达到目标只表示可以卖超出的部分，不能把整趟口粮又从家里取走。
         if self.order_qty(g)==0&&self.products.solid[g.0]&&self.items.at(g.0).trade&&
             self.products.nourishing.get(&self.view.body.species).is_none_or(|row|row[g.0]){
-            if let Some(short)=self.storing(g){return spare.min((self.carried_good(g)-short).max(0));}
+            if let Some(short)=self.storing(g){
+                let locked=spare.min((self.carried_good(g)-short).max(0));
+                let needs_cash=self.recall.wants.iter().chain(self.kin().iter().flat_map(|k|&k.wants))
+                    .any(|&(other,_)|other!=g&&self.lacks(other)>0);
+                let demand=self.goods.offers(self,g).buyer||self.recall.markets.iter().any(|m|
+                    Some(m.key)==self.recall.market&&m.time.fresh(self.parameters,self.view.minute)&&m.value.bids.iter().any(|&(k,n)|k==g&&n>0));
+                if !needs_cash&&!demand{return locked;}
+                // 已归仓的安全线以上库存，占安全线至年度目标的比例。
+                // 仍保留年度收储目标，现金缺口只释放随家仓积累而增长的余量。
+                let release=self.margin(g).map(|(i,p)|{
+                    let safe=i128::from(ratio(self.daily(i),self.recall.buffer.unwrap_or(0),UNIT));
+                    let excess=(self.over(i)-p*self.carried_good(g)).max(0);
+                    let span=(i128::from(self.daily(i))*self.parameters.year_period.unwrap_or(0)-safe).max(1);
+                    spare*excess.min(span)/span
+                }).min().unwrap_or(0);
+                return locked.max(release).min(spare);
+            }
         }
         spare
     }
@@ -788,6 +804,7 @@ impl<'a> Belief<'a>{
             if !recipe.inputs.iter().any(|g|g.iter().all(|i|i.consumed))||!self.may_sell(o,&change,run.minutes){return None;}
         }
         let time=run.minutes.checked_add(out)?.checked_add(back)?.checked_add(pickup_minutes)?;
+        if !self.earnings_safe(time){return None;}
         let step=first.or_else(||station.map(Self::go)).unwrap_or_else(||Plan::Start(
             Action::Craft{recipe:name.into(),batches:run.first,skill},duration));
         Some((step,time))
@@ -894,8 +911,7 @@ impl<'a> Belief<'a>{
     // 只为本人愿意接、能按时交的第一张单估耗材。已有的替代品也留用，求购时再减库存。
     pub(super) fn materials(&self)->Vec<(Good,i128)>{
         let mut required=Vec::<(Good,i128)>::new();
-        // 有点饿不停买料；快不行了才只顾吃喝。
-        if self.craft().is_empty()||!self.order_active||self.view.body.needs.iter().any(super::critical){return required;}
+        if self.craft().is_empty()||!self.order_active{return required;}
         for &(g,n,t) in self.recall.orders(){
             if !self.actionable(g,t)||self.stock(g)>=n+self.reserve_goods(g){continue;}
             let Some((_,r,s))=self.craft().iter().find(|(_,r,s)|self.possible_recipe(r,*s,Some(g))) else{continue;};
@@ -909,7 +925,8 @@ impl<'a> Belief<'a>{
                 let qty=i128::from(o.want_qty);
                 if o.mine||o.reply||o.busy||o.goods.want!=g||qty<=have{return None;}
                 let run=self.parameters.production(self.scale,r,*s,out.qty,qty-have)?;
-                if travel+i128::from(run.minutes)>=i128::from(o.expires-self.view.minute){return None;}
+                let total=travel+i128::from(run.minutes);
+                if total>=i128::from(o.expires-self.view.minute)||!self.earnings_safe(i64::try_from(total).ok()?){return None;}
                 self.may_sell(Order::seen(self,o),&[(g,run.expected-qty)],run.minutes).then_some(run.batches)
             }) else{continue;};
             for group in r.inputs.iter().filter(|group|group.iter().all(|x|x.consumed)){
