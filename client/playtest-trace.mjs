@@ -78,7 +78,7 @@ export function installTrace(viewport) {
     e.stopPropagation();
     if (e.key === 'Escape' && !e.isComposing) hide();
   };
-  let timer;
+  let timer,report;
   form.onsubmit = async e => {
     e.preventDefault();
     if (confirm.disabled) return;
@@ -88,6 +88,7 @@ export function installTrace(viewport) {
     const ok = await post('mark', text);
     confirm.disabled = false;
     if (ok && input.value === text) input.value = '';
+    if(report){report(ok);return;}
     toast.textContent = ok ? words.saved : words.failed;
     toast.hidden = false;
     viewport.clearTimeout(timer);
@@ -116,6 +117,8 @@ export function installTrace(viewport) {
   }, true);
   return {
     ui,
+    notice:line=>post('ui',line),
+    onMark(fn){report=fn;},
     mount(head) { head.append(button); doc.body.append(form, toast); },
     place(bar) { bar.append(button); },
   };

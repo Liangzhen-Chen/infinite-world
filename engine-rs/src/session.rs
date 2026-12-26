@@ -165,7 +165,11 @@ impl Session {
                         Err(code) => rejected(code)
                     }
                 } else if body["payload"] == "ui" {
-                    self.game.snapshot_as(&self.data, &self.d.initial.opening, body,seat)
+                    let mut screen=self.game.snapshot_as(&self.data, &self.d.initial.opening, body,seat);
+                    if body["panel"]=="save"&&screen["result"]=="ok"{
+                        screen["saveInfo"]=Value::Array((0..self.slots).map(|slot|self.slot_info(slot)).collect());
+                    }
+                    screen
                 } else if body["payload"] == "report" {
                     if self.data.errors.iter().any(|id| body["code"] == *id) { json!({"result":"received"}) }
                     else { rejected(FORMAT) }
@@ -315,6 +319,27 @@ impl Session {
         if package.manifest.slot!=slot{return Err(CORRUPT);}
         let game=self.unpack(&package)?;
         Ok((package,game))
+    }
+
+    fn slot_info(&self,slot:i64)->Value{
+        let at=Slot::new(&self.root,&self.layout,slot,self.limit);
+        let inspect=|name:&str|{
+            let package=at.read(name).map_err(refusal)?;
+            if package.manifest.slot!=slot{return Err(CORRUPT);}
+            if let Some((_,minute))=self.verified.get(&slot).filter(|(v,_)|*v==digest(package.bytes())){
+                return Ok(*minute);
+            }
+            self.unpack(&package).map(|game|game.minute)
+        };
+        let clock=|minute:i64,previous:bool|json!({"day":minute/self.data.day,"minuteOfDay":minute%self.data.day,"previous":previous});
+        match inspect(&self.layout.manifest){
+            Ok(minute)=>clock(minute,false),
+            Err(code @ (NO_SAVE|CORRUPT))=>match inspect(&self.layout.prev_manifest){
+                Ok(minute)=>clock(minute,true),
+                Err(other)=>json!({"code":if code==NO_SAVE{other}else{code}}),
+            },
+            Err(code)=>json!({"code":code}),
+        }
     }
 
     fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {

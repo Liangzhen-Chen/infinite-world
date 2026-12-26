@@ -159,7 +159,7 @@ test('浏览器快标与回车记录意图，聚焦时不移动，网页异常�
   await page.getByRole('button',{name:'记下',exact:true}).click();
   assert.equal((await quick).status(), 204);
   await page.getByText('已记入本次试玩日志').waitFor();
-  await page.locator('[data-module="map"]').click();await page.locator('[data-level="settlement"]').click();
+  await page.locator('[data-module="map"]').click();await page.locator('[data-map-level="settlement"]').click();
   await page.locator('[data-level="street"]').click();
   await page.evaluate(async () => {
     setTimeout(()=>{throw Error('脚本出错');},0);
