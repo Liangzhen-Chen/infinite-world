@@ -248,7 +248,7 @@ impl Belief<'_>{
             let mut keep=0;
             if self.items[&l.resource].trade{
                 let spare=self.surplus(&l.resource);
-                if spare>0&&l.for_home(v.id,&v.body,self.items,self.products)&&self.storing(g).is_none(){return None;}
+                if spare>0&&l.for_home(v.id,&v.body,self.items,self.products)&&self.storing(g).is_none_or(|short|short<=0){return None;}
                 let order=self.order_qty(g);
                 if order>0&&spare>0&&!self.stalled(g,spare)&&self.sale_lot(key,l){
                     let remaining=left.entry(g).or_insert(order.min(spare));

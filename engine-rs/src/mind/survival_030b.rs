@@ -310,7 +310,8 @@ fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
     }
     g.post(&c,&cargo).unwrap();
     let home=g.actors()[&id].home.clone().unwrap();
-    put(&c,&mut g,&id,&home);g.public_facts(&c,id.as_str(),true);
+    if g.actors()[&id].site()!=&home{put(&c,&mut g,&id,&home);}
+    g.public_facts(&c,id.as_str(),true);
     let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
     put(&c,&mut g,&id,&market);
     let mut b=g.projected(&c,&id).unwrap();

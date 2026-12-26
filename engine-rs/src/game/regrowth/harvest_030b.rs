@@ -46,9 +46,23 @@ fn storage_scene()->(County,Game,String,Site,String){
 
 fn visit(c:&County,g:&mut Game,id:&str,place:&str){
     let a=&g.actors[id];
-    let (_,landing)=c.walk(a.site(),a.pos(),place,g.minute,a.body.speed).unwrap();
-    g.land(c,id,place.to_owned(),landing,None);
+    if a.site()!=place{
+        let (_,landing)=c.walk(a.site(),a.pos(),place,g.minute,a.body.speed).unwrap();
+        g.land(c,id,place.to_owned(),landing,None);
+    }
     g.public_facts(c,id,true);
+}
+
+fn carry_store_tool(c:&County,g:&mut Game,id:&str,point:&str){
+    let home=g.actors[id].home.clone().unwrap();
+    visit(c,g,id,&home);
+    let (owner,key)=g.actors[id].body.household.iter().find_map(|owner|g.ledger.within(owner,&home)
+        .find(|(_,l)|l.spendable&&l.instance.is_some()&&c.usage.rules.get(&l.resource).is_some_and(|rule|
+            rule.methods.iter().any(|method|c.sources[point].iter().any(|row|c.parameters.methods[method].kinds.contains(&row.kind)))))
+        .map(|(key,_)|(owner.clone(),key.clone()))).expect("real household tool for this crop source");
+    let end=g.minute+c.parameters.stow_minutes;
+    g.begin(c,id,crate::game::Action::Stow{direction:crate::data::Direction::Pick,owner,key,qty:1,to:None},end).unwrap();
+    g.advance(c,end,Some(id)).unwrap();
 }
 
 #[test]
@@ -58,16 +72,17 @@ fn comfortable_storage_decisions_cannot_read_remote_crop_balances(){
     let id=full.actors.ids().find(|&i|home_town(&c,&full,i)==Some(town)&&full.actors[i].able(&c)
         &&full.actors[i].recall.buffer.is_some()&&full.actors[i].recall.wants.iter().all(|(g,_)|!c.products.fuel[g.0]))
         .map(|i|full.actors.name(i).to_owned()).expect("healthy local household without a fuel errand");
-    full.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
+    carry_store_tool(&c,&mut full,&id,&point);
     let home=full.actors[&id].home.clone().unwrap();
     visit(&c,&mut full,&id,&point);
     visit(&c,&mut full,&id,&home);
     // 本人刚见过熟田，回家后远田被取空。两世界保留相同的正见闻，
     // 不拨快时钟，保证身体、地块日序和调度仍处在同一个有效时刻。
     let i=full.actors.id(&id);
-    assert!(full.actors[&id].body.needs.iter().all(|n|n.severity==0));
+    assert!(full.actors[&id].body.needs.iter().all(|n|n.severity<=0||n.severity<n.feel.unwrap_or(0)));
     assert!(full.actors[&id].recall.job.is_none()&&full.actors[&id].recall.orders.is_empty());
     assert!(!taps(&c,&unit).iter().any(|tap|c.geo.nearby[full.actors[&id].location().0].contains(tap)));
+    full.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
     let mut empty:Game=serde_json::from_slice(&serde_json::to_vec(&full).unwrap()).unwrap();
     empty.restore_indexes(&c).unwrap();
     let amount=empty.ledger.reserves()[&unit][&stock];
@@ -99,6 +114,7 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
     let id=g.actors.ids().find(|&i|home_town(&c,&g,i)==Some(town)&&g.actors[i].able(&c)&&g.actors[i].family.len()>1
         &&g.actors[i].recall.buffer.is_some()&&g.actors[i].recall.wants.iter().all(|(g,_)|!c.products.fuel[g.0]))
         .map(|i|g.actors.name(i).to_owned()).expect("healthy local resident with family consumption");
+    carry_store_tool(&c,&mut g,&id,&point);
     let home=g.actors[&id].home.clone().unwrap();
     visit(&c,&mut g,&id,&home);
     let (missing,daily,load)={
@@ -148,14 +164,14 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
                 assert!(consecutive<2,"consecutive household-consumption-sized harvests at {}: asked={asked}",g.minute);
             }else{consecutive=0;}
         }
-        let moves=g.metrics.moves.len();
+        let stock_before=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
         g.advance(&c,g.minute+1,None).unwrap();
-        for (actor,resource,qty,put,_) in &g.metrics.moves[moves..]{
-            if actor==&id&&resource==&product&&*put&&g.actors[&id].site()==&home{deposits+=qty;}
-        }
+        let stock_after=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
+        deposits+=(stock_after-stock_before).max(0);
     }
     assert!(deposits>=hand,"the carried crop never reached its household: {deposits} of {hand}");
     let after=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
+    assert!(after>before,"the household must actually gain crop stock, not merely receive a put on the ground");
     println!("B1-TRIP actor={id} minutes={} one_load={load} carried={hand} deposited={deposits} pantry_before={before} pantry_after={after} consecutive_micro_harvests={consecutive}",end-start);
     g.verify_invariants(&c).unwrap();
 }
@@ -350,7 +366,8 @@ fn takeover_140_day_trajectory_and_observed_household_deposits(){
                             .map(|n|n.id.as_str()).collect::<Vec<_>>().join("+");
                         let cargo=g.ledger.carried(g.actors.name(i)).filter(|l|crops.contains(l.resource.as_str()))
                             .map(|l|l.qty).sum::<i128>();
-                        let key=format!("{} -> {} felt={felt} crop={} job={}",a.site(),place,cargo>0,a.recall.job.is_some());
+                        let key=format!("{} {} -> {} home={} felt={felt} crop={cargo} job={}",g.actors.name(i),a.site(),place,
+                            a.home.as_deref().unwrap_or(""),a.recall.job.is_some());
                         *walks.entry(key).or_default()+=1;
                     }
                 }

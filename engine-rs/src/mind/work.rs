@@ -189,8 +189,15 @@ impl<'a> Belief<'a>{
 
     fn surplus_of(&self,g:Good)->i128{
         let stock=self.stock(g);
-        self.margin(g).map(|(i,p)|stock.min(self.over(i).max(0)/p)).min()
-            .unwrap_or_else(||self.goods_spare(g))
+        let spare=self.margin(g).map(|(i,p)|stock.min(self.over(i).max(0)/p)).min()
+            .unwrap_or_else(||self.goods_spare(g));
+        // 已在收储的货，出门卖多少与归仓留多少使用同一目标。
+        // 达到目标只表示可以卖超出的部分，不能把整趟口粮又从家里取走。
+        if self.order_qty(g)==0&&self.products.solid[g.0]&&self.items.at(g.0).trade&&
+            self.products.nourishing.get(&self.view.body.species).is_none_or(|row|row[g.0]){
+            if let Some(short)=self.storing(g){return spare.min((self.carried(self.products.name(g))-short).max(0));}
+        }
+        spare
     }
 
     pub(super) fn sale_lot(&self,key:&str,l:&crate::ledger::Lot)->bool{
@@ -421,7 +428,8 @@ impl<'a> Belief<'a>{
         if rows.iter().any(|&(g,..)|{
             let name=self.products.name(g);
             let room=self.spare(name);
-            self.store_delivery(g).is_some_and(|short|room==0||short-self.carried(name)<room)
+            let carried=self.carried(name);
+            self.store_delivery(g).is_some_and(|short|short>=carried&&(room==0||short-carried<room))
         }){return true;}
         let v=&self.view;
         let day=i128::from(self.day);
@@ -490,11 +498,10 @@ impl<'a> Belief<'a>{
         self.store_goods().iter().find(|x|x.0==g).map(|x|x.1)
     }
 
-    // 家户接收与出门带货共用这一份留粮口径，不能刚归仓又取出来，下一步再放回。
-    // 是否还知道有田可收只影响下一趟，不能取消已经在手的粮的交付。
+    // 年度收储只适用于本人已知的本地取用机会，不扩大普通家庭的日常留粮范围。
     fn store_delivery(&self,g:Good)->Option<i128>{
         if self.order_qty(g)>0||!self.store_open(){return None;}
-        self.store_short(g)
+        self.storing(g).filter(|&short|short>0)
     }
 
     // 专程储粮至少要有一趟不减速载重的缺口。采收和择路共用这个口径，
@@ -512,8 +519,8 @@ impl<'a> Belief<'a>{
             &&!(self.recall.market.is_some()&&(close.is_some()||next-self.view.minute<self.day))
     }
 
-    // 家仓撑不到下一季时还缺的件数，包含本人尚未归仓的同种货。
-    // 交货只问这个缺口，不能因本趟手里的货已够而丢失入仓资格。
+    // 家仓离下一季目标还差多少件，包含本人尚未归仓的同种货。
+    // 零和负值也保留，分别表示已够与可出售的超额，不能让目标在刚补平时消失。
     fn store_short(&self,g:Good)->Option<i128>{
         if !self.products.solid[g.0]||!self.items.at(g.0).trade{return None;}
         let mut margins=self.margin(g).peekable();
@@ -521,11 +528,11 @@ impl<'a> Belief<'a>{
         let days=self.recall.buffer?;
         let year=&self.parameters.year;
         let period=i128::from((year["num"].as_i64().filter(|&n|n>0)?-1)/year["den"].as_i64().filter(|&n|n>0)?+1);
-        margins.filter_map(|(i,p)|{
+        margins.map(|(i,p)|{
             let daily=i128::from(self.daily(i));
             let missing=daily*period-self.over(i)-i128::from(ratio(self.daily(i),days,UNIT))
                 +p*self.carried(self.products.name(g));
-            (missing>0).then(||(missing+p-1)/p)
+            if missing>0{(missing+p-1)/p}else{missing/p}
         }).max()
     }
 
@@ -581,7 +588,7 @@ impl<'a> Belief<'a>{
             let name=self.products.name(g);
             if let Some(load)=self.store_load(g,short){
                 if let Some(step)=self.gather(name,load){return Some(step);}
-            }else if v.site!=self.home&&v.lots.iter().any(|(_,l)|l.place.is_none()&&l.good==Some(g)){
+            }else if v.site!=self.home&&self.carried(name)>0&&short>=self.carried(name){
                 return self.trips.iter().find(|t|t.place==self.home&&self.affords(t.minutes)).map(Self::go);
             }
         }
@@ -995,8 +1002,8 @@ impl<'a> Belief<'a>{
                 let food=!it.supply[&v.body.species].is_empty();
                 if !food&&(!open||self.order_qty(g)==0){continue;}
                 let spare=self.surplus_of(g);
-                // 正在往家里收的不拿出去卖，免得刚放下又拿起。
-                if spare<=0||self.stalled(g,spare)||self.store_delivery(g).is_some(){continue;}
+                // surplus 已扣同一份家仓目标，只带真正超出的部分。
+                if spare<=0||self.stalled(g,spare){continue;}
                 let carried=v.lots.iter().any(|(k,l)|l.good==Some(g)&&self.sale_lot(k,l));
                 if carried{
                     if self.location==market{intent.stall.push((g,spare as i64));}
