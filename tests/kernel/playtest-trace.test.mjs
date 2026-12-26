@@ -112,10 +112,12 @@ test('开局读档不确认覆盖空进度，存档摘要断线后重读而不�
     page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().save==='load'),
     page.locator('[data-storage="load"]').click(),
   ]);
-  assert.equal((await reply.json()).result,'ok');
+  const loaded=await reply.json();
+  assert.equal(loaded.result,'ok');
   await page.locator('.pin.self').waitFor();
   assert.equal(await page.locator('[data-confirm="load"]').count(),0);
   assert.equal((await view(h.base)).json.self.subject,saved.self.subject);
+  await receiptHistory(page,page.locator('.messages-list li'))('save_op.load',loaded);
   const wait=saved.menu.find(a=>a.op==='time');
   assert.equal((await act(h.base,wait.act,{},{minutes:1})).json.result,'ok');
   await page.context().setOffline(true);

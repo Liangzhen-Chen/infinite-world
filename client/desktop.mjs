@@ -72,7 +72,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     dialogue.replaceChildren(layers.dismiss(),node('h2','',words.reselect),node('p','refusal',reason));
     layers.open(dialogue,'reselect',()=>pins.querySelector('.self'));
   }
-  const cards=actionCards({menu:panel('menu'),node,button,surfaces:layers,viewport,name,trace,getView:()=>view,reselect});
+  panel('menu');
+  const cards=actionCards({root,node,button,surfaces:layers,viewport,name,trace,getView:()=>view,reselect});
   const batches=node('dialog','unload');
   const notebook=node('dialog','notebook sheet'),pages=node('div','pages entries'),nav=node('nav','bookmarks');
   notebook.setAttribute('aria-label',copy.memory.title);
@@ -629,8 +630,12 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const reason=view.unavailable?.find(r=>r.op==='walk');
     alerts.say(reason?refused(reason,true):t('unreachable'),'bad',clock(),false,reason?.act??row('walk')?.act);
   }
-  function walkResult(reply){
-    if(reply&&reply!==lastReply)receipt(row('walk')?.act,reply);
+  async function walkStep(action,params){
+    const next=await perform(action,params);
+    // A standalone submitter can return a reply without recording it.
+    // Resolve that here, before another leg or a stop changes lastReply.
+    if(next?.reply&&next.reply!==lastReply)receipt(action.act,next.reply);
+    return next;
   }
   function go(target){
     // 赶路途中停下时没有街景，也没有所在聚落，县图仍须能点镇子继续或改道。
@@ -651,16 +656,14 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   async function advance(place,stop=false){
     const a=row('walk');
     if(!a?.slots.place.includes(place)){blockedWalk();return;}
-    return perform(a,{targets:{place},...(stop?{stop:true}:{leg:15})});
+    return walkStep(a,{targets:{place},...(stop?{stop:true}:{leg:15})});
   }
   async function journey(place){
     if(travelling)return;
     travelling=running=true;
-    let reply;
     try{
       do{
         const next=await advance(place);
-        reply=next?.reply;
         if(!running||next?.reply.result!=='ok'||next.reply.stoppedByWatch||!next.view?.spatial?.county.travel)break;
         await delay(310);
       }while(running);
@@ -671,7 +674,6 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }finally{
         stopRequested=travelling=false;
         if(details())controls();
-        walkResult(reply);
       }
     }
   }
@@ -693,10 +695,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           blockedWalk();
           destination=null;held.clear();break;
         }
-        const {view:next,reply}=await perform(action,{cell:{x:goal.x,y:goal.y}})??{};
+        const {view:next,reply}=await walkStep(action,{cell:{x:goal.x,y:goal.y}})??{};
         if(!next?.spatial?.scene||reply?.result!=='ok'||reply.stoppedByWatch){
           destination=null;held.clear();
-          walkResult(reply);
           break;
         }
         if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
@@ -795,7 +796,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     arrivals=null;
     if(view?.self?.subject!==next.self?.subject||loaded){
       if(view?.self&&view.self.subject!==next.self?.subject){
-        alerts.reset(loaded);
+        // The load was requested by the outgoing subject. Its receipt
+        // belongs to that subject too, even when the save is valid.
+        alerts.reset();
       }
       layers.close();
       notebook.close();batches.close();pages.replaceChildren();turn(0);

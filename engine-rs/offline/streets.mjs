@@ -400,6 +400,21 @@ try{
     assert.equal(v.scene,null);
     note('restored',progress,v.spatial.county.travel);
     await shot('14-resume');
+    // Stop an active journey as well as a paused one. The last leg must
+    // not reappear in the toast or history after the stop receipt.
+    const from=actions.length,priorMessages=await shown.jsonValue();
+    await page.locator('.journey button').first().click();
+    await page.locator('.journey button').last().click();
+    await waitFor(()=>actions.slice(from).some(a=>a.request.stop)&&!v.spatial.county.travel);
+    await page.waitForFunction(()=>document.body.dataset.state==='');
+    const segment=actions.slice(from);
+    assert.ok(segment[0].request.leg);
+    assert.equal(segment.at(-1).request.stop,true);
+    assert.equal(segment.at(-1).result,'ok');
+    assert.equal((await shown.jsonValue()).length,priorMessages.length+segment.length);
+    await save('load');
+    assert.deepEqual(v.spatial.county.travel,progress);
+    assert.equal(v.scene,null);
     await page.locator('.journey button').first().click();
     await waitFor(()=>v.spatial.settlement?.id===dest.id,65000);
     await shot('15-arrival');await page.locator('.mini').click();await shot('16-village');

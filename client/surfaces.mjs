@@ -126,11 +126,7 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     if(kind==='ok'||kind==='bad')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
   }
   return {say,hide,messages,action(text){clicked=text;trace?.ui(text);},
-    reset(keepLatest){
-      clicked='';
-      if(keepLatest&&messages.firstElementChild)messages.replaceChildren(messages.firstElementChild);
-      else{messages.replaceChildren();hide();}
-    },
+    reset(){messages.replaceChildren();clicked='';hide();},
     connected(){if(toast.dataset.kind==='offline')hide();},
     restored(op){if(toast.dataset.kind==='error'&&toast.dataset.code===op)hide();},
     exportLog(){

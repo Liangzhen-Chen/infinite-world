@@ -3,9 +3,9 @@ const words=copy.screen;
 
 // The native controls remain the one source of drafts, cascade choices and
 // submission. Buttons expose those exact options without a dropdown.
-export function actionCards({menu,node,button,surfaces,viewport,name,trace,getView,reselect}){
+export function actionCards({root,node,button,surfaces,viewport,name,trace,getView,reselect}){
   let editing;
-  const formFor=a=>Array.from(menu.querySelectorAll('.order form')).find(f=>f.dataset.action===a.actionId);
+  const formFor=a=>Array.from(root.querySelectorAll('.order form')).find(f=>f.dataset.action===a.actionId);
   const labelFor=(form,slot)=>Array.from(form.querySelectorAll('select')).find(el=>el.dataset.code===slot);
   function prepare(a,slots={}){
     if(!getView().menu.includes(a))return;

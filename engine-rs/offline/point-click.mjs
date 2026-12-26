@@ -140,7 +140,7 @@ export async function prepare(page,a,choices={},numbers={}){
       const hit=page.locator((kind==='carried'?'.kit ':'.choices ')+'[data-target="'+kind+'"][data-key="'+key+'"]:visible');
       await (await reveal(page,hit)).click();
     }
-    const slotSelector=Object.entries(link.slots).map(([k,i])=>'[data-bind-'+k+'="'+i+'"]').join('');
+    const slotSelector=Object.entries(link.slots).map(([k,i])=>'[data-bind-'+k.toLowerCase()+'="'+i+'"]').join('');
     const command=await reveal(page,page.locator('[data-command="'+action+'"]'+slotSelector+':visible'));
     if(await command.getAttribute('data-immediate')!==null)return command;
     await command.click();
