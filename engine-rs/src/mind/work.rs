@@ -391,7 +391,7 @@ impl<'a> Belief<'a>{
                 .map(|(_,p)|p.qty).sum::<i128>();
             let g=self.products.id[&l.resource];
             let qty=if self.fuel_for_home(g){l.qty}
-                else if let Some(short)=self.store_short(g).filter(|_|self.order_qty(g)==0&&self.store_open()){
+                else if let Some(short)=self.store_delivery(g){
                     (short-kept).max(0).min(l.qty)
                 }
                 else{l.qty-(self.surplus(&l.resource)-kept).max(0)};
@@ -418,10 +418,10 @@ impl<'a> Belief<'a>{
         if rows.iter().any(|&(g,..)|self.fuel_for_home(g)){return true;}
         // 本趟已装足，或余缺已小于剩余不减速载重，就先归仓。
         // 家人在途中吃掉的零头不会把已收足的一趟变回逐分钟追补。
-        if rows.iter().any(|&(g,..)|self.order_qty(g)==0&&self.store_open()&&{
+        if rows.iter().any(|&(g,..)|{
             let name=self.products.name(g);
-            let room=self.unslowed(name,i64::MAX.into());
-            self.store_short(g).is_some_and(|short|room==0||short-self.carried(name)<room)
+            let room=self.spare(name);
+            self.store_delivery(g).is_some_and(|short|room==0||short-self.carried(name)<room)
         }){return true;}
         let v=&self.view;
         let day=i128::from(self.day);
@@ -490,11 +490,18 @@ impl<'a> Belief<'a>{
         self.store_goods().iter().find(|x|x.0==g).map(|x|x.1)
     }
 
+    // 家户接收与出门带货共用这一份留粮口径，不能刚归仓又取出来，下一步再放回。
+    // 是否还知道有田可收只影响下一趟，不能取消已经在手的粮的交付。
+    fn store_delivery(&self,g:Good)->Option<i128>{
+        if self.order_qty(g)>0||!self.store_open(){return None;}
+        self.store_short(g)
+    }
+
     // 专程储粮至少要有一趟不减速载重的缺口。采收和择路共用这个口径，
-    // 已经在手的货仍按 storing 的家仓缺口交付，不依赖还能否开下一趟。
+    // 已经在手的货仍按家仓缺口交付，不依赖还能否开下一趟。
     pub(super) fn store_load(&self,g:Good,short:i128)->Option<i128>{
         let name=self.products.name(g);
-        let room=self.unslowed(name,i64::MAX.into());
+        let room=self.spare(name);
         (room>0&&short-self.carried(name)>=room).then_some(room)
     }
 
@@ -989,7 +996,7 @@ impl<'a> Belief<'a>{
                 if !food&&(!open||self.order_qty(g)==0){continue;}
                 let spare=self.surplus_of(g);
                 // 正在往家里收的不拿出去卖，免得刚放下又拿起。
-                if spare<=0||self.stalled(g,spare)||self.order_qty(g)==0&&self.storing(g).is_some(){continue;}
+                if spare<=0||self.stalled(g,spare)||self.store_delivery(g).is_some(){continue;}
                 let carried=v.lots.iter().any(|(k,l)|l.good==Some(g)&&self.sale_lot(k,l));
                 if carried{
                     if self.location==market{intent.stall.push((g,spare as i64));}

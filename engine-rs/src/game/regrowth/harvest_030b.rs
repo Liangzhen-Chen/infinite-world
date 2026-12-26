@@ -62,20 +62,9 @@ fn comfortable_storage_decisions_cannot_read_remote_crop_balances(){
     let home=full.actors[&id].home.clone().unwrap();
     visit(&c,&mut full,&id,&point);
     visit(&c,&mut full,&id,&home);
-    // 正见闻过期后仍认得地标。两世界只改远田的物理存量，不改人物或记忆。
-    full.minute+=c.parameters.stability+1;
-    let now=full.minute;
-    for i in full.actors.ids().collect::<Vec<_>>(){
-        full.actors[i].project_body(&c,now,false,true);
-        for n in &mut full.actors[i].body.needs{n.severity=0;}
-    }
-    // 年内非集日从真实历法选择，不把集市屏蔽成测试特例。
-    while {let (next,close)=c.parameters.market.hours(full.minute,c.day);close.is_some()||next-full.minute<c.day}{
-        full.minute+=c.day;
-    }
+    // 本人刚见过熟田，回家后远田被取空。两世界保留相同的正见闻，
+    // 不拨快时钟，保证身体、地块日序和调度仍处在同一个有效时刻。
     let i=full.actors.id(&id);
-    full.actors[i].project_body(&c,full.minute,false,true);
-    for n in &mut full.actors[i].body.needs{n.severity=0;}
     assert!(full.actors[&id].body.needs.iter().all(|n|n.severity==0));
     assert!(full.actors[&id].recall.job.is_none()&&full.actors[&id].recall.orders.is_empty());
     assert!(!taps(&c,&unit).iter().any(|tap|c.geo.nearby[full.actors[&id].location().0].contains(tap)));
@@ -83,11 +72,12 @@ fn comfortable_storage_decisions_cannot_read_remote_crop_balances(){
     empty.restore_indexes(&c).unwrap();
     let amount=empty.ledger.reserves()[&unit][&stock];
     let product=c.geo.stock_source(&unit,&stock).unwrap().product.clone();
-    let elsewhere=c.residents.keys().find(|&other|other!=&id).unwrap().clone();
+    let elsewhere=c.residents.keys().find(|&other|other!=&id&&!full.actors[i].family.contains(&full.actors.id(other))).unwrap().clone();
     empty.post(&c,&[crate::ledger::Leg{from:crate::ledger::Source::Field(unit.clone(),stock.clone()),
         resource:product,qty:amount,to:Some((elsewhere,None))}]).unwrap();
     assert!(full.ledger.reserves()[&unit][&stock]>0);
     assert_eq!(empty.ledger.reserves()[&unit][&stock],0);
+    full.verify_invariants(&c).unwrap();empty.verify_invariants(&c).unwrap();
     assert_eq!(serde_json::to_vec(&full.actors[&id]).unwrap(),serde_json::to_vec(&empty.actors[&id]).unwrap());
     for game in [&mut full,&mut empty]{
         game.cancel_wake(i);
