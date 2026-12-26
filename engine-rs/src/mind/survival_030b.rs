@@ -356,7 +356,7 @@ fn a_sale_load_at_the_well_is_not_sent_home_by_storage_replenishment(){
     if g.actors()[&buyer.0].site()!=&market{put(&c,&mut g,&buyer.0,&market);}
     let mut bid=Selection::default();
     bid.lot=Some(buyer.clone());bid.targets.insert("want".into(),product.clone());
-    bid.numbers.extend([("qty".into(),1),("wantQty".into(),i64::try_from(load+1).unwrap()),("minutes".into(),c.parameters.expiry)]);
+    bid.numbers.extend([("qty".into(),1),("wantQty".into(),i64::try_from(load).unwrap()),("minutes".into(),c.parameters.expiry)]);
     g.trade(&c,&buyer.0,"offer.post",&bid).unwrap();
     put(&c,&mut g,&id,&market);g.public_facts(&c,id.as_str(),true);
     let mut b=g.projected(&c,&id).unwrap();
