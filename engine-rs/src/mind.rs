@@ -593,8 +593,8 @@ impl Belief<'_>{
     fn here_has(&self,g:crate::index::Good)->bool{self.goods.here(self,g)}
     fn for_money_sale(&self,g:crate::index::Good)->bool{self.goods.offers(self,g).sale}
     fn carried_mass(&self)->i128{
-        self.load.unwrap_or_else(||*self.mass.get_or_init(||self.view.lots.iter().filter(|(_,l)|l.place.is_none())
-            .filter_map(|(_,l)|Some(l.qty*i128::from(self.products.mass[l.good?.0]))).sum()))
+        // 托管货不可拿取，仍压在本人身上。负重与采收上限只能共用权威称量，不能缓存可支配货的重量。
+        self.load.unwrap_or_else(||*self.mass.get_or_init(||self.cap.carried_mass(self.county)))
     }
 
     // 本人第 idx 项需要按货种编号排的原始补给量。
