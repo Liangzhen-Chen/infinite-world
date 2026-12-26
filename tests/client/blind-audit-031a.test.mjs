@@ -32,7 +32,7 @@ test('无 spatial 上下文时带期限的约定照常成句，不崩页也不�
 });
 
 test('语言包读不到时回落代号且在控制台留痕',async t=>{
-  const logged=t.mock.method(console,'error',()=>{});
+  const logged=t.mock.method(console,'warn',()=>{});
   const shown=await loadLabels({getJson:async()=>{throw new Error('404');}},{locales:'locales.json',labels:{}});
   assert.deepEqual(shown.labelOf('E-ENGINE-FAULT'),{text:'E-ENGINE-FAULT',translated:false});
   assert.equal(logged.mock.callCount(),1);

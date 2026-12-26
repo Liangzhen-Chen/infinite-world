@@ -22,7 +22,7 @@ export async function loadLabels(net, paths) {
     const lang = [...locales].sort((a, b) => a.order - b.order)[0];
     if (lang !== undefined && Object.hasOwn(paths.labels, lang.id)) table = /** @type {Record<string, Record<string, string>>} */ (await net.getJson(paths.labels[lang.id]));
   } catch (err) {
-    console.error('[labels] failed to load i18n labels, falling back to codes:', err);
+    console.warn('[labels] failed to load i18n labels, falling back to codes:', err);
     table = {};
   }
   return {
