@@ -89,6 +89,16 @@ export function connect(saveRoot) {
   };
 }
 
+// 只有引擎的写入回执能确认主档与备份。断线丢失回执时不能猜测，也不能重放导入。
+function interrupted(code, route, body, receipt) {
+  const failure = {result:'error', code};
+  if (route !== routes.save_import) return failure;
+  if (receipt?.facts?.written === true) {
+    return {...failure, save:receipt.save, facts:{...receipt.facts, switched:false}};
+  }
+  return {...failure, facts:{slot:body.slot, written:'unknown', backupAvailable:'unknown', switched:false}};
+}
+
 // 只复用宿主的静态白名单与上下行校验。这里不装配 JS 引擎，也不持有世界状态。
 export async function initRust(router, saveRoot, client) {
   let rpc = connect(saveRoot);
@@ -104,17 +114,15 @@ export async function initRust(router, saveRoot, client) {
     const next = connect(saveRoot);
     pending = next;
     recovering = true;
+    let result;
     try {
       await next.call('createSession', creation);
       const {panel,...fresh} = body;
-      const result = await next.call(restart?'snapshot':'act', {route,body:restart?fresh:body});
-      // 与 Rust 会话隔离态同一语义：导入落盘成功即接管该盘。新进程没有隔离记录，只能读回刚写成的槽。
-      if (route === routes.save_import && result.result === 'ok') {
-        const loaded = await next.call('act', {route:routes.menu, body:{payload:'act',save:'load',saveSlot:body.slot}});
-        if (loaded.result !== 'ok') return loaded;
-      }
-      if (stopped) throw Error('宿主已关闭');
+      const method = route === routes.save_import ? 'recoverImport' : restart ? 'snapshot' : 'act';
+      result = await next.call(method, {route,body:restart?fresh:body});
       if (result.result === 'ok') {
+        if (stopped || next.closed) throw Error('恢复连接已关闭');
+        if (route === routes.save_import && result.facts?.switched !== true) throw Error('导入后未接管');
         rpc.close();
         rpc = next;
         fault = false;
@@ -123,7 +131,7 @@ export async function initRust(router, saveRoot, client) {
     } catch (error) {
       // 恢复失败只作废新进程。原连接（死的或隔离中的）保持原样，绝不连带关闭。
       console.error('Rust recover',route,error.message);
-      return {result:'error',code:rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT'};
+      return interrupted(rpc.closed?'E-ENGINE-LOST':'E-ENGINE-FAULT', route, body, result);
     } finally {
       pending = undefined;
       recovering = false;
@@ -137,6 +145,9 @@ export async function initRust(router, saveRoot, client) {
     const contract = () => ({ wire, maxBodyBytes });
     async function forward(method, route, body) {
       const result = await rpc.call(method, { route, body });
+      if (route === routes.save_import && result.result === 'ok' && (stopped || rpc.closed)) {
+        return interrupted('E-ENGINE-LOST', route, body, result);
+      }
       if (result.code === 'E-ENGINE-FAULT' && result.stateSeq === undefined) fault = true;
       if (result.result === 'ok') fault = false;
       return result;
@@ -179,7 +190,7 @@ export async function initRust(router, saveRoot, client) {
           const code = rpc.closed ? 'E-ENGINE-LOST' : 'E-ENGINE-FAULT';
           fault = true;
           rpc.close();
-          return replyCap.postReply(reply, { result:'error', code });
+          return replyCap.postReply(reply, interrupted(code, route, body, result));
         }
         if (route === routes.save_export && typeof result.bytes === 'string') {
           return replyCap.send(reply, Buffer.from(result.bytes, 'base64'), 'bytes');
