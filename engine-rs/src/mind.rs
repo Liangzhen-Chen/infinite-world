@@ -1083,9 +1083,6 @@ impl Game{
         // 路上吃喝不了。以眼下的脚力，活着走不到的地方不算去处。
         let life=v.body.lifetime(c.day,false).unwrap_or(i64::MAX);
         // 到了外地聚落，看得见脚下这处聚落公开的随取随用补给处。只认此刻所在的聚落，本地人本就熟悉。
-        // 熟了、正该往家收的本聚落主粮，与补柴一样只在本聚落取用。
-        belief.store_goods();
-        let store=belief.storage.get().expect("storage candidates initialized");
         let here_town=c.geo.town[a.location().0];
         let public_here=here_town.filter(|&t|Some(t)!=belief.town).and_then(|t|c.geo.adjacent[t.0].get(1..));
         for &site in &v.known{
@@ -1131,15 +1128,20 @@ impl Game{
             // 对账和市集只需可能供货、落脚、交货或提供工具的地点。纯地标不生成路线。
             // 外地的非食用原料不能在本地备货。只影响此处择路，已知取用点仍按原逻辑计入。
             if !feeds&&!shop_site&&Some(site)!=home&&c.geo.town[site.0]!=belief.town&&memory.is_none()&&!visited{continue;}
-            // 非集日的补柴只在本聚落取用，衣物等候下一集，不为每笔缺件枚举全县路线。
-            let local_supply=c.geo.town[site.0]==belief.town&&products.iter().any(|name|store.iter().any(|&(g,_)|c.products.name(g)==*name)||
-                !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name));
-            if !shop_site&&!local_supply&&!(commerce&&!products.is_empty())&&Some(site)!=home{
+            // 商务、交货与回家本就能成行，只有其余地点才需要核算本地备货理由。
+            if !shop_site&&!(commerce&&!products.is_empty())&&Some(site)!=home{
+                let local_supply=c.geo.town[site.0]==belief.town&&!products.is_empty()&&{
+                    let store=belief.store_goods();
+                    products.iter().any(|name|store.iter().any(|&(g,_)|c.products.name(g)==*name)||
+                        !commerce&&c.usage.home.fuels.contains_key(*name)&&belief.recall.wants.iter().any(|&(g,_)|c.products.name(g)==*name))
+                };
+                if !local_supply{
                 if !any_felt{continue;}
                 let useful=|resource:&str|v.body.needs.iter().enumerate().any(|(i,_)|felt(i)&&belief.nutrition_at(i,resource)>0);
                 if !products.iter().any(|r|useful(r))&&
                    !(visited&&a.trials.iter().any(|t|t.site==site&&felt(t.need)&&t.seen.fresh(&c.parameters,v.minute)))&&
                    !memory.is_some_and(|o|o.stored.iter().any(|l|useful(&l.resource))){continue;}
+                }
             }
             if let Some((time,landing))=journey(site).ok().filter(|(time,_)|*time<life){
                 let town=c.geo.town[site.0];
