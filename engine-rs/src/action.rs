@@ -89,6 +89,13 @@ pub struct Craft {
 #[derive(Clone,Copy)]
 enum Tools { Required, VerifiedUntilStop }
 
+// A tool need not wear out to be selected. Report the choice at the point
+// where the planner makes it, independently of the wear ledger.
+pub(crate) enum ChosenTool {
+    Fixed(String),
+    Lot(String,String),
+}
+
 impl Game {
     // 与 planStow 的 pick 核对相同。开工按请求量，到期按此刻能实际交出的量重查。
     pub(crate) fn pickup_room(&self,c:&County,id:&str,lot:&Lot,qty:i128)->Result<(),Refusal>{
@@ -194,10 +201,10 @@ impl Game {
     // 开工、持续检查、到期共用替代品选择和扣料次序。持续检查只预核用料和工具。
     pub(crate) fn craft_inputs(&self,c:&County,id:impl Whom,recipe:&crate::data::Recipe,batches:i64)->Result<Vec<Leg>,Refusal>{
         let id=id.whom(self.actors());
-        self.inputs_for(c,id,recipe,batches,Tools::Required,&mut Vec::new())
+        self.inputs_for(c,id,recipe,batches,Tools::Required,&mut Vec::new(),None)
     }
 
-    fn inputs_for(&self,c:&County,id:impl Whom,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>)->Result<Vec<Leg>,Refusal>{
+    fn inputs_for(&self,c:&County,id:impl Whom,recipe:&crate::data::Recipe,batches:i64,check:Tools,used:&mut Vec<(String,String,i64)>,mut chosen:Option<&mut Vec<ChosenTool>>)->Result<Vec<Leg>,Refusal>{
         let id=id.whom(self.actors());
         let actor=&self.actors()[id];
         let mut legs=Vec::new();
@@ -219,18 +226,23 @@ impl Game {
                             c.items.get(&l.resource).is_some_and(|r|it==&r.item)&&l.wear.is_some_and(|(left,_)|
                             c.usage.rules.get(&l.resource).is_some_and(|r|left<=r.threshold))){
                             used.push((l.owner.clone(),key.clone(),1));
+                            if let Some(out)=&mut chosen {out.push(ChosenTool::Lot(l.owner.clone(),key.clone()));}
                             found=true;
                             break 'option;
                         }
                         continue;
                     }
-                    if !consume && qty==1 && tools.contains(it){found=true;break 'option;}
+                    if !consume && qty==1 && tools.contains(it){
+                        if let Some(out)=&mut chosen {out.push(ChosenTool::Fixed(it.clone()));}
+                        found=true;break 'option;
+                    }
                     let matches=|i:usize|c.items.get(&pool[i].1.resource).is_some_and(|r|it==&r.item);
                     if (0..pool.len()).filter(|i|matches(*i)).map(|i|if consume{rest[i]}else{pool[i].1.qty}).sum::<i128>()<qty {continue;}
                     if !consume{
                         let mut need=qty;
                         for i in (0..pool.len()).filter(|i|matches(*i)){
                             let (key,l)=pool[i];
+                            if let Some(out)=&mut chosen {out.push(ChosenTool::Lot(l.owner.clone(),key.clone()));}
                             if l.instance.is_some()&&c.usage.rules.get(&l.resource).is_some_and(|r|!r.days&&r.into.is_empty())
                                 &&!used.iter().any(|(o,k,_)|*o==l.owner&&k==key){
                                 used.push((l.owner.clone(),key.clone(),batches));
@@ -265,10 +277,14 @@ impl Game {
 
     pub fn craft_plan(&self,c:&County,id:impl Whom,name:&str,batches:i64,start:i64,locked:Option<i64>)->Result<Craft,Refusal>{
         let id=id.whom(self.actors());
-        self.craft_for(c,id,name,batches,start,locked,Tools::Required)
+        self.craft_for(c,id,name,batches,start,locked,Tools::Required,None)
     }
 
-    fn craft_for(&self,c:&County,id:impl Whom,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools)->Result<Craft,Refusal>{
+    pub(crate) fn craft_preview(&self,c:&County,id:&str,name:&str,chosen:Option<&mut Vec<ChosenTool>>)->Result<Craft,Refusal>{
+        self.craft_for(c,id,name,1,self.minute,None,Tools::Required,chosen)
+    }
+
+    fn craft_for(&self,c:&County,id:impl Whom,name:&str,batches:i64,start:i64,locked:Option<i64>,check:Tools,chosen:Option<&mut Vec<ChosenTool>>)->Result<Craft,Refusal>{
         let id=id.whom(self.actors());
         let actor=&self.actors()[id];
         let recipe=c.recipes.get(name).ok_or(DENIED)?;
@@ -276,7 +292,7 @@ impl Game {
         let scaled=skill;
         let minutes=c.parameters.craft_minutes(c.scale,recipe,skill,batches)?;
         let mut tools=Vec::new();
-        let mut legs=self.inputs_for(c,id,recipe,batches,check,&mut tools)?;
+        let mut legs=self.inputs_for(c,id,recipe,batches,check,&mut tools,chosen)?;
         let failure=curve(&c.parameters.failure,scaled-recipe.minimum);
         let failed=(0..batches).filter(|i|{
             let (u,range)=c.draw("craft",&format!("{id}|{name}"),start+i,"craft_batch");
@@ -517,7 +533,7 @@ impl Game {
             }
             Action::Craft{recipe,batches,skill}=>{
                 let check=if interrupted{Tools::VerifiedUntilStop}else{Tools::Required};
-                let achievable=|n|self.craft_for(c,id,&recipe,n,started,Some(skill),check);
+                let achievable=|n|self.craft_for(c,id,&recipe,n,started,Some(skill),check,None);
                 let mut done=whole(batches);
                 if done==0{return Ok(Value::Null);}
                 let plan=match achievable(done){

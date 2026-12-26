@@ -336,7 +336,7 @@ impl Game {
                 }).collect::<Vec<_>>(),
                 "carried":carried,"stored":stored,"needs":needs,"holdings":self.holdings(c,id),"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
-        let menu=self.menu(c,opening,id);
+        let menu=self.menu_for(c,opening,id,(body["bindings"]==true).then_some(&out));
         out["menu"]=Value::Array(menu.rows);
         out["unavailable"]=Value::Array(menu.unavailable);
         out
