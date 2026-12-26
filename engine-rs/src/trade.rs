@@ -440,9 +440,8 @@ impl OfferIndex{
 }
 #[cfg(test)]
 impl OfferIndex{
-    pub(crate) fn add<'a>(&mut self,people:&Population,o:&Offer,lookup:impl Fn(&str)->&'a Offer){
+    pub(crate) fn add<'a>(&mut self,people:&Population,site:Site,o:&Offer,lookup:impl Fn(&str)->&'a Offer){
         let s=self.shards.map().of(&o.place);
-        let site=self.shards.map().site(&o.place).expect("listed place");
         self.shards.at_mut(s).book.add(people,site,o,lookup);
     }
     fn whole(&self)->Listings{
