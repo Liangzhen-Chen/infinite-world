@@ -34,6 +34,9 @@ const net = {
 const dom = {
   root: () => document.body,
   viewport: window,
+  trace: document.body.hasAttribute('data-playtest')
+    ? await import('./playtest-trace.mjs').then(m => m.installTrace(window)).catch(() => undefined)
+    : undefined,
   /** @param {string} tag */
   el: (tag) => document.createElement(tag),
   /** @param {string} text */

@@ -11,6 +11,13 @@ const REPO = new URL('../../', import.meta.url);
 const HOST = JSON.parse(readFileSync(new URL('tools/host/host.json', REPO), 'utf8'));
 const CLIENT = JSON.parse(readFileSync(new URL('world/display/client-route.json', REPO), 'utf8'));
 const NOT_FOUND = CLIENT.notFound;
+const flag = process.argv.indexOf('--trace-dir');
+const traceDir = flag < 0 ? process.env.INFINITE_WORLD_TRACE_DIR : process.argv[flag + 1];
+const trace = traceDir && HOST.bind === '127.0.0.1'
+  ? await import('./playtest-trace.mjs').then(m => m.startTrace(traceDir)).catch(() => {
+    console.error('无法启动试玩日志，游戏照常运行。');
+    return null;
+  }) : null;
 
 /** @typedef {(req: any, res: any) => void} Handler */
 /** @type {Map<string, Handler>} POST 路由：路径 → 处理函数 */
@@ -18,6 +25,7 @@ const posts = new Map();
 /** @type {Array<{path: RegExp | string, fn: Handler}>} GET 路由 */
 const gets = [];
 const router = {
+  observe: trace?.observe,
   /** @param {string} path @param {Handler} fn */
   post(path, fn) { posts.set(path, fn); },
   /** @param {RegExp | string} path @param {Handler} fn */
@@ -32,11 +40,18 @@ const server = createServer((req, raw) => {
   if (!url.startsWith(`${HOST.mount}/`)) { raw.statusCode = NOT_FOUND; raw.end(); return; }
   const inner = url.slice(HOST.mount.length);
   const path = inner.split('?')[0];
+  if (trace && path === '/playtest-trace' && req.method === 'POST') {
+    void trace.receive(req, raw);
+    return;
+  }
   // 交给路由的请求：url 去掉挂载前缀（与 express Router 挂在前缀上时一致）；请求体不预解析，由插件读流。
   req.url = inner;
   // 进程失联后首次打开恢复页也需要配置，不能依赖一次成功的快照。
   raw.setHeader('Save-Slot-Count', rust.saveSlotCount);
   const res = wrapRes(raw);
+  if (trace && req.method === 'GET' && (path === `/${CLIENT.mount}/` || path === `/${CLIENT.mount}/${CLIENT.index}`)) {
+    res.send = body => raw.end((typeof body === 'string' ? body : Buffer.from(body).toString('utf8')).replace('<body ', '<body data-playtest '));
+  }
   const post = req.method === 'POST' ? posts.get(path) : undefined;
   const get = req.method === 'GET' ? gets.find((g) => (typeof g.path === 'string' ? g.path === path : g.path.test(path))) : undefined;
   const fn = post ?? get?.fn;
@@ -49,6 +64,7 @@ function shutdown() {
   server.close();
   server.closeAllConnections();
   rust.close();
+  void trace?.close();
 }
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
@@ -56,5 +72,7 @@ server.once('error', () => rust.close());
 server.listen(port, HOST.bind, () => {
   const addr = server.address();
   const bound = addr !== null && typeof addr === 'object' ? addr.port : port;
-  process.stdout.write(`${JSON.stringify({ ready: `http://${HOST.bind}:${bound}${HOST.mount}/${CLIENT.mount}/` })}\n`);
+  const ready = `http://${HOST.bind}:${bound}${HOST.mount}/${CLIENT.mount}/`;
+  trace?.listen(ready);
+  process.stdout.write(`${JSON.stringify({ ready, trace: trace?.base })}\n`);
 });

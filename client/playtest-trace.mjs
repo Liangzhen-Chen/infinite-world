@@ -1,0 +1,111 @@
+// 只有本机试玩宿主给页面打标。上报始终用原始 fetch，避免把日志自己的故障再报给日志。
+export function installTrace(viewport) {
+  if (viewport.location.hostname !== '127.0.0.1') return;
+  const doc = viewport.document;
+  const send = viewport.fetch.bind(viewport);
+  const url = new URL('../playtest-trace', viewport.location.href);
+  let reset = 0, errors = 0, events = 0;
+  async function post(kind, text) {
+    try {
+      if (Date.now() >= reset) { reset = Date.now() + 60000; errors = events = 0; }
+      if (kind === 'error' && ++errors > 30 || kind === 'ui' && ++events > 300) return false;
+      const response = await send(url, {
+        method:'POST', headers:{'content-type':'application/json'}, credentials:'omit', mode:'same-origin',
+        redirect:'error', keepalive:true, body:JSON.stringify({kind, text:text.slice(0,500)}),
+      });
+      return response.ok;
+    } catch { return false; }
+  }
+  const ui = text => { void post('ui', text); };
+  const error = text => { void post('error', text); };
+  const message = value => typeof value === 'string' ? value : value?.message ?? '原因不明';
+  const source = value => {
+    try {
+      const path = new URL(value, viewport.location.href);
+      return path.origin === url.origin ? path.pathname.split('/').pop() : '外部资源';
+    } catch { return '未知资源'; }
+  };
+  viewport.addEventListener('error', e => {
+    const file = e.filename || e.target?.src || e.target?.href;
+    error([e.message || '资源加载失败', file && source(file), e.lineno, e.colno].filter(Boolean).join(' · '));
+  }, true);
+  viewport.addEventListener('unhandledrejection', e => error('未处理的异步错误 · ' + message(e.reason)));
+  viewport.fetch = async (input, init) => {
+    const file = source(input?.url ?? input);
+    try {
+      const response = await send(input, init);
+      if (!response.ok) error('请求失败 · ' + file + ' · HTTP ' + response.status);
+      return response;
+    } catch (e) {
+      error('请求失败 · ' + file + ' · ' + message(e));
+      throw e;
+    }
+  };
+
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = 'trace-mark';
+  button.textContent = '标记此刻';
+  const form = doc.createElement('form');
+  form.className = 'trace-note';
+  form.hidden = true;
+  const input = doc.createElement('input');
+  input.maxLength = 240;
+  input.placeholder = '写一句想法，留空就记「这里感觉怪」';
+  input.setAttribute('aria-label', '想记下什么');
+  input.autocomplete = 'off';
+  const confirm = doc.createElement('button');
+  confirm.textContent = '记下';
+  const cancel = doc.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = '取消';
+  const toast = doc.createElement('output');
+  toast.className = 'trace-toast';
+  toast.hidden = true;
+  form.append(input, confirm, cancel);
+  const hide = () => { form.hidden = true; button.focus({preventScroll:true}); };
+  button.onclick = () => {
+    if (!form.hidden) return hide();
+    form.hidden = false;
+    input.focus({preventScroll:true});
+  };
+  cancel.onclick = hide;
+  form.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape' && !e.isComposing) hide();
+  };
+  let timer;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (confirm.disabled) return;
+    confirm.disabled = true;
+    const text = input.value;
+    hide();
+    const ok = await post('mark', text);
+    confirm.disabled = false;
+    if (ok && input.value === text) input.value = '';
+    toast.textContent = ok ? '已记入本次试玩日志' : '这次没记上，仍可继续玩';
+    toast.hidden = false;
+    viewport.clearTimeout(timer);
+    timer = viewport.setTimeout(() => { toast.hidden = true; }, 2200);
+  };
+
+  doc.addEventListener('click', e => {
+    const hit = e.target.closest('button,summary');
+    if (!hit || hit === button || form.contains(hit)) return;
+    const parent = hit.closest('dialog,section,form');
+    const what = hit.getAttribute('aria-label') ?? hit.textContent.trim();
+    const {place, level, module, op} = hit.dataset;
+    ui(['点击', parent?.querySelector('h2,h3')?.textContent, what, place ?? level ?? module ?? op].filter(Boolean).join(' · '));
+  }, true);
+  doc.addEventListener('change', e => {
+    if (e.isTrusted && e.target.matches('select[data-code]')) {
+      ui('选择 · ' + e.target.dataset.code + ' · ' + e.target.selectedOptions[0]?.textContent);
+    }
+  }, true);
+  return {
+    ui,
+    mount(head) { head.append(button); doc.body.append(form, toast); },
+    place(bar) { bar.append(button); },
+  };
+}
