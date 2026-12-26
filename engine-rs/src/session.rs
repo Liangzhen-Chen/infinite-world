@@ -34,6 +34,8 @@ const MISMATCH: &str = "E-SAVE-RULES-MISMATCH";
 const SIZE: &str = "E-SAVE-IMPORT-SIZE";
 const SLOT: &str = "E-SAVE-SLOT-INVALID";
 const NO_SAVE: &str = "E-SAVE-EMPTY";
+// 仅宿主在重建连接时使用。网页仍只提交 save_import 的 slot 和 bytes。
+const RECOVER_IMPORT:&str="recoverImport";
 type Rpc = Result<Value, (i32, &'static str)>;
 const CODECS:[&dyn SaveCodec;1]=[&IdentityCodec];
 
@@ -93,30 +95,43 @@ impl Session {
         json!({"wire":self.d.wire,"kernelConstants":kernel,"maxBodyBytes":self.limit,"opening":opening,"saveSlotCount":self.slots})
     }
 
+    // 可供诊断的中断快照仍可能带停机记录，不能把它当成可接管的存档。
+    fn playable(game:&Game)->bool{!game.panicked && game.halt.is_none()}
+
     pub fn dispatch(&mut self, method: &str, params: Value) -> Rpc {
         let body=&params["body"];
         let load=method=="act" && params["route"]=="menu" && body["payload"]=="act" && body["save"]=="load";
-        let recovery=load || method=="act" && params["route"]=="save_import";
+        let import=matches!(method,"act"|RECOVER_IMPORT) && params["route"]=="save_import";
+        let recovery=load || import;
         let failed=||Ok(json!({"result":"error","code":FAULT}));
         if self.fault.is_some() && !recovery{return failed();}
         let boundary=(self.game.minute,self.game.seq());
         let answer=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.request(method,params)));
         match answer{
-            Ok(out) if !self.game.panicked && self.game.halt.is_none()
-                && !matches!(&out,Err((-32603,_)))=>{
+            Ok(out) if Self::playable(&self.game)
+                && !matches!(&out,Err((-32603,_)))
+                && !matches!(&out,Ok(v) if import && v["code"]==FAULT)=>{
                 if recovery && out.as_ref().is_ok_and(|v|v["result"]=="ok" && v["save"].is_object()){
                     self.fault=None;
                 }
                 out
             }
             // 只读快照失败（panic 或回复校验不过）不碰世界，保留存档自救；写操作仍走下方隔离。
-            Err(_)|Ok(Err((-32603,_))) if method=="snapshot" && !self.game.panicked && self.game.halt.is_none()=>
+            Err(_)|Ok(Err((-32603,_))) if method=="snapshot" && Self::playable(&self.game)=>
                 Ok(json!({"result":"error","code":FAULT,"stateSeq":boundary.1})),
-            _=>{
+            fault=>{
                 // 包括调度层已捕获的 panic。销毁整个可变世界，禁止把部分过账的状态用于查看或存盘。
                 self.fault.get_or_insert(boundary);
                 self.adopt(Game::new(&self.data));
                 eprintln!("session stopped after {method} fault, last trusted boundary {:?}",self.fault);
+                if let Ok(Ok(mut reply))=fault{
+                    if import && reply["facts"]["written"]==true{
+                        reply["result"]=json!("error");
+                        reply["code"]=json!(FAULT);
+                        reply["facts"]["switched"]=json!(false);
+                        return Ok(reply);
+                    }
+                }
                 failed()
             }
         }
@@ -125,8 +140,9 @@ impl Session {
     fn request(&mut self,method:&str,params:Value)->Rpc{
         let bad = (-32602, "Invalid params");
         let result = match method {
-            "snapshot" | "act" => {
+            "snapshot" | "act" | RECOVER_IMPORT => {
                 let route = params["route"].as_str().ok_or(bad)?;
+                if method==RECOVER_IMPORT && route!="save_import"{return Err(bad);}
                 let body = &params["body"];
                 let seat=params.get("seat").map(|v|v.as_str().ok_or(bad)).transpose()?;
                 if seat.is_some_and(|id|!self.controls.contains(id)){return Ok(rejected("E-DISPLAY-SUBJECT"));}
@@ -140,7 +156,10 @@ impl Session {
                     return Ok(rejected(FORMAT));
                 }
                 if route != "menu" || body.get("save").is_some() {
-                    match self.storage(route, body) {
+                    let op=if route=="save_import" && (method==RECOVER_IMPORT || self.fault.is_some()){
+                        RECOVER_IMPORT
+                    }else{route};
+                    match self.storage(op, body) {
                         Ok(v) if route == "save_export" => return Ok(v),
                         Ok(v) => v,
                         Err(code) => rejected(code)
@@ -307,11 +326,12 @@ impl Session {
         let at=Slot::new(&self.root,&self.layout,slot,self.limit);
         let mut previous=false;
         let clock = match op {
-            "save" | "save_import" => {
-                let loaded = if op == "save_import" {
+            "save" | "save_import" | RECOVER_IMPORT => {
+                let loaded = if op != "save" {
                     Some(self.restore(body["bytes"].as_str().ok_or(CORRUPT)?)?)
                 } else { None };
                 let source = loaded.as_ref().unwrap_or(&self.game);
+                if loaded.is_some() && !Self::playable(source){return Err(CORRUPT);}
                 let started=std::time::Instant::now();
                 self.validate_state(source)?;
                 if self.metrics{eprintln!("INVARIANTS minute={} elapsed={:?}",source.minute,started.elapsed());}
@@ -323,13 +343,37 @@ impl Session {
                 // 常规覆盖只比整包摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
                 let old=at.read(&self.layout.manifest).ok().filter(|old|
                     self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(old.bytes()))
-                        ||old.manifest.slot==slot&&self.unpack(old).is_ok());
-                at.write(&package,old.as_ref().map(|p|&p.manifest)).map_err(|_|"E-SAVE-WRITE-FAIL")?;
-                self.verified.insert(slot,(digest(package.bytes()),source.minute));
+                        ||old.manifest.slot==slot&&self.unpack(old).is_ok_and(|g|Self::playable(&g)));
                 let minute=source.minute;
-                // 正常导入只写槽。隔离中须在落盘成功后才接管已核验的新盘。
-                if self.fault.is_some(){
-                    if let Some(restored)=loaded{self.adopt(restored);}
+                let verified=(digest(package.bytes()),minute);
+                let receipt=loaded.as_ref().map(|_|{
+                    // 无可轮换的主档时，只有核过原备份才能说它可用。
+                    let backup=old.is_some() || self.read_slot(&at,&self.layout.prev_manifest,slot)
+                        .is_ok_and(|(_,g)|Self::playable(&g));
+                    json!({"result":"ok","save":{"slot":slot,"clockMinute":minute},
+                        "facts":{"written":true,"backupAvailable":backup,"switched":op==RECOVER_IMPORT}})
+                });
+                if receipt.as_ref().is_some_and(|v|!valid(&self.d.wire,"reply-result-v1",v)){
+                    return Ok(json!({"result":"error","code":FAULT}));
+                }
+                if at.write(&package,old.as_ref().map(|p|&p.manifest)).is_err(){
+                    // 清单改名后的目录同步也可能失败，不能声称从未写入。
+                    if loaded.is_some(){
+                        return Ok(json!({"result":"rejected","code":"E-SAVE-WRITE-FAIL",
+                            "facts":{"slot":slot,"written":"unknown","backupAvailable":"unknown","switched":false}}));
+                    }
+                    return Err("E-SAVE-WRITE-FAIL");
+                }
+                self.verified.insert(slot,verified);
+                // 落盘后只接管已经完整核过的候选。异常仍走 dispatch 的隔离，保留写入回执。
+                if let Some(mut reply)=receipt{
+                    if let Some(restored)=loaded.filter(|_|op==RECOVER_IMPORT){
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.adopt(restored))).is_err(){
+                            reply["result"]=json!("error");
+                            reply["code"]=json!(FAULT);
+                        }
+                    }
+                    return Ok(reply);
                 }
                 minute
             }
@@ -341,7 +385,7 @@ impl Session {
                     }
                     other=>other?,
                 };
-                if !previous{self.verified.insert(slot,(digest(package.bytes()),restored.minute));}
+                if !previous && Self::playable(&restored){self.verified.insert(slot,(digest(package.bytes()),restored.minute));}
                 if op == "save_export" { return Ok(json!({"bytes":save::to_base64(&package.bytes())})); }
                 self.adopt(restored);
                 self.game.minute

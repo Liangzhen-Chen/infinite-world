@@ -1,11 +1,11 @@
 import { paintMap } from './landscape.mjs';
-import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement, formatTools } from './chronicle.mjs';
+import { assertDay, formatGameTime, formatGameDuration, formatObservation, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
 // A module receives read-only presentation data and the same menu submitter
 // as every other panel. No module owns a clock, inventory or position.
-export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,notice,perform,show}) {
+export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,show}) {
   const spec=layout.atlas;
   const name=(key,fallback='')=>{
     const label=labels.labelOf(key);
@@ -248,6 +248,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     load.append(node('b','',t('load')+' '+Math.round(now.loadRatio*100)+'%'),node('small','',Math.round(data.speed)+' '+t('speed')));
     const coins=self.carried.filter(l=>data.currencies.includes(l.resource));
     bar.append(load,node('strong','coins',coins.map(l=>name(l.resource)+' '+l.balance).join(' · ')||t('money')+' 0'),notice);
+    trace?.place(bar);
     list.replaceChildren();
     const puts=stowable(), seen=new Map();
     stowAll.hidden=puts.length<2;
@@ -328,6 +329,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     for(const o of offers){
       const text=t('offer',lot(o.give),lot(o.want));
       facts.append(node('p','',text));
+      for(const [key,caption] of [['makerCannot',o.mine?'uitok_fld_own_cannot':'uitok_fld_maker_cannot'],['cannot','uitok_fld_cannot']]){
+        if(o[key])facts.append(node('p','refusal',name(caption)+' · '+refused(o[key])));
+      }
+      const loadWarning=formatTradeLoad(o.afterTrade);
+      if(loadWarning)facts.append(node('p','refusal',loadWarning));
       for(const a of view.menu){
         const i=a.slots.offer?.indexOf(o.id)??-1;
         if(i>=0)add(a,{offer:i},name(a.act)+' · '+name(o.give.resource),Object.keys(a.numbers).length>0);
@@ -353,6 +359,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   function switchTo(next){
     if(!details()||(!details().scene&&next!=='county'))return;
+    if(next!==level)trace?.ui(copy.trace.map + ' · '+t(next));
     destination=null;held.clear();level=next;focus=null;conversation();controls();draw();
     if(next==='county'&&!details().county.backdrop)show();
   }
@@ -505,7 +512,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }
     }finally{moving=false;}
   }
-  canvas.onclick=e=>{if(level!=='county'){const p=cursor?.from(e.offsetX,e.offsetY);if(p)go(p);}};
+  canvas.onclick=e=>{
+    const p=cursor?.from(e.offsetX,e.offsetY);
+    if(p)trace?.ui(copy.trace.cell + ' · '+t(level)+' · '+p.x+','+p.y);
+    if(p&&level!=='county')go(p);
+  };
   canvas.onpointermove=e=>{
     const p=cursor?.from(e.offsetX,e.offsetY),s=details();
     if(!p||!s)return;
@@ -519,6 +530,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(e.code==='Escape'){running=false;switchTo('street');scroll(stage);return;}
     if(!keys[e.code]||level!=='street')return;
     e.preventDefault();if(e.repeat)return;
+    trace?.ui(copy.trace.move + ' · '+e.code);
     held.set(e.code,keys[e.code]);destination=null;focus=null;conversation();move();
   });
   viewport.addEventListener('keyup',e=>held.delete(e.code));
@@ -574,7 +586,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     root.classList.toggle('opening',!view.self);
     root.classList.toggle('inworld',!!details());
     stage.hidden=tools.hidden=!details();
-    if(!details()){running=false;held.clear();destination=null;lastSite=lastTown=undefined;trail=focus=null;entries.replaceChildren();return;}
+    if(!details()){trace?.place(root.querySelector('header'));running=false;held.clear();destination=null;lastSite=lastTown=undefined;trail=focus=null;entries.replaceChildren();return;}
     showMemory();
     if(!lastTown)scroll(stage);
     if(!lastTown||lastTown!==details().county.from){
