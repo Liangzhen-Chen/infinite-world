@@ -283,7 +283,22 @@ impl Belief<'_>{
             let slot=if self.products.medium[g.0]{&mut money}else{&mut best};
             if slot.is_none_or(|(_,_,m)|mass>m){*slot=Some((key,l.qty,mass));}
         }
-        let (key,qty,_)=best.or(money.filter(|_|speed<=0))?;
+        let (key,qty,mass)=best.or(money.filter(|_|speed<=0))?;
+        let speed=v.motion.speed(points,self.scale,load-mass);
+        if speed<=v.speed{return None;}
+        // 卸货只有在确实打开一条救命补给路线时才有用。
+        // 没有可达补给的饿急卖家仍要保留货物，不能先把挣钱的本钱丢在地上。
+        let lots:Vec<_>=v.lots.iter().copied().filter(|(k,l)|*k!=key||l.owner!=v.id).collect();
+        let core=SubjectiveView{id:v.id,site:v.site,body:v.body.clone(),motion:v.motion,
+            here:v.here.iter().map(|s|crate::view::LocalStock{point:s.point,tap:s.tap,row:s.row,available:s.available}).collect(),
+            known:vec![],recalled:v.recalled.clone(),offers:self.cap.visible_terms(self.county,&lots),lots,speed,minute:v.minute};
+        let mut probe=self.cap.rebuild_belief(self.county,core,self,load-mass).ok()?;
+        self.cap.fill_routes(self.county,&mut probe);
+        if !needs.iter().any(|&i|{
+            let n=&probe.view.body.needs[i];
+            probe.journey(i,n,probe.left(n)).is_some_and(|choice|matches!(choice.plan,
+                Plan::Start(Action::Walk{..},dt) if dt+p.stow_minutes<self.left(&v.body.needs[i])))
+        }){return None;}
         let put=Action::Stow{direction:Direction::Put,owner:v.id.into(),key:key.clone(),qty:i64::try_from(qty).ok()?,to:None};
         Some(Plan::Start(put,p.stow_minutes))
     }

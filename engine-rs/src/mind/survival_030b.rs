@@ -272,3 +272,48 @@ fn hunger_with_a_few_coins_still_earns_unless_food_is_affordable_here(){
     let b=g.projected(&c,&id).unwrap();
     assert!(b.cannot_buy_here(&unmet,true),"food priced beyond the purse");
 }
+
+#[test]
+fn a_starving_seller_keeps_cargo_when_unloading_cannot_open_a_food_route(){
+    let mut c=county();
+    let (id,..)=dweller(&c);
+    let body=c.residents[&id].body.clone();
+    let food=body.needs.iter().position(|n|n.lethal.is_some()&&c.items.iter().any(|(name,it)|
+        !c.products.needs_vessel(name)&&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))
+        &&!c.items.iter().any(|(name,it)|c.products.needs_vessel(name)&&it.supply[&body.species].get(&n.id).is_some_and(|&q|q>0))).unwrap();
+    level(&mut c,&id,food,worst(&body,food));
+    let mut g=open(&c,&id);
+    let sink=c.residents.keys().find(|other|**other!=id&&!g.actors()[&id].family.contains(&g.actors().id(other))).unwrap().clone();
+    let sink=sink.as_str();
+    let owners:Vec<_>=g.actors()[&id].body.household.iter().cloned().chain(std::iter::once(id.clone())).collect();
+    let remove:Vec<_>=owners.iter().flat_map(|owner|g.ledger().held(owner).filter(|(_,l)|l.spendable&&
+        c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0))
+        .map(move |(key,l)|Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty:l.qty,to:Some((sink.to_owned(),None))})).collect();
+    g.post(&c,&remove).unwrap();
+    let cap=i128::from(g.actors()[&id].motion(&c,&g.actors()[&id].body).capacity);
+    let mut cargo=Vec::new();
+    let mut mass=0i128;
+    for owner in c.residents.keys(){
+        for (key,l) in g.ledger().held(owner){
+            let Some(good)=l.good else{continue};
+            if l.place.is_none()||!l.spendable||!l.loose||!c.items[&l.resource].trade||c.products.container[good.0]||c.products.medium[good.0]
+                ||c.items[&l.resource].supply[&body.species].get(&body.needs[food].id).is_some_and(|&q|q>0){continue;}
+            let piece=i128::from(c.products.mass[good.0]);
+            if piece<=0||mass>=cap*3/2{continue;}
+            let qty=l.qty.min((cap*3/2-mass)/piece+1);
+            mass+=qty*piece;
+            cargo.push(Leg{from:Source::Lot(owner.clone(),key.clone()),resource:l.resource.clone(),qty,to:Some((id.clone(),None))});
+        }
+    }
+    g.post(&c,&cargo).unwrap();
+    let home=g.actors()[&id].home.clone().unwrap();
+    put(&c,&mut g,&id,&home);g.public_facts(&c,id.as_str(),true);
+    let market=c.geo.name(g.actors()[&id].recall.market.unwrap()).to_owned();
+    put(&c,&mut g,&id,&market);
+    let mut b=g.projected(&c,&id).unwrap();
+    g.routes(&c,id.as_str(),&mut b);
+    assert!(b.view.speed<b.view.motion.speed(&c.parameters.speed,c.scale,0),"cargo must slow the hungry seller");
+    assert!(b.journey(food,&b.view.body.needs[food],b.left(&b.view.body.needs[food])).is_none(),"no reachable food before unloading");
+    assert!(b.shed(&[food]).is_none(),"unloading cannot manufacture a food source; keep the sale cargo");
+    println!("P2-SHED actor={id} critical_hunger=true slowed=true reachable_food=false cargo_kept=true");
+}

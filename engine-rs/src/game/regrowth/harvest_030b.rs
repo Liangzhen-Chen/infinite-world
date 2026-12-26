@@ -58,6 +58,7 @@ fn comfortable_storage_decisions_cannot_read_remote_crop_balances(){
     let id=full.actors.ids().find(|&i|home_town(&c,&full,i)==Some(town)&&full.actors[i].able(&c)
         &&full.actors[i].recall.buffer.is_some()&&full.actors[i].recall.wants.iter().all(|(g,_)|!c.products.fuel[g.0]))
         .map(|i|full.actors.name(i).to_owned()).expect("healthy local household without a fuel errand");
+    full.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
     let home=full.actors[&id].home.clone().unwrap();
     visit(&c,&mut full,&id,&point);
     visit(&c,&mut full,&id,&home);
@@ -142,6 +143,7 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
     let before=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
     let start=g.minute;
     g.advance(&c,start+1,Some(id.as_str())).unwrap();
+    g.resume_resident(&id,c.residents[&id].since,&c.parameters.seat);
     g.decide(&c,id.as_str()).unwrap();
     let mut consecutive=0;
     let mut work_seen=None;
@@ -157,11 +159,10 @@ fn a_nearly_stocked_household_finishes_its_load_and_stows_without_micro_harvesti
             }else{consecutive=0;}
         }
         let moves=g.metrics.moves.len();
-        g.advance(&c,g.minute+1,Some(id.as_str())).unwrap();
+        g.advance(&c,g.minute+1,None).unwrap();
         for (actor,resource,qty,put,_) in &g.metrics.moves[moves..]{
-            if actor==&id&&resource==&product&&*put&&g.actors[&id].site()==home{deposits+=qty;}
+            if actor==&id&&resource==&product&&*put&&g.actors[&id].site()==&home{deposits+=qty;}
         }
-        if !g.actors[&id].busy()&&g.actors[&id].alarm_time().is_none_or(|at|at<=g.minute){g.decide(&c,id.as_str()).unwrap();}
     }
     assert!(deposits>=hand,"the carried crop never reached its household: {deposits} of {hand}");
     let after=g.ledger.held(&house).filter(|(_,l)|l.good==Some(good)).map(|(_,l)|l.qty).sum::<i128>();
