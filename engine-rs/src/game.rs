@@ -1261,7 +1261,7 @@ impl Game {
                 return Ok(facts);
             };
             if op.starts_with("obligation.") {
-                let result=self.mutate_obligation(c,&actor,op,&selection)?;
+                let result=self.act_obligation(c,&actor,op,&selection)?;
                 self.check_dependencies(c,None,&mut None)?;
                 return Ok(result);
             }
