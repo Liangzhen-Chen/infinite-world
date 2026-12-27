@@ -68,7 +68,8 @@ const goods = (/** @type {any} */ v) => {
 test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async t => {
   const { send, show, open } = await start(t);
   const { page, errors, acts, load } = await open();
-  const check = async (/** @type {any} */ v) => {
+  const firstPage=page;
+  const check = async (/** @type {any} */ v, page=firstPage) => {
     for (const [status, meter] of Object.entries(atlas.meters)) {
       const need = v.self.needs.find((/** @type {any} */ n) => n.status === status);
       const cell = page.locator('.meter.' + meter.key);
@@ -113,29 +114,54 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
   const firstPenalty=statuses.status_sleepy.stages.find((/** @type {any} */ s)=>s.modifiers?.some((/** @type {any} */ m)=>m.value<0)).minSeverity;
   assert.ok(tired()<firstPenalty);
   assert.equal(await page.locator('.meter.sleepy.low').count(),0);
-  const startMinute=v.now.minute,budget=24*60,stops=[];
-  const progress=()=>({startMinute,elapsed:v.now.minute-startMinute,severity:tired(),firstPenalty,stops});
-  while(v.now.minute-startMinute<budget&&tired()<firstPenalty){
-    const wait=v.menu.find((/** @type {any} */ a)=>a.op==='time');
-    const from=v.now.minute;
-    const minutes=Math.min(60,wait.numbers.minutes.max,budget-(from-startMinute));
-    const result=await send({payload:'act',act:wait.act,numbers:{minutes}});
-    assert.equal(result.result,'ok');
-    v=await show();
-    const elapsed=v.now.minute-from;
-    if(result.stoppedByWatch||elapsed<minutes){
-      stops.push({from,minutes,elapsed,watch:result.stoppedByWatch,peer:result.watchSeat,
-        reason:result.facts?.reason??result.code,impaired:v.spatial.impaired});
+  // 读数每次推进都会变化，行动能力按身体结算拍生效。
+  async function awakeDay({send,load,page},state,onBeat){
+    const startMinute=state.now.minute,budget=24*60,stops=[];
+    const need=()=>state.self.needs.find(n=>n.status==='status_sleepy');
+    const tired=()=>need().severity;
+    const impaired=()=>state.spatial.impaired.includes(need().need);
+    const progress=()=>({startMinute,elapsed:state.now.minute-startMinute,severity:tired(),firstPenalty,impaired:impaired(),stops});
+    const end=startMinute+budget;
+    assert.equal(end%c.parameters.tick===0,onBeat);
+    assert.ok(tired()<firstPenalty);
+    assert.equal(impaired(),false);
+    await check(state,page);
+    assert.equal(await page.locator('.meter.sleepy.low').count(),0);
+    while(state.now.minute<end){
+      const wait=state.menu.find(a=>a.op==='time');
+      const from=state.now.minute;
+      const minutes=Math.min(60,wait.numbers.minutes.max,end-from);
+      const result=await send({payload:'act',act:wait.act,numbers:{minutes}});
+      assert.equal(result.result,'ok');
+      state=await load();
+      const elapsed=state.now.minute-from;
+      if(result.stoppedByWatch||elapsed<minutes){
+        stops.push({from,minutes,elapsed,watch:result.stoppedByWatch,peer:result.watchSeat,
+          reason:result.facts?.reason??result.code,impaired:state.spatial.impaired});
+      }
+      assert.equal(elapsed,result.advancedMinutes,JSON.stringify(progress()));
+      assert.ok(Number.isSafeInteger(elapsed)&&elapsed>0&&elapsed<=minutes,JSON.stringify(progress()));
+      await check(state,page);
+      if(state.now.minute<end)assert.equal(impaired(),false);
     }
-    assert.equal(elapsed,result.advancedMinutes,JSON.stringify(progress()));
-    assert.ok(Number.isSafeInteger(elapsed)&&elapsed>0&&elapsed<=minutes,JSON.stringify(progress()));
+    t.diagnostic(JSON.stringify(progress()));
+    assert.equal(state.now.minute,end);
+    assert.ok(tired()>=firstPenalty);
+    assert.equal(impaired(),onBeat);
+    if(onBeat)assert.equal(await page.locator('.meter.sleepy.low:visible').count(),1);
+    else{
+      assert.ok(stops.some(stop=>stop.watch&&stop.elapsed<stop.minutes));
+      assert.equal(await page.locator('.meter.sleepy.low').count(),0);
+    }
   }
-  t.diagnostic(JSON.stringify(progress()));
-  assert.ok(tired()>=firstPenalty);
-  v=await load();
-  await check(v);
-  assert.equal(await page.locator('.meter.sleepy.low:visible').count(),1);
+  await awakeDay({send,load,page},v,false);
   assert.deepEqual(errors, []);
+  const fresh=await start(t);
+  const origin=await fresh.open(),initial=await origin.load();
+  assert.equal(initial.now.minute,0);
+  assert.equal(initial.self.subject,v.self.subject);
+  await awakeDay({send:fresh.send,load:origin.load,page:origin.page},initial,true);
+  assert.deepEqual(origin.errors,[]);
 });
 
 test('一键存入逐批用新序号放下，画面过期即停手且不再动别的货', async t => {
