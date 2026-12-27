@@ -1,0 +1,58 @@
+name: 347 isolated save summary recovery
+on:
+  push:
+    branches: [ci-run/347-summary-recovery-6f773ec]
+permissions:
+  contents: read
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify source and unchanged original regressions
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^)" = 6f773ec95562a8fecf8ec17d5c5a4ed61a263c18
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/347-summary-recovery.yml
+          git diff --exit-code 51a881019d9facdf70a157c70335cb31cb54f5da HEAD -- tests/kernel/playtest-trace.test.mjs tests/e2e/save-reasons-web.test.mjs engine-rs world
+          git log -2 --format='%H %s'
+          sha256sum tests/kernel/playtest-trace.test.mjs tests/e2e/save-reasons-web.test.mjs client/app.mjs client/desktop.mjs
+          google-chrome --version
+          rustc --version
+      - id: deps
+        run: npm ci
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npm run typecheck
+      - id: build
+        name: Fresh locked host and day zero
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        working-directory: engine-rs
+        run: |
+          set -eu
+          test ! -e target
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+          sha256sum target/release/county target/day0/state.json target/day0/manifest.json
+      - name: Original trace, S4 and summary recovery regressions
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.build.outcome == 'success' }}
+        env:
+          IF_BROWSER_CHANNEL: chrome
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/summary-evidence"
+          node --test --test-concurrency=1 tests/kernel/playtest-trace.test.mjs tests/e2e/save-reasons-web.test.mjs tests/e2e/save-summary-recovery.test.mjs 2>&1 | tee "$RUNNER_TEMP/summary-evidence/regressions.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 347-summary-recovery-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/summary-evidence/
+          if-no-files-found: warn
+          retention-days: 7
