@@ -120,8 +120,8 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     await page.route(menu,delay);
     return {response:captured,release:async()=>{
       resume(undefined);
-      await page.unroute(menu,delay);
       if(taken)await delivered;
+      await page.unroute(menu,delay);
     }};
   };
   const open=async (op,i)=>{
