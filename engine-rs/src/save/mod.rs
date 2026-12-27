@@ -47,6 +47,7 @@ const RULE_SOURCES:&[(&str,&[u8])]=&[
     ("game/persist.rs",include_bytes!("../game/persist.rs")),
     ("game/regrowth.rs",include_bytes!("../game/regrowth.rs")),
     ("game/spawn.rs",include_bytes!("../game/spawn.rs")),
+    ("game/spawn/dawn.rs",include_bytes!("../game/spawn/dawn.rs")),
     ("growth.rs",include_bytes!("../growth.rs")),
     ("index.rs",include_bytes!("../index.rs")),
     ("ledger.rs",include_bytes!("../ledger.rs")),
