@@ -41,7 +41,7 @@ impl Game {
         for key in keys{self.apply_listing(Change(Edit::Rebind{key:&key,from:to}));}
     }
 
-    pub(crate) fn settle_listings(&mut self,c:&County,legs:&[Leg],sale:Option<&str>){
+    pub(crate) fn settle_listings(&mut self,c:&County,legs:&[Leg],sale:Option<&str>,transfer:Use){
         for leg in legs{
             let Source::Lot(owner,key)=&leg.from else{continue};
             if !self.has_listing_from(owner,key){continue;}
@@ -49,7 +49,7 @@ impl Game {
                 None=>Use::UsedUp,
                 Some((to,_)) if to==owner=>continue,
                 Some(_) if sale.is_some()=>Use::SoldOut,
-                Some(_)=>Use::HandedOver,
+                Some(_)=>transfer,
             };
             self.close_missing(c,owner,key,cause,sale);
         }

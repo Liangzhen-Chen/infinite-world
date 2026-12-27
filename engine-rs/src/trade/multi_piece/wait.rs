@@ -243,6 +243,10 @@ fn waiting_escrow_is_unavailable_for_sale_and_released_once_on_delivery(){
     assert_eq!(g.mutate_obligation(&c,&worker,"obligation.fulfill",&deliver).unwrap()["status"],"fulfilled");
     assert!(!g.offers().contains_key(&key));
     refused(&c,&mut g,&worker,&key,DENIED);
+    let log=g.memory_batch(&c,&issuer);
+    let entries=log["records"].as_array().unwrap();
+    assert!(entries.iter().any(|r|r["reference"]==key&&r["event"]["type"]=="handedOver"));
+    assert!(!entries.iter().any(|r|r["reference"]==key&&r["event"]["type"]=="takenAway"));
     assert!(g.mutate_obligation(&c,&worker,"obligation.fulfill",&deliver).is_err());
     assert_eq!(balance(&g,&worker,&money),before-1);
     assert!(g.ledger().carried(&worker).any(|l|l.instance.as_ref()==Some(&instance)&&l.spendable));

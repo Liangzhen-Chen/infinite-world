@@ -80,7 +80,7 @@ pub(crate) enum Event {
 #[derive(Clone,Copy,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Use { Gather, Ground, Spill, Ingest, Pick, Put, WearClothes, Doff, Takeout, Craft, CancelOffer, RenewOffer,
-    SoldOut, UsedUp, HandedOver, ReplyUnavailable }
+    SoldOut, UsedUp, HandedOver, TakenAway, ReplyUnavailable }
 #[derive(Clone,Copy,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Change { PostAgreement, AcceptAgreement, FulfillAgreement, CancelAgreement, BreachAgreement, ExpireAgreement }
@@ -319,7 +319,7 @@ impl Game {
                             t.len()==4&&positive(&terms["priorGive"])&&positive(&terms["priorWant"])),
                     Some(Event::Agreement{action:Change::AcceptAgreement|Change::FulfillAgreement,..})=>
                         terms.as_object().is_some_and(|t|t.len()==2)&&terms["transfer"].as_i64().is_some_and(|n|n>0),
-                    Some(Event::Agreement{..}|Event::Goods(Use::SoldOut|Use::UsedUp|Use::HandedOver|Use::ReplyUnavailable,..))=>
+                    Some(Event::Agreement{..}|Event::Goods(Use::SoldOut|Use::UsedUp|Use::HandedOver|Use::TakenAway|Use::ReplyUnavailable,..))=>
                         terms.as_object().is_some_and(|t|t.len()==1),
                     _=>false,
                 };

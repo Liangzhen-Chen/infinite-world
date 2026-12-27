@@ -311,10 +311,20 @@ impl Game {
                 out["offers"]=json!(v.offers.iter().map(|o|{
                     let mut row=o.shown(v.minute);
                     // 对方只知道挂单交不出来，托管用途由货主自己的交付准入说明。
-                    if o.mine&&o.reason.is_some(){
+                    if o.mine&&o.reason.is_some()&&row["makerCannot"].is_object(){
                         if let Some(order)=self.offers().get(o.id){
                             if let Err(why)=self.handover(c,id,&order.from,o.qty){
-                                row["makerCannot"]["facts"]["ownerReason"]=json!(why);
+                                let facts=&mut row["makerCannot"]["facts"];
+                                facts["ownerReason"]=json!(why);
+                                if let Some(lot)=self.ledger().lot(id,&order.from){
+                                    if lot.loose&&lot.qty>0&&lot.qty<i128::from(o.qty){
+                                        facts["remainingQty"]=json!(lot.qty.to_string());
+                                        facts["listedQty"]=json!(o.qty.to_string());
+                                    }
+                                    if let Some(worn)=c.wearable(lot){
+                                        if lot.holding.as_deref()==Some(worn){facts["worn"]=json!(true);}
+                                    }
+                                }
                             }
                         }
                     }
@@ -358,8 +368,15 @@ impl Game {
                     .filter_map(|e|e["id"].as_str()).filter(|p|changes(p)).collect::<Vec<_>>();
                 let mut stall=json!({"count":count,"places":places,"exits":exits,
                     "sleep":menu.rows.iter().any(|a|a["op"]=="sleep")});
-                if let Some(target)=body.get("previewCell"){
+                // 按键连走时，随本步视图一起返回从实际落点出发的下一步预览。
+                let offset=body.get("previewOffset").and_then(|delta|{
+                    let x=actor.pos().x.checked_add(delta["x"].as_i64()?)?;
+                    let y=actor.pos().y.checked_add(delta["y"].as_i64()?)?;
+                    Some(json!({"x":x,"y":y}))
+                });
+                if let Some(target)=body.get("previewCell").or(offset.as_ref()){
                     stall["leaving"]=json!(walk.is_some()&&c.leaves_by_cell(&self.perceive(c,who),actor.pos(),target));
+                    if offset.is_some(){stall["previewTarget"]=target.clone();}
                 }
                 out["stall"]=stall;
             }

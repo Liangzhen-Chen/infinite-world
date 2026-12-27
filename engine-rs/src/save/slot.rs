@@ -57,6 +57,30 @@ impl<'a> Slot<'a>{
         Ok(Package{manifest,blocks})
     }
 
+    // 仅在无法读回现役进度时计算。即使清单残缺，也不能把已有文件当空格。
+    pub(crate) fn replacement_key(&self,slot:i64)->Result<Option<String>,Unreadable>{
+        use crate::day0::digest;
+        let mut files=std::collections::BTreeMap::new();
+        let blocks=self.blocks();
+        for dir in [self.dir.as_path(),blocks.as_path()]{
+            let metadata=match fs::symlink_metadata(dir){
+                Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,
+                Ok(m) if m.is_dir()=>m,
+                _=>return Err(Unreadable::Inaccessible),
+            };
+            if metadata.permissions().readonly(){return Err(Unreadable::Inaccessible);}
+            for entry in fs::read_dir(dir).map_err(|_|Unreadable::Inaccessible)?{
+                let path=entry.map_err(|_|Unreadable::Inaccessible)?.path();
+                if path==blocks{continue;}
+                if fs::symlink_metadata(&path).map_err(|_|Unreadable::Inaccessible)?.permissions().readonly(){return Err(Unreadable::Inaccessible);}
+                let name=path.strip_prefix(&self.dir).ok().and_then(Path::to_str).ok_or(Unreadable::Inaccessible)?;
+                files.insert(name.to_owned(),digest(self.file(&path)?));
+            }
+        }
+        if files.is_empty(){return Ok(None);}
+        Ok(Some(digest(serde_json::to_vec(&(slot,files)).map_err(|_|Unreadable::Corrupt)?)))
+    }
+
     // 次序不可换：新块落盘，旧清单转为上一份，新清单替换，最后才清孤儿块。任一步断电都有一份完整的档。
     // old 是已核验的现役清单，核不过时传 None，留住原来的上一份。
     pub(crate) fn write(&self,package:&Package,old:Option<&ManifestV2>)->io::Result<()>{
@@ -157,6 +181,26 @@ mod tests{
     }
     fn files(slot:&Slot,p:&Package)->BTreeSet<String>{
         p.manifest.blocks.values().map(|b|format!("{}{}",b.raw_sha256,slot.layout.shard_ext)).collect()
+    }
+
+    #[test]
+    fn replacement_block_write_failure_keeps_both_manifests_and_the_readable_backup(){
+        let root=std::env::temp_dir().join(format!("county-slot-write-fail-{}",std::process::id()));
+        let layout=layout();
+        let slot=Slot::new(&root,&layout,0,1<<20);
+        let [first,second,third]=["first","second","third"].map(package);
+        slot.write(&first,None).unwrap();
+        slot.write(&second,Some(&first.manifest)).unwrap();
+        let primary=slot.dir.join(&layout.manifest);
+        fs::write(&primary,b"broken").unwrap();
+        let prev=slot.dir.join(&layout.prev_manifest);
+        let old=fs::read(&prev).unwrap();
+        // 新档需要的一个块无法改名，复现确实进入写入阶段后才失败。
+        fs::create_dir(slot.block(&third.manifest.blocks["b"].raw_sha256)).unwrap();
+        assert!(slot.write(&third,None).is_err());
+        assert_eq!(fs::read(primary).unwrap(),b"broken");
+        assert_eq!(fs::read(prev).unwrap(),old);
+        assert_eq!(slot.read(&layout.prev_manifest).ok().unwrap().blocks,first.blocks);
     }
 
     #[test]

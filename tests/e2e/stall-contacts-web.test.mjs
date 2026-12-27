@@ -213,11 +213,55 @@ test('当面还价可回绝、答应或再还价，读回与过期都不重做�
   assert.ok(!v.offers.some(o=>o.id===listing.id));
   assert.equal(v.memory.records.filter(r=>r.event?.type==='closedOnDeparture').length,1);
   await save('load');
+  const beforeSleep={now:v.now,self:v.self,offers:v.offers};
+  const aliveWithGoods=()=>{
+    assert.equal(v.self.reshape,null);
+    assert.ok(v.self.needs.length>0);
+    assert.deepEqual(inventory(),[2,12]);
+  };
+  aliveWithGoods();
+  // 已等了五天。沿用同局、原价和原数量，真实去井边喝水后再测睡觉收摊。
+  const {county}=JSON.parse(readFileSync(path('engine-rs/target/day0/state.json'),'utf8'));
+  const town=county.places[v.here.place].town;
+  const water=Object.keys(county.places).find(id=>county.places[id].town===town&&
+    county.places[id].landmark&&county.places[id].anchor&&row('walk').slots.place.includes(id)&&
+    county.sources[id]?.some(s=>s.vessel&&Number(s.qty)>0));
+  assert.ok(water);
+  await play('walk',{place:water});
+  assert.equal(v.here.place,water);
+  assert.ok(!v.offers.some(o=>o.id===listing.id));
+  const departed=v.memory.records.filter(r=>r.event?.type==='closedOnDeparture').length;
+  assert.equal(departed,1);
+  const source=county.sources[water].find(s=>s.vessel&&Number(s.qty)>0);
+  const thirst=()=>v.self.needs.find(n=>n.need==='bneed_water').severity;
+  const dry=thirst();
+  await play('ingest.stock',{point:water,stock:source.stock});
+  assert.ok(thirst()<dry,JSON.stringify([dry,thirst()]));
+  await play('offer.post',{goods:cloth,want:coin},{qty:1,wantQty:4,minutes:600});
+  aliveWithGoods();
+  const own=v.offers.filter(o=>o.mine&&!o.counter);
+  assert.equal(own.length,1);
+  assert.deepEqual([own[0].give,own[0].want],[listing.give,listing.want]);
+  assert.equal(v.stall.count,1);
   const sleep=await prepare(page,row('sleep'));
   assert.match(await sleep.innerText(),/会收摊.*1张单/);
   await click(sleep);
   assert.equal(v.stall,undefined);
   assert.equal(v.memory.records.filter(r=>r.event?.type==='closedBeforeSleep').length,1);
+  assert.ok(!v.offers.some(o=>o.id===own[0].id));
+  assert.equal(v.memory.records.filter(r=>r.event?.type==='closedOnDeparture').length,departed);
+  aliveWithGoods();
   assert.deepEqual(inventory(),[2,12]);
+  // 复放原来不喝水的分支，避免把活人丢货误报为重塑。
+  await save('load');
+  assert.deepEqual({now:v.now,self:v.self,offers:v.offers},beforeSleep);
+  const input={minute:v.now.minute,needs:v.self.needs,goods:inventory()};
+  const result=await play('sleep');
+  console.log('STALL-SLEEP',JSON.stringify({input,until:v.now.minute,elapsed:result.advancedMinutes,
+    reshape:v.self.reshape?.since,goods:inventory(),hydratedBefore:dry}));
+  assert.equal(v.stall,undefined);
+  assert.equal(v.memory.records.filter(r=>r.event?.type==='closedBeforeSleep').length,1);
+  assert.ok(v.self.reshape&&v.self.reshape.since>input.minute);
+  assert.deepEqual(inventory(),[0,0]);
   assert.deepEqual(errors,[]);
 });

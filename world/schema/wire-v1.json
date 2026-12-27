@@ -32,7 +32,7 @@
       "slots": {"type": "map", "key": {"type": "string", "maxLength": 48}, "value": {"type": "integer", "domain": [0, null]}},
       "numbers": {"type": "map", "key": {"type": "string", "maxLength": 48}, "value": {"type": "integer"}},
       "save": {"type": "enum", "vocab": "save_op"},
-      "saveSlot": {"type": "integer"}
+      "saveSlot": {"type": "integer"}, "guardBackup":{"type":"boolean"}, "replaceDigest": {"type":"string","maxLength":64}
      },
      "required": ["payload"]
     },
@@ -51,6 +51,7 @@
       "payload": {"type": "enum", "vocab": "menu_payload"},
       "command": {"type": "enum", "vocab": "ui_command"},
       "bindings": {"type": "boolean"},
+      "previewOffset":{"type":"struct","fields":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x","y"]},
       "previewCell":{"type":"struct","fields":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x","y"]},
       "panel": {"type": "string", "maxLength": 48},
       "subject": {"type": "string", "maxLength": 48}
@@ -60,10 +61,12 @@
    }
   },
   "wire-up-save-v1": {"type": "struct", "fields": {"slot": {"type": "integer"}}, "required": ["slot"]},
-  "wire-up-import-v1": {"type": "struct", "fields": {"slot": {"type": "integer"}, "bytes": {"type": "string"}}, "required": ["slot", "bytes"]},
+  "wire-up-import-v1": {"type": "struct", "fields": {"slot": {"type": "integer"}, "bytes": {"type": "string"}, "guardBackup":{"type":"boolean"}, "replaceDigest":{"type":"string","maxLength":64}}, "required": ["slot", "bytes"]},
   "reply-result-v1": {
    "type": "struct",
    "fields": {
+    "replaceDigest":{"type":"string","maxLength":64},
+    "replacePrevious":{"type":"boolean"},
     "result": {"type": "enum", "vocab": "reply_result"},
     "code": {"type": "string", "maxLength": 48},
     "facts": {"type": "map", "key": {"type": "string", "maxLength": 48}, "value": {"type": "union", "oneOf": [{"type": "number"}, {"type": "string", "maxLength": 48}, {"type": "boolean"}]}},
@@ -77,7 +80,7 @@
     "advancedMinutes": {"type": "integer"},
     "stoppedByWatch": {"type": "boolean"},
     "contact": {"type":"boolean"},
-    "stall":{"type":"struct","fields":{"count":{"type":"integer","domain":[1,null]},"places":{"type":"list","of":{"type":"string","maxLength":48}},"exits":{"type":"list","of":{"type":"string","maxLength":48}},"sleep":{"type":"boolean"},"leaving":{"type":"boolean"}},"required":["count","places","exits","sleep"]},
+    "stall":{"type":"struct","fields":{"count":{"type":"integer","domain":[1,null]},"places":{"type":"list","of":{"type":"string","maxLength":48}},"exits":{"type":"list","of":{"type":"string","maxLength":48}},"sleep":{"type":"boolean"},"leaving":{"type":"boolean"},"previewTarget":{"type":"struct","fields":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x","y"]}},"required":["count","places","exits","sleep"]},
     "watchSeat": {"type": "string", "maxLength": 48},
     "encounterSecond": {"type": "integer"},
     "stopReason": {"type": "string", "maxLength": 48},

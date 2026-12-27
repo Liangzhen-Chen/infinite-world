@@ -84,3 +84,90 @@ fn missing_is_distinct_from_unreadable_and_damaged_backup(){
     assert_eq!(act(&mut s,"load")["facts"]["reason"],"why_save_access");
     assert!(s.fault.is_none());
 }
+
+#[test]
+fn confirm_the_exact_slot_for_save_import_and_recovery(){
+    let mut s=session("confirm");
+    let other=json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":1}});
+    assert_eq!(s.dispatch("act",other).unwrap()["result"],"ok");
+    let untouched=s.files(1);
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    let package=s.pack(&s.game,0).unwrap();
+    let path=s.root.join("slot-0").join(&s.layout.manifest);
+    let mut m=package.manifest.clone();
+    m.slot=1;
+    fs::write(&path,serde_json::to_vec(&m).unwrap()).unwrap();
+    let wrong=s.files(0);
+    for extra in [json!({"guardBackup":"true"}),json!({"replaceDigest":true}),json!({"approve":true})]{
+        let mut bad=json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0}});
+        bad["body"].as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        assert_eq!(s.dispatch("act",bad).unwrap()["code"],FORMAT);
+    }
+    let refused=act(&mut s,"save");
+    assert_eq!(refused["facts"]["reason"],"why_save_slot");
+    assert!(refused["replaceDigest"].is_string()&&s.files(0)==wrong);
+    let mut request=json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0,
+        "guardBackup":true,"replaceDigest":refused["replaceDigest"]}});
+    m.slot=0;
+    m.engine_version="0.0.1".into();
+    let old=serde_json::to_vec(&m).unwrap();
+    fs::write(&path,&old).unwrap();
+    let files=s.files(0);
+    let stale=s.dispatch("act",request.clone()).unwrap();
+    assert_eq!(stale["facts"]["reason"],"why_save_changed");
+    assert!(stale["replaceDigest"].is_string()&&stale["replaceDigest"]!=refused["replaceDigest"]);
+    let prompt=act(&mut s,"save");
+    assert_eq!(prompt["facts"]["reason"],"why_save_old");
+    assert!(s.files(0)==files);
+    request["body"]["replaceDigest"]=prompt["replaceDigest"].clone();
+    assert_eq!(s.dispatch("act",request).unwrap()["result"],"ok");
+    assert_eq!(fs::read(&path).unwrap(),serde_json::to_vec(&package.manifest).unwrap());
+    for method in ["act",RECOVER_IMPORT]{
+        fs::write(&path,&old).unwrap();
+        let mut request=json!({"route":"save_import","body":{"slot":0,"guardBackup":true,"bytes":save::to_base64(&package.bytes())}});
+        let prompt=s.dispatch(method,request.clone()).unwrap();
+        assert_eq!(prompt["result"],"rejected");
+        assert_eq!(fs::read(&path).unwrap(),old);
+        request["body"]["replaceDigest"]=prompt["replaceDigest"].clone();
+        let saved=s.dispatch(method,request).unwrap();
+        assert_eq!(saved["result"],"ok");
+        assert_eq!(saved["facts"]["switched"],method==RECOVER_IMPORT);
+        assert_eq!(act(&mut s,"load")["result"],"ok");
+    }
+    assert!(s.files(1)==untouched);
+}
+
+#[test]
+fn a_guarded_save_keeps_the_fallback_through_cancel_failure_and_success(){
+    let mut s=session("fallback");
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    let dir=s.root.join("slot-0");
+    let path=dir.join(&s.layout.manifest);
+    fs::write(&path,b"{").unwrap();
+    let before=s.files(0);
+    let previous=s.stored(0,&s.layout.prev_manifest).unwrap();
+    let mut request=json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0,"guardBackup":true}});
+    let prompt=s.dispatch("act",request.clone()).unwrap();
+    assert_eq!(prompt["result"],"rejected");
+    assert_eq!(prompt["replacePrevious"],true);
+    assert!(s.files(0)==before);
+    request["body"]["replaceDigest"]=prompt["replaceDigest"].clone();
+    // 确认后路径被占用，不能挤掉上一份。
+    let displaced=dir.join("displaced");
+    fs::rename(&path,&displaced).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert_eq!(s.dispatch("act",request.clone()).unwrap()["result"],"rejected");
+    assert_eq!(act(&mut s,"load")["facts"]["reason"],"why_save_access");
+    assert!(s.stored(0,&s.layout.prev_manifest).as_deref()==Some(previous.as_str()));
+    fs::rename(&path,s.root.join("obstruction")).unwrap();
+    fs::rename(displaced,&path).unwrap();
+    assert_eq!(act(&mut s,"load")["save"]["previous"],true);
+    let restored=s.game.minute;
+    assert_eq!(s.dispatch("step",json!({"minutes":2})).unwrap()["result"],"ok");
+    assert_eq!(s.dispatch("act",request).unwrap()["result"],"ok");
+    assert!(s.stored(0,&s.layout.prev_manifest).unwrap()==previous);
+    assert!(act(&mut s,"load")["save"].get("previous").is_none());
+    assert_eq!(s.game.minute,restored+2);
+}

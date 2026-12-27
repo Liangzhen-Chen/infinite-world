@@ -85,8 +85,9 @@
 .dialogue .speech,.dialogue p{margin:0}
 .speech,.facts{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .speech,.refusal{color:var(--wine)}
-.facts{max-height:4.35em;flex:none}
+.facts{max-height:4.35em;flex:none;overflow-y:auto}
 .facts p{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.facts p.refusal{white-space:normal;overflow-wrap:anywhere;overflow:visible}
 .visual .order[open],.visual .unload[open],.journey{inset:0 0 var(--bottom);margin:auto;height:fit-content;width:min(calc(500px * var(--u)),90vw)}
 .visual .order[open]{padding:0}
 .visual .order .card{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5em;padding:1em;margin:0;border:0;background:none;min-height:0}

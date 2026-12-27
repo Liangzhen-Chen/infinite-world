@@ -60,6 +60,7 @@ const events = new Map([
   ['soldOut', ['trade', 'actor', 'item']],
   ['usedUp', ['trade', 'actor', 'item']],
   ['handedOver', ['trade', 'actor', 'item']],
+  ['takenAway', ['trade', 'actor', 'item']],
   ['replyUnavailable', ['trade', 'actor', 'item']],
   ['declined', ['trade', 'actor', 'counterparty', 'item', 'wanted']],
   ['postAgreement', ['trade', 'actor', 'item']],
@@ -343,7 +344,14 @@ export function formatReceipt(labels, op, reply) {
  * @param {Dictionary} labels @param {any} reply @param {any} [view] @param {any} [targets]
  */
 export function formatRefusal(labels, reply, view, targets = {}) {
+  if(reply.facts?.ownerReason&&reply.facts.remainingQty&&reply.facts.listedQty){
+    return fillCopy(zh.shortListing,{left:reply.facts.remainingQty,asked:reply.facts.listedQty});
+  }
   const reason = reply.facts?.ownerReason ?? reply.facts?.reason ?? reply.code;
+  if(reply.facts?.ownerReason){
+    const own=zh.ownListing[reply.facts.worn?'worn':reason];
+    if(own)return own;
+  }
   const text = displayLabel(labels, reason);
   const facts = reply.facts;
   const subject = personLabel(labels, facts?.busySubject, view, facts?.busyMine === true);

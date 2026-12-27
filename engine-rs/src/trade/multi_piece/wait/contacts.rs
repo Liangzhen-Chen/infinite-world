@@ -198,7 +198,40 @@ fn a_household_member_picking_up_the_listed_piece_closes_it(){
     refused(&c,&mut g,&peer,&key,"why_maker_put_down");
     stow(&c,&mut g,&peer,&seller,&from,Direction::Pick);
     assert!(g.ledger().lot(&peer,&from).is_some());
-    closed(&c,&mut g,&peer,&original,"handedOver");
+    closed(&c,&mut g,&peer,&original,"takenAway");
+    // 失货依据只来自账本。无亲见凭据，不能借撤单消息点名拿走者。
+    let row=events(&c,&g,&seller,"takenAway").into_iter().find(|r|r["reference"]==key).unwrap();
+    assert_eq!(row["event"]["actor"],seller);
+    assert!(!row.to_string().contains(serde_json::to_string(&peer).unwrap().as_str()));
+    assert!(!events(&c,&g,&seller,"handedOver").iter().any(|r|r["reference"]==key));
+}
+
+#[test]
+fn a_short_loose_lot_stays_listed_and_only_its_owner_can_see_the_amount(){
+    let (c,mut g,peer,_,good)=tools();
+    let (seller,money)=c.residents.keys().filter(|id|**id!=peer&&g.actors()[*id].able(&c))
+        .find_map(|id|c.items.iter().find(|(k,item)|item.medium&&g.payment(id,k,3).is_some())
+            .map(|(k,_)|(id.clone(),k.clone()))).unwrap();
+    together(&c,&mut g,&seller,&peer);
+    let key=post(&c,&mut g,&seller,&money,3,&good,1);
+    let from=g.offers()[&key].from.clone();
+    let qty=g.ledger().lot(&seller,&from).unwrap().qty;
+    g.hand_over(&c,&[Leg{from:Source::Lot(seller.clone(),from),resource:money,qty:qty-1,to:Some((peer.clone(),None))}]).unwrap();
+    let offer=|who:&str|{
+        let v=g.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view"}),Some(who));
+        v["offers"].as_array().unwrap().iter().find(|o|o["id"]==key).unwrap().clone()
+    };
+    let mine=offer(&seller);
+    let theirs=offer(&peer);
+    let facts=&mine["makerCannot"]["facts"];
+    assert_eq!(facts["remainingQty"],"1");
+    assert_eq!(facts["listedQty"],"3");
+    assert_eq!(facts["ownerReason"],"why_not_enough");
+    assert_eq!(theirs["makerCannot"]["facts"]["reason"],"why_maker_not_enough");
+    for field in ["remainingQty","listedQty","ownerReason"]{
+        assert!(theirs["makerCannot"]["facts"].get(field).is_none());
+    }
+    refused(&c,&mut g,&peer,&key,"why_maker_not_enough");
 }
 
 #[test]
@@ -224,6 +257,11 @@ fn departure_and_sleep_warn_before_recording_and_a_local_step_keeps_the_stall(){
         assert_eq!(ui["stall"]["count"],1);
         assert_eq!(ui["stall"]["leaving"],false);
         assert_eq!(ui["stall"]["sleep"],true);
+        let offset=copy.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view",
+            "previewOffset":{"x":1,"y":0}}),Some(&seller));
+        let cell=json!({"x":pos.x+1,"y":pos.y});
+        assert_eq!(offset["stall"]["previewTarget"],cell);
+        assert_eq!(offset["stall"]["leaving"],c.leaves_by_cell(&copy.perceive(&c,&seller),pos,&cell));
         if op=="walk"{
             let target=a["slots"]["place"].as_array().unwrap().iter()
                 .find(|v|v.as_str()!=Some(copy.actors()[&seller].site().as_str())).unwrap();

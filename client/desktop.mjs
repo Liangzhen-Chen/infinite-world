@@ -57,7 +57,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     return block;
   };
   let trip,step;
-  const stop=()=>{held.clear();destination=null;running=false;if(!step)finishWalk();};
+  let moveGeneration=0;
+  const stop=()=>{moveGeneration++;held.clear();destination=null;running=false;if(!step)finishWalk();};
   const layers=surfaces({viewport,root,node,button,dock,stop});
   const alerts=makeAlerts({viewport,root,node,button,trace,feedback,notice});
   const positionNotice=()=>{
@@ -311,7 +312,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const wear=l=>l.durability==null?'':` ${Math.round(l.durability*100)}%`;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
   const contact=copy.contact;
-  const notices=new Set(['closedBeforeSleep','closedOnDeparture','soldOut','usedUp','handedOver','replyUnavailable','declined']);
+  const notices=new Set(['closedBeforeSleep','closedOnDeparture','soldOut','usedUp','handedOver','takenAway','replyUnavailable','declined']);
   const personal=()=>view.memory?.observerId===view.self.subject
     ?view.memory.records.filter(r=>r.kind==='event'&&(r.contact||notices.has(r.event?.type))):[];
   const dictionary=()=>({amountOf,labelOf:key=>key===view.self.subject?
@@ -632,7 +633,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     for(const o of offers){
       facts.append(node('p','',t('offer',lot(o.give),lot(o.want))));
       for(const [k,label] of [['makerCannot',o.mine?'uitok_fld_own_cannot':'uitok_fld_maker_cannot'],['cannot','uitok_fld_cannot']]){
-        if(o[k])facts.append(node('p','refusal',name(label)+' · '+refused(o[k])));
+        if(!o[k])continue;
+        if(k==='makerCannot'&&o.mine){
+          const reason=o[k].facts?.reason??o[k].code;
+          facts.append(node('p','refusal',o[k].facts?.ownerReason?refused(o[k]):copy.ownListing[reason]??refused(o[k])));
+        }else facts.append(node('p','refusal',name(label)+' · '+refused(o[k])));
       }
       const warning=formatTradeLoad(o.afterTrade);
       if(warning)facts.append(node('p','refusal',warning));
@@ -874,14 +879,25 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }
     }
   }
+  function heldOffset(){
+    const dir=Array.from(held.values()).at(-1);
+    return dir?{x:dir[0]*3,y:dir[1]*3}:null;
+  }
+  function viewOptions(){
+    if(layers.current()==='save')return {panel:'save'};
+    if(level==='county')return {panel:level};
+    const offset=view?.stall&&moving&&!destination&&heldOffset();
+    return offset?{previewOffset:offset}:{};
+  }
   async function move(){
     if(moving)return;
     moving=true;
-    let checked=null,confirmed=false;
+    let checked=null;
     try{
       while(details()?.scene&&level==='street'&&(destination||held.size)){
         const pos=details().scene.pos, dir=Array.from(held.values()).at(-1);
-        const goal=destination??{x:pos.x+dir[0]*3,y:pos.y+dir[1]*3};
+        const delta=heldOffset();
+        const goal=destination??{x:pos.x+delta.x,y:pos.y+delta.y};
         if(goal.x===pos.x&&goal.y===pos.y){
           destination=null;
           if(goal.person)inspect('person',goal.person);
@@ -894,14 +910,18 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           destination=null;held.clear();break;
         }
         const cell={x:goal.x,y:goal.y};
-        if(view.stall&&!confirmed&&!goal.warned&&goal!==checked){
-          const before=view;
-          const plan=await preview(cell);
+        if(view.stall&&!goal.warned&&goal!==checked){
+          const before=view,planned=view.stall.previewTarget,generation=moveGeneration;
+          const plan=planned?.x===cell.x&&planned.y===cell.y?view.stall:await preview(cell);
           if(!plan||view!==before){stop();break;}
-          if(destination&&destination!==goal)continue;
+          if(generation!==moveGeneration)continue;
+          // 松键结束连续走，已按下的这一步照常处理。换方向或点了别处才丢弃旧预览。
+          if(destination?destination!==goal:!dir||(held.size&&dir!==Array.from(held.values()).at(-1)))continue;
           if(plan.leaving){
             if(!await confirmDeparture(plan.count))break;
-            confirmed=true;
+            if(view!==before){stop();break;}
+            // 一次同意只交给本次目标，不能带到换方向或改点的新目标。
+            if(!destination)held.clear();
           }
           checked=goal;
         }
@@ -929,7 +949,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   };
   const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
   viewport.addEventListener('keydown',e=>{
-    if(tinyWindow()||batches.open||departure.open||root.querySelector('.recovery[open]')||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(tinyWindow()||batches.open||departure.open||root.querySelector('.recovery[open],.overwrite[open]')||e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.code==='Escape'&&!e.isComposing){
       if(!details()&&layers.current()==='edit')return;
       layers.close();stop();if(details())switchTo('street');
@@ -1065,5 +1085,5 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     receive(restored);
     error='';
   }
-  return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>layers.current()==='save'?{panel:'save'}:level==='county'?{panel:level}:{}};
+  return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,loaded:()=>loaded,panel:viewOptions};
 }

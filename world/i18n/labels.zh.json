@@ -953,6 +953,27 @@
   "label": "看不到该对象",
   "hint": "现在看不到这个对象，换一个再试。"
  },
+ "uitok_save_elsewhere": {
+  "label": "换一格"
+ },
+ "uitok_save_replace": {
+  "label": "覆盖"
+ },
+ "uitok_save_missing": {
+  "label": "这格最近的存档不见了，上一份还能读。想要上一份，先点读档。现在存进去，这格以后读到的就是新进度。"
+ },
+ "uitok_save_backup": {
+  "label": "这格最近的存档坏了，上一份还能读。想要上一份，先点读档。现在存进去，这格以后读到的就是新进度。"
+ },
+ "uitok_save_unreadable": {
+  "label": "这格已有进度。存进去，旧的就没了。"
+ },
+ "uitok_save_warning": {
+  "label": "这里存着旧版本的进度，这一版读不了。存进去，旧的就没了。"
+ },
+ "why_save_changed": {
+  "label": "这格存档已经变了，没有写入。请重新选择。"
+ },
  "uitok_notice_file_read": {
   "label": "没能读取选中的文件，请检查文件能否打开。"
  },
@@ -6574,7 +6595,7 @@
   "label": "技能"
  },
  "uitok_fld_slot": {
-  "label": "槽位"
+  "label": "存档"
  },
  "uitok_fld_solar_term": {
   "label": "节气"

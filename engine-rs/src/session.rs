@@ -34,7 +34,7 @@ const MISMATCH: &str = "E-SAVE-RULES-MISMATCH";
 const SIZE: &str = "E-SAVE-IMPORT-SIZE";
 const SLOT: &str = "E-SAVE-SLOT-INVALID";
 const NO_SAVE: &str = "E-SAVE-EMPTY";
-// 仅宿主在重建连接时使用。网页仍只提交 save_import 的 slot 和 bytes。
+// 仅宿主在重建连接时使用，网页不决定是否接管恢复档。
 const RECOVER_IMPORT:&str="recoverImport";
 type Rpc = Result<Value, (i32, &'static str)>;
 const CODECS:[&dyn SaveCodec;1]=[&IdentityCodec];
@@ -287,7 +287,7 @@ impl Session {
             day0:self.d.manifest.state_digest.clone(),seed:self.d.manifest.seed,
             blocks:Default::default(),merkle_root:String::new(),save_digest:String::new()};
         let package=Package::seal(header,&raw,&IdentityCodec);
-        let overhead = json!({"slot":self.slots,"bytes":""}).to_string().len() as u64;
+        let overhead = json!({"slot":self.slots,"bytes":"","guardBackup":true,"replaceDigest":"0".repeat(64)}).to_string().len() as u64;
         if (package.bytes().len() as u64).div_ceil(3) * 4 + overhead > self.limit { return Err(SIZE); }
         Ok(package)
     }
@@ -430,7 +430,10 @@ impl Session {
 
     fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {
         let op = if route == "menu" {
-            if body.as_object().is_none_or(|o| o.len() != 3) || body.get("saveSlot").is_none() { return Err(FORMAT); }
+            let fields=if body["save"]=="save"{
+                3+usize::from(body.get("replaceDigest").is_some())+usize::from(body.get("guardBackup").is_some())
+            }else{3};
+            if body.as_object().is_none_or(|o| o.len()!=fields) || body.get("saveSlot").is_none() { return Err(FORMAT); }
             body["save"].as_str().ok_or(FORMAT)?
         } else { route };
         let slot = self.slot(&body[if route == "menu" { "saveSlot" } else { "slot" }])?;
@@ -449,27 +452,44 @@ impl Session {
                 self.validate_state(source)?;
                 if self.metrics{eprintln!("INVARIANTS minute={} elapsed={:?}",source.minute,started.elapsed());}
                 let package=self.pack(source,slot)?;
-                // 离线比较压缩器用的未压缩规范包。只在诊断时打开，写不成不影响存档。
-                if let Some(dump)=std::env::var_os("COUNTY_DUMP_RAW_SAVE"){
-                    if let Err(e)=std::fs::write(&dump,package.bytes()){eprintln!("SAVE raw dump: {e}");}
-                }
-                // 常规覆盖只比整包摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
+                // 确认绑定到槽号、原清单和块内容。换档后绝不沿用先前的答复。
+                let consent=body.get("replaceDigest").and_then(Value::as_str);
+                let usable_backup=||at.read(&self.layout.prev_manifest).is_ok_and(|p|
+                    p.manifest.slot==slot&&self.unpack(&p).is_ok_and(|g|Self::playable(&g)));
                 let old=match self.read_slot(&at,slot,false,|old|{
                     if !self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(old.bytes())){
                         Self::ready(self.unpack(&old)?)?;
                     }
                     Ok(old)
                 }){
-                    Ok((p,_))=>Some(p),
-                    Err(e) if e.recoverable=>None,
-                    Err(e)=>return Ok(e.reply()),
+                    Ok((p,_)) if consent.is_none()=>Some(p),
+                    Ok(_)=>return Ok(ReadFailure::incompatible("why_save_changed").reply()),
+                    Err(e)=>{
+                        let key=match at.replacement_key(slot){
+                            Ok(key)=>key,
+                            Err(problem)=>return Ok(ReadFailure::from(problem).reply()),
+                        };
+                        // 旧客户端损坏主档后的保存仍可修复坏块。网页在动笔前要求提示可读的备份。
+                        let previous=e.recoverable&&usable_backup();
+                        let recover=previous&&e.reason!="why_save_slot"&&body["guardBackup"]!=true&&consent.is_none();
+                        if !recover&&consent!=key.as_deref(){
+                            let mut reply=if consent.is_some(){ReadFailure::incompatible("why_save_changed").reply()}else{e.reply()};
+                            if let Some(current)=key{reply["replaceDigest"]=json!(current);}
+                            reply["replacePrevious"]=json!(previous);
+                            return Ok(reply);
+                        }
+                        // 空格可直接写。坏档或不兼容档不参与正常轮换，不挤掉能救回来的上一份。
+                        None
+                    }
                 };
+                // 离线比较压缩器用的未压缩规范包。只在诊断时打开，写不成不影响存档。
+                if let Some(dump)=std::env::var_os("COUNTY_DUMP_RAW_SAVE"){
+                    if let Err(e)=std::fs::write(&dump,package.bytes()){eprintln!("SAVE raw dump: {e}");}
+                }
                 let minute=source.minute;
                 let verified=(digest(package.bytes()),minute);
                 let receipt=loaded.as_ref().map(|_|{
-                    // 无可轮换的主档时，只有核过原备份才能说它可用。
-                    let backup=old.is_some() || at.read(&self.layout.prev_manifest).is_ok_and(|p|
-                        p.manifest.slot==slot&&self.unpack(&p).is_ok_and(|g|Self::playable(&g)));
+                    let backup=old.is_some()||usable_backup();
                     json!({"result":"ok","save":{"slot":slot,"clockMinute":minute},
                         "facts":{"written":true,"backupAvailable":backup,"switched":op==RECOVER_IMPORT}})
                 });

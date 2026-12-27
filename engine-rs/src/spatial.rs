@@ -113,6 +113,31 @@ fn remote_bridge_and_real_town_pairs(){
     assert_eq!(rejected,0);
 }
 
+#[test]
+fn stall_preview_checks_an_intermediate_site_even_when_the_two_banks_belong_to_the_same_place(){
+    use std::path::Path;
+    let mut day=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().find(|i|c.places[g.actors()[*i].site()].town.is_some()).unwrap().clone();
+    let site=g.actors()[&id].site().clone();
+    let other=c.places.keys().find(|p|**p!=site&&c.places[*p].town==c.places[&site].town).unwrap().clone();
+    let w=g.actors()[&id].pos().w;
+    let n=c.side();
+    let x=c.outdoors.regions.keys().map(|p|p[1]).max().unwrap()+n;
+    c.places.get_mut(&site).unwrap().dry.extend([[w,x,0],[w,x+2,0]]);
+    c.places.get_mut(&other).unwrap().dry.push([w,x+1,0]);
+    c.outdoors=crate::travel::Ground::compile(&mut c);
+    let v=g.perceive(&c,&id);
+    let from=Cell{w,x:x*n,y:0};
+    let goal=json!({"x":(x+2)*n,"y":0});
+    let (end,_,done)=c.footpath(&v,&from,&goal,usize::MAX).unwrap();
+    assert!(done&&end==site);
+    assert!(c.leaves_by_cell(&v,&from,&goal));
+    assert!(!c.leaves_by_cell(&v,&from,&json!({"x":x*n+1,"y":0})));
+}
+
 impl County {
     pub(crate) fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
 
@@ -154,7 +179,7 @@ impl County {
         ->Result<(String,Vec<Cell>,bool),Refusal>{
         self.route_to_cell(v,pos,target,stride,true).map(|(id,path,done,_)|(id,path,done))
     }
-    // 预览复用实际寻路，只报告可抵达的终点是否跨地点，不泄露未知屋舍。
+    // 预览复用实际寻路，只报告沿途是否离开，不泄露途经的地点。
     pub(crate) fn leaves_by_cell(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value)->bool{
         self.route_to_cell(v,pos,target,0,true).is_ok_and(|(_,_,_,leaves)|leaves)
     }
@@ -248,6 +273,10 @@ impl County {
                 turns.push(point);
                 point=best[&point].1;
             }
+            // 细搜每格有节点，压缩图在区域边界两侧及屋舍格都有节点。
+            // 预览的 stride 为零，须在截取本步之前核完整路径，含绕出后又返回的路。
+            let leaves=stride==0&&turns.iter().any(|&p|site(p).is_some_and(|s|
+                crate::game::Action::changes_site(v.site,self.geo.name(s))));
             let mut path=vec![];
             for corner in turns.into_iter().rev(){
                 while point!=corner&&path.len()<stride{
@@ -257,7 +286,6 @@ impl County {
                 if path.len()==stride{break;}
             }
             let id=self.geo.name(site(point).ok_or(DENIED)?);
-            let leaves=crate::game::Action::changes_site(v.site,self.geo.name(site(end).ok_or(DENIED)?));
             return Ok((id.into(),path,point==end,leaves));
         }
         Err(DENIED)

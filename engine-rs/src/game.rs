@@ -907,7 +907,7 @@ impl Game {
         }).collect()}else{vec![]};
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
         else{self.post_ledger(c,legs)?;}
-        self.settle_listings(c,legs,sale);
+        self.settle_listings(c,legs,sale,Use::HandedOver);
         for (from,to,instance) in pieces{
             let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
             eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
@@ -916,10 +916,13 @@ impl Game {
     }
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
+        self.post_moving(c,legs,Use::HandedOver)
+    }
+    pub(crate) fn post_moving(&mut self,c:&County,legs:&[Leg],transfer:Use)->Result<(),Refusal>{
         let moves=self.listed_moves(legs);
         self.post_ledger(c,legs)?;
         self.rebind_moves(moves);
-        self.settle_listings(c,legs,None);
+        self.settle_listings(c,legs,None,transfer);
         Ok(())
     }
     fn post_ledger(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
@@ -942,7 +945,7 @@ impl Game {
             .map(|p|(a.body.household.first().map_or(id.name(),String::as_str),p));
         let changes=self.listed_debits(&legs);
         let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
-        self.settle_listings(c,&changes,None);
+        self.settle_listings(c,&changes,None,Use::HandedOver);
         for (owner,key,_) in used{self.close_missing(c,owner,key,Use::UsedUp,None);}
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
@@ -960,7 +963,7 @@ impl Game {
 
     pub(crate) fn mend(&mut self,c:&County,id:&str,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<(),Refusal>{
         let name=self.ledger.mend(c,legs,piece,restore)?;
-        self.settle_listings(c,legs,None);
+        self.settle_listings(c,legs,None,Use::HandedOver);
         self.notice(c,id,"notice_mended",&name,1);
         self.metrics.repairs+=1;
         Ok(())
@@ -972,7 +975,7 @@ impl Game {
         let split=wear.destinations().map(|(from,to)|(from.to_owned(),to.to_owned())).collect::<Vec<_>>();
         self.ledger.post_take(c,&id,legs,self.minute/c.day,wear)?;
         for (key,to) in split{self.rebind_listing(&id,&key,&to);}
-        self.settle_listings(c,legs,None);
+        self.settle_listings(c,legs,None,Use::HandedOver);
         let body=&mut self.actors[id].body;
         for instance in lost{body.detach(&instance);}
         Ok(())
