@@ -1,0 +1,153 @@
+# Review draft outside the repository. It has no activation authority.
+name: Public save evidence
+on:
+  push:
+    branches:
+      - ci-run/347-save-public-evidence-a89fdaea85d0
+permissions:
+  contents: read
+jobs:
+  public-save:
+    if: ${{ github.event.created && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CANDIDATE: 1a06747c29e1d10fae8d440e5c2130e23318c55a
+      PRODUCT_BASE: e13f0355cde1741ae75f5b8c0ae2c98510058aa6
+      ISOLATED_FILE: .github/workflows/public-save-evidence.yml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: identity
+        name: Verify detached candidate and the single workflow-file delta
+        shell: bash
+        run: |
+          test "$GITHUB_REPOSITORY_ID" = 1444773409
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/ci-run/347-save-public-evidence-a89fdaea85d0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$CANDIDATE"
+          test "$(git show -s --format=%P "$CANDIDATE")" = "$PRODUCT_BASE"
+          test "$(git diff --name-status "$CANDIDATE" HEAD)" = "$(printf 'A\t%s' "$ISOLATED_FILE")"
+          git switch --detach "$CANDIDATE" >/dev/null 2>&1
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          printf 'workflow=%s candidate=%s base=%s\n' "$GITHUB_SHA" "$CANDIDATE" "$PRODUCT_BASE"
+      - id: runtime
+        name: Install Node 24
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: prepare
+        name: Prepare filtered capture, build release, bake seed zero and install locked dependencies
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/public-save-capture.py" <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          prepare = {
+              "build": ("engine-rs", ["cargo", "build", "--release", "--locked"]),
+              "bake": ("engine-rs", ["target/release/county", "--day0", "../world", "target/day0"]),
+              "dependencies": (".", ["npm", "ci"]),
+          }
+          diagnostic = "tests/diagnostic/public-save-evidence.test.mjs"
+          cases = {
+              "smoke": (
+                  "tests/e2e/vertical-slice-smoke.test.mjs",
+                  "零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu 路由，replay 验 状态摘要）",
+              ),
+              "import": (diagnostic, "public save import and continued play"),
+              "bytes": (diagnostic, "same-slot public save exports match byte for byte"),
+          }
+          loc = r"(?:none:0|(?:smoke|public|wire|temp|bridge|offline|evidence):[1-9][0-9]{0,4})"
+          count = r"(?:0|1|many)"
+          stage = (
+              r"(?:package-size|package-encoding|package-header|identity|slot|block-decode|state-decode|"
+              r"snapshot-envelope|snapshot-input|birth-record|population|household|restore-rows|restore-indexes|"
+              r"actor-body|actor-state|actor-activity|opening-witness|observation-witness|agreement-witness|"
+              r"sequence-order|invariant-unknown|reencode|seat|inspect-read|save-pack|save-write)"
+          )
+          allowed = re.compile(
+              r"SVE (?:reporter (?:smoke|import|bytes)|stderr-probe|(?:begin|ok) [1-9][0-9]?|"
+              rf"(?:error|fallback) [0-9]{{1,2}} [0-9]{{1,2}} {loc} (?:exception|type|value|length)|"
+              r"bytes (?:same|different) (?:zero|one|many)|"
+              rf"reject G7_SAVE_REJECT entry=(?:restore|inspect|save|import) stage={stage}|"
+              rf"result (?:smoke|import|bytes) pass={count} fail={count} skip={count} extra={count} "
+              r"capture=(?:ok|incomplete) complete=(?:yes|no))"
+          )
+          env = dict(os.environ)
+          for key in ("COUNTY_DUMP_RAW_SAVE", "COUNTY_G7_SAVE_DIAGNOSTICS", "IF_RESIDENT", "NODE_OPTIONS", "SAVE_EVIDENCE_CASE"):
+              env.pop(key, None)
+
+          def run(step):
+              if step in prepare:
+                  cwd, command = prepare[step]
+                  result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                  print(f"SVE setup {step} exit={result.returncode}", flush=True)
+                  return 0 if result.returncode == 0 else 1
+              file, name = cases[step]
+              env.update(SAVE_EVIDENCE_CASE=step, COUNTY_G7_SAVE_DIAGNOSTICS="1")
+              command = [
+                  "node", "--test", "--test-concurrency=1",
+                  "--test-reporter=./tests/diagnostic/save-evidence-reporter.mjs",
+                  "--test-name-pattern", f"^{name}$", file,
+              ]
+              with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+                  discarded = False
+                  header_count = result_count = probes = 0
+                  first = last = None
+                  for raw in child.stdout:
+                      # Do not persist or forward the unfiltered stream.
+                      line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                      if not allowed.fullmatch(line):
+                          discarded = True
+                          continue
+                      first = first or line
+                      last = line
+                      header_count += line.startswith("SVE reporter ")
+                      result_count += line.startswith("SVE result ")
+                      probes += line == "SVE stderr-probe"
+                      print(line, flush=True)
+                  code = child.wait()
+              expected = f"SVE result {step} pass=1 fail=0 skip=0 extra=0 capture=ok complete=yes"
+              relay = not discarded and header_count == result_count == 1 and first == f"SVE reporter {step}"
+              print(f"SVE exit {step} node={code} relay={'ok' if relay else 'incomplete'}", flush=True)
+              return 0 if code == 0 and relay and probes == 1 and last == expected else 1
+
+          try:
+              sys.exit(run(sys.argv[1]))
+          except (IndexError, KeyError, OSError):
+              print("SVE runner unavailable", flush=True)
+              sys.exit(1)
+          PY
+          python3 "$RUNNER_TEMP/public-save-capture.py" build
+          python3 "$RUNNER_TEMP/public-save-capture.py" bake
+          python3 "$RUNNER_TEMP/public-save-capture.py" dependencies
+      - id: smoke
+        name: Original vertical-slice smoke with filtered checkpoints
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 "$RUNNER_TEMP/public-save-capture.py" smoke
+      - id: imported
+        name: Public slot import, load and resumed play
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 "$RUNNER_TEMP/public-save-capture.py" import
+      - id: bytes
+        name: Compare both complete public same-slot exports
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: python3 "$RUNNER_TEMP/public-save-capture.py" bytes
+      - name: Require independent outcomes for all three cases
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE: ${{ steps.smoke.outcome }}
+          IMPORTED: ${{ steps.imported.outcome }}
+          BYTES: ${{ steps.bytes.outcome }}
+        run: |
+          printf 'SVE outcomes smoke=%s import=%s bytes=%s\n' "$SMOKE" "$IMPORTED" "$BYTES"
+          test "$SMOKE" = success && test "$IMPORTED" = success && test "$BYTES" = success
