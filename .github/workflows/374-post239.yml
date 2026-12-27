@@ -15,11 +15,17 @@ jobs:
     env:
       BASE: f933e7513710e0f5e569cacea6fb717a70f8326a
       CANDIDATE: 0b942708fa259af690eeecc259804f79a5438801
-      EVIDENCE: ${{ runner.temp }}/374-evidence
+      PREVIOUS_WORKFLOW: 0bd929d4dd9bce28c20064c28ba38cde2a58d3b1
     steps:
+      - name: Initialize evidence directory
+        shell: bash
+        run: |
+          evidence="$RUNNER_TEMP/374-evidence"
+          mkdir "$evidence"
+          printf 'EVIDENCE=%s\n' "$evidence" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -30,18 +36,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir "$EVIDENCE"
           test "$GITHUB_REPOSITORY" = Liangzhen-Chen/infinite-world
           test "$GITHUB_REPOSITORY_ID" = 1444773409
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
-          test "$(git rev-parse "$CANDIDATE^")" = "$BASE"
+          test "$(git show -s --format=%P HEAD)" = "$PREVIOUS_WORKFLOW"
+          test "$(git show -s --format=%P "$PREVIOUS_WORKFLOW")" = "$CANDIDATE"
+          test "$(git show -s --format=%P "$CANDIDATE")" = "$BASE"
+          test "$(git diff --name-only "$PREVIOUS_WORKFLOW" "$GITHUB_SHA")" = .github/workflows/374-post239.yml
           git diff --name-status "$BASE" "$CANDIDATE" | tee "$EVIDENCE/formal-paths.tsv"
           test "$(git diff --name-only "$BASE" "$CANDIDATE" | wc -l)" = 8
           git diff --quiet "$BASE" "$CANDIDATE" -- engine-rs tools/bake world/rules
           git diff --name-status "$CANDIDATE" "$GITHUB_SHA" | tee "$EVIDENCE/diagnostic-paths.tsv"
-          for ref in "$BASE" "$CANDIDATE" "$GITHUB_SHA"; do
+          for ref in "$BASE" "$CANDIDATE" "$PREVIOUS_WORKFLOW" "$GITHUB_SHA"; do
             git show -s --format='%H %T %P' "$ref"
           done | tee "$EVIDENCE/trees.txt"
           node --version | tee "$EVIDENCE/node-version.txt"
