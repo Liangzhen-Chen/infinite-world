@@ -216,10 +216,10 @@ fn dawn_default_openings_meet_g7_across_ten_seeds(){
         let opening=&day.initial.opening;
         let mut game=Game::new(&county);
         let act=&opening[0]["act"];
-        assert_eq!(game.act(&county,opening,&json!({"payload":"act","act":act,"stateSeq":0}))["result"],"ok","seed {seed}");
+        assert_eq!(game.act(&county,opening,&serde_json::json!({"payload":"act","act":act,"stateSeq":0}))["result"],"ok","seed {seed}");
         assert_eq!(game.minute,7*county.minutes_per_hour);
         game.verify_invariants(&county).unwrap();
-        let view=game.snapshot(&county,opening,&json!({"payload":"ui","command":"view"}));
+        let view=game.snapshot(&county,opening,&serde_json::json!({"payload":"ui","command":"view"}));
         let people=view["scene"]["people"].as_array().unwrap();
         let awake=people.iter().filter(|row|{
             let id=row["id"].as_str().unwrap();

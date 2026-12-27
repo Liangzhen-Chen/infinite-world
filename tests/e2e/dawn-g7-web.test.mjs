@@ -30,10 +30,16 @@ async function cold(trial){
     const start=page.locator('[data-opening="start"]:visible');
     await start.waitFor();
     assert.equal(await page.locator('.opening-save:visible').count(),0);
+    const action=page.waitForResponse(r=>r.url()===menu&&r.request().postDataJSON().payload==='act');
     const ready=page.waitForResponse(r=>r.url()===menu&&r.request().postDataJSON().payload==='ui'&&r.ok()
       ?r.json().then(v=>v.self?.subject&&v.menu.some(a=>a.op==='walk')):false);
+    // Subscribe before clicking so either response can arrive before the click promise settles.
+    void ready.catch(()=>{});
     const begin=performance.now();
     await start.click();
+    const reply=await (await action).json();
+    console.log('G7_START_REPLY',JSON.stringify({trial,reply}));
+    ok(reply);
     const response=await ready;
     await page.locator('.visual.inworld .field').waitFor();
     const elapsed=performance.now()-begin;

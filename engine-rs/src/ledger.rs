@@ -1190,26 +1190,51 @@ impl Ledger {
         Ok(goods)
     }
 
+    fn opening_core(c:&County)->Result<(&str,i128,&str),Refusal>{
+        let core=&c.reshape["core"];
+        let resource=core["resource"].as_str().filter(|s|!s.is_empty()).ok_or(INVALID)?;
+        let qty=core["count"].as_i64().filter(|&n|n>0).ok_or(INVALID)?;
+        let purpose=core["purpose"].as_str().filter(|s|!s.is_empty()&&*s!=c.unmaterialized.purpose.as_str()).ok_or(INVALID)?;
+        Ok((resource,i128::from(qty),purpose))
+    }
+
     fn opening_reserve(c:&County)->Result<Table<Lot>,Refusal>{
+        // 创世把 place.gridSpaces[0].root 原样编入 reshape.root。这个户头不在县内可达地点中。
+        let world_root=c.reshape["root"].as_str().ok_or(INVALID)?;
+        if !c.abandoned.contains(world_root)||c.places.contains_key(world_root)
+            ||c.residents.contains_key(world_root)||c.visitors.contains_key(world_root){
+            return Err(INVALID);
+        }
+        let (core_resource,core_qty,_)=Self::opening_core(c)?;
         let mut stock=Table::new();
         for lot in &c.opening_stock{
             if lot.key!=c.unmaterialized.open_lot||lot.purpose!=c.unmaterialized.purpose||lot.spendable
                 ||lot.qty<=0||lot.instance.is_some()||lot.place.is_some()||lot.wear.is_some()||lot.repairs.is_some()
-                ||lot.loose||lot.holding.is_some()||!c.places.contains_key(&lot.owner)||!c.items.contains_key(&lot.resource)
-                ||stock.insert(lot.resource.clone(),lot.clone()).is_some(){return Err(INVALID);}
+                ||lot.loose||lot.holding.is_some()||lot.owner!=world_root{return Err(INVALID);}
+            if lot.resource==core_resource{
+                if lot.qty!=core_qty{return Err(INVALID);}
+            }else if !c.items.contains_key(&lot.resource){return Err(INVALID);}
+            if stock.insert(lot.resource.clone(),lot.clone()).is_some(){return Err(INVALID);}
         }
+        if !stock.contains_key(core_resource){return Err(INVALID);}
         Ok(stock)
     }
 
     // 把互斥模板拆成实发和封存余量，并用第零日的唯一预留核清每种资源。
     fn opening_commit(c:&County,template:&crate::data::Template)->Result<(Table<Table<Lot>>,Table<Lot>),Refusal>{
         let mut stock=Self::opening_reserve(c)?;
+        let (core_resource,core_qty,core_purpose)=Self::opening_core(c)?;
         let claim=format!("{}{}",c.unmaterialized.claim_prefix,template.subject);
         let mut sealed=Table::new();
         let mut pieces=BTreeSet::new();
+        let mut core_issued=false;
         for lot in &template.lots{
             let remaining=stock.get_mut(&lot.resource).ok_or(INVALID)?;
             if lot.qty<=0||lot.wear.is_some()||lot.repairs.is_some(){return Err(INVALID);}
+            if lot.resource==core_resource{
+                if core_issued||lot.qty!=core_qty||lot.purpose!=core_purpose||lot.place.is_some()||lot.instance.is_some(){return Err(INVALID);}
+                core_issued=true;
+            }else if lot.purpose==core_purpose{return Err(INVALID);}
             if lot.purpose==c.unmaterialized.purpose{
                 if lot.owner!=remaining.owner||lot.key!=claim||lot.spendable||lot.loose||lot.place.is_some()
                     ||lot.instance.is_some()||lot.holding.is_some()||sealed.insert(lot.resource.clone(),lot.clone()).is_some(){
@@ -1222,6 +1247,7 @@ impl Ledger {
             }
             remaining.qty=remaining.qty.checked_sub(lot.qty).filter(|q|*q>=0).ok_or(INVALID)?;
         }
+        if !core_issued{return Err(INVALID);}
         if stock.values().any(|row|row.qty!=0){return Err("E-LEDGER-UNBALANCED");}
         let rows=Self::opening_rows(c,template.lots.iter().filter(|l|l.purpose!=c.unmaterialized.purpose))?;
         Ok((rows,sealed))

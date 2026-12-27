@@ -1,5 +1,6 @@
 use super::*;
 use crate::day0::Day0;
+use crate::ledger::Lot;
 use std::path::Path;
 
 fn world()->(County,Vec<Value>,i64){
@@ -16,6 +17,252 @@ fn automatic(row:&Value)->Selection{
     let mut s=Selection::default();
     for k in ["species","origin"]{s.targets.insert(k.into(),row["slots"][k][0].as_str().unwrap().into());}
     s
+}
+
+#[test]
+fn opening_reserve_rejects_other_holders_and_wrongly_sealed_lots(){
+    let (mut c,_,_)=world();
+    let root=c.reshape["root"].as_str().unwrap().to_owned();
+    assert!(c.abandoned.contains(&root));
+    assert!(!c.places.contains_key(&root));
+    assert!(!c.residents.contains_key(&root));
+    assert!(!c.visitors.contains_key(&root));
+    assert!(c.opening_stock.len()>1);
+    assert!(c.opening_stock.iter().all(|lot|lot.owner==root));
+    Ledger::open(&c).unwrap();
+
+    let town=c.homes.keys().next().unwrap().clone();
+    let other_abandoned=c.abandoned.iter().find(|id|**id!=root&&**id!=town).unwrap().clone();
+    let wrong=[
+        c.residents.keys().next().unwrap().clone(),
+        c.visitors.keys().next().unwrap().clone(),
+        town,
+        other_abandoned.clone(),
+    ];
+    for owner in &wrong{
+        for lot in &mut c.opening_stock{lot.owner.clone_from(owner);}
+        assert_eq!(Ledger::open(&c).err(),Some(crate::ledger::INVALID),"{owner}");
+    }
+    for lot in &mut c.opening_stock{lot.owner.clone_from(&root);}
+    c.opening_stock.last_mut().unwrap().owner.clone_from(&other_abandoned);
+    assert_eq!(Ledger::open(&c).err(),Some(crate::ledger::INVALID),"mixed owners");
+    c.opening_stock.last_mut().unwrap().owner.clone_from(&root);
+
+    let mut book=Ledger::open(&c).unwrap();
+    let before=serde_json::to_vec(&book).unwrap();
+    let purpose=&c.unmaterialized.purpose;
+    let (species,origin)=c.templates.iter().find_map(|(species,origins)|{
+        origins.iter().find(|(_,t)|t.lots.iter().any(|l|&l.purpose==purpose))
+            .map(|(origin,_)|(species.clone(),origin.clone()))
+    }).unwrap();
+    let template=c.templates.get_mut(&species).unwrap().get_mut(&origin).unwrap();
+    template.lots.iter_mut().find(|l|&l.purpose==purpose).unwrap().owner=other_abandoned;
+    let template=&c.templates[&species][&origin];
+    assert_eq!(book.admit_template(&c,template).err(),Some(crate::ledger::INVALID));
+    assert_eq!(serde_json::to_vec(&book).unwrap(),before);
+}
+
+#[test]
+fn opening_reserve_requires_the_configured_core_and_rejects_other_nonitems(){
+    let (mut c,_,_)=world();
+    let resource=c.reshape["core"]["resource"].as_str().unwrap().to_owned();
+    let qty=i128::from(c.reshape["core"]["count"].as_i64().unwrap());
+    let stock=c.opening_stock.clone();
+    let index=stock.iter().position(|l|l.resource==resource).unwrap();
+    assert_eq!(stock[index].qty,qty);
+    assert!(!c.items.contains_key(&resource));
+    let book=Ledger::open(&c).unwrap();
+    book.verify(&c,None).unwrap();
+
+    let resources:Value=serde_json::from_slice(&std::fs::read("../world/rules/tables/economy/resources.json").unwrap()).unwrap();
+    let keys=resources["rows"].as_array().unwrap();
+    let registered=keys.iter().filter_map(|row|row["key"].as_str())
+        .find(|&key|key!=resource&&!c.items.contains_key(key)).unwrap();
+    let unknown="unregistered_opening_resource";
+    assert!(keys.iter().all(|row|row["key"]!=unknown));
+    assert!(!c.items.contains_key(unknown));
+    let mut check=|label,lots|{
+        c.opening_stock=lots;
+        assert_eq!(Ledger::open(&c).err(),Some(crate::ledger::INVALID),"{label}");
+        assert_eq!(book.verify(&c,None).unwrap_err(),"opening reserve","{label}");
+    };
+    let missing:Vec<_>=stock.iter().filter(|l|l.resource!=resource).cloned().collect();
+    assert!(!missing.is_empty());
+    check("missing core",missing);
+    check("empty reserve",Vec::new());
+    for (label,amount) in [("short reserve",qty-1),("excess reserve",qty+1)]{
+        let mut lots=stock.clone();
+        lots[index].qty=amount;
+        check(label,lots);
+    }
+    for name in [unknown,registered]{
+        let mut extra=stock[index].clone();
+        extra.resource=name.into();
+        let mut lots=stock.clone();
+        lots.push(extra);
+        check(name,lots);
+    }
+    let mut lots=stock.clone();
+    lots.push(stock[index].clone());
+    check("duplicate core reserve",lots);
+
+    c.opening_stock=stock;
+    for (field,value) in [("resource",json!("")),("count",json!(0)),("purpose",json!(""))]{
+        let old=std::mem::replace(&mut c.reshape["core"][field],value);
+        assert_eq!(Ledger::open(&c).err(),Some(crate::ledger::INVALID),"invalid configured {field}");
+        c.reshape["core"][field]=old;
+    }
+}
+
+#[test]
+fn opening_core_is_issued_once_and_cannot_be_disguised_in_a_restored_ledger(){
+    let (mut c,_,_)=world();
+    let core=&c.reshape["core"];
+    let resource=core["resource"].as_str().unwrap();
+    let qty=i128::from(core["count"].as_i64().unwrap());
+    let purpose=core["purpose"].as_str().unwrap();
+    let original=c.templates.values().next().unwrap().values().next().unwrap();
+    let mut template=crate::data::Template{
+        calendar:original.calendar.clone(),subject:original.subject.clone(),spot:original.spot.clone(),
+        body:original.body.clone(),lots:original.lots.clone(),created:original.created.clone(),
+    };
+    let index=template.lots.iter().position(|l|l.resource==resource).unwrap();
+    let issued=template.lots[index].clone();
+    let subject=&original.subject;
+    let physical=original.lots.iter().position(|l|l.owner==*subject&&l.instance.is_none()&&c.items.contains_key(&l.resource)).unwrap();
+    assert_eq!(issued.qty,qty);
+    assert_eq!(issued.purpose,purpose);
+    assert!(issued.place.is_none()&&issued.instance.is_none());
+
+    let mut book=Ledger::open(&c).unwrap();
+    let totals=book.opening_totals(&c).unwrap();
+    let before=serde_json::to_vec(&book).unwrap();
+    let mut reject=|label,template:&crate::data::Template|{
+        assert_eq!(book.admit_template(&c,template).err(),Some(crate::ledger::INVALID),"{label}");
+        assert_eq!(serde_json::to_vec(&book).unwrap(),before,"{label}");
+    };
+    template.lots.remove(index);
+    reject("missing core issue",&template);
+    template.lots=original.lots.clone();
+    for (label,amount) in [("short issue",qty-1),("excess issue",qty+1)]{
+        template.lots[index].qty=amount;
+        reject(label,&template);
+    }
+    template.lots=original.lots.clone();
+    let mut duplicate=issued.clone();
+    duplicate.key.push_str("_duplicate");
+    template.lots.push(duplicate);
+    reject("duplicate core issue with a different key",&template);
+    template.lots=original.lots.clone();
+    let mut sealed=issued.clone();
+    sealed.owner=c.reshape["root"].as_str().unwrap().into();
+    sealed.key=format!("{}{}",c.unmaterialized.claim_prefix,subject);
+    sealed.purpose=c.unmaterialized.purpose.clone();
+    sealed.spendable=false;
+    sealed.loose=false;
+    template.lots[index]=sealed.clone();
+    reject("core incorrectly sealed",&template);
+    template.lots[index]=issued.clone();
+    template.lots[index].purpose=original.lots[physical].purpose.clone();
+    reject("wrong core purpose",&template);
+    template.lots[index]=issued.clone();
+    template.lots[physical].purpose=issued.purpose.clone();
+    reject("physical good with core purpose",&template);
+    template.lots=original.lots.clone();
+    template.lots[index].place=Some(c.homes.values().next().unwrap()[0].clone());
+    reject("core at a legitimate physical place",&template);
+    template.lots[index]=issued.clone();
+    template.lots[index].instance=Some(issued.key.clone());
+    template.lots[index].loose=false;
+    reject("core with a physical instance",&template);
+    template.lots=original.lots.clone();
+    template.lots[physical].place=Some(sealed.owner.clone());
+    reject("physical good placed at the hidden world root",&template);
+
+    let restore=|raw|{
+        let mut reloaded:Ledger=serde_json::from_value(raw).unwrap();
+        reloaded.restore_indexes(&c);
+        reloaded
+    };
+    let open:Value=serde_json::from_slice(&before).unwrap();
+    restore(open.clone()).verify(&c,None).unwrap();
+    let mut missing=open.clone();
+    missing["opening"].as_object_mut().unwrap().remove(resource).unwrap();
+    assert_eq!(restore(missing).verify(&c,None).unwrap_err(),"opening reserve");
+    book.admit_template(&c,original).unwrap();
+    book.verify(&c,Some(original)).unwrap();
+    assert_eq!(book.opening_totals(&c).unwrap(),totals);
+    let closed=serde_json::to_value(&book).unwrap();
+    assert!(closed["opening"].get(resource).is_none());
+    let mut carried=book.held(subject).filter(|(_,l)|l.resource==resource);
+    let (core_key,lot)=carried.next().unwrap();
+    assert!(carried.next().is_none());
+    assert_eq!(lot.qty,qty);
+    assert_eq!(lot.purpose,purpose);
+
+    let mut forged_index=closed.clone();
+    let good=c.products.id[&original.lots[physical].resource];
+    forged_index["goods"][subject][core_key]["good"]=json!(good.0);
+    let parsed:Lot=serde_json::from_value(forged_index["goods"][subject][core_key].clone()).unwrap();
+    assert!(parsed.good.is_none());
+    let restored=restore(forged_index);
+    restored.verify(&c,Some(original)).unwrap();
+    assert_eq!(serde_json::to_value(&restored).unwrap(),closed);
+
+    let mut forged=closed.clone();
+    forged["goods"][subject].as_object_mut().unwrap().remove(core_key).unwrap();
+    forged["opening"][resource]=serde_json::to_value(&sealed).unwrap();
+    assert_eq!(restore(forged).verify(&c,Some(original)).unwrap_err(),"opening reserve");
+
+    let mut swapped=closed;
+    let physical_lot=&original.lots[physical];
+    let physical_key=book.held(subject).find(|(_,l)|l.resource==physical_lot.resource&&l.key==physical_lot.key).unwrap().0;
+    swapped["goods"][subject].as_object_mut().unwrap().remove(core_key).unwrap();
+    swapped["goods"][subject][physical_key]["qty"]=json!((physical_lot.qty+qty).to_string());
+    assert!(restore(swapped).verify(&c,Some(original)).unwrap_err().starts_with("balance "));
+
+    // 用大于一的规则数量反证正量拆批。当前世界的一枚灵核不能拆成两个正整数。
+    let resource=resource.to_owned();
+    template.lots=original.lots.clone();
+    let qty=qty+1;
+    c.reshape["core"]["count"]=json!(i64::try_from(qty).unwrap());
+    let i=c.opening_stock.iter().position(|l|l.resource==resource).unwrap();
+    let mut remainder=c.opening_stock[i].clone();
+    remainder.qty=1;
+    c.opening_stock[i].qty=qty-1;
+    c.opening_stock.push(remainder);
+    assert_eq!(Ledger::open(&c).err(),Some(crate::ledger::INVALID),"split core reserve");
+    c.opening_stock.pop().unwrap();
+    c.opening_stock[i].qty=qty;
+
+    let mut book=Ledger::open(&c).unwrap();
+    let before=serde_json::to_vec(&book).unwrap();
+    let mut split=issued;
+    split.key.push_str("_split");
+    split.qty=1;
+    template.lots[index].qty=qty-1;
+    template.lots.push(split);
+    assert_eq!(book.admit_template(&c,&template).err(),Some(crate::ledger::INVALID),"split core issue");
+    assert_eq!(serde_json::to_vec(&book).unwrap(),before);
+    template.lots.pop().unwrap();
+    template.lots[index].qty=qty;
+    book.admit_template(&c,&template).unwrap();
+    book.verify(&c,Some(&template)).unwrap();
+}
+
+#[test]
+fn resident_seat_checkpoint_keeps_the_core_unissued(){
+    let (c,_,_)=world();
+    let resident=c.residents.keys().next().unwrap().clone();
+    let mut game=Game::new(&c);
+    game.resident_start(&c,BTreeSet::from([resident])).unwrap();
+    assert!(game.birth.is_none());
+    game.ledger.verify(&c,None).unwrap();
+    let blocks=game.blocks(&c).unwrap();
+    let mut restored=Game::from_blocks(&c,&blocks).unwrap();
+    restored.restore_indexes(&c).unwrap();
+    restored.verify_invariants(&c).unwrap();
+    assert!(restored.blocks(&c).unwrap()==blocks);
 }
 
 // 从地形和开局住所名册逐格反查。每对街、住所保留最近的实际落点。
