@@ -106,14 +106,29 @@ impl Game{
             ||self.names()[..residents].iter().ne(c.residents.keys().take(residents)){
             return Err("person slots".into());
         }
+        let birth_subject=match &self.birth{
+            Some(choice)=>{
+                let subject=c.birth(choice).ok_or("unknown birth")?.subject.as_str();
+                if c.residents.contains_key(subject)||c.visitors.contains_key(subject)
+                    ||!self.actors.contains(subject)||self.actors.id(subject).0<residents{
+                    return Err(format!("entry slot {subject}"));
+                }
+                Some(subject)
+            }
+            None=>None,
+        };
         for i in self.actors.ids(){
             let id=self.actors.name(i);
             let a=&self.actors[i];
             let initial=self.opening_body(c,id);
             verify_actor_body(c,a,initial,self.minute).map_err(|e|format!("{e} {id}"))?;
-            // 行商和新来的人都在开局之后进世界。行程只归名册里的行商。
-            let opened=c.residents.contains_key(id)||initial.is_some()&&!c.visitors.contains_key(id);
-            if opened!=(i.0<settled)||a.visiting()!=c.visitors.contains_key(id){return Err(format!("entry slot {id}"));}
+            let resident=c.residents.contains_key(id);
+            let visitor=c.visitors.contains_key(id);
+            let in_prefix=i.0<residents;
+            if resident!=in_prefix||a.visiting()!=visitor||visitor&&in_prefix
+                ||initial.is_some()&&!resident&&!visitor&&birth_subject!=Some(id){
+                return Err(format!("entry slot {id}"));
+            }
             if self.ledger.owner(id).is_none(){return Err(format!("unopened account {id}"));}
             if self.actors.id(id)!=i||c.geo.by_name.get(&a.site)!=Some(&a.location){
                 return Err(format!("location or identity {id}"));

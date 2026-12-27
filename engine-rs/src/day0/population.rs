@@ -257,8 +257,8 @@ impl World<'_>{
         let claim=unissued.text("claimPrefix").at("economyLedger.unmaterialized")?;
         let lodge_kind=&self.get("social","stow")?["lodgeKind"];
         book.abandoned.insert(root.to_owned());
-        let mut reserve=Accounts::default();
-        reserve.reserve(self,root,unissued.text("openLot").at("economyLedger.unmaterialized")?,newcomer.clone())?;
+        let mut opening_reserve=Accounts::default();
+        opening_reserve.reserve(self,root,unissued.text("openLot").at("economyLedger.unmaterialized")?,newcomer.clone())?;
         let mut births=json!({});
         for (sp,id,body,created,mut own) in offers{
             let mut remaining=newcomer.clone();
@@ -435,6 +435,6 @@ impl World<'_>{
         }
         usage["aged"]=Value::Object(std::mem::take(&mut book.aged));
         usage["taken"]=json!(book.taken);
-        Ok(Population{residents,visitors,growth,book,menu,motion,usage,templates,births,opening_stock:reserve.lots})
+        Ok(Population{residents,visitors,growth,book,menu,motion,usage,templates,births,opening_stock:opening_reserve.lots})
     }
 }
