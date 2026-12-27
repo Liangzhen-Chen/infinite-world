@@ -77,7 +77,7 @@ pub(crate) enum Event {
         #[serde(default,skip_serializing_if="Option::is_none")] refund:Option<(String,i64)> },
 }
 
-#[derive(Serialize,Deserialize)]
+#[derive(Clone,Copy,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Use { Gather, Ground, Spill, Ingest, Pick, Put, WearClothes, Doff, Takeout, Craft, CancelOffer, RenewOffer,
     SoldOut, UsedUp, HandedOver, ReplyUnavailable }

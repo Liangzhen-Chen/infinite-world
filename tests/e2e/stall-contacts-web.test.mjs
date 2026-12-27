@@ -166,7 +166,9 @@ test('当面还价可回绝、答应或再还价，读回与过期都不重做�
   assert.ok(destination);
   const acts=[];
   page.on('request',r=>{
-    if(r.url().endsWith('/menu')&&r.request().postDataJSON().payload==='act')acts.push(r.request().postDataJSON());
+    if(!r.url().endsWith('/menu'))return;
+    const data=r.postDataJSON();
+    if(data.payload==='act')acts.push(data);
   });
   const inspect=async()=>{
     const current=await (await page.request.post(new URL('../menu',ready).href,
