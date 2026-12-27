@@ -1,0 +1,221 @@
+// 同一局的分支只靠真实存读。按试玩记录选来历、拾柴、等开集，来客由引擎决定。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright-core';
+import {testTempRoot} from '../support/temp-root.mjs';
+import {prepare,saveControl,panel} from '../../engine-rs/offline/point-click.mjs';
+
+test('当面还价可回绝、答应或再还价，读回与过期都不重做交易',async t=>{
+  const path=f=>fileURLToPath(new URL('../../'+f,import.meta.url));
+  const labels=JSON.parse(readFileSync(path('world/i18n/labels.zh.json'),'utf8'));
+  const name=id=>labels[id]?.label;
+  const host=spawn(process.execPath,[path('tools/host/serve.mjs')],{
+    env:{...process.env,PORT:'0',IF_SAVE_ROOT:testTempRoot('stall-')},stdio:['ignore','pipe','inherit']
+  });
+  t.after(()=>{host.kill();});
+  const [line]=await once(host.stdout,'data');
+  const {ready}=JSON.parse(line.toString());
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1500,height:920}});
+  page.setDefaultTimeout(20000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const response=payload=>page.waitForResponse(r=>r.url().endsWith('/menu')&&
+    r.request().postDataJSON().payload===payload).then(r=>r.json());
+  let v;
+  const redraw=async run=>{
+    [v]=await Promise.all([response('ui'),run()]);
+    assert.equal(v.result,'ok');
+    await page.waitForFunction(()=>document.body.dataset.state==='');
+    assert.deepEqual(errors,[]);
+  };
+  const click=async b=>{
+    const reply=response('act');
+    await redraw(()=>b.click());
+    const result=await reply;
+    assert.equal(result.result,'ok',JSON.stringify(result));
+    return result;
+  };
+  const row=op=>v.menu.find(a=>a.op===op);
+  const play=async(op,slots={},numbers={})=>click(await prepare(page,row(op),slots,numbers));
+  const number=(a,key,word)=>{
+    const i=a.slots[key].findIndex(k=>name(k)===word);
+    assert.ok(i>=0,word);
+    return i;
+  };
+  const wait=minutes=>play('time',{},{minutes:Math.min(minutes,row('time').numbers.minutes.max)});
+  const save=async op=>click(await saveControl(page,op,0));
+  const balance=id=>v.self.carried.filter(l=>l.resource===id).reduce((n,l)=>n+Number(l.balance),0);
+  await redraw(()=>page.goto(ready));
+  const first=v.menu[0];
+  await click(await prepare(page,first,{place:number(first,'place','白石镇'),lodge:number(first,'lodge','栈西车行'),
+    species:number(first,'species','人'),origin:number(first,'origin','中陆阶庭人·行路人')}));
+  const take=row('take');
+  await play('take',{point:number(take,'point','白石镇'),method:number(take,'method','拾柴'),
+    stock:number(take,'stock','橡木柴')},{minutes:12});
+  const market=5*v.spatial.day+6*60+13;
+  while(v.now.minute<market){
+    const before=v.now.minute;
+    await wait(market-before);
+    assert.ok(v.now.minute>before);
+  }
+  const offer=v.offers.find(o=>name(o.give.resource)==='普通衣服'&&o.give.qty==='1'&&o.want.qty==='3'
+    &&name(o.want.resource)==='阶庭方孔钱'&&row('offer.accept').slots.offer.includes(o.id));
+  assert.ok(offer);
+  const cloth=offer.give.resource,coin=offer.want.resource;
+  const inventory=()=>[balance(cloth),balance(coin)];
+  assert.deepEqual(inventory(),[1,15]);
+  await play('offer.accept',{offer:offer.id});
+  assert.deepEqual(inventory(),[2,12]);
+  await play('offer.post',{goods:cloth,want:coin},{qty:1,wantQty:4,minutes:600});
+  const listing=v.offers.find(o=>o.mine&&o.give.resource===cloth&&!o.counter);
+  assert.ok(listing);
+  const bid=()=>v.offers.find(o=>!o.mine&&o.thread===listing.id);
+  let stopped;
+  while(!bid()&&v.now.minute<listing.expiresAtMinute){
+    const before=v.now.minute;
+    stopped=await wait(10);
+    assert.ok(v.now.minute>before);
+    assert.ok(v.offers.some(o=>o.id===listing.id));
+  }
+  assert.equal(stopped.stoppedByWatch,true);
+  assert.equal(stopped.contact,true);
+  const quote=bid();
+  assert.equal(quote.give.qty,'2');
+  const heard=v.memory.records.find(r=>r.reference===quote.id&&r.source==='heard');
+  assert.equal(heard.until,quote.expiresAtMinute);
+  const who=name(heard.event.actor);
+  assert.ok(who);
+  const matter=page.locator('.matter:visible');
+  const answer=op=>matter.locator('[data-op="offer.'+op+'"]');
+  const check=async()=>{
+    await matter.waitFor();
+    const text=await matter.innerText();
+    for(const word of [who,name(cloth),name(coin),'还剩','答应','再还价','不卖'])assert.ok(text.includes(word),text);
+    assert.match(text,/2.*4/s);
+    assert.equal(await matter.locator('[data-command]').count(),3);
+    assert.deepEqual(inventory(),[2,12]);
+  };
+  await check();
+  await save('save');
+  await page.setViewportSize({width:911,height:433});
+  await redraw(()=>page.reload());
+  await check();
+  await click(answer('cancel'));
+  assert.deepEqual(inventory(),[2,12]);
+  assert.equal(bid(),undefined);
+  assert.ok(v.offers.some(o=>o.id===listing.id));
+  assert.ok(v.memory.records.some(r=>r.event?.type==='declined'&&r.event.counterparty===heard.event.actor));
+  const load=async()=>{await save('load');await check();};
+  await load();
+  await click(answer('accept'));
+  const sold=async price=>{
+    assert.deepEqual(inventory(),[1,12+price]);
+    assert.ok(!v.offers.some(o=>o.id===listing.id||o.thread===listing.id||o.id===quote.id));
+    const sales=v.memory.records.filter(r=>r.event?.type==='trade'&&r.event.item===cloth&&r.event.wanted===coin);
+    assert.equal(sales.length,1);
+    const sale=sales[0].event;
+    assert.equal(sale.counterparty,heard.event.actor);
+    assert.equal(sale.itemQuantity.qty,'1');
+    assert.equal(sale.wantedQuantity.qty,String(price));
+    const toast=page.locator('.toast:visible');
+    const text=await toast.locator('.notice').innerText();
+    for(const word of [who,'实收',name(cloth),String(price)])assert.ok(text.includes(word),text);
+    await panel(page,'memory');
+    await page.locator('.notebook .messages').click();
+    assert.ok((await page.locator('.messages-list').textContent()).includes(text));
+    await page.keyboard.press('Escape');
+  };
+  await sold(2);
+  await load();
+  await answer('counter').click();
+  const form=page.locator('form:visible');
+  await form.locator('input[data-code="qty"]').fill('1');
+  await form.locator('input[data-code="wantQty"]').fill('3');
+  await click(form.locator('button[type="submit"]'));
+  assert.ok(v.offers.some(o=>o.id===listing.id));
+  const sale=await wait(10);
+  assert.equal(sale.stoppedByWatch,true);
+  assert.equal(sale.contact,true);
+  await sold(3);
+  await load();
+  await wait(quote.expiresAtMinute-v.now.minute);
+  assert.deepEqual(inventory(),[2,12]);
+  assert.equal(bid(),undefined);
+  assert.ok(v.offers.some(o=>o.id===listing.id));
+  await panel(page,'memory');
+  await page.locator('.notebook .messages').click();
+  const message=page.locator('.messages-list [data-event="'+heard.id+'"] button');
+  assert.ok((await message.textContent()).includes(who));
+  await message.click();
+  assert.match(await matter.innerText(),/期限已过/);
+  assert.equal(await matter.locator('[data-command]').count(),0);
+  await page.keyboard.press('Escape');
+  // 只读预览不得偷偷先迈一步。直接点击远处和选择面板命令走两条真实路径。
+  await page.setViewportSize({width:1500,height:920});
+  await save('save');
+  await page.keyboard.press('Escape');
+  const before=v;
+  const destination=v.spatial.settlement.buildings.find(b=>b.id&&b.id!==v.here.place&&
+    row('walk').slots.place.includes(b.id));
+  assert.ok(destination);
+  const acts=[];
+  page.on('request',r=>{
+    if(r.url().endsWith('/menu')&&r.request().postDataJSON().payload==='act')acts.push(r.request().postDataJSON());
+  });
+  const inspect=async()=>{
+    const current=await (await page.request.post(new URL('../menu',ready).href,
+      {data:{payload:'ui',command:'view',bindings:true}})).json();
+    for(const key of ['stateSeq','now','self','offers','here','memory'])assert.deepEqual(current[key],before[key]);
+    assert.deepEqual(current.spatial.scene.pos,before.spatial.scene.pos);
+    assert.equal(acts.length,0);
+  };
+  const prompt=page.locator('.departure:visible');
+  const direct=async()=>{
+    await page.locator('.mini').click();
+    await page.locator('.plot[data-place="'+destination.id+'"]').click();
+    await prompt.waitFor();
+    assert.match(await prompt.innerText(),/过去就要收摊.*1张单/);
+    await inspect();
+  };
+  await direct();
+  await prompt.getByText('留下').click();
+  await inspect();
+  await direct();
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'hidden'});
+  await inspect();
+  await direct();
+  const arrived=page.waitForResponse(async r=>r.url().endsWith('/menu')&&
+    r.request().postDataJSON().payload==='ui'&&(await r.json()).here?.place===destination.id);
+  await prompt.getByText('收摊过去').click();
+  v=await (await arrived).json();
+  await page.locator('.dialogue:visible').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(v.stall,undefined);
+  assert.equal(v.memory.records.filter(r=>r.event?.type==='closedOnDeparture').length,1);
+  assert.ok(acts.length>0&&acts.every(a=>a.cell));
+  assert.equal(new Set(acts.map(a=>a.stateSeq)).size,acts.length);
+  assert.equal(await prompt.count(),0);
+  await save('load');
+  const walk=await prepare(page,row('walk'),{place:destination.id});
+  assert.match(await walk.innerText(),/会收摊.*1张单/);
+  await click(walk);
+  assert.equal(v.here.place,destination.id);
+  assert.equal(v.stall,undefined);
+  assert.ok(!v.offers.some(o=>o.id===listing.id));
+  assert.equal(v.memory.records.filter(r=>r.event?.type==='closedOnDeparture').length,1);
+  await save('load');
+  const sleep=await prepare(page,row('sleep'));
+  assert.match(await sleep.innerText(),/会收摊.*1张单/);
+  await click(sleep);
+  assert.equal(v.stall,undefined);
+  assert.equal(v.memory.records.filter(r=>r.event?.type==='closedBeforeSleep').length,1);
+  assert.deepEqual(inventory(),[2,12]);
+  assert.deepEqual(errors,[]);
+});

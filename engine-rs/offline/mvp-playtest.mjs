@@ -58,7 +58,21 @@ const play=async(a,choices={},numbers={})=>{
   return act(()=>confirm.click());
 };
 const walk=async site=>{
-  const a=row('walk');await play(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);
+  const a=row('walk'),own=v.offers.filter(o=>o.mine&&!o.counter),leaving=v.here.place!==site;
+  const control=await prepare(page,a,{place:a.slots.place.indexOf(site)});
+  assert.ok(await control.isVisible());
+  const expected=leaving?own.length:0;
+  assert.equal(await control.getAttribute('data-withdraw'),expected?String(expected):null);
+  const label=await control.innerText();
+  if(expected)assert.ok(label.includes('会收摊')&&label.includes(expected+'张单'),label);
+  else assert.ok(!label.includes('收摊'),label);
+  const sequence=v.stateSeq;
+  await act(()=>control.click());
+  assert.equal(v.here.place,site);
+  assert.equal(v.stateSeq,sequence+1);
+  assert.equal(await page.locator('.departure:visible').count(),0);
+  for(const o of own)assert.equal(v.offers.some(q=>q.id===o.id),!leaving);
+  if(expected)assert.ok(v.memory.records.some(r=>r.event?.type==='closedOnDeparture'));
 };
 const enterByMap=async site=>{
   await page.locator('.mini').click();
@@ -334,6 +348,8 @@ try{
       const remove=row('offer.cancel');
       await play(remove,{offer:remove.slots.offer.indexOf(current.id)});
       assert.ok(!v.offers.some(o=>o.id===current.id));
+      assert.equal(v.stall,undefined);
+      assert.equal(await page.locator('button[data-withdraw]:visible').count(),0);
     }
     await shortLists(page,async()=>{
       await page.locator('.pin.self').click();

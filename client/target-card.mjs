@@ -1,4 +1,5 @@
 import copy from './chronicle.zh.json' with {type:'json'};
+import {fillCopy} from './chronicle.mjs';
 const words=copy.screen;
 
 // The native controls remain the one source of drafts, cascade choices and
@@ -87,8 +88,19 @@ export function actionCards({root,node,button,surfaces,viewport,name,trace,getVi
     show();
     return form;
   }
+  function warnButton(b,a,view,link){
+    const s=view.stall;
+    if(!s)return;
+    const target=link?.target;
+    if(a.op==='sleep'&&s.sleep||a.op==='walk'&&target&&
+        (target.kind==='place'?s.places:target.kind==='exit'?s.exits:[]).includes(target.key)){
+      b.dataset.withdraw=String(s.count);
+      b.textContent+=' · '+fillCopy(copy.contact.warning,{count:s.count});
+      b.title=b.textContent;
+    }
+  }
   function command(a,link,caption,cls=''){
-    const immediate=a.op==='offer.accept'||link.target.kind==='place'&&a.op==='walk';
+    const immediate=a.op==='sleep'||a.op==='offer.accept'||a.op==='offer.cancel'&&link.target.kind!=='self'||link.target.kind==='place'&&a.op==='walk';
     const b=button(caption,e=>{
       if(e.detail>1)return;
       if(immediate){
@@ -100,6 +112,7 @@ export function actionCards({root,node,button,surfaces,viewport,name,trace,getVi
     },cls);
     if(immediate)b.dataset.immediate='';
     b.title=caption;b.dataset.op=a.op;b.dataset.command=a.actionId;b.dataset.group=a.group;
+    warnButton(b,a,getView(),link);
     for(const [k,i] of Object.entries(link.slots))b.setAttribute('data-bind-'+k.toLowerCase(),String(i));
     return b;
   }
@@ -167,5 +180,5 @@ export function actionCards({root,node,button,surfaces,viewport,name,trace,getVi
     if(a.op==='time'||a.op==='sleep'||a.resumable)prepare(a)?.requestSubmit();
     else edit(a);
   }
-  return {command,links,edit,refresh,quick,prepare};
+  return {command,links,edit,refresh,quick,prepare,warnButton};
 }

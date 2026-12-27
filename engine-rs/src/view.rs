@@ -338,6 +338,24 @@ impl Game {
                 "carried":carried,"stored":stored,"needs":needs,"holdings":self.holdings(c,id),"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
         let menu=self.menu_for(c,opening,id,(body["bindings"]==true).then_some(&out));
+        if let Some(who)=id{
+            let count=self.stall_count(who);
+            if count>0{
+                let actor=&self.actors()[who];
+                let changes=|p:&str|crate::game::Action::changes_site(actor.site(),p);
+                let walk=menu.rows.iter().find(|a|a["op"]=="walk");
+                let places=walk.and_then(|a|a["slots"]["place"].as_array()).into_iter().flatten()
+                    .filter_map(|v|v.as_str()).filter(|p|changes(p)).collect::<Vec<_>>();
+                let exits=out["spatial"]["scene"]["exits"].as_array().into_iter().flatten()
+                    .filter_map(|e|e["id"].as_str()).filter(|p|changes(p)).collect::<Vec<_>>();
+                let mut stall=json!({"count":count,"places":places,"exits":exits,
+                    "sleep":menu.rows.iter().any(|a|a["op"]=="sleep")});
+                if let Some(target)=body.get("previewCell"){
+                    stall["leaving"]=json!(walk.is_some()&&c.leaves_by_cell(&self.perceive(c,who),actor.pos(),target));
+                }
+                out["stall"]=stall;
+            }
+        }
         out["menu"]=Value::Array(menu.rows);
         out["unavailable"]=Value::Array(menu.unavailable);
         out

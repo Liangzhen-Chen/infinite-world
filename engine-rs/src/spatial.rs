@@ -148,14 +148,18 @@ impl County {
     // enter a private dwelling just because its outline is visible.
     pub(crate) fn footpath(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize)
         ->Result<(String,Vec<Cell>,bool),Refusal>{
-        self.route_to_cell(v,pos,target,stride,false)
+        self.route_to_cell(v,pos,target,stride,false).map(|(id,path,done,_)|(id,path,done))
     }
     pub(crate) fn approach(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize)
         ->Result<(String,Vec<Cell>,bool),Refusal>{
-        self.route_to_cell(v,pos,target,stride,true)
+        self.route_to_cell(v,pos,target,stride,true).map(|(id,path,done,_)|(id,path,done))
+    }
+    // 预览复用实际寻路，只报告可抵达的终点是否跨地点，不泄露未知屋舍。
+    pub(crate) fn leaves_by_cell(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value)->bool{
+        self.route_to_cell(v,pos,target,0,true).is_ok_and(|(_,_,_,leaves)|leaves)
     }
     fn route_to_cell(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize,approach:bool)
-        ->Result<(String,Vec<Cell>,bool),Refusal>{
+        ->Result<(String,Vec<Cell>,bool,bool),Refusal>{
         let town=self.places[v.site].town.as_deref().ok_or(DENIED)?;
         let start=[pos.x,pos.y];
         let mut goal=[target["x"].as_i64().ok_or(DENIED)?,target["y"].as_i64().ok_or(DENIED)?];
@@ -253,7 +257,8 @@ impl County {
                 if path.len()==stride{break;}
             }
             let id=self.geo.name(site(point).ok_or(DENIED)?);
-            return Ok((id.into(),path,point==end));
+            let leaves=crate::game::Action::changes_site(v.site,self.geo.name(site(end).ok_or(DENIED)?));
+            return Ok((id.into(),path,point==end,leaves));
         }
         Err(DENIED)
     }

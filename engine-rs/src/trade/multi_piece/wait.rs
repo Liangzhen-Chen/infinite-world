@@ -68,11 +68,12 @@ fn waiting_through_save_ten_listings_two_buyers_and_one_instance(){
     assert_eq!(serde_json::to_vec(&loaded).unwrap(),bytes);
     assert!(matches!(loaded.actors()[&seller].activity().as_ref().unwrap().action,Action::Wait));
     assert!(loaded.standing(&c,&rival,&site).any(|o|o.id==keys[0]));
+    let originals=keys.iter().map(|k|(k.clone(),loaded.offers()[k].clone())).collect::<BTreeMap<_,_>>();
     settle(&c,&mut loaded,&buyer,&keys[0]);
     refused(&c,&mut loaded,&rival,&keys[0],DENIED);
     for k in &keys[1..]{
-        assert_eq!(loaded.maker_side(&c,&loaded.offers()[k]),Err("why_maker_not_enough"));
-        refused(&c,&mut loaded,&rival,k,"why_maker_not_enough");
+        assert_eq!(loaded.maker_side(&c,&originals[k]),Err("why_maker_not_enough"));
+        closed(&c,&mut loaded,&rival,&originals[k],"soldOut");
     }
     assert_eq!(loaded.ledger().lot(&buyer,&from).unwrap().instance.as_ref(),Some(&instance));
     assert_eq!(balance(&loaded,&seller,&good),1,"the other instance cannot replace the listed one");
@@ -202,10 +203,14 @@ fn counter_acceptance_and_put_down_are_exclusive_in_either_order(){
             refused(&c,&mut g,&seller,&reply,"why_not_enough");
             refused(&c,&mut g,&buyer,&key,"why_maker_put_down");
         }else{
+            let original=g.offers()[&key].clone();
             settle(&c,&mut g,&seller,&reply);
             g.interrupt(&c,&seller).unwrap();
             assert_eq!(g.begin(&c,&seller,put,g.minute+c.parameters.stow_minutes),Err("why_not_enough"));
-            refused(&c,&mut g,&buyer,&key,"why_maker_not_enough");
+            assert_eq!(g.maker_side(&c,&original),Err("why_maker_not_enough"));
+            closed(&c,&mut g,&buyer,&original,"soldOut");
+            assert!(!g.offers().contains_key(&reply));
+            refused(&c,&mut g,&seller,&reply,DENIED);
         }
         g.verify_invariants(&c).unwrap();
     }
@@ -236,6 +241,8 @@ fn waiting_escrow_is_unavailable_for_sale_and_released_once_on_delivery(){
     deliver.lot=Some((worker.clone(),g.payment(&worker,&money,1).unwrap()));
     let before=balance(&g,&worker,&money);
     assert_eq!(g.mutate_obligation(&c,&worker,"obligation.fulfill",&deliver).unwrap()["status"],"fulfilled");
+    assert!(!g.offers().contains_key(&key));
+    refused(&c,&mut g,&worker,&key,DENIED);
     assert!(g.mutate_obligation(&c,&worker,"obligation.fulfill",&deliver).is_err());
     assert_eq!(balance(&g,&worker,&money),before-1);
     assert!(g.ledger().carried(&worker).any(|l|l.instance.as_ref()==Some(&instance)&&l.spendable));
@@ -315,6 +322,7 @@ fn working_crafting_eating_and_walking_block_the_same_piece(){
     stow(&c,&mut g,&seller,&src.owner,&format!("{}/{}/{}",src.purpose,src.resource,src.key),Direction::Pick);
     together(&c,&mut g,&buyer,&seller);
     let food=post(&c,&mut g,&seller,&src.resource,1,&money,1);
+    let original=g.offers()[&food].clone();
     let from=Source::Lot(seller.clone(),g.offers()[&food].from.clone());
     let meal=Action::Ingest{from,resource:src.resource.clone(),qty:1};
     block(&mut g,meal.clone(),dt);
@@ -322,7 +330,8 @@ fn working_crafting_eating_and_walking_block_the_same_piece(){
     g.begin(&c,&seller,meal,due).unwrap();
     g.advance(&c,due,None).unwrap();
     wait(&c,&mut g,&seller);
-    refused(&c,&mut g,&buyer,&food,"why_maker_not_enough");
+    assert_eq!(g.maker_side(&c,&original),Err("why_maker_not_enough"));
+    closed(&c,&mut g,&buyer,&original,"usedUp");
     g.interrupt(&c,&seller).unwrap();
 
     let key=post(&c,&mut g,&seller,&good,1,&money,1);
@@ -336,3 +345,14 @@ fn working_crafting_eating_and_walking_block_the_same_piece(){
     assert!(!g.offers().contains_key(&key));
     g.verify_invariants(&c).unwrap();
 }
+
+fn closed(c:&County,g:&mut Game,other:&str,old:&Offer,cause:&str){
+    assert!(!g.offers().contains_key(&old.id));
+    assert!(!g.offers().values().any(|o|o.thread.as_ref()==Some(&old.id)));
+    refused(c,g,other,&old.id,DENIED);
+    let memory=g.memory_batch(c,&old.maker);
+    assert!(memory["records"].as_array().unwrap().iter().any(|r|r["reference"]==old.id&&
+        r["event"]["type"]==cause&&r["event"]["item"]==old.give&&r["event"]["itemQuantity"]["qty"]==old.qty.to_string()));
+}
+
+mod contacts;

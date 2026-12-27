@@ -92,6 +92,11 @@ pub enum Action {
 }
 
 impl Action {
+    pub(crate) fn changes_site(origin:&str,place:&str)->bool{origin!=place}
+    fn leaves(&self,site:&str)->bool{
+        matches!(self,Self::Sleep)||matches!(self,Self::Walk{place,..} if Self::changes_site(site,place))
+    }
+
     pub(crate) fn activity(&self)->&'static str{
         match self{
             Self::Work{..}=>"gathering",Self::Craft{..}=>"working",Self::Walk{..}=>"walking",
@@ -596,7 +601,7 @@ impl Game {
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
-        if let Some(uid)=change.removed().and_then(|key|self.offers.get(key)).map(|o|o.uid){self.scratch.forget(&uid);}
+        if let Some(uid)=change.invalidated().and_then(|key|self.offers.get(key)).map(|o|o.uid){self.scratch.forget(&uid);}
         change.apply(&mut self.offers,&self.actors,self.ledger.ids_mut());
     }
 
@@ -776,7 +781,7 @@ impl Game {
             actor.sweep(&c.parameters,self.minute);
             actor.project_body(c,self.minute,false,true);
         }
-        let leaving=matches!(action,Action::Sleep|Action::Walk{..});
+        let leaving=action.leaves(actor.site());
         match &action {
             Action::Work{point,stock,..}=>{
                 self.metrics.work+=1;
@@ -799,7 +804,11 @@ impl Game {
         self.actors[i].activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
         if sleep{self.remember(c,&id,Event::Sleep);}
         self.track(c,i);
-        if leaving {self.withdraw(id);}
+        if leaving {
+            let closing=self.seats.contains(id.name())&&self.stall_count(id.name())>0;
+            self.withdraw(id);
+            if closing{self.remember(c,&id,Event::Closed{sleep});}
+        }
         // 一分钟就到的跨簇步行，动身即出件。
         if self.committed(c,i){self.set_off(c,i);}
         Ok(())
@@ -877,10 +886,11 @@ impl Game {
     }
 
     // 随身件的持有人只记在账本批次上，过账即移交。
+    #[cfg(test)]
     pub(crate) fn hand_over(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
-        self.deliver(c,legs,None)
+        self.deliver(c,legs,None,None)
     }
-    fn deliver(&mut self,c:&County,legs:&[Leg],partition:Option<Partition>)->Result<(),Refusal>{
+    pub(crate) fn deliver(&mut self,c:&County,legs:&[Leg],partition:Option<Partition>,sale:Option<&str>)->Result<(),Refusal>{
         for leg in legs {
             let (crate::ledger::Source::Lot(from,key),Some((to,None)))=(&leg.from,&leg.to) else{return Err(DENIED)};
             if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
@@ -896,7 +906,8 @@ impl Game {
             Some((from,to,self.ledger.lot(from,key).unwrap().instance.clone()?))
         }).collect()}else{vec![]};
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
-        else{self.post(c,legs)?;}
+        else{self.post_ledger(c,legs)?;}
+        self.settle_listings(c,legs,sale);
         for (from,to,instance) in pieces{
             let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
             eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
@@ -905,6 +916,13 @@ impl Game {
     }
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
+        let moves=self.listed_moves(legs);
+        self.post_ledger(c,legs)?;
+        self.rebind_moves(moves);
+        self.settle_listings(c,legs,None);
+        Ok(())
+    }
+    fn post_ledger(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.ledger.post(c,legs)?;
         if self.metrics.flow{
             for l in legs{
@@ -922,7 +940,10 @@ impl Game {
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
             .map(|p|(a.body.household.first().map_or(id.name(),String::as_str),p));
+        let changes=self.listed_debits(&legs);
         let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
+        self.settle_listings(c,&changes,None);
+        for (owner,key,_) in used{self.close_missing(c,owner,key,Use::UsedUp,None);}
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
@@ -939,6 +960,7 @@ impl Game {
 
     pub(crate) fn mend(&mut self,c:&County,id:&str,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<(),Refusal>{
         let name=self.ledger.mend(c,legs,piece,restore)?;
+        self.settle_listings(c,legs,None);
         self.notice(c,id,"notice_mended",&name,1);
         self.metrics.repairs+=1;
         Ok(())
@@ -947,7 +969,10 @@ impl Game {
     pub(crate) fn post_take(&mut self,c:&County,id:impl Whom,legs:&[Leg],wear:crate::wear::Wear,
         lost:impl Iterator<Item=String>)->Result<(),Refusal>{
         let id=id.whom(&self.actors);
+        let split=wear.destinations().map(|(from,to)|(from.to_owned(),to.to_owned())).collect::<Vec<_>>();
         self.ledger.post_take(c,&id,legs,self.minute/c.day,wear)?;
+        for (key,to) in split{self.rebind_listing(&id,&key,&to);}
+        self.settle_listings(c,legs,None);
         let body=&mut self.actors[id].body;
         for instance in lost{body.detach(&instance);}
         Ok(())
@@ -1222,6 +1247,10 @@ impl Game {
         self.act_as(c,opening,body,None)
     }
 
+    pub(crate) fn stall_count(&self,id:&str)->usize{
+        self.posted(self.actors.id(id)).filter(|o|o.expires>self.minute&&o.party.is_none()).count()
+    }
+
     pub fn act_as(&mut self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
         let seq=self.seq();
         if body.get("stateSeq").is_some_and(|v| v != seq) {
@@ -1329,6 +1358,9 @@ impl Game {
             }
         }
         let mut receipt=self.receipt(before,result);
+        if self.stopped&&self.minute>before&&self.subject(seat).ok().flatten().is_some_and(|who|self.contacted(who)){
+            receipt["contact"]=json!(true);
+        }
         if receipt["result"]=="rejected"{
             if let Some(who)=self.subject(seat).ok().flatten(){self.explain_refusal(c,who,&mut receipt,&refusal_targets);}
         }

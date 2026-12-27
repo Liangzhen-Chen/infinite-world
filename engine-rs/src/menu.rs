@@ -156,7 +156,8 @@ impl Game {
                                 "stow"=>c.direction(primitive).is_some_and(|dir|c.can_stow(dir,l,id,v.site,self.may_take(id,&l.owner))),
                                 "obligation.fulfill"=>hand&&deliveries.values().any(|lots|lots.contains(k.as_str())),
                                 "obligation.post"|"offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
-                                "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|!o.mine&&o.answerable&&o.want==l.resource),
+                                "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|
+                                    !o.mine&&o.answerable&&o.want==l.resource&&self.counter_lot(id,o.thread,k)),
                                 _=>false,
                             };
                             if ok {
@@ -238,10 +239,11 @@ impl Game {
                         choices
                     },
                     "offer"=>v.offers.iter().filter(|o|match op {
-                        "offer.cancel"=>o.mine,
+                        "offer.cancel"=>self.offers().get(o.id).is_some_and(|offer|self.may_end_offer(c,id,offer)),
                         "offer.renew"=>o.mine&&o.thread.is_none(),
                         "offer.accept"=>!o.mine&&!o.busy&&o.cannot().is_none(),
-                        "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&self.handover(c,id,k,1).is_ok()),
+                        "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&
+                            self.counter_lot(id,o.thread,k)&&self.handover(c,id,k,1).is_ok()),
                         _=>false
                     }).map(|o|o.id.to_owned()).collect(),
                     _=>vec![],
@@ -271,6 +273,15 @@ impl Game {
                     }
                 }
                 v.links(c,&mut r,op);
+                if op=="offer.counter"{
+                    let allow=r["slots"]["offer"].as_array().unwrap().iter().map(|which|{
+                        let o=&self.offers()[which.as_str().unwrap()];
+                        menu.keys[action].iter().enumerate().filter_map(|(i,(_,k))|
+                            (r["slots"]["goods"][i]==o.want&&self.counter_lot(id,o.thread.as_deref(),k)).then_some(i)
+                        ).collect::<Vec<_>>()
+                    }).collect::<Vec<_>>();
+                    r["cascade"]["goods"]=json!({"by":"offer","allow":allow});
+                }
                 if op=="obligation.fulfill"{
                     let allow=r["slots"]["id"].as_array().unwrap().iter().map(|which|{
                         menu.keys[action].iter().enumerate().filter_map(|(i,(_,k))|
@@ -367,7 +378,6 @@ impl SubjectiveView<'_> {
                 }
             }
             "offer.post"=>bind("want","goods",&|a,b|a!=b),
-            "offer.counter"=>bind("goods","offer",&|id,resource|self.offers.iter().any(|o|o.id==id && o.want==resource)),
             _=>{}
         }
     }

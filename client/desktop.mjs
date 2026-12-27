@@ -1,13 +1,13 @@
 import {surfaces,alerts as makeAlerts} from './surfaces.mjs';
 import {actionCards} from './target-card.mjs';
 import { paintMap } from './landscape.mjs';
-import { assertDay, fillCopy, formatGameTime, formatGameDuration, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
+import { assertDay, fillCopy, formatGameTime, formatGameDuration, formatInstant, formatChronicle, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
 // A module receives read-only presentation data and the same menu submitter
 // as every other panel. No module owns a clock, inventory or position.
-export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,show,feedback,saveInfo}) {
+export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,preview,show,feedback,saveInfo}) {
   const spec=layout.atlas;
   const name=(key,fallback='')=>{
     const label=labels.labelOf(key);
@@ -130,6 +130,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         const i=a.notes?.goods?.findIndex(l=>l.carried&&l.supplies.includes(n.need));
         if(i===undefined||i>=0){
           const b=button(i===undefined?name(a.act):name(a.slots.goods[i]),()=>cards.prepare(a,i===undefined?{}:{goods:i})?.requestSubmit(),'use');
+          cards.warnButton(b,a,view);
           b.dataset.remedy=a.op;line.append(b);
         }
       }
@@ -241,6 +242,23 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       for(const b of [...actions,...items])b.disabled=false;
     });
   }
+  const departure=node('dialog','departure');
+  stage.append(departure);
+  function confirmDeparture(count){
+    return new Promise(resolve=>{
+      const cancel=button(copy.contact.stay,()=>departure.close('cancel'));
+      const accept=button(copy.contact.close,()=>departure.close('accept'),'use');
+      accept.dataset.confirm='departure';
+      departure.replaceChildren(node('p','',fillCopy(copy.contact.leave,{count})),cancel,accept);
+      departure.returnValue='';
+      departure.onclose=()=>{
+        const accepted=departure.returnValue==='accept';
+        if(!accepted)stop();
+        resolve(accepted);
+      };
+      departure.showModal();
+    });
+  }
   async function confirmLoad(){
     if(!view.self||(await saveRead)?.some(r=>r.current))return true;
     return new Promise(resolve=>{
@@ -292,9 +310,110 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const fmt=(key,n)=>amountNode(key,n).textContent;
   const wear=l=>l.durability==null?'':` ${Math.round(l.durability*100)}%`;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
+  const contact=copy.contact;
+  const notices=new Set(['closedBeforeSleep','closedOnDeparture','soldOut','usedUp','handedOver','replyUnavailable','declined']);
+  const personal=()=>view.memory?.observerId===view.self.subject
+    ?view.memory.records.filter(r=>r.kind==='event'&&(r.contact||notices.has(r.event?.type))):[];
+  const dictionary=()=>({amountOf,labelOf:key=>key===view.self.subject?
+    {text:personLabel(labels,key,view),translated:true}:labels.labelOf(key,'chronicle')});
+  const describe=(resource,qty)=>{
+    const amount=fmt(resource,qty),item=name(resource,copy.unknown.item);
+    return amount.endsWith(item)?amount:amount+' '+item;
+  };
+  function report(r){
+    const e=r.event;
+    if(e.type==='trade'&&r.currency===e.wanted||e.type==='negotiate'&&r.currency===e.item){
+      return fillCopy(e.type==='trade'?contact.sale:contact.bid,{
+        peer:personLabel(labels,e.type==='trade'?e.counterparty:e.actor,view)??copy.unknown.person,
+        item:describe(e.item,e.itemQuantity.qty),wanted:describe(e.wanted,e.wantedQuantity.qty)});
+    }
+    return formatChronicle(e,dictionary()).text;
+  }
+  const deadline=r=>fillCopy(contact.limit,{time:formatInstant(r.until,details().day)});
+  const entryFor=r=>view.offers?.find(o=>o.id===r.reference);
+  const answer=(a,sale)=>({'offer.accept':contact.accept,'offer.counter':contact.counter,
+    'offer.cancel':sale?contact.decline:contact.reject})[a.op];
+  let shown=[],lastSequence=0,interruptedBy;
+  function showContacts(rows){
+    const list=node('div','matters'),nav=node('nav','pager');
+    for(const r of rows){
+      const e=r.event,box=node('section','matter'),actions=node('div','answers');
+      box.dataset.event=r.id;
+      box.append(node('strong','',report(r)));
+      if(e.type==='negotiate'){
+        if(r.priorGive&&r.priorWant)box.append(node('p','',fillCopy(contact.prior,{
+          give:describe(e.wanted,r.priorGive),want:describe(e.item,r.priorWant)})));
+        const offer=entryFor(r);
+        if(r.until!=null){
+          const time=r.until<=view.now.minute?contact.expired:!offer?contact.ended:
+            fillCopy(contact.left,{duration:formatGameDuration(offer.expiresIn)});
+          box.append(node('p','',deadline(r)+' · '+time));
+        }
+        if(offer){
+          const reason=offer.makerCannot??offer.cannot;
+          if(reason)box.append(node('p','refusal',refused(reason)));
+          const warning=formatTradeLoad(offer.afterTrade);
+          if(warning)box.append(node('p','refusal',warning));
+          for(const a of view.menu){
+            const caption=answer(a,r.currency===e.item);
+            if(!caption)continue;
+            const link=a.bindings?.find(b=>a.slots.offer[b.slots.offer]===offer.id);
+            if(link)actions.append(cards.command(a,link,caption,a.op==='offer.accept'?'use':''));
+          }
+        }
+      }else if(e.type==='acceptAgreement'||e.type==='fulfillAgreement'){
+        const agreement=view.obligations?.find(a=>a.id===r.reference);
+        if(agreement){
+          box.append(node('p','',formatAgreement(agreement,dictionary(),view)));
+          for(const {a,link} of cards.links('agreement',agreement.id))actions.append(cards.command(a,link,caption(a,link)));
+        }
+        actions.append(button(contact.review,()=>{memory();turn(3);}));
+      }else if(view.scene?.people.some(p=>p.id===e.actor)){
+        actions.append(targetButton('person',e.actor));
+      }
+      if(error)box.append(node('p','refusal',error));
+      box.append(actions);
+      list.append(box);
+    }
+    layers.close();
+    drawer.replaceChildren(layers.dismiss(),node('h2','',contact.title),list,nav);
+    layers.open(drawer,'contacts',null,()=>{shown=[];});
+    shown=rows.map(r=>r.id);
+    layers.pages(list,nav,1);
+  }
+  function receive(restored){
+    const records=personal().sort((a,b)=>a.at.sequence-b.at.sequence);
+    const fresh=records.filter(r=>r.at.sequence>lastSequence);
+    if(records.length)lastSequence=Math.max(lastSequence,records.at(-1).at.sequence);
+    if(restored){
+      for(const li of alerts.messages.querySelectorAll('[data-event]'))li.remove();
+    }
+    const incoming=fresh.filter(r=>r.contact&&r.event.type!=='trade'&&
+      (!restored||r.event.type==='negotiate'&&entryFor(r)));
+    const active=records.filter(r=>shown.includes(r.id)&&
+      (r.event.type!=='negotiate'||entryFor(r)||error||view.now.minute>=r.until));
+    const important=fresh.findLast(r=>r.event.type==='trade'&&r.currency===r.event.wanted)??fresh.at(-1);
+    for(const r of restored?records.slice(-20):fresh){
+      const text=report(r)+(r.until==null?'':' '+deadline(r)),at=formatGameTime(r.at);
+      const li=!restored&&r===important&&!error?
+        alerts.say(text,interruptedBy?'bad':'ok',at,false,interruptedBy??r.event.type):
+        alerts.archive(text,'ok',at,r.event.type,undefined,undefined,restored);
+      li.dataset.event=r.id;
+      if(r.contact&&r.event.type!=='trade'){
+        const open=button(li.textContent,()=>{
+          const current=personal().find(f=>f.id===r.id);
+          if(current)showContacts([current]);
+        },'read-event');
+        li.replaceChildren(open);
+      }
+    }
+    interruptedBy=null;
+    if(incoming.length||active.length)showContacts([...incoming,...active]);
+    else if(layers.current()==='contacts')layers.close();
+  }
   function showMemory(){
     const id=view.self.subject;
-    const words={amountOf,labelOf:key=>key===id?{text:personLabel(labels,key,view),translated:true}:labels.labelOf(key,'chronicle')};
+    const words=dictionary();
     try{
       let incomplete=false;
       const book=projectMemoryBook(id,view.memory,error=>{
@@ -482,7 +601,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       extra=fmt(a.slots.goods[goods],a.notes.goods[goods].qty)+wear(a.notes.goods[goods])+batch;
     }
     else if(stock!==undefined)extra=name(view.scene.sources[link.target.key].product);
-    const label=a.op==='offer.post'?words.sell:a.op==='obligation.post'?words.hire:name(a.act);
+    const label=a.op==='offer.cancel'&&link.target.kind!=='self'?contact.reject:
+      a.op==='offer.post'?words.sell:a.op==='obligation.post'?words.hire:name(a.act);
     return [label,extra].filter(Boolean).join(' · ');
   }
   function conversation(error=''){
@@ -566,7 +686,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(view.scene.people.length)buttons.push(button(t('crowd',view.scene.people.length),crowd,'company'));
     for(const exit of s.scene.exits) {
       const glyph=exit.dx>0?'→':exit.dx<0?'←':exit.dy>0?'↑':'↓';
-      const b=button(glyph+' '+(exit.id===s.settlement.id?t(s.settlement.districts.length?'out':'outskirts'):name(exit.id)),()=>go(exit),'exit');
+      const b=button(glyph+' '+(exit.id===s.settlement.id?t(s.settlement.districts.length?'out':'outskirts'):name(exit.id)),
+        ()=>go({...exit,warned:!!b.dataset.withdraw}),'exit');
+      cards.warnButton(b,{op:'walk'},view,{target:{kind:'exit',key:exit.id}});
       b.dataset.place=exit.id;buttons.push(b);
     }
     return buttons;
@@ -735,6 +857,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(travelling)return;
     travelling=running=true;
     try{
+      if(view.stall?.places.includes(place)&&!await confirmDeparture(view.stall.count))return;
       do{
         const next=await advance(place);
         if(!running||next?.reply.result!=='ok'||next.reply.stoppedByWatch||!next.view?.spatial?.county.travel)break;
@@ -754,6 +877,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   async function move(){
     if(moving)return;
     moving=true;
+    let checked=null;
     try{
       while(details()?.scene&&level==='street'&&(destination||held.size)){
         const pos=details().scene.pos, dir=Array.from(held.values()).at(-1);
@@ -769,7 +893,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           blockedWalk();
           destination=null;held.clear();break;
         }
-        const {view:next,reply}=await walkStep(action,{cell:{x:goal.x,y:goal.y},approach:true})??{};
+        const cell={x:goal.x,y:goal.y};
+        if(view.stall&&!goal.warned&&goal!==checked){
+          const before=view;
+          const plan=await preview(cell);
+          if(!plan||view!==before){stop();break;}
+          if(destination&&destination!==goal)continue;
+          if(plan.leaving&&!await confirmDeparture(plan.count))break;
+          checked=goal;
+        }
+        const {view:next,reply}=await walkStep(action,{cell,approach:true})??{};
         if(!next?.spatial?.scene||reply?.result!=='ok'||reply.stoppedByWatch){
           destination=null;held.clear();
           break;
@@ -793,7 +926,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   };
   const keys={KeyW:[0,1],ArrowUp:[0,1],KeyS:[0,-1],ArrowDown:[0,-1],KeyA:[-1,0],ArrowLeft:[-1,0],KeyD:[1,0],ArrowRight:[1,0]};
   viewport.addEventListener('keydown',e=>{
-    if(tinyWindow()||batches.open||root.querySelector('.recovery[open]')||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(tinyWindow()||batches.open||departure.open||root.querySelector('.recovery[open]')||e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.code==='Escape'&&!e.isComposing){
       if(!details()&&layers.current()==='edit')return;
       layers.close();stop();if(details())switchTo('street');
@@ -826,9 +959,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   function receipt(op,reply){
     lastReply=reply;
+    interruptedBy=reply.contact&&reply.stoppedByWatch?op:null;
+    if(interruptedBy)alerts.hide();
     const walking=op===row('walk')?.act;
     error=reply.result==='rejected'||reply.result==='error'?refused(reply,walking):
-      reply.stoppedByWatch?interruption(reply):'';
+      reply.stoppedByWatch&&!reply.contact?interruption(reply):'';
     const detail=feedback?.textContent&&!reply.stoppedByWatch&&reply.code!=='E-ACT-STALE'&&!(walking&&error);
     const text=detail?feedback.textContent:error||name(op);
     const kind=reply.result==='error'?'error':error?'bad':'ok';
@@ -841,7 +976,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       else finishWalk(text,kind);
     }else{
       finishWalk();
-      if(!unloading||kind!=='ok'||reply.code)alerts.say(text,kind,clock(),detail,op);
+      if((!unloading||kind!=='ok'||reply.code)&&(!reply.contact||error))alerts.say(text,kind,clock(),detail,op);
     }
     const recovery=root.querySelector('.recovery[open]');
     if(recovery&&!recovery.querySelector('.export-log')){
@@ -876,7 +1011,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     // Interpolate only witnessed movement within the current scene.
     // Newly visible arrivals start at this building's own threshold.
     arrivals=null;
-    if(view?.self?.subject!==next.self?.subject||loaded){
+    const restored=view?.self?.subject!==next.self?.subject||loaded;
+    if(restored){
+      lastSequence=0;
       trip=null;
       if(view?.self&&view.self.subject!==next.self?.subject){
         // The load was requested by the outgoing subject. Its receipt
@@ -922,7 +1059,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(focus)conversation(error);
     if(layers.current()==='save'&&view.saveInfo)storage();
     if(layers.current()==='time'){layers.close();time();}
+    receive(restored);
     error='';
   }
-  return {update,receipt,detach:alerts.detach,register,confirmLoad,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>layers.current()==='save'?{panel:'save'}:level==='county'?{panel:level}:{}};
+  return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>layers.current()==='save'?{panel:'save'}:level==='county'?{panel:level}:{}};
 }

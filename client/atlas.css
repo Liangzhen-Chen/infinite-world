@@ -64,6 +64,14 @@
 .guide-body b{display:none}
 .sheet-list{flex:1;min-height:0;overflow:hidden}
 .messages-list{margin:0;padding:0;list-style:none}
+.visual .read-event{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.visual .matters{flex:1;overflow:auto;line-height:1.6;overflow-wrap:anywhere}
+.visual .answers{display:flex;gap:.5em;flex-wrap:wrap}
+.visual .departure{background:#fff6e2;color:var(--ink);border:1px solid #95643b;border-radius:10px;padding:1.3em;max-width:min(88vw,26em)}
+.visual .departure button{margin-right:.5em}
+.visual .departure::backdrop{background:#17262380}
+.visual button[data-withdraw]{color:#7c2b17;background:#ffedc7;white-space:normal;line-height:1.2;font-size:.95em}
+.visual .sheet-list>button[data-withdraw]{white-space:normal}
 .visual .messages-list li{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:calc(49px * var(--u))}
 .visual .sheet-list>*{display:flex;align-items:center;gap:.35em;margin:0;width:100%;height:calc(49px * var(--u));border-bottom:1px solid #cbb993}
 .visual .sheet-list>button,.visual .sheet-list>p{display:block;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

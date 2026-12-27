@@ -6720,8 +6720,8 @@
  "tf_offer_here_others": {
   "label": "此地别人的挂单"
  },
- "tf_offer_mine": {
-  "label": "自己的挂单"
+ "tf_offer_end": {
+  "label": "自己的挂单或当面收到的还价"
  },
  "want": {
   "label": "求物"

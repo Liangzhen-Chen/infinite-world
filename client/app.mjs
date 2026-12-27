@@ -213,6 +213,7 @@ export async function mount(caps) {
   /** 信封回复（JSON 文本）→ 对象。 @param {RawReply} raw */
   const json = (raw) => JSON.parse(net.decode(raw.bytes));
 
+
   /** 数，或账本数量的十进制整数串（线上账本数量一律是串）。 @param {unknown} v */
   const isCount = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+$/.test(v));
 
@@ -677,7 +678,7 @@ export async function mount(caps) {
                 if (a.resumable === true && reply.stoppedByWatch === true && view?.menu?.some((/** @type {any} */ m) => m.actionId === a.actionId)) {
                   looping.delete(a.actionId);
                   await refresh();
-                  setNotice('interrupted');
+                  if (!reply.contact) setNotice('interrupted');
                   return;
                 }
                 // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
@@ -715,6 +716,7 @@ export async function mount(caps) {
         b.type = 'button';
         b.dataset.action = a.actionId;
         b.textContent = shown.text;
+        if(stage)stage.warnButton(b,a,view);
         b.addEventListener('click', () => {
           const card = [...bodies[block.menu].querySelectorAll('form')].find((f) => f.dataset.action === a.actionId);
           if (card !== undefined) {
@@ -892,6 +894,13 @@ export async function mount(caps) {
           const summary=json(raw);
           if(summary.result!==RESULT_OK){record(layout.title,summary);return null;}
           return summary.saveInfo;
+        }),
+        preview: async cell=>exclusive(async()=>{
+          const raw=await send('menu',{payload:'ui',command:'view',previewCell:cell});
+          if(!raw)return null;
+          const next=json(raw);
+          if(next.stateSeq!==stateSeq){await refresh();setNotice('stale');return null;}
+          return next.stall;
         }),
         perform: async (a,params) => {
           if(params.stop&&inFlight){

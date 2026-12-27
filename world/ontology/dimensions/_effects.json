@@ -371,7 +371,7 @@
   "cost": null,
   "params": {},
   "cooldownDays": 0,
-  "basis": "撤单：输出通用原语 offer.cancel（PLAY1 买卖入口，李白 12-02 批）。要约读动作槽 slot.offer（自己挂的要约候选），挂单方由写者核受控。数值参数为空，显式声明 {}"
+  "basis": "结束 slot.offer 指定的要约。写者核对发布人，私下还价也允许收到这句话的人当面回绝。"
  },
  "eff_ingest": {
   "family": "eff_ingest",

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap,BTreeSet};
 use std::{cell::OnceCell,rc::Rc};
 
 use crate::wire::MAX_SAFE;
+mod backing;
 
 // wire-v1 的正安全整数范围。议价的中间积仍用 i128，只有最终报价才能下转换。
 pub(crate) fn quantity(value:i128)->Option<i64>{
@@ -148,10 +149,13 @@ pub(crate) struct Change<'a>(Edit<'a>);
 enum Edit<'a>{
     Publish(Offer),
     Remove{key:&'a str,pause:bool},
+    Rebind{key:&'a str,from:&'a str},
     Extend{key:&'a str,expires:i64},
 }
 impl<'a> Change<'a>{
-    pub(crate) fn removed(&self)->Option<&'a str>{if let Edit::Remove{key,..}=self.0{Some(key)}else{None}}
+    pub(crate) fn invalidated(&self)->Option<&'a str>{match self.0{
+        Edit::Remove{key,..}|Edit::Rebind{key,..}=>Some(key),_=>None
+    }}
     pub(crate) fn apply(self,orders:&mut Offers,people:&Population,ids:&mut IdAuthority){
         match self.0{
             Edit::Publish(o)=>{
@@ -160,6 +164,7 @@ impl<'a> Change<'a>{
                 orders.publish(people,o);
             }
             Edit::Remove{key,pause}=>orders.remove(people,key,pause),
+            Edit::Rebind{key,from}=>orders.get_mut(key).expect("listed offer").from=from.into(),
             Edit::Extend{key,expires}=>orders.extend(key,expires),
         }
     }
@@ -680,6 +685,9 @@ impl<'a> QuotePayment<'a>{
             .chain(self.lots.iter().copied().filter(|_|!self.from_ledger))
     }
     fn evaluate(&self,o:&Quote<'_>)->Result<(),Refusal>{
+        if let Some(pay)=self.game.bound_payment(self.c,self.id,o.thread,o.want,o.want_qty){
+            return self.game.side_payment(self.c,self.id,pay?.pieces(),o.give,o.qty,false);
+        }
         let payment=self.stock.get_or_init(||{
             let mut payment=BTreeMap::<Good,PaymentStock<'_>>::new();
             for (key,lot) in self.lots(){
@@ -920,7 +928,7 @@ impl Game {
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
         for p in pieces{
             if p.lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
-            if p.lot.qty<p.qty.into(){return Err(missing);}
+            if p.lot.qty<p.qty.into()||maker&&!p.lot.spendable{return Err(missing);}
             self.give_lot(c,who,p.key,p.lot,p.qty).map_err(|why|match (maker,why){
                 (true,"why_held_piece")=>"why_maker_held_piece",
                 (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
@@ -1152,6 +1160,11 @@ impl Game {
         Ok(())
     }
 
+    pub(crate) fn may_end_offer(&self,c:&County,id:&str,o:&Offer)->bool{
+        o.expires>self.minute&&(o.maker==id||o.party.as_deref()==Some(id)
+            &&o.visible(id,self.actors()[id].site(),self.minute)&&self.face(c,id,&o.maker).is_ok())
+    }
+
     // 人和居民都提交绝对到期时刻，撤单没有目标时刻。
     fn change_listing(&mut self,c:&County,id:impl Whom,key:&str,until:Option<i64>)->Result<(),Refusal>{
         let id=id.whom(self.actors());
@@ -1160,13 +1173,20 @@ impl Game {
         let now=self.minute;
         let actor=&self.actors()[id];
         if actor.away() {return Err("E-ACT-CAPACITY");}
-        let o=self.offers().get(key).filter(|o|o.maker==id.name()).ok_or(DENIED)?;
+        let o=self.offers().get(key).ok_or(DENIED)?;
         let Some(expiry)=until else{
+            if !self.may_end_offer(c,&id,o){return Err(DENIED);}
+            let declined=(o.maker!=id.name()).then(||o.clone());
             if self.metrics.flow{eprintln!("EXCHANGE {}",json!([now,id,"offer.cancel",key]));}
             self.metrics.cancelled+=1;
             self.apply_listing(Change(Edit::Remove{key,pause:true}));
+            if let Some(offer)=declined{
+                self.remember_decline(c,&id,&offer);
+                self.wake(&offer.maker,now+1);
+            }
             return Ok(());
         };
+        if o.maker!=id.name(){return Err(DENIED);}
         if o.party.is_some(){return Err("why_word_not_renewable");}
         if &o.place!=actor.site(){return Err("why_not_same_place");}
         let lot=self.ledger().lot(&id,&o.from)
@@ -1188,7 +1208,7 @@ impl Game {
                 let o=self.offers().get(key).filter(|o|o.maker==id.name()&&o.expires>self.minute).ok_or(DENIED)?;
                 Some(deadline(o.expires,*s.numbers.get("minutes").ok_or(INVALID)?)?)
             }else{None};
-            let prior=self.seats.contains(id.name()).then(||self.offers().get(key).map(|o|(o.give.clone(),o.qty))).flatten();
+            let prior=self.seats.contains(id.name()).then(||self.offers().get(key).filter(|o|o.maker==id.name()).map(|o|(o.give.clone(),o.qty))).flatten();
             self.change_listing(c,id,key,until)?;
             if let Some((give,n))=prior{
                 use crate::game::{Event,Use};
@@ -1226,7 +1246,8 @@ impl Game {
                 self.face(c,id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
-                    let pay=self.payment_group(c,&id,&o.want,o.want_qty)?;
+                    let pay=self.bound_payment(c,&id,o.thread.as_deref(),&o.want,o.want_qty)
+                        .unwrap_or_else(||self.payment_group(c,&id,&o.want,o.want_qty))?;
                     self.side_payment(c,&id,pay.pieces(),&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
                     self.mobile_goods(c,&id,&o.want,o.want_qty,&o.give,o.qty,false)?;
@@ -1242,7 +1263,7 @@ impl Game {
                     };
                     #[cfg(test)]
                     self.observe_vessel_sale(c,legs,true);
-                    self.hand_over(c,legs)?;
+                    self.deliver(c,legs,None,Some(&o.id))?;
                     #[cfg(test)]
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
@@ -1313,6 +1334,7 @@ impl Game {
         self.give_lot(c,holder,key,lot,qty)?;
         if lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
+        if !self.counter_lot(&id,thread.as_deref(),key){return Err(DENIED);}
         let give=lot.resource.clone();
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(&id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
         let here=c.geo.by_name[&site];
