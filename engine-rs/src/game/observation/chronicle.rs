@@ -12,6 +12,18 @@ pub(crate) struct Journal { next:u64 }
 #[derive(Clone,Copy,Serialize,Deserialize)]
 pub(crate) struct Stamp { minute:i64, pub(crate) sequence:u64 }
 
+#[derive(Clone,Copy)]
+struct OpeningMemory{site:Site,time:Trace}
+
+impl OpeningMemory{
+    fn stamp(self,o:&Observation)->Option<Stamp>{
+        let sequence=o.opening?;
+        let visit=o.sequence?;
+        (o.site==self.site&&visit>=sequence&&o.minute>=self.time.minute
+            &&(visit!=sequence||o.minute==self.time.minute)).then_some(Stamp{minute:self.time.minute,sequence})
+    }
+}
+
 impl Journal {
     pub(crate) fn empty(&self)->bool{self.next==0}
     pub(in crate::game) fn cleared(&self)->Self{Self{next:self.next}}
@@ -276,8 +288,31 @@ impl Game {
         audience
     }
 
+    fn opening_birth<'a>(&self,c:&'a County)->Result<Option<(&'a str,OpeningMemory)>,&'static str>{
+        let Some(choice)=&self.birth else{
+            return if self.created.is_null(){Ok(None)}else{Err("arrival without birth")};
+        };
+        let id=c.birth(choice).ok_or("unknown birth")?.subject.as_str();
+        if !self.seats.contains(id)||!self.actors.contains(id)||!valid_birth(c,choice,&self.created,self.minute){
+            return Err("invalid birth arrival");
+        }
+        let arrival=&self.created[id]["arrival"];
+        let minute=arrival["at"].as_i64().ok_or("invalid arrival minute")?;
+        let site=*c.geo.by_name.get(arrival["site"].as_str().ok_or("invalid arrival site")?).ok_or("invalid arrival site")?;
+        Ok(Some((id,OpeningMemory{site,time:Trace{minute,repeats:0}})))
+    }
+
+    fn opening_origin(c:&County,id:&str,birth:Option<(&str,OpeningMemory)>)->Option<OpeningMemory>{
+        match birth{
+            Some((subject,opening))=>(id==subject).then_some(opening),
+            None=>c.residents.get(id).and_then(|r|c.geo.by_name.get(&r.place))
+                .map(|&site|OpeningMemory{site,time:Trace{minute:c.at,repeats:0}}),
+        }
+    }
+
     pub(in crate::game) fn verify_memory(&self,c:&County)->Result<(),String>{
         if !self.event_capacity_valid(c){return Err("event capacity".into());}
+        let birth=self.opening_birth(c)?;
         let mut uses:BTreeMap<Person,Vec<Stamp>>=BTreeMap::new();
         let person=|id:&str|self.actors.find(id).is_some();
         let goods=|k:&str|c.items.contains_key(k);
@@ -349,10 +384,28 @@ impl Game {
             let mut stamps=BTreeMap::new();
             let mut valid=|seq:u64,minute:i64|seq>0&&seq<=r.serial.next&&(c.at..=self.minute).contains(&minute)
                 &&stamps.insert(seq,minute).is_none();
+            let opening=Self::opening_origin(c,id,birth);
+            let mut marked=false;
+            for o in &actor.observations{
+                if o.sequence.is_some_and(|n|!valid(n,o.minute)){return Err(format!("invalid witnesses {id}"));}
+                if o.opening.is_none(){continue;}
+                let Some(at)=opening.and_then(|origin|origin.stamp(o)) else{return Err(format!("invalid opening witness {id}"));};
+                if marked||Some(at.sequence)!=o.sequence&&!valid(at.sequence,at.minute){
+                    return Err(format!("invalid opening witness {id}"));
+                }
+                marked=true;
+            }
+            if !marked&&opening.is_some_and(|o|o.time.fresh(&c.parameters,self.minute)){
+                let required=birth.is_some_and(|(subject,_)|subject==id)||self.seats.contains(id)
+                    &&actor.body.holdings.iter().any(|h|h["kind"]==c.parameters.seat&&h["subject"]==id);
+                let disposition=c.reshape["cognition"].as_str()
+                    .and_then(|record|c.reshape["records"][record]["atTerminate"].as_str());
+                // 终止依法清空认知时也会移除到达见闻；认知保留时仍按原时刻遗忘。
+                let cleared=actor.lost&&(disposition==Some("clear")||disposition==Some("hold")&&actor.reshape.is_none());
+                if required&&!cleared{return Err(format!("missing opening witness {id}"));}
+            }
             if r.serial.next>crate::wire::MAX_SAFE as u64||r.prices.len()>c.day as usize||
                 r.people.windows(2).any(|p|p[0].key>=p[1].key)||r.prices.windows(2).any(|p|p[0].key>=p[1].key)||
-                actor.observations.iter().any(|o|o.sequence.is_some_and(|n|!valid(n,o.minute))||
-                    o.opening.is_some_and(|n|if Some(n)==o.sequence{o.minute!=c.at}else{!valid(n,c.at)}))||
                 r.people.iter().any(|f|f.key==who||f.key.0>=self.actors.len()||!site(f.value.data)||!valid(f.value.sequence,f.time.minute)){
                 return Err(format!("invalid witnesses {id}"));
             }
@@ -390,9 +443,11 @@ impl Game {
         let actor=&self.actors[id];
         let r=&actor.recall;
         let mut rows=Vec::new();
+        let opening=self.opening_birth(c).ok().and_then(|birth|Self::opening_origin(c,id,birth))
+            .filter(|o|o.time.fresh(&c.parameters,self.minute));
         for o in &actor.observations{
-            if let Some(sequence)=o.opening.filter(|_|Trace{minute:c.at,repeats:0}.fresh(&c.parameters,self.minute)){
-                rows.push(Stamp{minute:c.at,sequence}.row(c,"event","self",json!({"event":{"type":"arrive","actor":id,"place":c.geo.name(o.site)}})));
+            if let Some((origin,at))=opening.and_then(|origin|origin.stamp(o).map(|at|(origin,at))){
+                rows.push(at.row(c,"event","self",json!({"event":{"type":"arrive","actor":id,"place":c.geo.name(origin.site)}})));
             }
             if let Some(sequence)=o.sequence.filter(|_|o.trace().fresh(&c.parameters,self.minute)){
                 rows.push(Stamp{minute:o.minute,sequence}.row(c,"visit","firsthand",json!({"place":c.geo.name(o.site)})));
