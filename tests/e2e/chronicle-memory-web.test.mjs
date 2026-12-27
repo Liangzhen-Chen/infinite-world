@@ -307,6 +307,13 @@ test('从存粮加工、取水、采柴到开火，回退只读已核验的存�
     assert.ok(p.v.memory.records.some(f=>f.event?.type==='gather'&&f.event.item===src.product&&f.at.minute===p.v.now.minute&&Number(f.event.itemQuantity.qty)===r.facts.qty));
   };
   await p.act('create',{place:town,lodge:home,species,origin});
+  assert.notEqual(p.v.here.place,home);
+  for(const {item} of materials){
+    const pick=p.v.menu.find(a=>a.op==='pick'||a.direction==='pick');
+    assert.ok(!pick?.slots.goods?.includes(item));
+  }
+  await walk(home);
+  assert.equal(p.v.here.place,home);
   for(const {item,n} of materials)await move('pick',item,n);
   await walk(station);
   await p.act('craft',{recipe:first},{batches:1});

@@ -74,11 +74,13 @@ impl Session {
             Some(_)=>return Err(CORRUPT),
             None=>None,
         };
-        let mut created=Value::Null;
         if let Some(t)=birth{
-            created=t.created.clone();
-            created[&t.subject]["props"]["pos"]=json!(t.spot);
-            if point.seats.len()!=1||!point.seats.contains(&t.subject){return Err(CORRUPT);}
+            let choice=point.birth.as_ref().ok_or(CORRUPT)?;
+            if point.seats.len()!=1||!point.seats.contains(&t.subject)||!crate::game::valid_birth(c,choice,&point.created,now){
+                return Err(CORRUPT);
+            }
+        }else if !point.created.is_null(){
+            return Err(CORRUPT);
         }
         let mut visitors=0;
         for (id,t) in &c.visitors{
@@ -86,7 +88,7 @@ impl Session {
             if t.route.and_then(|i|c.routes.get(i)).is_none_or(|r|now<r.arrival(c,c.at)){return Err(CORRUPT);}
             visitors+=1;
         }
-        if *point.created!=created||point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
+        if point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
             ||visitors>c.expected_visitors(now)
             ||point.actors().len()<c.residents.len()+usize::from(birth.is_some())+visitors
             ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
@@ -212,6 +214,48 @@ mod tests{
     use std::path::Path;
 
     #[test]
+    fn dawn_checkpoint_preserves_arrival_and_rejects_repeated_admission(){
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let mut s=Session::open(day,std::env::temp_dir().join(format!("dawn-checkpoint-{}",std::process::id()))).unwrap();
+        let c=&s.data;
+        let opening=&s.d.initial.opening;
+        let act=&opening[0]["act"];
+        let start=json!({"payload":"act","act":act,"stateSeq":0});
+        assert_eq!(s.game.act(c,opening,&start)["result"],"ok");
+        assert_eq!(s.game.minute,7*c.minutes_per_hour);
+        let choice=s.game.birth.as_ref().unwrap().clone();
+        let subject=&c.birth(&choice).unwrap().subject;
+        let at=s.game.minute;
+        let clock=s.encode(&s.game,0).unwrap();
+        assert_eq!(s.game.act(c,opening,&start)["code"],"E-ACT-STALE");
+        assert_eq!(s.encode(&s.game,0).unwrap(),clock);
+        assert_eq!(s.game.step(c,1)["result"],"ok");
+        let stored=s.encode(&s.game,0).unwrap();
+        let mut restored=s.restore(&stored).unwrap();
+        assert_eq!(restored.minute,at+1);
+        assert_eq!(restored.created,s.game.created);
+        assert_eq!(s.encode(&restored,0).unwrap(),stored);
+        let bad=json!({"payload":"act","act":act,"restart":0,"stateSeq":restored.seq(),
+            "targets":{"species":choice["species"],"origin":choice["origin"],"place":choice["place"],"lodge":""}});
+        assert_eq!(restored.act(c,opening,&bad)["result"],"rejected");
+        assert_eq!(s.encode(&restored,0).unwrap(),stored);
+        let same=restored.created.clone();
+        for (field,value) in [("at",json!(at+1)),("site",json!(choice["lodge"])),("source",json!("chosen"))]{
+            restored.created=same.clone();
+            std::sync::Arc::make_mut(&mut restored.created)[subject]["arrival"][field]=value;
+            assert_eq!(s.validate_state(&restored),Err(CORRUPT));
+        }
+        restored.created=same;
+        let restart=json!({"payload":"act","act":act,"restart":0,"stateSeq":restored.seq()});
+        assert_eq!(restored.act(c,opening,&restart)["result"],"ok");
+        assert_eq!(restored.minute,at);
+        let restarted=s.encode(&restored,0).unwrap();
+        assert_eq!(restored.act(c,opening,&restart)["code"],"E-ACT-STALE");
+        assert_eq!(s.encode(&restored,0).unwrap(),restarted);
+        println!("G7_RESTORE minute={at} restored={} restarted={}",at+1,restored.minute);
+    }
+
+    #[test]
     fn live_caravan_escrow_resumes_through_next_market(){
         let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
         let mut s=Session::open(day,std::env::temp_dir().join(format!("live-market-{}",std::process::id()))).unwrap();
@@ -219,8 +263,12 @@ mod tests{
         let start=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":row["cascade"]["lodge"]["allow"][0][0],"origin":0,"species":0}});
         let c=&s.data;
         assert_eq!(s.game.act(c,&s.d.initial.opening,&start)["result"],"ok");
-        for _ in 0..45{assert_eq!(s.game.step(c,c.day)["result"],"ok");}
-        let base=s.game.minute;
+        let base=c.at+45*c.day;
+        while s.game.minute<base{
+            let dt=c.day.min(base-s.game.minute);
+            assert_eq!(s.game.step(c,dt)["result"],"ok");
+        }
+        assert_eq!(s.game.minute,base);
         let mut probe=s.restore(&s.encode(&s.game,0).unwrap()).unwrap();
         let morning=c.day*9/24;
         assert_eq!(s.game.step(c,morning)["result"],"ok");

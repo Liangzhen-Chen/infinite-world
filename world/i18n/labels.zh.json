@@ -242,6 +242,24 @@
  "atlas_start": {
   "label": "初入原野"
  },
+ "atlas_open_world": {
+  "label": "开始"
+ },
+ "atlas_choose_origin": {
+  "label": "换个来历"
+ },
+ "atlas_opening_kit": {
+  "label": "开局物品"
+ },
+ "atlas_opening_identity": {
+  "label": "你是{0}，来历是{1}，住在{2}。"
+ },
+ "atlas_opening_stored": {
+  "label": "入场时留在住处的物品"
+ },
+ "atlas_empty_street": {
+  "label": "街上没有醒着的人。"
+ },
  "atlas_hint": {
   "label": "按住 WASD 行走，点地面寻路，点门牌走近。"
  },

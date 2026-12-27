@@ -12,7 +12,7 @@ fn county()->County{
 fn estate_disappears_only_after_the_last_piece(){
     let c=county();
     for consume in [false,true]{
-        let mut b=Ledger::open(&c,&[]).unwrap();
+        let mut b=Ledger::open(&c).unwrap();
         let mut world=crate::game::Game::new(&c);
         world.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
         let money=|l:&Lot|l.spendable&&l.loose&&l.qty>1&&c.items[&l.resource].medium;
@@ -52,7 +52,7 @@ fn estate_disappears_only_after_the_last_piece(){
         assert_eq!(b.goods()[&corpse][&key].qty,1);
         b.post(&c,&[leg(1)]).unwrap();
         assert!(b.goods().get(&corpse).is_none());
-        b.verify(&c,&[]).unwrap();
+        b.verify(&c,None).unwrap();
         verify(&b);
     }
 }
@@ -68,7 +68,7 @@ fn verify(book:&Ledger){
 #[test]
 fn ground_tracks_partial_merged_failed_and_complete_moves(){
     let c=county();
-    let mut book=Ledger::open(&c,&[]).unwrap();
+    let mut book=Ledger::open(&c).unwrap();
     let (id,site,key,l)=c.residents.iter().find_map(|(id,r)|{
         let (key,l)=book.ground_at(&r.place).find(|(_,l)|l.spendable&&l.loose&&l.qty>1&&
             r.body.household.contains(&l.owner)&&!c.products.needs_vessel(&l.resource))?;

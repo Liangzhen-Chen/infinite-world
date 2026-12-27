@@ -73,8 +73,8 @@ impl Game{
             }
         }else{
             let starting=match &self.birth{
-                Some(choice)=>c.birth(choice).ok_or("unknown birth")?.lots.as_slice(),
-                None=>&[],
+                Some(choice)=>Some(c.birth(choice).ok_or("unknown birth")?),
+                None=>None,
             };
             self.ledger.verify(c,starting)?;
             let mut instances=BTreeSet::new();
@@ -100,9 +100,10 @@ impl Game{
             for house in &self.actors[i].origin_houses{families.entry(house.clone()).or_default().insert(i);}
         }
         if self.names().len()!=self.actors.len(){return Err("population size".into());}
-        // 编号随人持久化。开局的人按姓名升序占满最前，后来的人依次接在后面。
-        let settled=if self.actors.is_empty(){0}else{c.residents.len()+usize::from(self.birth.is_some())};
-        if self.actors.misplaced()||self.names().len()<settled||self.names()[..settled].windows(2).any(|w|w[0]>=w[1]){
+        // 居民在创世时定号，清晨入场的人与其他后来者都接在尾部。
+        let residents=if self.actors.is_empty(){0}else{c.residents.len()};
+        if self.actors.misplaced()||self.names().len()<residents
+            ||self.names()[..residents].iter().ne(c.residents.keys().take(residents)){
             return Err("person slots".into());
         }
         for i in self.actors.ids(){

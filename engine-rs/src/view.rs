@@ -48,6 +48,15 @@ pub struct Selection {
 }
 
 const SLOT:&str="E-ACT-SLOT";
+
+fn promised_goods<'a>(c:&County,lots:impl Iterator<Item=&'a Lot>)->Vec<Value>{
+    let mut goods=Table::<i128>::new();
+    for lot in lots.filter(|l|l.purpose!=c.unmaterialized.purpose&&c.items.contains_key(&l.resource)){
+        *goods.entry(lot.resource.clone()).or_default()+=lot.qty;
+    }
+    goods.iter().map(|(id,n)|json!({"resource":id,"qty":n.to_string()})).collect()
+}
+
 impl Menu {
     pub fn choose(&self,id:&str,body:&Value)->Result<Selection,Refusal>{
         if let Some(blocked)=self.blocked_targets.get(id){
@@ -227,6 +236,22 @@ impl Game {
         let mut out=json!({"result":"ok","visual":true,"screen":screen,"stateSeq":self.seq(),"measures":c.measures,
             "here":null,"self":null,"scene":null,"recalled":null,"offers":null,
             "now":{"minute":self.minute,"day":self.minute/c.day,"minuteOfDay":self.minute%c.day,"gaps":[]}});
+        if seat.is_none()&&(self.actors().is_empty()||self.birth.is_some()){
+            if let Some(act)=opening.first().and_then(|row|row["act"].as_str()){
+                out["opening"]=json!({"act":act});
+                if self.actors().is_empty(){
+                    let choices=c.templates.iter().flat_map(|(species,origins)|origins.iter().map(move |(origin,t)|
+                        json!({"species":species,"origin":origin,"goods":promised_goods(c,t.lots.iter())}))).collect::<Vec<_>>();
+                    out["opening"]["choices"]=json!(choices);
+                }
+                if let Some(birth)=self.birth.as_ref().filter(|b|c.birth(b).is_some_and(|t|Some(t.subject.as_str())==id)){
+                    let template=c.birth(birth).unwrap();
+                    let stored=promised_goods(c,template.lots.iter().filter(|l|l.place.as_ref()==Some(&birth["lodge"])));
+                    out["opening"]["identity"]=json!({"species":birth["species"],"origin":birth["origin"],"lodge":birth["lodge"],
+                        "generation":id.and_then(|who|crate::game::opening_generation(&self.created,who)),"storedAtEntry":stored});
+                }
+            }
+        }
         let unobserved = rejected("E-DISPLAY-SUBJECT");
         if let Some(id)=id {
             let a=&self.actors()[id];

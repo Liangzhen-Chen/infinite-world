@@ -28,6 +28,7 @@
       "act": {"type": "string", "maxLength": 48},
       "actionId": {"type": "string", "maxLength": 48},
       "stateSeq": {"type": "integer", "domain": [0, null]},
+      "restart": {"type": "integer","domain":[0,9007199254740991]},
       "targets": {"type": "map", "key": {"type": "string", "maxLength": 48}, "value": {"type": "string", "maxLength": 48}},
       "slots": {"type": "map", "key": {"type": "string", "maxLength": 48}, "value": {"type": "integer", "domain": [0, null]}},
       "numbers": {"type": "map", "key": {"type": "string", "maxLength": 48}, "value": {"type": "integer"}},
@@ -73,6 +74,18 @@
     "stateSeq": {"type": "integer"},
     "events": {"type": "struct", "fields": {"from": {"type": "integer"}, "to": {"type": "integer"}}, "required": ["from", "to"]},
     "visual": {"type":"boolean"},
+    "opening": {"type":"struct","fields":{
+      "act":{"type":"string","maxLength":48},
+      "identity":{"type":"struct","fields":{
+        "species":{"type":"string","maxLength":48},"origin":{"type":"string","maxLength":48},
+        "lodge":{"type":"string","maxLength":48},"generation":{"type":"integer"},
+        "storedAtEntry":{"type":"list","of":{"type":"struct","fields":{"resource":{"type":"string","maxLength":48},"qty":{"type":"string","maxLength":48}},"required":["resource","qty"]}}
+      },"required":["species","origin","lodge","generation","storedAtEntry"]},
+      "choices":{"type":"list","of":{"type":"struct","fields":{
+        "species":{"type":"string","maxLength":48},"origin":{"type":"string","maxLength":48},
+        "goods":{"type":"list","of":{"type":"struct","fields":{"resource":{"type":"string","maxLength":48},"qty":{"type":"string","maxLength":48}},"required":["resource","qty"]}}
+      },"required":["species","origin","goods"]}}
+    },"required":["act"]},
     "pathDone": {"type":"boolean"},
     "saveInfo": {"type":"list","of":{"type":"struct","fields":{"day":{"type":"integer"},"minuteOfDay":{"type":"integer"},"previous":{"type":"boolean"},"current":{"type":"boolean"},"code":{"type":"string","maxLength":48},"reason":{"type":"string","maxLength":48}}}},
     "trail": {"type":"list","of":{"type":"struct","fields":{"w":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"}},"required":["w","x","y"]}},

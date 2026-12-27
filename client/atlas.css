@@ -100,7 +100,8 @@
 .visual .order .card.choosing>*:not(.picker){display:none}
 .picker{height:min(520px,calc(100dvh - var(--bottom) - 4em))}
 .visual .picker input{flex:none;width:100%}
-.opening .opening-save{position:fixed;bottom:var(--pad);left:50%;transform:translateX(-50%)}
+.opening-actions{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);display:grid;gap:.65rem;min-width:12rem;padding:1rem;background:var(--paper);border:1px solid var(--gold)}
+.opening-kit{margin:.5em 0}
 .visual.opening header{position:fixed;top:3vh;left:0;width:100%;display:flex!important;justify-content:center;color:var(--gold);background:none;border:0}
 .visual.reshaping #uitok_blk_self{display:block!important;position:fixed;left:5vw;top:5vh;width:90vw;background:var(--paper);padding:1em}
 .reshaping #uitok_blk_self .body>*:not([data-code=uitok_fld_reshape]){display:none}

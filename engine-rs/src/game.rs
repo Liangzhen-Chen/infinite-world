@@ -11,6 +11,7 @@ pub(crate) use invariants::verify_actor_body;
 mod custody;
 mod persist;
 mod spawn;
+pub(crate) use spawn::dawn::{generation as opening_generation,valid_birth};
 pub(crate) use spawn::ActorSpec;
 pub(crate) use custody::Sealed;
 mod event_log;
@@ -1147,32 +1148,34 @@ impl Game {
             actor.wake=None;
             actor.body.attach(json!({"subject":name,"kind":c.parameters.seat,"template":null}));
         }
-        self.install(c,actors,Ledger::open(c,&[])?,seats,Value::Null)
+        self.install(c,actors,Ledger::open(c)?,seats,Value::Null)
     }
 
-    fn start(&mut self,c:&County,selected:&Selection)->Result<Value,Refusal>{
-        let choice=&selected.targets;
-        let template=c.birth(choice).ok_or("E-ACT-SLOT")?;
-        let home=&choice["lodge"];
-        let place=&c.places[home];
-        let pos=template.spot.clone();
-        let body=template.body.starting_body();
-        let subject=&template.subject;
-        if !body.holdings.iter().any(|h|h["kind"]==c.parameters.seat&&h["subject"]==*subject)
-            || c.residents.contains_key(subject){return Err(DENIED);}
-        let seats=BTreeSet::from([subject.clone()]);
-        let ledger=Ledger::open(c,&template.lots)?;
-        let mut known=BTreeSet::from([home.clone()]);
-        if let Some(town)=&place.town {known.extend(c.landmarks(town));}
-        let mut actors=Self::residents(c)?;
-        let mut avatar=Actor::blank(c,body,home,pos.clone(),Some(home.clone()))?;
-        avatar.learn_names(c,&known);
-        actors.insert(subject.clone(),avatar);
-        let mut created = template.created.clone();
-        created[subject]["props"]["pos"]=json!(pos);
-        self.birth=Some(choice.clone());
-        self.install(c,actors,ledger,seats,created)?;
-        Ok(json!({}))
+    fn start(&mut self,c:&County,opening:&[Value],id:&str,body:&Value,generation:u64)->Result<Value,Refusal>{
+        let mut next=Self::new(c);
+        let mut menu=next.menu(c,opening,None);
+        let selection=if ["targets","slots"].iter().all(|key|body.get(key).is_none()){
+            let choices=spawn::dawn::lineages(c);
+            if choices.is_empty(){return Err("E-ACT-SLOT");}
+            let (n,_)=c.draw("opening",id,self.seq().try_into().map_err(|_|UNKNOWN)?,"");
+            let index=(n%choices.len() as u128) as usize;
+            let (species,origin)=choices[index];
+            menu.optional.insert(id.into(),BTreeSet::from(["place".into(),"lodge".into()]));
+            let mut supplied=body.clone();
+            supplied["targets"]=json!({"species":species,"origin":origin});
+            menu.choose(id,&supplied)?
+        }else{
+            menu.choose(id,body)?
+        };
+        next.set_exec_config(self.exec_config());
+        let (mut next,empty)=next.prepare_dawn(c,c.minutes_per_hour)?.enter(&selection,generation)?;
+        if generation==0{
+            next.inputs=std::mem::take(&mut self.inputs);
+            next.offset=self.offset;
+        }
+        next.record(c,body.clone());
+        *self=next;
+        Ok(if empty{json!({"emptyStreet":true})}else{json!({})})
     }
 
     // 有开局模板的人按初始户籍在前、当前户籍在后补齐，已有记录不动。
@@ -1242,6 +1245,22 @@ impl Game {
         let Some(primitive)=c.primitive(id) else{return rejected("E-ACT-UNKNOWN")};
         let before = self.minute;
         let subject=match self.subject(seat){Ok(id)=>id.map(str::to_string),Err(e)=>return rejected(e)};
+        if primitive["op"]=="create"{
+            let generation=match (subject.as_deref(),body.get("restart")){
+                (None,None) if seat.is_none()&&self.actors.is_empty()=>0,
+                (Some(who),Some(from)) if seat.is_none()&&self.birth.is_some()&&body.get("stateSeq").is_some()=>{
+                    let Some(generation)=opening_generation(&self.created,who)
+                        .filter(|&n|from.as_u64()==Some(n)&&n<(1u64<<53)-1) else{
+                        return self.receipt(before,Err("E-ACT-STALE".into()));
+                    };
+                    generation+1
+                }
+                _=>return self.receipt(before,Err(DENIED.into())),
+            };
+            let result=self.start(c,opening,id,body,generation).map_err(Into::into);
+            return self.receipt(if generation>0&&result.is_ok(){c.at}else{before},result);
+        }
+        if body.get("restart").is_some(){return self.receipt(before,Err(DENIED.into()));}
         let busy=subject.as_deref().is_some_and(|who|self.actors[who].busy());
         let walking=subject.as_deref().is_some_and(|who|self.actors[who].on_road().is_some());
         let menu=(!busy||walking).then(||self.menu(c,opening,subject.as_deref()));
@@ -1259,17 +1278,7 @@ impl Game {
             let selection = menu.choose(id,body)?;
             refusal_targets=json!(selection.targets);
             let op = primitive["op"].as_str().ok_or("E-ACT-UNKNOWN")?;
-            let Some(actor) = subject else {
-                if op != "create" {return Err(DENIED.into());}
-                let mut next=Self::new(c);
-                let facts=next.start(c,&selection)?;
-                next.inputs=std::mem::take(&mut self.inputs);
-                next.events=std::mem::take(&mut self.events);
-                next.offset=self.offset;
-                next.exec=std::mem::take(&mut self.exec);
-                *self=next;
-                return Ok(facts);
-            };
+            let actor=subject.ok_or(DENIED)?;
             if op.starts_with("obligation.") {
                 let result=self.act_obligation(c,&actor,op,&selection)?;
                 self.check_dependencies(c,None,&mut None)?;

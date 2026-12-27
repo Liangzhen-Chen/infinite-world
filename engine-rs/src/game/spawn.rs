@@ -1,5 +1,6 @@
 //! 建人的唯一入口。开局居民、化身、入境访客和运行期新来的人都从这里进世界。
 use super::*;
+pub(crate) mod dawn;
 
 // 已备好、尚未进世界的人。入境前要先拿他核负重，核不过就不建人。
 pub(crate) struct ActorSpec{pub(crate) id:String,pub(crate) actor:Actor}

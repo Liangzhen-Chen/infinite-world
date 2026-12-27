@@ -167,7 +167,7 @@ fn install_registers_makers_in_the_new_ledger(){
     let i=begin(&c,&mut g,&job);
     let actors:Table<Actor>=serde_json::from_value(json!(g.actors)).unwrap();
     let mut next=Game::new(&c);
-    next.install(&c,actors,Ledger::open(&c,&[]).unwrap(),g.seats.clone(),Value::Null).unwrap();
+    next.install(&c,actors,Ledger::open(&c).unwrap(),g.seats.clone(),Value::Null).unwrap();
     assert_eq!(next.dependent(),BTreeSet::from([&i]));
     next.verify_invariants(&c).unwrap();
 }
@@ -323,7 +323,7 @@ fn bench_stock_sources(){
             }
         }
         c.geo=crate::index::Geography::compile(&c);
-        let mut ledger=Ledger::open(&c,&[]).unwrap();
+        let mut ledger=Ledger::open(&c).unwrap();
         let mut credits=vec![];
         for (_,s) in &c.geo.sources{
             let room=s.qty.parse::<i128>().unwrap();

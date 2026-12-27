@@ -7,7 +7,7 @@ import copy from './chronicle.zh.json' with { type: 'json' };
 
 // A module receives read-only presentation data and the same menu submitter
 // as every other panel. No module owns a clock, inventory or position.
-export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,preview,show,feedback,saveInfo,busy=()=>false}) {
+export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,preview,show,feedback,saveInfo,startGame,busy=()=>false}) {
   const spec=layout.atlas;
   const name=(key,fallback='')=>{
     const label=labels.labelOf(key);
@@ -122,6 +122,17 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   function bodyToggle(){if(layers.current()==='body')layers.close();else body();}
   function body(){
     const rows=[];
+    if(view.opening?.identity){
+      const {species,origin,lodge,storedAtEntry}=view.opening.identity;
+      rows.push(node('p','',t('opening_identity',name(species),name(origin),name(lodge))));
+      if(storedAtEntry.length){
+        const goods=node('p','',t('opening_stored'));
+        for(const [i,lot] of storedAtEntry.entries()){
+          goods.append(i?'、':' ',name(lot.resource),' ',amountNode(lot.resource,lot.qty));
+        }
+        rows.push(goods);
+      }
+    }
     for(const n of view.self.needs){
       const meter=spec.meters[n.status];
       if(!meter)continue;
@@ -290,8 +301,20 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       layers.open(drawer,'confirm',null,()=>resolve(accepted));
     });
   }
+  const start=button(t('open_world'),()=>startGame(false));
+  const choose=button(t('choose_origin'),()=>{
+    const action=view.menu.find(a=>a.act===view.opening.act);
+    if(action)cards.edit(action);
+  });
+  start.dataset.opening='start';
+  choose.dataset.opening='choose';
   const openSave=button(words.read,storage,'opening-save');
-  root.append(openSave);
+  const entry=node('nav','opening-actions');
+  const restart=button(name(layout.recovery.restart),()=>startGame(true));
+  restart.dataset.module='restart';
+  entry.append(start,choose,openSave);
+  root.append(entry);
+  dock.append(restart);
   trace?.onMark(ok=>{if(ok)say(copy.trace.saved);else root.dataset.logFailed='';});
   const splitKey='atlas.rail';
   function width(n){
@@ -1007,7 +1030,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     error=reply.result==='rejected'||reply.result==='error'?refused(reply,walking):
       reply.stoppedByWatch&&!reply.contact?interruption(reply):'';
     const detail=feedback?.textContent&&!reply.stoppedByWatch&&reply.code!=='E-ACT-STALE'&&!(walking&&error);
-    const text=detail?feedback.textContent:error||name(op);
+    const text=reply.facts?.emptyStreet?t('empty_street'):detail?feedback.textContent:error||name(op);
     const kind=reply.result==='error'?'error':error?'bad':'ok';
     if(walking){
       if(step)step.recorded=true;
@@ -1025,7 +1048,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       recovery.append(button(words.exportLog,alerts.exportLog,'export-log'));
     }
     if(error)stop();
-    loaded=reply.result==='ok'&&(op===layout.enumKeys.save+'.load'||reply.facts?.switched===true);
+    loaded=reply.result==='ok'&&(op===layout.enumKeys.save+'.load'||reply.facts?.switched===true||op===view?.opening?.act);
     if(loaded)layers.close();
     if(!details())return;
     if(reply.save&&reply.result==='ok'){
@@ -1084,7 +1107,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     root.classList.toggle('opening',!view.self);
     root.classList.toggle('inworld',!!details());
     stage.hidden=!details();
-    openSave.hidden=!!view.self;
+    entry.hidden=!!view.self||!view.opening;
+    restart.hidden=!view.opening?.identity;
+    openSave.hidden=!view.saveInfo?.some(s=>s.day!==undefined||s.code!=='E-SAVE-EMPTY'&&s.reason);
     root.classList.toggle('reshaping',!!view.self?.reshape);
     cards.refresh(error,lastReply);
     if(!details()){stop();lastSite=lastTown=undefined;trail=focus=null;pages.replaceChildren();return;}

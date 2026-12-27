@@ -594,6 +594,22 @@ export async function mount(caps) {
           };
           cascades.push({ by, child, apply });
         }
+        if (!view.self && view.opening?.act === a.act) {
+          const preview = el('p', { cls: 'opening-kit' });
+          card.append(preview);
+          const kit = () => {
+            const selected = (/** @type {string} */ key) => selects.get(key)?.selectedOptions[0]?.dataset.code;
+            const option = view.opening.choices.find((/** @type {any} */ row) => row.species === selected('species') && row.origin === selected('origin'));
+            preview.replaceChildren();
+            if (!option) return;
+            preview.append(named('span','atlas_opening_kit'));
+            for (const [i,good] of option.goods.entries()) {
+              preview.append(i ? '、' : ' ',named('span',good.resource),' ',amountNode(good.resource,good.qty));
+            }
+          };
+          picked.push(kit);
+          kit();
+        }
         // 各层级联都登记好了再从每个父槽往下收窄一遍：次序无关，链上的孙槽最后停在与父槽、祖槽都对得上的候选上。
         for (const c of cascades) narrow(c.by);
         /** @type {Array<() => [string, number]>} */
@@ -926,7 +942,7 @@ export async function mount(caps) {
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async (restart = false) => {
     const renderStorage = !restart ? stage?.readStorage() : undefined;
-    const options = restart ? {panel:'restart'} : renderStorage ? {panel:'save'} : stage?.panel();
+    const options = restart ? {panel:'restart'} : renderStorage || !displayView?.self ? {panel:'save'} : stage?.panel();
     const raw = await send('menu', { payload: 'ui', command: 'view', ...(dom.viewport?{bindings:true}:{}), ...options });
     if (raw === null) { renderStorage?.(null); return null; }
     const view = json(raw);
@@ -963,6 +979,16 @@ export async function mount(caps) {
 
   function mountDesktop() {
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,busy:()=>!!inFlight,show:()=>exclusive(refresh),
+        startGame: (/** @type {boolean} */ restart) => exclusive(async()=>{
+          const action=displayView?.opening?.act;
+          if(!action)return null;
+          const raw=await send('menu',{payload:'act',act:action,stateSeq,
+            ...(restart?{restart:displayView.opening.identity.generation}:{})});
+          if(raw===null)return null;
+          const reply=json(raw);
+          if(record(action,reply))return null;
+          return refresh();
+        }),
         saveInfo:async()=>{
           const raw=await send('menu',{payload:'ui',command:'view',panel:'save',bindings:true});
           if(!raw)return null;

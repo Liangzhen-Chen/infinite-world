@@ -2,7 +2,7 @@ use crate::{body::{Body, Table, UNIT}, day0::Day0, ledger::Lot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
     pub w: i64,
     pub x: i64,
@@ -116,6 +116,14 @@ pub struct Template {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
+pub(crate) struct Unmaterialized {
+    pub purpose:String,
+    pub open_lot:String,
+    pub claim_prefix:String,
+}
+
+#[derive(Deserialize)]
 pub struct Method {
     pub kinds: Vec<String>,
     pub rate: i64,
@@ -215,6 +223,7 @@ pub struct County {
     pub learning:crate::practice::Learning,
     pub at: i64,
     pub day: i64,
+    pub(crate) minutes_per_hour: i64,
     // 仅兼容离线模板检查。运行时席位取自选定出身或宿主参数。
     pub avatar: String,
     pub births: Table<Table<Table<Table<Template>>>>,
@@ -230,6 +239,8 @@ pub struct County {
     #[serde(skip)]
     pub(crate) clusters: crate::cluster::ClusterGraph,
     pub inventory: Vec<Lot>,
+    pub(crate) opening_stock: Vec<Lot>,
+    pub(crate) unmaterialized: Unmaterialized,
     pub abandoned: std::collections::BTreeSet<String>,
     pub items: crate::index::Roster<Item>,
     pub sources: crate::index::Roster<Vec<Source>>,

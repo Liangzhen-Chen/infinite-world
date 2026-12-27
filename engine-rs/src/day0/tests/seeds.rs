@@ -206,3 +206,28 @@ fn player_lives_in_the_village_whose_well_filled_its_centre(){
         g.verify_invariants(&c).unwrap();
     });
 }
+
+#[test]
+fn dawn_default_openings_meet_g7_across_ten_seeds(){
+    let passing=AtomicUsize::new(0);
+    each(&[0,1,2,3,4,5,6,7,8,9],|world,seed|{
+        let mut day=world.day(seed);
+        let county=County::take(&mut day).unwrap();
+        let opening=&day.initial.opening;
+        let mut game=Game::new(&county);
+        let act=&opening[0]["act"];
+        assert_eq!(game.act(&county,opening,&json!({"payload":"act","act":act,"stateSeq":0}))["result"],"ok","seed {seed}");
+        assert_eq!(game.minute,7*county.minutes_per_hour);
+        game.verify_invariants(&county).unwrap();
+        let view=game.snapshot(&county,opening,&json!({"payload":"ui","command":"view"}));
+        let people=view["scene"]["people"].as_array().unwrap();
+        let awake=people.iter().filter(|row|{
+            let id=row["id"].as_str().unwrap();
+            let person=&game.actors()[id];
+            row["activity"]!="sleeping"&&!person.away()&&person.able(&county)&&!person.body_at(&county,game.minute).fatal()
+        }).count();
+        if awake>=3{passing.fetch_add(1,Ordering::Relaxed);}
+        println!("G7_OPENING seed={seed} minute={} visible={} awake={awake}",game.minute,people.len());
+    });
+    assert!(passing.load(Ordering::Relaxed)>=9);
+}

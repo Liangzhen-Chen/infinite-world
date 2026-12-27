@@ -164,6 +164,7 @@ export async function prepare(page,a,choices={},numbers={}){
     await command.click();
   }
   const card=page.locator('form[data-action="'+action+'"]:visible');
+  if(kind==='opening'&&!await card.isVisible())await page.locator('[data-opening="choose"]').click();
   await card.waitFor();
   for(const [slot,index] of Object.entries(indexes))await choose(page,card,slot,index);
   for(const [key,value] of Object.entries(numbers))await card.locator('input[data-code="'+key+'"]').fill(String(value));

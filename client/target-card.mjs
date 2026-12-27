@@ -161,7 +161,7 @@ export function actionCards({root,node,button,surfaces,viewport,name,trace,getVi
   }
   function refresh(error,reply){
     const view=getView();
-    if(!view.self||view.self.reshape){
+    if(view.self?.reshape||!view.self&&!view.opening){
       const first=view.menu[0];
       if(first)edit(first,{},error);
       return;
