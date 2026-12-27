@@ -400,14 +400,22 @@ impl Session {
             if package.manifest.slot!=slot{return Err(ReadFailure::corrupt("why_save_slot"));}
             inspect(package)
         };
-        match read(&self.layout.manifest){
+        let result=match read(&self.layout.manifest){
             Err(primary) if backup&&primary.recoverable=>read(&self.layout.prev_manifest)
                 .map(|v|(v,true)).map_err(|other|{
                     // 主档缺失时保留原协议码，同时说明备份为何也读不了。
                     if primary.code==NO_SAVE{ReadFailure{code:NO_SAVE,..other}}else{primary}
                 }),
             result=>result.map(|v|(v,false)),
-        }
+        };
+        result.map_err(|e|{
+            if e.code!=NO_SAVE||e.reason!=NO_SAVE{return e;}
+            match at.unlisted_fragments(){
+                Ok(true)=>ReadFailure{code:NO_SAVE,..ReadFailure::from(Unreadable::Incomplete)},
+                Ok(false)=>e,
+                Err(problem)=>ReadFailure::from(problem),
+            }
+        })
     }
 
     fn slot_info(&self,slot:i64,live:&std::cell::OnceCell<Option<String>>)->Value{

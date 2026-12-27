@@ -1,0 +1,37 @@
+name: 347 S4 lock and fragments verification
+on:
+  push:
+    branches: [diag/347-s4-lock-fragments]
+
+permissions:
+  contents: read
+
+jobs:
+  s4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Confirm candidate and build its county and day zero
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test ! -e engine-rs/target
+          cd engine-rs
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+          sha256sum target/release/county target/day0/state.json
+      - name: Verify slot storage and save reasons
+        working-directory: engine-rs
+        run: |
+          cargo test --release --locked save::slot::tests
+          cargo test --release --locked session::save_reasons
+          cargo test --release --locked session::save_v2::damaged_primary_falls_back_and_orphans_are_swept
+          cargo test --release --locked session::save_v2::import_switches_only_for_recovery_and_preserves_the_last_good_slot
+          cargo test --release --locked session::save_v2::recovery_checks_playability_and_the_reply_before_rotating_either_manifest
+      - name: Verify storage panels and the existing same-world reshape assertions
+        run: node --test --test-concurrency=1 tests/e2e/save-reasons-web.test.mjs tests/e2e/stall-contacts-web.test.mjs

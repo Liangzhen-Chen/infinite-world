@@ -181,7 +181,12 @@ export async function mount(caps) {
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
   // 从发请求到整页重画期间锁住重复操作。只有在途停步可等到本次刷新后再核对目标。
-  let inFlight = false;
+  /** @type {Promise<void> | undefined} */
+  let inFlight;
+  const syncStorage = () => {
+    for(const control of root.querySelectorAll('[data-storage], .recovery button, .recovery select'))control.disabled=!!inFlight;
+    stage?.syncStorage();
+  };
   /** @type {(() => void) | undefined} */
   let pendingStop;
   /** @type {string | undefined} */
@@ -189,11 +194,18 @@ export async function mount(caps) {
   /** @template T @param {() => Promise<T>} work @returns {Promise<T | null>} */
   const exclusive = async (work) => {
     if (inFlight) return null;
-    inFlight = true;
+    /** @type {() => void} */
+    let release;
+    inFlight = new Promise(resolve=>{release=resolve;});
+    syncStorage();
+    setNotice('waiting');
     try {
       return await work();
     } finally {
-      inFlight = false;
+      inFlight = undefined;
+      syncStorage();
+      if(root.dataset.state==='waiting')setNotice(null);
+      release();
       const stop = pendingStop;
       pendingStop = undefined;
       stop?.();
@@ -203,7 +215,7 @@ export async function mount(caps) {
     setNotice('waiting');
     try {
       const raw = await net.post(layout.routes[route], body);
-      setNotice(null);
+      if(!inFlight)setNotice(null);
       return raw;
     } catch {
       setNotice('offline');
@@ -827,9 +839,11 @@ export async function mount(caps) {
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
       const saveOp = (op) => async () => {
         const target=slot();
-        if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
         const selected=op==='save'?storageSelection(target):undefined;
-        await exclusive(()=>completeStorage('menu',{payload:'act',save:op,saveSlot:target},enumCode('save',op),selected));
+        await exclusive(async()=>{
+          if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
+          await completeStorage('menu',{payload:'act',save:op,saveSlot:target},enumCode('save',op),selected);
+        });
       };
       const doExport = () => exclusive(async () => {
         const target=slot();
@@ -851,6 +865,7 @@ export async function mount(caps) {
           return;
         }
         if (bytes === null) return;
+        while(inFlight)await inFlight;
         // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
         await exclusive(()=>completeStorage('import',{slot:target,bytes},block.buttons.import,selected));
       };
@@ -866,6 +881,7 @@ export async function mount(caps) {
         else recovery.replaceChildren(message, named('p', layout.notices.slots), restart);
         recovery.hidden = false;
         if (!recovery.open) recovery.showModal();
+        syncStorage();
         restart.scrollIntoView?.({block:'center'});
       };
       if (!valid) {
@@ -875,6 +891,7 @@ export async function mount(caps) {
       const buttons=[button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport)];
       for(const [i,op] of ['save','load','export','import'].entries())buttons[i].dataset.storage=op;
       panel.replaceChildren(label,...buttons);
+      syncStorage();
     },
     /**
      * 「此刻做不了」（服务端 unavailable：与此时此地有关、写者此刻拒了的动作，带写者的原拒因）：只读、灰显，没有可点的东西。
@@ -945,7 +962,7 @@ export async function mount(caps) {
   };
 
   function mountDesktop() {
-      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,show:()=>exclusive(refresh),
+      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,busy:()=>!!inFlight,show:()=>exclusive(refresh),
         saveInfo:async()=>{
           const raw=await net.post(layout.routes.menu,{payload:'ui',command:'view',panel:'save',bindings:true});
           const summary=json(raw);

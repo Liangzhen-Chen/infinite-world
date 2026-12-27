@@ -313,7 +313,9 @@ test('当面还价可回绝、答应或再还价，读回与过期都不重做�
   assert.equal(v.memory.records.filter(r=>r.event?.type==='closedBeforeSleep').length,1);
   assert.equal(v.now.minute,input.minute+result.advancedMinutes);
   const slept=v;
-  const after=readState(await save('save'));
+  const after=readState(v.self.reshape
+    ?await (await fetch(new URL('../menu',ready),{method:'POST',body:JSON.stringify({payload:'act',save:'save',saveSlot:0})})).json()
+    :await save('save'));
   assert.ok(!Object.hasOwn(after.offers,listing.id));
   assert.deepEqual(v.self,slept.self);
   assert.equal(v.self.subject,id);

@@ -7,7 +7,7 @@ import copy from './chronicle.zh.json' with { type: 'json' };
 
 // A module receives read-only presentation data and the same menu submitter
 // as every other panel. No module owns a clock, inventory or position.
-export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,preview,show,feedback,saveInfo}) {
+export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport,trace,notice,perform,preview,show,feedback,saveInfo,busy=()=>false}) {
   const spec=layout.atlas;
   const name=(key,fallback='')=>{
     const label=labels.labelOf(key);
@@ -187,15 +187,22 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   register('time',time);
   register('save',storage);
   let savePanel;
+  function syncStorage(){
+    if(!savePanel)return;
+    for(const control of savePanel.controls)control.disabled=busy()||!!savePanel.pending;
+  }
   function readStorage(){
     const opened=savePanel;
     if(!opened?.render)return;
     const pending={};
     opened.pending=pending;
+    syncStorage();
     return rows=>{
       if(savePanel!==opened||opened.pending!==pending)return false;
-      opened.rows=rows;
-      opened.render(rows);
+      opened.pending=undefined;
+      if(rows)opened.rows=rows;
+      opened.render(opened.rows);
+      syncStorage();
       return true;
     };
   }
@@ -219,7 +226,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       if(!view.self)viewport.queueMicrotask(()=>{if(!view.self&&!layers.current())cards.refresh();});
     });
     block.classList.add('reading');
-    const opened={selection:{},rows:undefined,pending:undefined,render:undefined};
+    const opened={selection:{},rows:undefined,pending:undefined,render:undefined,controls:[]};
     savePanel=opened;
     const pick=i=>{
       if(select.value!==String(i))opened.selection={};
@@ -237,6 +244,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     pick(Number(select.value));
     const items=Array.from(slots.children);
     const actions=Array.from(block.querySelectorAll('[data-storage]'));
+    opened.controls=[...actions,...items];
     for(const action of actions)action.disabled=true;
     const load=actions.find(b=>b.dataset.storage==='load');
     if(load)load.setAttribute('aria-haspopup',view.self?'dialog':'false');
@@ -250,7 +258,6 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         item.textContent=words.save+' '+(i+1)+' · '+progress;
         item.title=item.textContent;
       }
-      for(const b of [...actions,...items])b.disabled=false;
     };
     const render=readStorage();
     saveInfo().catch(()=>null).then(rows=>{if(render(rows)&&!rows)say(words.failed,'error');});
@@ -274,6 +281,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   }
   async function confirmLoad(){
     if(!view.self||savePanel?.rows?.some(r=>r.current))return true;
+    if(!savePanel?.rows){say(words.failed,'error');return false;}
     return new Promise(resolve=>{
       let accepted=false;
       const confirm=button(words.read,()=>{accepted=true;layers.close();},'use');
@@ -1096,5 +1104,5 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     error='';
   }
   return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,
-    loaded:()=>loaded,panel:viewOptions,saveSelection:()=>savePanel?.selection,readStorage};
+    loaded:()=>loaded,panel:viewOptions,saveSelection:()=>savePanel?.selection,readStorage,syncStorage};
 }
