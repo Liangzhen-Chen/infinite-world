@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
-import { prepare, panel, receiptHistory } from '../../engine-rs/offline/point-click.mjs';
+import { prepare, panel, receiptHistory, saveControl } from '../../engine-rs/offline/point-click.mjs';
 import { ROOT, testTempRoot, writeUnderTempRoot } from '../support/temp-root.mjs';
 import { act, view, menu, saveAt, loadAt, exportAt, importAt } from '../support/wire-host.mjs';
 
@@ -164,6 +164,50 @@ test('另一页放完这一批后，旧页保留拒因并清空提交入口，�
   assert.deepEqual((await view(h.base)).json,changed);
 });
 
+test('最小窗口逐格存入不同时间，刷新后逆序跨页读回原进度',async t=>{
+  const h=await launch(t),start=await openWorld(h.base);
+  const count=JSON.parse(read(join(ROOT,'world/rules/tables/host.json'))).rows.find(r=>r.key==='saveSlotCount').value;
+  assert.ok(Number.isSafeInteger(count)&&count>1);
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:800,height:420}});
+  await page.goto(h.ready);
+  const saved=[];
+  async function click(control){
+    const response=payload=>page.waitForResponse(r=>r.url()===h.base+'/menu'&&r.request().postDataJSON().payload===payload);
+    const [act,ui]=await Promise.all([response('act'),response('ui'),control.click()]);
+    const result=await act.json(),state=await ui.json();
+    await page.waitForFunction(()=>document.body.dataset.state==='');
+    assert.equal(result.result,'ok');
+    assert.equal(state.result,'ok');
+    return {request:act.request().postDataJSON(),result,state};
+  }
+  async function storage(op,slot){
+    const control=await saveControl(page,op,slot);
+    assert.equal(await control.getAttribute('data-confirm'),null);
+    const {request,result,state}=await click(control);
+    assert.equal(request.save,op);
+    assert.equal(Number(request.saveSlot),slot);
+    assert.equal(result.save.slot,slot);
+    await page.keyboard.press('Escape');
+    return state;
+  }
+  for(let slot=0;slot<count;slot++){
+    const {state}=await click(await prepare(page,start.menu.find(a=>a.op==='time'),{},{minutes:1}));
+    assert.equal(state.now.minute,start.now.minute+slot+1);
+    const stored=await storage('save',slot);
+    assert.deepEqual(stored.now,state.now);
+    saved.push(state);
+  }
+  await page.reload();
+  await page.locator('.world').waitFor();
+  for(let slot=count-1;slot>=0;slot--){
+    const state=await storage('load',slot);
+    for(const key of ['now','here','self','stateSeq'])assert.deepEqual(state[key],saved[slot][key],key+' '+slot);
+  }
+  t.diagnostic(JSON.stringify({slots:count,minutes:saved.map(v=>v.now.minute)}));
+});
+
 test('连续相同操作填满记事本后，最新一条仍来自本次点击',async t=>{
   const h=await launch(t);
   const start=await openWorld(h.base);
@@ -320,6 +364,42 @@ test('只发动作且没有网页刷新的连续请求也能逐步还原', async
   assert.equal(second.after.minuteOfDay, before.now.minuteOfDay + 30);
   assert.deepEqual(rows.at(-1).context, second.after);
   assert.equal(rows.at(-1).recent.length, 3);
+});
+
+test('同一宿主的日志额度跨刷新，窗口用尽后按原顺序补交未发的点击',async t=>{
+  const h=await launch(t);
+  const initial=await openWorld(h.base);
+  const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const context=await browser.newContext(),page=await context.newPage();
+  const replies=[];
+  context.on('response',r=>{if(r.url()===h.base+'/playtest-trace')replies.push(r.status());});
+  const start=Date.now();
+  await page.goto(h.ready);
+  await page.locator('.world').waitFor();
+  const rows=()=>h.rows().filter(r=>r.kind==='ui');
+  for(let i=rows().length;i<299;i++)assert.equal((await h.report({kind:'ui',text:String(i)})).status,204);
+  const last=page.waitForResponse(r=>r.url()===h.base+'/playtest-trace');
+  await panel(page,'pack');
+  const headers=(await last).headers();
+  assert.equal(headers['trace-remaining'],'0');
+  assert.equal((await h.report({kind:'ui',text:'超出额度'})).status,429);
+  await page.reload();
+  await panel(page,'memory');
+  await page.goto('about:blank');
+  await page.close();
+  const reopened=await context.newPage();
+  await reopened.goto(h.ready);
+  await panel(reopened,'map');
+  assert.equal(rows().length,300);
+  const end=start+70000;
+  const clicks=()=>rows().filter(r=>r.text.startsWith('点击')).map(r=>r.text.split(' · ').at(-1));
+  while(clicks().length<3&&Date.now()<end)await reopened.waitForTimeout(100);
+  assert.deepEqual(clicks(),['pack','memory','map']);
+  assert.ok(Number(headers['trace-reset'])>=start+60000);
+  assert.ok(Date.parse(rows()[300].iso)>=Number(headers['trace-reset']));
+  assert.ok(replies.every(status=>status===204),JSON.stringify(replies));
+  assert.deepEqual((await view(h.base)).json.now,initial.now);
 });
 
 test('日志接口限定来源、大小和频率，忽略路径和无关字段', async t => {

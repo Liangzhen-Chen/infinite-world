@@ -113,12 +113,24 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
   const firstPenalty=statuses.status_sleepy.stages.find((/** @type {any} */ s)=>s.modifiers?.some((/** @type {any} */ m)=>m.value<0)).minSeverity;
   assert.ok(tired()<firstPenalty);
   assert.equal(await page.locator('.meter.sleepy.low').count(),0);
-  for(let i=0;i<24&&tired()<firstPenalty;i++){
+  const startMinute=v.now.minute,budget=24*60,stops=[];
+  const progress=()=>({startMinute,elapsed:v.now.minute-startMinute,severity:tired(),firstPenalty,stops});
+  while(v.now.minute-startMinute<budget&&tired()<firstPenalty){
     const wait=v.menu.find((/** @type {any} */ a)=>a.op==='time');
-    const result=await send({payload:'act',act:wait.act,numbers:{minutes:Math.min(60,wait.numbers.minutes.max)}});
+    const from=v.now.minute;
+    const minutes=Math.min(60,wait.numbers.minutes.max,budget-(from-startMinute));
+    const result=await send({payload:'act',act:wait.act,numbers:{minutes}});
     assert.equal(result.result,'ok');
     v=await show();
+    const elapsed=v.now.minute-from;
+    if(result.stoppedByWatch||elapsed<minutes){
+      stops.push({from,minutes,elapsed,watch:result.stoppedByWatch,peer:result.watchSeat,
+        reason:result.facts?.reason??result.code,impaired:v.spatial.impaired});
+    }
+    assert.equal(elapsed,result.advancedMinutes,JSON.stringify(progress()));
+    assert.ok(Number.isSafeInteger(elapsed)&&elapsed>0&&elapsed<=minutes,JSON.stringify(progress()));
   }
+  t.diagnostic(JSON.stringify(progress()));
   assert.ok(tired()>=firstPenalty);
   v=await load();
   await check(v);

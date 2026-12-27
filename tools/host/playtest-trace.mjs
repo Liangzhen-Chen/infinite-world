@@ -124,7 +124,8 @@ function markdown(row) {
 export async function startTrace(dir) {
   const start = new Date();
   const date = [start.getFullYear(), start.getMonth() + 1, start.getDate()].map(n => String(n).padStart(2, '0')).join('');
-  const base = resolve(dir, ['playtest', date, clock(start).replaceAll(':',''), randomUUID().slice(0,8)].join('-'));
+  const session = randomUUID();
+  const base = resolve(dir, ['playtest', date, clock(start).replaceAll(':',''), session.slice(0,8)].join('-'));
   await mkdir(resolve(dir), {recursive:true});
   // 一次独占创建，之后始终写同一对句柄，网页没有路径参数。
   const machine = await open(base + '.jsonl', 'wx', 0o600);
@@ -217,7 +218,12 @@ export async function startTrace(dir) {
       const { kind, text = '', walkEnd } = JSON.parse(Buffer.concat(chunks).toString());
       if (!['mark','error','ui'].includes(kind) || typeof text !== 'string' || text.length > 500) return reply(400);
       if (Date.now() >= reset) { reset = Date.now() + 60000; errors = events = marks = 0; }
-      if (kind === 'error' ? ++errors > 30 : kind === 'mark' ? ++marks > 60 : ++events > 300) return reply(429);
+      const uiLimit=300;
+      if (kind === 'error' ? ++errors > 30 : kind === 'mark' ? ++marks > 60 : ++events > uiLimit) return reply(429);
+      if(kind==='ui'){
+        res.setHeader('Trace-Remaining',uiLimit-events);
+        res.setHeader('Trace-Reset',reset);
+      }
       const at = stamp(), last = recent.slice();
       if (pending || !current && kind === 'mark') await snapshot();
       const end = kind === 'ui' && Number.isSafeInteger(walkEnd) ? legs.map(leg => leg.stateSeq).lastIndexOf(walkEnd) : -1;
@@ -227,7 +233,7 @@ export async function startTrace(dir) {
     } catch { if (!res.headersSent) reply(400); }
   }
   return {
-    base, observe, receive, needsView,
+    base, session, observe, receive, needsView,
     attach(refresh) { snapshot = refresh; },
     listen(ready) {
       origin = new URL(ready).origin;
