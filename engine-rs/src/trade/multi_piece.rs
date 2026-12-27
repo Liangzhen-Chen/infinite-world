@@ -2,6 +2,8 @@ use super::*;
 use crate::{data::Direction,day0::Day0,game::Action};
 use std::path::Path;
 
+mod wait;
+
 fn start()->(County,Game){
     let mut d=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
     let c=County::take(&mut d).unwrap();
