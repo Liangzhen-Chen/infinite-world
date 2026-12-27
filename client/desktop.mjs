@@ -260,7 +260,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }
     };
     const render=readStorage();
-    saveInfo().catch(()=>null).then(rows=>{if(render(rows)&&!rows)say(words.failed,'error');});
+    saveInfo().then(render);
   }
   const departure=node('dialog','departure');
   stage.append(departure);

@@ -964,9 +964,11 @@ export async function mount(caps) {
   function mountDesktop() {
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,busy:()=>!!inFlight,show:()=>exclusive(refresh),
         saveInfo:async()=>{
-          const raw=await net.post(layout.routes.menu,{payload:'ui',command:'view',panel:'save',bindings:true});
+          const raw=await send('menu',{payload:'ui',command:'view',panel:'save',bindings:true});
+          if(!raw)return null;
           const summary=json(raw);
-          return summary.result===RESULT_OK?summary.saveInfo:null;
+          if(summary.result!==RESULT_OK){record(layout.title,summary);return null;}
+          return summary.saveInfo;
         },
         preview: async cell=>exclusive(async()=>{
           const raw=await send('menu',{payload:'ui',command:'view',previewCell:cell});
