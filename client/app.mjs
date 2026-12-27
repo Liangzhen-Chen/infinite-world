@@ -766,62 +766,80 @@ export async function mount(caps) {
         if(reason)recovery.querySelector('p')?.replaceChildren(named('span',reason,HINT));
         return false;
       };
+      /** @param {number} target */
+      const storageSelection = (target) => {
+        const recovering = !recovery.hidden;
+        const selection = stage?.saveSelection();
+        return () => select.isConnected && slot() === target && recovering === !recovery.hidden
+          && (recovering || selection === stage?.saveSelection());
+      };
       // 引擎核实目标档后才询问，恢复卡与平时共用。
-      /** @param {string} route @param {Record<string, any>} body */
-      const storageRequest = async (route,body) => {
-        if(route==='import'||body.save==='save')body={...body,guardBackup:true};
+      /** @param {string} route @param {Record<string, any>} body @param {() => boolean} [selected] */
+      const storageRequest = async (route,body,selected) => {
+        if(selected){
+          if(!selected())return null;
+          body={...body,guardBackup:true};
+        }
         const raw=await send(route,body);
         if(!raw)return null;
         const reply=json(raw);
         if(reply.result!=='rejected'||!reply.replaceDigest)return reply;
+        if(!selected?.())return null;
         const prompt=el('dialog',{cls:'departure overwrite'});
         const text=layout.notices;
         const agreed=await new Promise(resolve=>{
           const cancel=button(text.otherSlot,async()=>prompt.close());
           const accept=button(text.overwrite,async()=>prompt.close('replace'));
           accept.dataset.confirm='overwrite';
-          const incompatible=reply.facts?.reason==='why_save_old';
-          const backupText=reply.code==='E-SAVE-EMPTY'?text.replaceMissing:text.replaceBackup;
-          const warning=reply.replacePrevious?backupText:incompatible?text.replaceWarning:text.replaceUnreadable;
           const heading=named('strong',layout.saveSlot);
           heading.append(' '+((body.saveSlot??body.slot)+1));
-          prompt.append(heading);
-          if(!incompatible&&reply.facts?.reason&&(!reply.replacePrevious||reply.facts.reason==='why_save_slot'))prompt.append(named('p',reply.facts.reason));
-          prompt.append(named('p',warning),cancel,accept);
+          const reason=reply.facts?.reason??reply.code;
+          const missing='E-SAVE-EMPTY';
+          const incomplete='why_save_incomplete';
+          const details=el('p');
+          if(reply.replacePrevious)details.append(named('span',reply.code===missing?text.replaceMissing:text.replaceBackup));
+          else if(reason==='why_save_old')details.append(named('span',text.replaceWarning));
+          // 有覆盖凭据就有残留。缺清单时引擎仍可能返回空档码。
+          else if(reason===missing||reason===incomplete)details.append(named('span',incomplete,'overwrite'));
+          else details.append(named('span',reason),' ',named('span',text.replaceUnreadable));
+          prompt.append(heading,details,cancel,accept);
           prompt.addEventListener('close',()=>resolve(prompt.returnValue==='replace'),{once:true});
           root.append(prompt);
           prompt.showModal();
           cancel.focus();
         });
         prompt.remove();
-        if(!agreed)return null;
+        if(!agreed||!selected())return null;
         const written=await send(route,{...body,replaceDigest:reply.replaceDigest});
-        if(!written)return null;
-        const answer=json(written);
-        if(answer.replaceDigest)answer.facts={reason:text.slotChanged};
-        return answer;
+        return written?json(written):null;
+      };
+      /** @param {string} route @param {Record<string, any>} body @param {string} token @param {() => boolean} [selected] */
+      const completeStorage = async (route,body,token,selected) => {
+        const reply=await storageRequest(route,body,selected);
+        if(reply===null||!storageReceipt(token,reply))return;
+        await refresh();
+        if(selected)await stage?.refreshStorage();
       };
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
       const saveOp = (op) => async () => {
+        const target=slot();
         if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
-        await exclusive(async () => {
-        const reply = await storageRequest('menu', { payload: 'act', save: op, saveSlot: slot() });
-        if (reply === null) return;
-        if(!storageReceipt(enumCode('save',op),reply))return;
-        await refresh();
-        });
+        const selected=op==='save'?storageSelection(target):undefined;
+        await exclusive(()=>completeStorage('menu',{payload:'act',save:op,saveSlot:target},enumCode('save',op),selected));
       };
       const doExport = () => exclusive(async () => {
-        const raw = await send('export', { slot: slot() });
+        const target=slot();
+        const raw = await send('export', { slot:target });
         if (raw === null) return;
         if (raw.wireBody === WIRE_BODY_BYTES) {
-          files.download([block.exportName.prefix, slot()+1, block.exportName.suffix].join(''), raw.bytes);
-          record(block.buttons.export, { result: null, save: { slot: slot() } });
+          files.download([block.exportName.prefix,target+1,block.exportName.suffix].join(''),raw.bytes);
+          record(block.buttons.export,{result:null,save:{slot:target}});
         } else storageReceipt(block.buttons.export, json(raw));
       });
       const doImport = async () => {
         // 挑文件不占着请求锁（对话框开着多久都行），挑好了才发。
         const target=slot();
+        const selected=storageSelection(target);
         let bytes;
         try { bytes = await files.pick(); }
         catch {
@@ -829,13 +847,8 @@ export async function mount(caps) {
           return;
         }
         if (bytes === null) return;
-        await exclusive(async () => {
-          const result = await storageRequest('import', { slot:target, bytes });
-          if (result === null) return;
-          // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
-          if(!storageReceipt(block.buttons.import,result))return;
-          await refresh();
-        });
+        // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
+        await exclusive(()=>completeStorage('import',{slot:target,bytes},block.buttons.import,selected));
       };
       const b = block.buttons;
       showRecovery = (code) => {
@@ -925,13 +938,11 @@ export async function mount(caps) {
 
   function mountDesktop() {
       stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,show:()=>exclusive(refresh),
-        saveInfo:()=>exclusive(async()=>{
-          const raw=await send('menu',{payload:'ui',command:'view',panel:'save',bindings:true});
-          if(!raw)return null;
+        saveInfo:async()=>{
+          const raw=await net.post(layout.routes.menu,{payload:'ui',command:'view',panel:'save',bindings:true});
           const summary=json(raw);
-          if(summary.result!==RESULT_OK){record(layout.title,summary);return null;}
-          return summary.saveInfo;
-        }),
+          return summary.result===RESULT_OK?summary.saveInfo:null;
+        },
         preview: async cell=>exclusive(async()=>{
           const raw=await send('menu',{payload:'ui',command:'view',previewCell:cell});
           if(!raw)return null;

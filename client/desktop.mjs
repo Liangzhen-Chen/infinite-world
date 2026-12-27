@@ -186,7 +186,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   register('map',map);
   register('time',time);
   register('save',storage);
-  let saveRead;
+  let savePanel;
   function storage(){
     const block=panel('save');
     if(!block)return;
@@ -202,11 +202,15 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(select)select.parentElement.hidden=true;
     for(const b of block.querySelectorAll('[data-storage]'))b.hidden=!view.self&&b.dataset.storage==='save';
     layers.open(block,'save',null,()=>{
+      savePanel=undefined;
       block.classList.remove('reading');
       if(!view.self)viewport.queueMicrotask(()=>{if(!view.self&&!layers.current())cards.refresh();});
     });
     block.classList.add('reading');
+    const opened={selection:{},read:undefined,refresh:undefined};
+    savePanel=opened;
     const pick=i=>{
+      if(select.value!==String(i))opened.selection={};
       select.value=String(i);
       block.querySelector('h2').textContent=words.save+' '+(i+1);
       Array.from(slots.children).forEach((b,n)=>b.setAttribute('aria-pressed',String(n===i)));
@@ -224,24 +228,24 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     for(const action of actions)action.disabled=true;
     const load=actions.find(b=>b.dataset.storage==='load');
     if(load)load.setAttribute('aria-haspopup',view.self?'dialog':'false');
-    saveRead=(view.saveInfo?Promise.resolve(view.saveInfo):saveInfo()).catch(()=>{
-      say(words.failed,'error');
-      return null;
-    });
-    saveRead.then(rows=>{
-      if(slots.firstElementChild!==items[0])return;
-      if(load&&rows?.some(r=>r.current))load.setAttribute('aria-haspopup','false');
-      for(const [i,r] of (rows??[]).entries()){
-        if(!items[i])continue;
-        const reason=r.reason??r.code;
-        items[i].textContent+=' · '+(reason?(reason==='E-SAVE-EMPTY'?words.noSave:name(reason,words.unreadable)):
-          formatGameTime(r)+(r.previous?' · '+words.old:''));
-        items[i].title=items[i].textContent;
+    opened.refresh=async()=>{
+      const read=saveInfo().catch(()=>null);
+      opened.read=read;
+      const rows=await read;
+      if(savePanel!==opened||opened.read!==read)return;
+      if(!rows)say(words.failed,'error');
+      if(load)load.setAttribute('aria-haspopup',view.self&&!rows?.some(r=>r.current)?'dialog':'false');
+      for(const [i,item] of items.entries()){
+        const r=rows?.[i];
+        const reason=r?.reason??r?.code;
+        const progress=!r?words.unreadable:reason?(reason==='E-SAVE-EMPTY'?words.noSave:name(reason,words.unreadable)):
+          formatGameTime(r)+(r.previous?' · '+words.old:'');
+        item.textContent=words.save+' '+(i+1)+' · '+progress;
+        item.title=item.textContent;
       }
-    }).finally(()=>{
-      if(slots.firstElementChild!==items[0])return;
       for(const b of [...actions,...items])b.disabled=false;
-    });
+    };
+    opened.refresh();
   }
   const departure=node('dialog','departure');
   stage.append(departure);
@@ -261,7 +265,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     });
   }
   async function confirmLoad(){
-    if(!view.self||(await saveRead)?.some(r=>r.current))return true;
+    if(!view.self||(await savePanel?.read)?.some(r=>r.current))return true;
     return new Promise(resolve=>{
       let accepted=false;
       const confirm=button(words.read,()=>{accepted=true;layers.close();},'use');
@@ -884,7 +888,6 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     return dir?{x:dir[0]*3,y:dir[1]*3}:null;
   }
   function viewOptions(){
-    if(layers.current()==='save')return {panel:'save'};
     if(level==='county')return {panel:level};
     const offset=view?.stall&&moving&&!destination&&heldOffset();
     return offset?{previewOffset:offset}:{};
@@ -1080,10 +1083,10 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     status();controls();draw();
     if(focus&&['source','ground','carried'].includes(focus.kind)&&focus.snapshot!==view.stateSeq)layers.close();
     if(focus)conversation(error);
-    if(layers.current()==='save'&&view.saveInfo)storage();
     if(layers.current()==='time'){layers.close();time();}
     receive(restored);
     error='';
   }
-  return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,loaded:()=>loaded,panel:viewOptions};
+  return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,
+    loaded:()=>loaded,panel:viewOptions,saveSelection:()=>savePanel?.selection,refreshStorage:()=>savePanel?.refresh?.()};
 }

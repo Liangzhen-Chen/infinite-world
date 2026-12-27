@@ -45,7 +45,7 @@ export function surfaces({viewport,root,node,button,dock,stop}){
   viewport.addEventListener('resize',()=>{position?.();place();});
   viewport.addEventListener('pointerdown',e=>{
     if(active&&!root.classList.contains('opening')&&!root.classList.contains('reshaping')&&!active.box.contains(e.target)&&!dock.contains(e.target)&&
-       !e.target.closest('.recovery,.trace-note,.toast,.meter,.compass,.where,.unload'))close();
+       !e.target.closest(':modal,.trace-note,.toast,.meter,.compass,.where'))close();
   },true);
   function pages(list,footer,size=0,first=0){
     const back=button(words.previous,()=>turn(-1)),next=button(words.next,()=>turn(1)),at=node('span','');

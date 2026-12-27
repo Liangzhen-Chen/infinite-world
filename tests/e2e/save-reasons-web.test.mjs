@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {readFileSync,writeFileSync,readlinkSync,renameSync,chmodSync,statSync,readdirSync} from 'node:fs';
+import {readFileSync,writeFileSync,readlinkSync,renameSync,chmodSync,mkdirSync,statSync,readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright-core';
 import {testTempRoot} from '../support/temp-root.mjs';
 import {saveControl} from '../../engine-rs/offline/point-click.mjs';
 import {readSlot} from '../../engine-rs/offline/save.mjs';
+import {formatGameTime} from '../../client/chronicle.mjs';
 
 test('旧版、规则不同、空档和备份导入在真实面板及恢复卡上的区别',async t=>{
   const root=testTempRoot('save-reasons-');
@@ -27,19 +28,21 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   const view=()=>send({payload:'ui',command:'view'});
   const before=await view();
   const dir=i=>join(root,'county','slot-'+i);
-  for(const slot of [0,1,2]){
+  const mismatch=new Map([[0,['engineVersion','0.0.1']],[1,['engineRulesDigest','0'.repeat(64)]],
+    [4,['dataPacksDigest','0'.repeat(64)]]]);
+  for(const slot of [0,1,2,4,5,6]){
     assert.equal((await send({payload:'act',save:'save',saveSlot:slot})).result,'ok');
     const file=join(dir(slot),'manifest.json');
     const text=readFileSync(file,'utf8');
-    if(slot!==2){
-      const field=slot===0?'engineVersion':'engineRulesDigest';
-      const value=slot===0?'0.0.1':'0'.repeat(64);
+    if(mismatch.has(slot)){
+      const [field,value]=mismatch.get(slot);
       const changed=text.replace('"'+field+'":'+JSON.stringify(JSON.parse(text)[field]),
         '"'+field+'":'+JSON.stringify(value));
       assert.notEqual(changed,text);
       writeFileSync(file,changed);
     }
   }
+  renameSync(join(dir(5),'manifest.json'),join(root,'detached-fragments.json'));
   const old=readSlot(dir(0)),good=readSlot(dir(2));
   const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
   t.after(()=>browser.close());
@@ -87,7 +90,40 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   }
   assert.deepEqual(readSlot(dir(0)),old);
   assert.deepEqual(readSlot(dir(2)),good);
+  const panel=page.locator('#uitok_blk_save');
+  const slotRow=i=>panel.locator('[data-save-slot="'+i+'"]');
   const prompt=page.locator('dialog.overwrite:visible');
+  const onDisk=i=>readdirSync(dir(i),{recursive:true}).sort().map(n=>join(dir(i),n))
+    .filter(p=>statSync(p).isFile()).map(p=>[p,readFileSync(p)]);
+  const assertProgress=async i=>{
+    await slotRow(i).filter({hasText:'存档 '+(i+1)+' · '+formatGameTime(before.now)}).waitFor();
+    assert.equal(await slotRow(i).textContent(),'存档 '+(i+1)+' · '+formatGameTime(before.now));
+    assert.equal(await slotRow(i).getAttribute('aria-pressed'),'true');
+  };
+  // 延后交付真实宿主回包，让玩家可以先关面板或换格。
+  const deferMenu=async match=>{
+    let capture,resume,deliver;
+    const captured=new Promise(resolve=>{capture=resolve;});
+    const release=new Promise(resolve=>{resume=resolve;});
+    const delivered=new Promise(resolve=>{deliver=resolve;});
+    let taken=false;
+    /** @param {import('playwright-core').Route} route */
+    const delay=async route=>{
+      if(taken||!match(route.request().postDataJSON()))return route.fallback();
+      taken=true;
+      const response=await route.fetch();
+      capture(await response.json());
+      await release;
+      await route.fulfill({response});
+      deliver(undefined);
+    };
+    await page.route(menu,delay);
+    return {response:captured,release:async()=>{
+      resume(undefined);
+      await page.unroute(menu,delay);
+      if(taken)await delivered;
+    }};
+  };
   const open=async (op,i)=>{
     const button=await saveControl(page,op,i);
     const chooser=op==='import'&&page.waitForEvent('filechooser');
@@ -95,6 +131,7 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     if(chooser)await (await chooser).setFiles({name:'valid.ind',mimeType:'application/octet-stream',buffer:good});
     await prompt.waitFor();
     assert.equal(await prompt.locator('strong').innerText(),'存档 '+(i+1));
+    assert.ok(await prompt.getByRole('button',{name:'换一格'}).evaluate(b=>b===document.activeElement));
   };
   const replace=async (route,i)=>{
     const done=page.waitForResponse(r=>r.url().endsWith('/'+route)&&r.request().postDataJSON().replaceDigest?.length===64);
@@ -104,8 +141,21 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     assert.equal(written.save.slot,i);
     await page.waitForFunction(()=>document.body.dataset.state==='');
     await page.locator('.toast:visible').filter({hasText:'存档 '+(i+1)}).waitFor();
+    await assertProgress(i);
     assert.deepEqual(readSlot(dir(2)),good);
   };
+  const visited=await saveControl(page,'save',0);
+  const captured=await deferMenu(body=>body.save==='save'&&body.saveSlot===0);
+  try{
+    await visited.click();
+    assert.equal((await captured.response).facts.reason,'why_save_old');
+    await panel.locator('button.close').click();
+    await saveControl(page,'save',1);
+  }finally{await captured.release();}
+  await page.waitForFunction(()=>document.body.dataset.state==='');
+  assert.equal(await prompt.count(),0);
+  assert.deepEqual(readSlot(dir(0)),old);
+
   await open('save',0);
   assert.match(await prompt.innerText(),/这里存着旧版本的进度，这一版读不了。存进去，旧的就没了。/);
   await page.keyboard.press('Escape');
@@ -114,6 +164,8 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   await open('save',0);
   await prompt.getByRole('button',{name:'换一格'}).click();
   await prompt.waitFor({state:'hidden'});
+  assert.equal(await slotRow(0).getAttribute('aria-pressed'),'true');
+  assert.ok(await panel.isVisible());
   assert.deepEqual(readSlot(dir(0)),old);
   await open('save',0);
   await replace('menu',0);
@@ -125,13 +177,12 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   const valid=readFileSync(file);
   writeFileSync(file,readFileSync(join(dir(0),'manifest.json')));
   await open('save',1);
-  assert.match(await prompt.innerText(),/存档编号与所在位置不符/);
+  assert.match(await prompt.innerText(),/这格里放的是别格的存档，读不了。/);
   await replace('menu',1);
   assert.equal(JSON.parse(readFileSync(file,'utf8')).slot,1);
   const backup=join(dir(1),'manifest.prev.json');
   writeFileSync(backup,valid);
-  const files=()=>readdirSync(dir(1),{recursive:true}).sort().map(n=>join(dir(1),n))
-    .filter(p=>statSync(p).isFile()).map(p=>[p,readFileSync(p)]);
+  const files=()=>onDisk(1);
   const preserved=()=>assert.deepEqual(readFileSync(backup),valid);
   for(const missing of [false,true]){
     const pending=await saveControl(page,'save',1);
@@ -156,7 +207,11 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
       try{
         const failed=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().replaceDigest);
         await prompt.getByRole('button',{name:'覆盖'}).click();
-        assert.equal((await (await failed).json()).result,'rejected');
+        const denial=await (await failed).json();
+        assert.equal(denial.result,'rejected');
+        assert.equal(denial.facts.reason,'why_save_access');
+        await page.locator('.toast:visible [data-result="rejected"]').filter({hasText:/权限/}).waitFor();
+        assert.ok(await panel.isVisible());
       }finally{chmodSync(dir(1),mode);}
       assert.deepEqual(files(),initial);
       const read=await saveControl(page,'load',1);
@@ -171,6 +226,69 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     assert.deepEqual(readFileSync(file),valid);
     preserved();
   }
+  const other=onDisk(6);
+  await open('save',4);
+  assert.match(await prompt.innerText(),/世界数据版本不同.*存进去，旧的就没了。/);
+  const world=onDisk(4);
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'hidden'});
+  assert.deepEqual(onDisk(4),world);
+  await open('save',4);
+  await replace('menu',4);
+  const fragments=onDisk(5);
+  assert.ok(fragments.length>0);
+  await open('import',5);
+  assert.match(await prompt.innerText(),/这格的存档不完整，读不了。存进去，剩下的部分也会被换掉。/);
+  assert.doesNotMatch(await prompt.innerText(),/还没有存档|已有进度/);
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'hidden'});
+  assert.deepEqual(onDisk(5),fragments);
+  await open('import',5);
+  await replace('save_import',5);
+  assert.deepEqual(onDisk(6),other);
+
+  await panel.locator('button.close').click();
+  const summary=await deferMenu(body=>body.panel==='save');
+  try{
+    await page.locator('[data-module="save"]').click();
+    assert.equal((await summary.response).saveInfo[3].reason,'E-SAVE-EMPTY');
+    await panel.locator('button.close').click();
+    const empty=await saveControl(page,'save',3);
+    assert.match(await slotRow(3).textContent(),/空/);
+    const fresh=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().saveSlot===3);
+    await empty.click();
+    const saved=await (await fresh).json();
+    assert.equal(saved.result,'ok');
+    assert.equal(saved.save.slot,3);
+    await assertProgress(3);
+  }finally{await summary.release();}
+  await assertProgress(3);
+  assert.equal(await prompt.count(),0);
+  assert.deepEqual(onDisk(6),other);
+
+  const blocked=join(dir(6),'manifest.json');
+  const detached=join(root,'detached-access.json');
+  renameSync(blocked,detached);
+  mkdirSync(blocked);
+  const blockedFiles=onDisk(6);
+  const denied=await saveControl(page,'save',6);
+  const refusal=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().saveSlot===6);
+  await denied.click();
+  const rejected=await (await refusal).json();
+  assert.equal(rejected.result,'rejected');
+  assert.equal(rejected.facts.reason,'why_save_access');
+  assert.equal(rejected.replaceDigest,undefined);
+  await page.locator('.toast:visible [data-result="rejected"]').filter({hasText:/权限/}).waitFor();
+  assert.equal(await prompt.count(),0);
+  assert.deepEqual(onDisk(6),blockedFiles);
+  renameSync(blocked,join(root,'blocked-access'));
+  renameSync(detached,blocked);
+  assert.deepEqual(onDisk(6),other);
+
+  const exportButton=await saveControl(page,'export',3);
+  const download=page.waitForEvent('download');
+  await exportButton.click();
+  assert.equal((await download).suggestedFilename(),'if-save-slot-4.ind');
   if(process.platform==='linux'){
     const pid=Number(readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim());
     assert.equal(readlinkSync('/proc/'+pid+'/exe'),path('engine-rs/target/release/county'));
