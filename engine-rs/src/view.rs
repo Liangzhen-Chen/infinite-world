@@ -313,20 +313,14 @@ impl Game {
                 out["offers"]=json!(v.offers.iter().map(|o|{
                     let mut row=o.shown(v.minute);
                     // 只有本人看得到本人当前交付动作的拒因。
-                    let own=if o.mine&&o.reason.is_some_and(|why|why!="why_original_offer_gone"){
-                        self.offers().get(o.id).map(|order|("makerCannot",order,o.qty))
-                    }else if !o.mine&&o.cannot().is_some(){
-                        self.own_original(id,o.thread).map(|order|("cannot",order,o.want_qty))
-                    }else{None};
-                    if let Some((field,order,n))=own{
-                        if row[field].is_object(){
-                            if let Err(why)=self.handover(c,id,&order.from,n){
+                    let field=if o.mine{"makerCannot"}else{"cannot"};
+                    if row[field].is_object(){
+                        if let Some((key,lot,n))=self.own_quoted_lot(c,id,&self.offers()[o.id]){
+                            if let Err(why)=self.give_lot(c,id,key,lot,n){
                                 let facts=&mut row[field]["facts"];
                                 facts["ownerReason"]=json!(why);
-                                if let Some(lot)=self.ledger().lot(id,&order.from){
-                                    if let Some(worn)=c.wearable(lot){
-                                        if lot.holding.as_deref()==Some(worn){facts["worn"]=json!(true);}
-                                    }
+                                if let Some(worn)=c.wearable(lot){
+                                    if lot.holding.as_deref()==Some(worn){facts["worn"]=json!(true);}
                                 }
                             }
                         }

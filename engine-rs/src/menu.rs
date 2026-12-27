@@ -157,7 +157,7 @@ impl Game {
                                 "obligation.fulfill"=>hand&&deliveries.values().any(|lots|lots.contains(k.as_str())),
                                 "obligation.post"|"offer.post"=>hand&&self.handover(c,id,k,1).is_ok(),
                                 "offer.counter"=>hand&&self.handover(c,id,k,1).is_ok()&&v.offers.iter().any(|o|
-                                    !o.mine&&o.answerable&&o.want==l.resource&&self.counter_lot(id,o.thread,k)),
+                                    !o.mine&&o.answerable&&o.want==l.resource&&self.counter_lot(c,id,&self.offers()[o.id],k)),
                                 _=>false,
                             };
                             if ok {
@@ -243,7 +243,7 @@ impl Game {
                         "offer.renew"=>o.mine&&o.thread.is_none(),
                         "offer.accept"=>!o.mine&&!o.busy&&o.cannot().is_none(),
                         "offer.counter"=>!o.mine&&o.answerable&&v.lots.iter().any(|(k,l)|l.owner==id&&l.resource==o.want&&
-                            self.counter_lot(id,o.thread,k)&&self.handover(c,id,k,1).is_ok()),
+                            self.counter_lot(c,id,&self.offers()[o.id],k)&&self.handover(c,id,k,1).is_ok()),
                         _=>false
                     }).map(|o|o.id.to_owned()).collect(),
                     _=>vec![],
@@ -277,7 +277,7 @@ impl Game {
                     let allow=r["slots"]["offer"].as_array().unwrap().iter().map(|which|{
                         let o=&self.offers()[which.as_str().unwrap()];
                         menu.keys[action].iter().enumerate().filter_map(|(i,(_,k))|
-                            (r["slots"]["goods"][i]==o.want&&self.counter_lot(id,o.thread.as_deref(),k)).then_some(i)
+                            self.counter_lot(c,id,o,k).then_some(i)
                         ).collect::<Vec<_>>()
                     }).collect::<Vec<_>>();
                     r["cascade"]["goods"]=json!({"by":"offer","allow":allow});

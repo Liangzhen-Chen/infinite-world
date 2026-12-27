@@ -111,6 +111,22 @@ fn bulk(c:&County,g:&mut Game,p:&Pair){
     let reply=say(c,g,&p.seller,&p.keys[1],&root,&root);
     hear(c,g,&reply);
     deliver_piece(c,g,p,&reply,1);
+
+    let source=c.sources.values().flatten().find(|r|!r.vessel&&c.items[&r.product].trade
+        &&!c.items[&r.product].medium&&!c.products.needs_vessel(&r.product)
+        &&g.ledger().reserves()[&r.unit][&r.stock]>=3).unwrap();
+    let good=&source.product;
+    g.post(c,&[Leg{from:Source::Field(source.unit.clone(),source.stock.clone()),resource:good.clone(),
+        qty:3,to:Some((p.seller.clone(),None))}]).unwrap();
+    let key=post(c,g,&p.seller,good,3,&p.money,2);
+    assert!(g.ledger().lot(&p.seller,&g.offers()[&key].from).unwrap().loose);
+    let balances=|g:&Game|[&p.seller,&p.buyer].map(|id|[balance(g,id,good),balance(g,id,&p.money)]);
+    let before=balances(g);
+    settle(c,g,&p.buyer,&key);
+    let [[a,b],[x,y]]=before;
+    assert_eq!(balances(g),[[a-3,b+2],[x+3,y-2]]);
+    println!("BULK {}",json!({"at":g.minute,"offer":key,"owners":[p.seller,p.buyer],"goods":[good,p.money],
+        "qty":3,"price":2,"before":before,"after":balances(g)}));
 }
 
 #[test]
@@ -168,13 +184,27 @@ fn invalid_backing_cannot_be_answered_or_requoted(){
                 assert_eq!(g.offers().contains_key(&root),!missing);
                 assert!(g.offers().contains_key(&reply));
                 assert!(g.ledger().lot(&p.seller,&p.keys[1-index]).unwrap().place.is_none());
+                if missing{
+                    let mut named=copy_game(&c,&g);
+                    deliver_piece(&c,&mut named,&p,&reply,index);
+                    no_write(&c,&mut named,id,&reply,lot,DENIED);
+                    no_write(&c,&mut named,&p.buyer,&root,&p.purse,DENIED);
+                    if depth==2{
+                        // 缺字段，但本人只交散钱。对方在当前私单已经写明交什么。
+                        let mut old=legacy(&c,&g,&reply,|_|{});
+                        deliver_piece(&c,&mut old,&p,&reply,index);
+                        continue;
+                    }
+                    g=legacy(&c,&g,&reply,|_|{});
+                }
                 let why=if missing{"why_original_offer_gone"}else if depth==1{"why_not_enough"}
                     else if cause=="ground"{"why_maker_put_down"}else{"why_maker_not_enough"};
                 let mut g=copy_game(&c,&g);
                 let ui=g.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view","bindings":true}),Some(id));
                 let o=ui["offers"].as_array().unwrap().iter().find(|o|o["id"]==reply).unwrap();
-                let refusal=if !missing&&depth==1{"cannot"}else{"makerCannot"};
+                let refusal=if depth==1{"cannot"}else{"makerCannot"};
                 assert_eq!(o[refusal]["facts"]["reason"],why);
+                if depth==1{assert!(o["makerCannot"].is_null());}
                 if cause=="ground"&&depth==1{assert_eq!(o[refusal]["facts"]["ownerReason"],"why_already_put_down");}
                 for op in ["offer.accept","offer.counter"]{
                     assert!(!ui["menu"].as_array().unwrap().iter().any(|row|row["op"]==op&&
@@ -200,3 +230,21 @@ fn invalid_backing_cannot_be_answered_or_requoted(){
         }
     }
 }
+
+fn read_save(c:&County,save:&Value)->Game{
+    let mut g:Game=serde_json::from_slice(&serde_json::to_vec(save).unwrap()).unwrap();
+    g.restore_indexes(c).unwrap();
+    g.verify_invariants(c).unwrap();
+    g
+}
+fn legacy(c:&County,g:&Game,key:&str,change:impl FnOnce(&mut Value))->Game{
+    let mut save=serde_json::to_value(g).unwrap();
+    let offers=&mut save["offers"];
+    assert!(offers[key].as_object_mut().unwrap().remove("want_from").is_some());
+    change(offers);
+    let old=read_save(c,&save);
+    assert!(matches!(old.offers()[key].want_from,WantBound::Legacy));
+    old
+}
+
+mod rounds;

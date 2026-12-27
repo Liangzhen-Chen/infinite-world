@@ -1,60 +1,97 @@
-//! 私下议价只对原来挂出的那一件生效。
+//! 一张还价单保存双方的承诺。批号只用于快查，成件随实例走。
 use super::*;
+use crate::ledger::Lot;
 
-impl Game {
-    // 没有议价链的公开单仍走原交割。私单失去原单后不能当成新的公开单。
-    fn backing(&self,thread:Option<&str>)->Result<Option<&Offer>,Refusal>{
-        thread.map(|key|self.offers().get(key).filter(|o|o.thread.is_none()&&o.expires>self.minute)
-            .ok_or("why_original_offer_gone")).transpose()
-    }
+#[derive(Clone,Default,Serialize,serde::Deserialize)]
+pub(super) enum WantBound{
+    #[default]
+    Legacy,
+    Any,
+    Piece{instance:String},
+}
 
-    pub(crate) fn own_original(&self,id:&str,thread:Option<&str>)->Option<&Offer>{
-        self.backing(thread).ok().flatten().filter(|o|o.maker==id&&o.instance.is_some())
-    }
-
-    // 挂出时记下的是成交条款。散货仍按货种和数量支付，不跟踪移动后的批号。
-    pub(crate) fn counter_lot(&self,id:&str,thread:Option<&str>,key:&str)->bool{
-        self.backing(thread).is_ok_and(|root|root.is_none_or(|o|o.maker!=id||o.instance.is_none()||o.from==key))
-    }
-
-    fn original_piece<'a>(&'a self,o:&'a Offer,maker:bool)->Result<Option<PaymentPiece<'a>>,Refusal>{
-        let Some(instance)=&o.instance else{return Ok(None)};
-        let lot=self.ledger().lot(&o.maker,&o.from)
-            .filter(|l|l.resource==o.give&&l.instance.as_ref()==Some(instance))
-            .ok_or(if maker{"why_maker_not_enough"}else{"why_not_enough"})?;
-        Ok(Some(PaymentPiece{key:&o.from,lot,qty:o.qty}))
-    }
-
-    pub(super) fn counter_piece(&self,c:&County,offer:&Offer)->Result<(),Refusal>{
-        if offer.thread.is_none(){
-            if let Some(piece)=self.original_piece(offer,true)?{self.check_piece(c,&offer.maker,&piece,true)?;}
+impl WantBound{
+    pub(super) fn from_give(old:&Offer)->Self{
+        match &old.instance{
+            Some(instance)=>Self::Piece{instance:instance.clone()},
+            None=>Self::Any,
         }
-        Ok(())
     }
 
-    // 对方出价买原件时，原件是收话人的付款腿。反向再还价时，它是报价人的交货腿。
-    pub(super) fn check_reply(&self,c:&County,id:&str,offer:&Offer)->Result<(),Refusal>{
-        let Some(root)=self.backing(offer.thread.as_deref())? else{return Ok(())};
-        if offer.maker==id{return Ok(());}
-        if root.maker==id{
-            self.bound_payment(c,id,offer.thread.as_deref(),offer.want_qty)?;
-        }else{
-            if root.maker!=offer.maker{return Err(DENIED);}
-            if let Some(piece)=self.original_piece(root,true)?{
-                if offer.from!=piece.key{return Err(DENIED);}
-                self.check_piece(c,&root.maker,&piece,true)?;
+    pub(super) fn valid(&self,qty:i64)->bool{
+        !matches!(self,Self::Piece{instance} if instance.is_empty()||qty!=1)
+    }
+}
+
+impl Game{
+    // 在整县用整户查找。分片工作时同户可能有货在别处，只能看随身和脚下。
+    fn live_piece<'a>(&'a self,id:&str,good:&str,instance:&str,hint:Option<&'a str>)->Option<PaymentPiece<'a>>{
+        let matches=|l:&Lot|l.owner==id&&l.resource==good&&l.instance.as_deref()==Some(instance);
+        if let Some(key)=hint{
+            if let Some(lot)=self.ledger().lot(id,key).filter(|l|matches(l)){
+                return Some(PaymentPiece{key,lot,qty:1});
             }
         }
+        let shards=&self.book().shards;
+        let (key,lot)=if shards.is_part()||shards.is_confined(){
+            let people=self.actors();
+            let who=people.id(id);
+            let site=people.nearby(who)?.site();
+            self.ledger().within(people.name(who),site).find(|(_,l)|matches(l))
+        }else{
+            self.ledger().held(id).find(|(_,l)|matches(l))
+        }?;
+        Some(PaymentPiece{key,lot,qty:1})
+    }
+
+    pub(super) fn maker_piece<'a>(&'a self,o:&'a Offer)->Result<PaymentPiece<'a>,Refusal>{
+        if let Some(instance)=&o.instance{
+            return self.live_piece(&o.maker,&o.give,instance,Some(&o.from)).ok_or("why_maker_not_enough");
+        }
+        let lot=self.ledger().lot(&o.maker,&o.from).filter(|l|l.resource==o.give).ok_or("why_maker_not_enough")?;
+        Ok(PaymentPiece{key:&o.from,lot,qty:o.qty})
+    }
+
+    // 旧私单只有在原挂单人正是当前付款人时，才能从原单取回付款实例。
+    fn wanted_piece<'a>(&'a self,c:&County,id:&str,o:&Offer)->Result<Option<PaymentPiece<'a>>,Refusal>{
+        let Some(thread)=&o.thread else{return Ok(None)};
+        let (instance,hint)=match &o.want_from{
+            WantBound::Any=>return Ok(None),
+            WantBound::Piece{instance}=>(instance.as_str(),None),
+            WantBound::Legacy=>{
+                if !c.items[&o.want].instanced{return Ok(None);}
+                let root=self.offers().get(thread).filter(|r|r.thread.is_none()&&r.expires>self.minute
+                    &&r.maker==id&&r.give==o.want&&r.qty==o.want_qty)
+                    .ok_or("why_original_offer_gone")?;
+                (root.instance.as_deref().ok_or("why_original_offer_gone")?,Some(root.from.as_str()))
+            }
+        };
+        self.live_piece(id,&o.want,instance,hint).map(Some).ok_or("why_not_enough")
+    }
+
+    pub(crate) fn counter_lot(&self,c:&County,id:&str,o:&Offer,key:&str)->bool{
+        let Some(lot)=self.ledger().lot(id,key).filter(|l|l.resource==o.want) else{return false};
+        self.wanted_piece(c,id,o).is_ok_and(|bound|bound.is_none_or(|p|lot.instance==p.lot.instance))
+    }
+
+    pub(super) fn counter_piece(&self,c:&County,o:&Offer)->Result<(),Refusal>{
+        if o.instance.is_some(){
+            self.check_piece(c,&o.maker,&self.maker_piece(o)?,true)?;
+        }
         Ok(())
     }
 
-    pub(super) fn bound_payment<'a>(&'a self,c:&County,id:&str,thread:Option<&str>,n:i64)
-        ->Result<Option<Payment<'a>>,Refusal>{
-        let Some(root)=self.backing(thread)?.filter(|o|o.maker==id) else{return Ok(None)};
-        let Some(mut p)=self.original_piece(root,false)? else{return Ok(None)};
+    pub(super) fn bound_payment<'a>(&'a self,c:&County,id:&str,o:&Offer)->Result<Option<Payment<'a>>,Refusal>{
+        let Some(p)=self.wanted_piece(c,id,o)? else{return Ok(None)};
         if !payment_eligible(id,p.lot){return Err("why_not_enough");}
-        p.qty=n;
-        self.give_lot(c,id,p.key,p.lot,n)?;
+        self.check_piece(c,id,&p,false)?;
         Ok(Some(Payment::One(p)))
+    }
+
+    pub(crate) fn own_quoted_lot<'a>(&'a self,c:&County,id:&str,o:&'a Offer)->Option<(&'a str,&'a Lot,i64)>{
+        let p=if o.maker==id{self.maker_piece(o).ok()?}
+            else if o.party.as_deref()==Some(id){self.wanted_piece(c,id,o).ok()??}
+            else{return None};
+        Some((p.key,p.lot,p.qty))
     }
 }
