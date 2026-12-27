@@ -1,6 +1,7 @@
 use crate::{body::{Body,Table,UNIT,ratio},data::{County,Parameters},game::{Game,Actor},index::{Site,Person,Good,Tap,Whom}};
 use serde::Serialize;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 impl crate::view::SubjectiveView<'_>{
     // 求购、留用、碎裂记缺和补足销账都按同一个知情范围清点。
@@ -95,24 +96,26 @@ pub(crate) fn merge(rows:&mut Vec<(Good,i128)>){
 pub struct Trace{pub minute:i64,pub repeats:u32}
 impl Trace{
     pub fn fresh(&self,p:&Parameters,now:i64)->bool{
-        let age=now-self.minute;
+        let Some(age)=now.checked_sub(self.minute).filter(|age|*age>=0) else{return false};
         let mut span=p.stability;
         for _ in 0..self.repeats{
             if span>=age{return true;}
-            span=ratio(span,p.reinforce,UNIT);
+            let next=i128::from(span)*i128::from(p.reinforce)/i128::from(UNIT);
+            if next==i128::from(span){return false;}
+            let Ok(next)=i64::try_from(next) else{return true};
+            span=next;
         }
         age<=span
     }
     pub fn revisit(&mut self,p:&Parameters,now:i64){
-        if now-self.minute<=p.reinforce_gap(){return;}
-        self.repeats=if self.fresh(p,now){self.repeats+1}else{0};
+        if now<=self.minute{return;}
+        self.repeats=if self.fresh(p,now){self.repeats.saturating_add(1)}else{0};
         self.minute=now;
     }
-}
-
-impl Parameters{
-    // 两次重温至少隔多久才算又记牢一回。眼下只排除同一分钟，S2 有了数据键再从这里读。
-    fn reinforce_gap(&self)->i64{0}
+    fn relayed(self,p:&Parameters,now:i64)->Option<Self>{
+        let time=Self{minute:self.minute,repeats:0};
+        time.fresh(p,now).then_some(time)
+    }
 }
 
 #[derive(Clone,Serialize,serde::Deserialize)]
@@ -223,6 +226,54 @@ pub struct Order{
 #[derive(Clone,Serialize,serde::Deserialize)]
 pub struct Fact<K,V>{pub key:K,pub value:V,pub time:Trace}
 
+// 现有快照按键只留一个值。转述另附收到的来路，不重存时间、内容和私账。
+// 本人亲见时没有这条附注。不可辨的说者不写人物编号。
+#[derive(Clone,Copy,Serialize,serde::Deserialize,PartialEq,Eq,Debug)]
+struct Hop{speaker:Option<Person>,received:i64}
+type Routes<K>=BTreeMap<K,Box<[Hop]>>;
+#[derive(Clone,Default,Serialize,serde::Deserialize)]
+pub(crate) struct Origins{
+    stock:Routes<Tap>,
+    markets:Routes<Site>,
+}
+impl Origins{
+    fn empty(&self)->bool{self.stock.is_empty()&&self.markets.is_empty()}
+}
+
+impl<K:Copy+Ord,V:Clone+PartialEq> Fact<K,V>{
+    // 比较的是同一个快照。只有时刻、内容都相同才比较路径，不能从同一分钟
+    // 不同的数量倒推有人说谎。没有可核实的独立样本时，各跳同用对称先验，
+    // 因而较短路径的权重大。既有亲见和相同路径都不重记。
+    fn relay(&self,paths:&Routes<K>,known:&[Self],heard:&Routes<K>,hop:Hop,to:Person,p:&Parameters)
+        ->Option<(Self,Box<[Hop]>)>{
+        let time=self.time.relayed(p,hop.received)?;
+        let path=paths.get(&self.key).map_or(&[][..],|v|v.as_ref());
+        if path.iter().any(|h|h.speaker==Some(to)||h.received>hop.received){return None;}
+        if let Ok(k)=known.binary_search_by_key(&self.key,|f|f.key){
+            let old=&known[k];
+            if old.time.minute>time.minute{return None;}
+            if old.time.minute==time.minute&&
+                (old.value!=self.value||heard.get(&self.key).is_none_or(|r|r.len()<=path.len()+1)){return None;}
+        }
+        let chain=path.iter().copied().chain([hop]).collect();
+        Some((Self{key:self.key,value:self.value.clone(),time},chain))
+    }
+
+    fn receive((fact,path):(Self,Box<[Hop]>),book:&mut Vec<Self>,paths:&mut Routes<K>){
+        paths.insert(fact.key,path);
+        match book.binary_search_by_key(&fact.key,|r|r.key){
+            Ok(i)=>book[i]=fact,Err(i)=>book.insert(i,fact),
+        }
+    }
+
+    fn firsthand(book:&mut [Self],paths:&mut Routes<K>,key:K,now:i64){
+        if paths.remove(&key).is_some(){
+            let i=book.binary_search_by_key(&key,|f|f.key).expect("observed snapshot");
+            book[i].time=Trace{minute:now,repeats:0};
+        }
+    }
+}
+
 pub(crate) fn witness<'a,K:Copy+Ord,V:PartialEq>(book:&'a mut Vec<Fact<K,V>>,key:K,value:V,at:i64,p:&Parameters,arrived:bool)->(&'a mut Fact<K,V>,bool){
     let fresh=Trace{minute:at,repeats:0};
     let (index,changed)=match book.binary_search_by_key(&key,|row|row.key){
@@ -246,6 +297,8 @@ pub struct Tally{pub bids:Vec<(Good,i128)>,pub asks:Vec<(Good,i128)>}
 
 #[derive(Clone,Serialize,Default,serde::Deserialize)]
 pub struct Recall{
+    #[serde(default,skip_serializing_if="Origins::empty")]
+    pub(crate) origins:Origins,
     #[serde(default,skip_serializing_if="crate::game::Journal::empty")]
     pub(crate) serial:crate::game::Journal,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
@@ -314,6 +367,10 @@ impl Actor{
         self.recall.people.retain(|f|f.time.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
         self.recall.stock.retain(|e|e.time.fresh(p,now));
+        let Recall{stock,markets,origins,..}=&mut self.recall;
+        origins.stock.retain(|key,_|stock.binary_search_by_key(key,|r|r.key).is_ok());
+        origins.markets.retain(|key,_|markets.binary_search_by_key(key,|r|r.key)
+            .is_ok_and(|k|markets[k].time.fresh(p,now)));
         // 忘的是近况，不是家里有谁、每天吃多少。
         let Recall{kin,relatives,..}=&mut self.recall;
         kin.retain(|e|{
@@ -455,6 +512,12 @@ impl Game{
         let site=self.actors()[i].location();
         let now=self.minute;
         self.remember_stock(c,i,site,arrived);
+        if !self.actors()[i].recall.origins.stock.is_empty(){
+            let r=self.recall_at_mut(i);
+            for &key in &c.geo.nearby[site.0]{
+                Fact::firsthand(&mut r.stock,&mut r.origins.stock,key,now);
+            }
+        }
         let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
         if personal{self.observe_people(c,&id);}
         if !personal&&!self.has_local_offers(site)&&!self.actors()[i].recall.markets.iter().any(|m|
@@ -482,35 +545,27 @@ impl Game{
         if personal{r.observe_prices(c,prices,now,arrived);}
         if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}
         witness(&mut r.markets,site,tally,now,&c.parameters,arrived);
+        Fact::firsthand(&mut r.markets,&mut r.origins.markets,site,now);
     }
 
     fn tell(&mut self,c:&County,from:Person,to:Person){
         let now=self.minute;
         let a=&self.actors()[from].recall;
         let b=&self.actors()[to].recall;
-        let updates=|key:Tap,time:Trace|now-time.minute<=c.parameters.stability&&
-            b.stock.binary_search_by_key(&key,|f|f.key).map_or(true,|k|b.stock[k].time.minute<time.minute);
-        let stock:Vec<_>=a.stock.iter().filter(|f|updates(f.key,f.time)).map(|f|(f.key,f.value,f.time.minute)).collect();
-        let markets:Vec<_>=a.markets.iter().filter(|f|{
-            if now-f.time.minute>c.parameters.stability{return false;}
-            match b.markets.binary_search_by_key(&f.key,|r|r.key){
-                Ok(k)=>b.markets[k].time.minute<f.time.minute&&(f.value!=Tally::default()||b.markets[k].value!=Tally::default()),
-                Err(_)=>f.value!=Tally::default(),
-            }
-        }).cloned().collect();
+        let listener=&self.actors()[to];
+        let recognized=!listener.away()&&self.actors()[from].visible_at(listener.site());
+        let hop=Hop{speaker:recognized.then_some(from),received:now};
+        let stock:Vec<_>=a.stock.iter().filter_map(|f|
+            f.relay(&a.origins.stock,&b.stock,&b.origins.stock,hop,to,&c.parameters)).collect();
+        let markets:Vec<_>=a.markets.iter().filter_map(|f|{
+            if f.value==Tally::default()&&!b.markets.binary_search_by_key(&f.key,|r|r.key)
+                .is_ok_and(|k|b.markets[k].value!=Tally::default()){return None;}
+            f.relay(&a.origins.markets,&b.markets,&b.origins.markets,hop,to,&c.parameters)
+        }).collect();
+        if stock.is_empty()&&markets.is_empty(){return;}
         let b=self.recall_at_mut(to);
-        for (key,value,minute) in stock{
-            let fact=Fact{key,value,time:Trace{minute,repeats:0}};
-            match b.stock.binary_search_by_key(&key,|r|r.key){
-                Ok(i)=>b.stock[i]=fact,Err(i)=>b.stock.insert(i,fact),
-            }
-        }
-        for mut fact in markets{
-            fact.time.repeats=0;
-            match b.markets.binary_search_by_key(&fact.key,|r|r.key){
-                Ok(i)=>b.markets[i]=fact,Err(i)=>b.markets.insert(i,fact),
-            }
-        }
+        for row in stock{Fact::receive(row,&mut b.stock,&mut b.origins.stock);}
+        for row in markets{Fact::receive(row,&mut b.markets,&mut b.origins.markets);}
     }
 
     pub fn exchange_news(&mut self,c:&County,x:&str,y:&str){
@@ -526,12 +581,12 @@ impl Game{
         let listener=&self.actors()[to];
         let mut changes=Vec::new();
         for report in &sender.recall.kin{
-            if report.id==to||self.minute-report.seen.minute>c.parameters.stability||
-                listener.family.binary_search(&report.id).is_err(){continue;}
+            let Some(seen)=report.seen.relayed(&c.parameters,self.minute) else{continue};
+            if report.id==to||listener.family.binary_search(&report.id).is_err(){continue;}
             let slot=listener.recall.kin.binary_search_by_key(&report.id,|k|k.id);
             if slot.is_ok_and(|k|listener.recall.kin[k].seen.minute>=report.seen.minute){continue;}
             let mut next=report.clone();
-            next.seen.repeats=0;
+            next.seen=seen;
             next.direct=false;
             next.courses=listener.body.needs.iter().map(|n|sender.body.needs.iter().position(|v|v.id==n.id)
                 .map_or(Reported::default(),|i|report.courses[i])).collect();
@@ -555,3 +610,6 @@ impl Game{
         }
     }
 }
+
+#[cfg(test)]
+mod provenance;
