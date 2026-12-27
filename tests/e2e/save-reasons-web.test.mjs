@@ -30,10 +30,15 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   for(const slot of [0,1,2]){
     assert.equal((await send({payload:'act',save:'save',saveSlot:slot})).result,'ok');
     const file=join(dir(slot),'manifest.json');
-    const header=JSON.parse(readFileSync(file,'utf8'));
-    if(slot===0)header.engineVersion='0.0.1';
-    if(slot===1)header.engineRulesDigest='0'.repeat(64);
-    if(slot!==2)writeFileSync(file,JSON.stringify(header));
+    const text=readFileSync(file,'utf8');
+    if(slot!==2){
+      const field=slot===0?'engineVersion':'engineRulesDigest';
+      const value=slot===0?'0.0.1':'0'.repeat(64);
+      const changed=text.replace('"'+field+'":'+JSON.stringify(JSON.parse(text)[field]),
+        '"'+field+'":'+JSON.stringify(value));
+      assert.notEqual(changed,text);
+      writeFileSync(file,changed);
+    }
   }
   const old=readSlot(dir(0)),good=readSlot(dir(2));
   const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});

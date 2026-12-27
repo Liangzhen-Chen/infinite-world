@@ -246,8 +246,11 @@ impl Game {
         let witnessed=place.is_some()&&self.actors.nearby(self.actors.id(&r.issuer)).is_some_and(|a|!a.away()&&a.visible_at(&r.place));
         // 过期事实在 refund 成功过账之后写入。分成约定未托管报酬，不声称退款。
         let refund=if matches!(action,Change::ExpireAgreement){r.expired_refund()}else{None};
-        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed,refund},audience,
-            Some(json!({"reference":r.id})));
+        let mut terms=json!({"reference":r.id});
+        if matches!(action,Change::AcceptAgreement|Change::FulfillAgreement){
+            terms["transfer"]=json!(r.transfer_qty());
+        }
+        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed,refund},audience,Some(terms));
     }
 
     pub(crate) fn forget_terms(&mut self,key:&str){
@@ -309,11 +312,13 @@ impl Game {
             };
             if !valid||event.is_some()&&row.get("code").is_some(){return Err("invalid event".into());}
             if let Some(terms)=row.get("terms"){
-                let positive=|v:&Value|v.as_str().and_then(|s|s.parse::<i64>().ok()).is_some_and(|n|n>0);
+                let positive=|v:&Value|v.as_str().and_then(|s|s.parse::<i64>().ok()).is_some_and(|n|(1..=crate::wire::MAX_SAFE).contains(&n));
                 let valid=match &event{
                     Some(Event::Heard{..})=>terms["until"].as_i64().is_some_and(|m|m>minute&&m<=crate::wire::MAX_SAFE)
-                        &&(terms.get("priorGive").is_none()&&terms.get("priorWant").is_none()
-                            ||positive(&terms["priorGive"])&&positive(&terms["priorWant"])),
+                        &&terms.as_object().is_some_and(|t|t.len()==2||
+                            t.len()==4&&positive(&terms["priorGive"])&&positive(&terms["priorWant"])),
+                    Some(Event::Agreement{action:Change::AcceptAgreement|Change::FulfillAgreement,..})=>
+                        terms.as_object().is_some_and(|t|t.len()==2)&&terms["transfer"].as_i64().is_some_and(|n|n>0),
                     Some(Event::Agreement{..}|Event::Goods(Use::SoldOut|Use::UsedUp|Use::HandedOver|Use::ReplyUnavailable,..))=>
                         terms.as_object().is_some_and(|t|t.len()==1),
                     _=>false,
@@ -432,6 +437,9 @@ impl Game {
                     _=>None,
                 };
                 let mut event=detail.shown(other,e["place"].as_str(),id);
+                if let Event::Agreement{item,..}=&detail{
+                    if let Some(n)=e["terms"]["transfer"].as_i64(){event["itemQuantity"]=quantity(item,n.into());}
+                }
                 if other!=id&&source=="self"&&matches!(detail,Event::Agreement{..}){event.as_object_mut().unwrap().remove("location");}
                 if let Some(peer)=peer.filter(|p|*p!=id){
                     interactions.insert(peer.to_owned(),(at,event.clone()));

@@ -310,6 +310,14 @@ impl Game {
                 let held_mass=self.ledger().mass(c,id);
                 out["offers"]=json!(v.offers.iter().map(|o|{
                     let mut row=o.shown(v.minute);
+                    // 对方只知道挂单交不出来，托管用途由货主自己的交付准入说明。
+                    if o.mine&&o.reason.is_some(){
+                        if let Some(order)=self.offers().get(o.id){
+                            if let Err(why)=self.handover(c,id,&order.from,o.qty){
+                                row["makerCannot"]["facts"]["ownerReason"]=json!(why);
+                            }
+                        }
+                    }
                     if row["cannot"].is_null()&&row["makerCannot"].is_null(){
                         let extra=if o.mine{crate::trade::extra_mass(c,o.give,o.qty,o.want,o.want_qty)}
                             else{crate::trade::extra_mass(c,o.want,o.want_qty,o.give,o.qty)};

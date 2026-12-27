@@ -343,7 +343,7 @@ export function formatReceipt(labels, op, reply) {
  * @param {Dictionary} labels @param {any} reply @param {any} [view] @param {any} [targets]
  */
 export function formatRefusal(labels, reply, view, targets = {}) {
-  const reason = reply.facts?.reason ?? reply.code;
+  const reason = reply.facts?.ownerReason ?? reply.facts?.reason ?? reply.code;
   const text = displayLabel(labels, reason);
   const facts = reply.facts;
   const subject = personLabel(labels, facts?.busySubject, view, facts?.busyMine === true);

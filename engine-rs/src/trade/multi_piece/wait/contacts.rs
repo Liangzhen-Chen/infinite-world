@@ -129,6 +129,14 @@ fn reserved_piece_reopens_on_unlock_without_reposting(){
     let terms=g.mutate_obligation(&c,&seller,"obligation.post",&s).unwrap();
     let mut g=restore(&c,&g);
     refused(&c,&mut g,&buyer,&key,"why_maker_not_enough");
+    for who in [&seller,&buyer]{
+        let ui=g.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view"}),Some(who));
+        let offer=ui["offers"].as_array().unwrap().iter().find(|o|o["id"]==key).unwrap();
+        let facts=&offer["makerCannot"]["facts"];
+        assert_eq!(facts["reason"],"why_maker_not_enough");
+        if who==&seller{assert_eq!(facts["ownerReason"],"why_set_aside");}
+        else{assert!(facts.get("ownerReason").is_none());}
+    }
     let mut cancel=Selection::default();
     cancel.targets.insert("id".into(),terms["id"].as_str().unwrap().into());
     g.mutate_obligation(&c,&seller,"obligation.cancel",&cancel).unwrap();

@@ -877,7 +877,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   async function move(){
     if(moving)return;
     moving=true;
-    let checked=null;
+    let checked=null,confirmed=false;
     try{
       while(details()?.scene&&level==='street'&&(destination||held.size)){
         const pos=details().scene.pos, dir=Array.from(held.values()).at(-1);
@@ -894,12 +894,15 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           destination=null;held.clear();break;
         }
         const cell={x:goal.x,y:goal.y};
-        if(view.stall&&!goal.warned&&goal!==checked){
+        if(view.stall&&!confirmed&&!goal.warned&&goal!==checked){
           const before=view;
           const plan=await preview(cell);
           if(!plan||view!==before){stop();break;}
           if(destination&&destination!==goal)continue;
-          if(plan.leaving&&!await confirmDeparture(plan.count))break;
+          if(plan.leaving){
+            if(!await confirmDeparture(plan.count))break;
+            confirmed=true;
+          }
           checked=goal;
         }
         const {view:next,reply}=await walkStep(action,{cell,approach:true})??{};
@@ -983,12 +986,12 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       recovery.append(button(words.exportLog,alerts.exportLog,'export-log'));
     }
     if(error)stop();
-    loaded=reply.result==='ok'&&op===layout.enumKeys.save+'.load';
+    loaded=reply.result==='ok'&&(op===layout.enumKeys.save+'.load'||reply.facts?.switched===true);
     if(loaded)layers.close();
     if(!details())return;
     if(reply.save&&reply.result==='ok'){
       held.clear();destination=trail=focus=null;running=false;
-      if(op===layout.enumKeys.save+'.load'){
+      if(loaded){
         lastTown=lastSite=undefined;
         pages.replaceChildren();
         turn(0);
@@ -1011,7 +1014,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     // Interpolate only witnessed movement within the current scene.
     // Newly visible arrivals start at this building's own threshold.
     arrivals=null;
-    const restored=view?.self?.subject!==next.self?.subject||loaded;
+    const restored=view?.self?.subject!==next.self?.subject||loaded||next.stateSeq<view?.stateSeq;
     if(restored){
       lastSequence=0;
       trip=null;
