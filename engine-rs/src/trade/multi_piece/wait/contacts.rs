@@ -41,6 +41,8 @@ fn answer_at_hearing_only_once_and_only_to_the_speaker(){
     assert!(g.stopped);
     assert_eq!(g.minute,heard);
     let mut g=restore(&c,&g);
+    assert!(g.contacted(&seller));
+    assert!(!g.contacted_except(&seller,Some(&reply)));
     let rows=events(&c,&g,&seller,"negotiate");
     let row=rows.iter().find(|r|r["source"]=="heard").unwrap();
     assert_eq!(row["event"]["actor"],buyer);
@@ -166,6 +168,9 @@ fn private_reply_and_contract_updates_in_one_minute_keep_their_own_references(){
     g.mutate_obligation(&c,&worker,"obligation.fulfill",&delivery).unwrap();
     assert!(g.offers().contains_key(&key));
     let restored=restore(&c,&g);
+    // 等一份约的回信不能挡掉同刻还价，反过来同样成立。
+    assert!(restored.contacted_except(&issuer,Some(&contract)));
+    assert!(restored.contacted_except(&issuer,Some(&reply)));
     let mut ids=BTreeSet::new();
     for (kind,reference) in [("negotiate",&reply),("acceptAgreement",&contract),("fulfillAgreement",&contract)]{
         let rows=events(&c,&restored,&issuer,kind);

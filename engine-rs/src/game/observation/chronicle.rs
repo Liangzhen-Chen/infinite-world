@@ -157,7 +157,12 @@ impl Event {
 impl Game {
     // 在分片归还事件后，只用本刻本人有权知道的事实打断等候。
     pub(crate) fn contacted(&self,id:&str)->bool{
+        self.contacted_except(id,None)
+    }
+
+    pub(crate) fn contacted_except(&self,id:&str,awaited:Option<&str>)->bool{
         self.events.iter().rev().take_while(|e|e["minute"].as_i64().is_none_or(|m|m==self.minute))
+            .filter(|e|awaited.is_none_or(|key|e["terms"]["reference"]!=key))
             .any(|e|e["audience"][id].is_u64()&&Self::event_detail(e).ok().flatten()
                 .is_some_and(|fact|fact.contact(e["actor"].as_str().unwrap_or_default(),id)))
     }

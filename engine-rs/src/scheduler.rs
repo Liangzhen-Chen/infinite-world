@@ -308,6 +308,10 @@ impl Game{
     }
 
     pub(crate) fn advance_outcome(&mut self,c:&County,end:i64,watch:Option<&str>)->Outcome{
+        self.advance_awaiting(c,end,watch,None)
+    }
+
+    pub(crate) fn advance_awaiting(&mut self,c:&County,end:i64,watch:Option<&str>,awaited:Option<&str>)->Outcome{
         let start=self.minute;
         let waiting=watch.filter(|id|self.actors()[*id].activity().as_ref().is_some_and(|a|matches!(a.action,Action::Wait)));
         let mut settled=None;
@@ -374,7 +378,7 @@ impl Game{
                     self.seats.iter().find(|&peer|Some(peer.as_str())!=watch&&(self.contacted(peer)||self.talks(peer).any(|o|o.party.as_ref()==Some(peer)&&
                         o.hear>start&&o.hear<=at&&self.actors()[peer].site()==&o.place&&self.actors()[&o.maker].site()==&o.place))).cloned()
                 }else{None};
-                let peer_stop=peer.is_some()||waiting.is_some_and(|id|self.contacted(id));
+                let peer_stop=peer.is_some()||waiting.is_some_and(|id|self.contacted_except(id,awaited));
                 if peer.is_some(){self.watch_seat=peer;}
                 if settled.is_some(){self.stopped|=peer_stop;break;}
                 if let Some(id)=watch{

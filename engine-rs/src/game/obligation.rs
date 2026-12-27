@@ -828,7 +828,9 @@ impl Game{
         };
         // 第一跳送到约地，第二跳带回结案通知并解锁随身托管物。
         self.begin(c,id,Action::Wait,end)?;
-        let wait=self.advance_outcome(c,end,Some(id))?;
+        // 这份约的接约消息仍记入见闻。它是正在等待的回信的一部分，不能截断第二跳。
+        // 其他来意、身体报警和同局其他人的提醒照常打断。
+        let wait=self.advance_awaiting(c,end,Some(id),Some(key))?;
         if self.minute<end||self.actors[id].lost{return Ok(wait);}
         let row=self.obligations.history_by_id(key).filter(|r|r.status=="cancelled"&&!r.expired
             &&r.counterparty.is_none()&&r.closed_at_minute==Some(end-1)).ok_or(REFUSED)?;
