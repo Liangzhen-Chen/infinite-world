@@ -94,7 +94,7 @@ async function play(browser,tag,code,reason,batches,asked) {
     console.log('CRAFT-DISPLAY',tag,code,text.replace(/\s+/g,' '));
     if(tag==='partial'){
       const expected = json('target/craft-expected.json');
-      const [saved] = await click(page.locator('button[data-code="'+save.buttons.save+'"]'));
+      const [saved] = await click(await saveControl(page,'save',1));
       assert.equal(saved.result,'ok');
       const game = inspect(join(root,'county','slot-1'),join(site,'engine-rs/target/day0')).state;
       assert.equal(game.minute,at+dt);
