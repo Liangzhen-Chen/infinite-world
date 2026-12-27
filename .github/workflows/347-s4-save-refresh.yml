@@ -1,0 +1,30 @@
+name: 347 S4 save panel verification
+on:
+  push:
+    branches: [diag/347-s4-save-refresh]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  save-panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Reuse the existing county release and day zero
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --exit-code 326ee5086cebe81169392be6c2320d883d8ddbca HEAD -- engine-rs world ':(exclude)world/i18n/labels.zh.json'
+          gh run download 52083482648 --repo "$GITHUB_REPOSITORY" --name native-host --dir engine-rs/target
+          chmod +x engine-rs/target/release/county
+      - run: npm ci
+      - run: npm run typecheck
+      - run: node --test tests/e2e/save-reasons-web.test.mjs
