@@ -35,19 +35,31 @@ jobs:
     uses: ./.github/workflows/county-rust.yml
 
   main:
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [checks, county]
     runs-on: ubuntu-latest
     steps:
-      - env:
+      - if: always()
+        env:
           NEEDS: ${{ toJSON(needs) }}
-        run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
+          NATIVE: ${{ needs.county.outputs.native-verified }}
+        run: |
+          jq -e 'length == 2 and all(.[]; .result == "success")' <<< "$NEEDS"
+          test "$NATIVE" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA"
+      - if: cancelled()
+        run: exit 1
 
   full:
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ always() && github.event_name != 'pull_request' }}
     needs: [checks, county]
     runs-on: ubuntu-latest
     steps:
-      - env:
+      - if: always()
+        env:
           NEEDS: ${{ toJSON(needs) }}
-        run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
+          NATIVE: ${{ needs.county.outputs.native-verified }}
+        run: |
+          jq -e 'length == 2 and all(.[]; .result == "success")' <<< "$NEEDS"
+          test "$NATIVE" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA"
+      - if: cancelled()
+        run: exit 1
