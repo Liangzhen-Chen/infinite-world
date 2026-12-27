@@ -1,0 +1,42 @@
+name: Empty board evidence
+on:
+  push:
+    branches: [ci-run/367-empty-board-evidence]
+permissions:
+  contents: read
+jobs:
+  board:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: engine-rs
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare original county
+        id: prepare
+        run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+      - name: Original empty board assertion
+        run: |
+          cargo test --release --locked --lib -- --exact game::observation::expiry::only_a_live_tally_can_pass_on_an_empty_board --show-output
+      - name: Existing related observation tests
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          cargo test --release --locked --lib -- memory::provenance:: game::observation::expiry::expired_memories_change_neither_sight_nor_choice --show-output --test-threads=1
+      - name: Independent reconstruction of all three inputs
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          scratch="$(mktemp -d)"
+          export CARGO_TARGET_DIR="$PWD/target"
+          git -C .. archive HEAD | tar -x -C "$scratch"
+          mkdir -p "$scratch/engine-rs/target"
+          cp -a target/day0 "$scratch/engine-rs/target/"
+          cd "$scratch/engine-rs"
+          printf '\n#[cfg(test)]\ninclude!("../evidence/board_preview.rs");\n' >> src/memory.rs
+          printf '\n#[cfg(test)]\ninclude!("../../../evidence/board_cases.rs");\n' >> src/game/observation/expiry.rs
+          cargo test --release --locked --lib -- --exact game::observation::expiry::trace_three_board_inputs --nocapture --test-threads=1
