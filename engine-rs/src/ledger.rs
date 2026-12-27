@@ -133,6 +133,21 @@ impl<T> std::ops::Index<Owner> for Rows<T>{
     fn index(&self,owner:Owner)->&T{self.0[owner.0 as usize].as_ref().expect("account row")}
 }
 
+// 同一地点只由所在片追加，地点和在该地的序号共同标识一次流失。
+// 只记终局出账。存量、消耗与加工投入都不再含这一份。
+#[derive(Clone,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Loss {
+    resource:String,
+    #[serde(with="quantity")]
+    qty:i128,
+}
+type Losses=Table<Vec<Loss>>;
+enum Posting<'a>{
+    Partition(crate::game::Partition),
+    Loss{site:Site,resource:&'a str},
+}
+
 // 一片的账。每批货、每份存量只在一片，流水各记各片，全县总数由门面相加。
 #[derive(Default)]
 pub(crate) struct ShardLedger{
@@ -144,6 +159,7 @@ pub(crate) struct ShardLedger{
     // 来源 → 存量单元 → 累计流入件数。产品由地块的取用配对确定。
     regrowth:Table<Table<i128>>,
     outflow:Table<i128>,
+    losses:Losses,
     production:Table<i128>,
     issued:Rows<u64>,
     revision:u64,
@@ -218,15 +234,15 @@ pub struct Ledger {
 impl Serialize for Ledger{
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{
         #[derive(Serialize)]
-        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:Vec<(Site,u64)>,issued:Issued<'a>}
-        let Flows{reserves,regrowth,outflow,production}=self.flows();
-        View{goods:Goods(self),reserves,regrowth,outflow,production,next:self.ids.lots(),issued:Issued(self)}.serialize(s)
+        struct View<'a>{goods:Goods<'a>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,losses:Losses,production:Table<i128>,next:Vec<(Site,u64)>,issued:Issued<'a>}
+        let Flows{reserves,regrowth,outflow,losses,production}=self.flows();
+        View{goods:Goods(self),reserves,regrowth,outflow,losses,production,next:self.ids.lots(),issued:Issued(self)}.serialize(s)
     }
 }
 // 不按片写进存档的账：各处存量、累计流入与全县流水合计。
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Flows{reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>}
+pub(crate) struct Flows{reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,losses:Losses,production:Table<i128>}
 // 一片写进存档的账：各户的批次与已发件号，都按户名升序。
 #[derive(Default)]
 pub(crate) struct Slice<'a>{pub goods:BTreeMap<&'a str,&'a Table<Lot>>,pub issued:BTreeMap<&'a str,u64>}
@@ -237,6 +253,7 @@ impl Ledger{
             for (source,rows) in &shard.regrowth{regrowth.entry(source.clone()).or_default().extend(rows.iter().map(|(unit,n)|(unit.clone(),*n)));}
         }
         Flows{reserves:self.reserves().into_iter().map(|(unit,row)|(unit.clone(),row.clone())).collect(),regrowth,
+            losses:self.shards.iter().flat_map(|s|s.losses.iter().map(|(k,v)|(k.clone(),v.clone()))).collect(),
             outflow:self.sum(|s|&s.outflow),production:self.sum(|s|&s.production)}
     }
     // 货在哪片就写在哪片。搬空的户也是账户，空行停在哪片要看搬动先后，一律写在持有人所在的片。
@@ -258,9 +275,9 @@ impl Ledger{
     }
     // 读入时还不知道怎样分片，先全部装在一片，restore_indexes 再按地点归片。
     pub(crate) fn assemble(goods:Table<Table<Lot>>,issued:Table<u64>,flows:Flows,ids:IdAuthority)->Self{
-        let Flows{reserves,regrowth,outflow,production}=flows;
+        let Flows{reserves,regrowth,outflow,losses,production}=flows;
         let mut book=Self{ids,..Default::default()};
-        let shard=ShardLedger{reserves:reserves.into_iter().collect(),regrowth,outflow,production,..Default::default()};
+        let shard=ShardLedger{reserves:reserves.into_iter().collect(),regrowth,outflow,losses,production,..Default::default()};
         book.load(goods,issued,shard);
         book
     }
@@ -268,10 +285,10 @@ impl Ledger{
 impl<'de> Deserialize<'de> for Ledger{
     fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
         #[derive(Deserialize)]
-        struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,production:Table<i128>,next:Vec<(Site,u64)>,issued:Table<u64>}
-        let Stored{goods,reserves,regrowth,outflow,production,next,issued}=Stored::deserialize(d)?;
+        struct Stored{goods:Table<Table<Lot>>,reserves:Table<Table<i128>>,regrowth:Table<Table<i128>>,outflow:Table<i128>,losses:Losses,production:Table<i128>,next:Vec<(Site,u64)>,issued:Table<u64>}
+        let Stored{goods,reserves,regrowth,outflow,losses,production,next,issued}=Stored::deserialize(d)?;
         let ids=IdAuthority::resume_lots(next).ok_or_else(||serde::de::Error::custom("duplicate site numbers"))?;
-        Ok(Self::assemble(goods,issued,Flows{reserves,regrowth,outflow,production},ids))
+        Ok(Self::assemble(goods,issued,Flows{reserves,regrowth,outflow,losses,production},ids))
     }
 }
 
@@ -302,7 +319,11 @@ fn stage(row:Row<'_>)->Vec<Batch<'_>>{
 impl Ledger {
     pub(crate) fn post_take(&mut self,c:&County,id:&str,legs:&[Leg],day:i64,wear:crate::wear::Wear)->Result<(),Refusal>{
         let (issued,updates,split)=wear.parts();
-        self.post(c,legs)?;
+        // 装取一次只有一个来源品种。破器走消耗，洒出的旧装量与新取量合成同一笔流失。
+        let drawn=legs.iter().find(|l|matches!(l.from,Source::Field(..))).ok_or(INVALID)?;
+        let posting=legs.iter().any(|l|l.to.is_none()&&l.resource==drawn.resource)
+            .then(||Posting::Loss{site:self.seat(id),resource:&drawn.resource});
+        self.post_checked(c,legs,posting,true)?;
         if updates.is_empty()&&split.is_empty(){return Ok(());}
         let slot=self.ensure_owner(id);
         let mut at=Vec::new();
@@ -380,7 +401,7 @@ impl Ledger {
     pub(crate) fn ids(&self)->&IdAuthority{&self.ids}
     pub(crate) fn ids_mut(&mut self)->&mut IdAuthority{&mut self.ids}
     pub(crate) fn is_pristine(&self)->bool{
-        self.shards.iter().all(|s|s.rows.iter().next().is_none()&&s.reserves.is_empty()&&s.regrowth.is_empty()&&s.outflow.is_empty()&&s.production.is_empty()
+        self.shards.iter().all(|s|s.rows.iter().next().is_none()&&s.reserves.is_empty()&&s.regrowth.is_empty()&&s.outflow.is_empty()&&s.losses.is_empty()&&s.production.is_empty()
             &&s.issued.iter().next().is_none()&&s.ground.is_empty()&&s.revision==0&&s.pending.is_empty()&&s.pending_remote_broadcasts.is_empty()
             &&s.watchers.iter().next().is_none()&&s.watching.is_empty())
             &&self.ids.is_fresh()&&self.units.is_empty()&&self.owners.is_empty()
@@ -716,7 +737,7 @@ impl Ledger {
         }
         let mut units=crate::index::NameMap::default();
         for shard in old.drain(){
-            let ShardLedger{rows,ground:_,reserves,regrowth,outflow,production,issued,revision,pending,pending_remote_broadcasts:_,site_revs:_,watchers:_,watching:_}=shard;
+            let ShardLedger{rows,ground:_,reserves,regrowth,outflow,losses,production,issued,revision,pending,pending_remote_broadcasts:_,site_revs:_,watchers:_,watching:_}=shard;
             for (owner,row) in rows.drain(){
                 let name=self.owners.name(owner).clone();
                 // 空账户也是账户，在本人所在的片留一行。
@@ -736,6 +757,9 @@ impl Ledger {
             }
             for (source,rows) in regrowth{
                 for (unit,n) in rows{self.shards.at_mut(c.shard_map.of(&unit)).regrowth.entry(source.clone()).or_default().insert(unit,n);}
+            }
+            for (site,events) in losses{
+                self.shards.at_mut(c.shard_map.of(&site)).losses.insert(site,events);
             }
             for (owner,n) in issued.drain(){let s=self.base(owner);self.shards.at_mut(s).issued.insert(owner,n);}
             // 流水只有全县合计才进存档，重新归片时并入首片。
@@ -782,6 +806,7 @@ impl Ledger {
                 ||s.ground.keys().any(|p|map.of(p)!=here)
                 ||s.reserves.iter().enumerate().any(|(k,(unit,_))|map.of(unit)!=here||self.units.get(unit)!=Some(&(here,k)))
                 ||s.regrowth.values().flat_map(|r|r.keys()).any(|unit|map.of(unit)!=here)
+                ||s.losses.keys().any(|site|map.of(site)!=here)
                 ||s.issued.iter().any(|(owner,_)|self.base(owner)!=here){return false;}
         }
         units==self.units.len()&&rows==self.owners.iter().map(|(_,a)|a.spread.iter().count()).sum::<usize>()
@@ -1045,6 +1070,13 @@ impl Ledger {
         }
         for (k,n) in &self.sum(|s|&s.production){if *n<0{return None;} account(k,-*n)?;}
         for (k,n) in &self.sum(|s|&s.outflow){if *n<0{return None;} account(k,*n)?;}
+        for (site,events) in self.shards.iter().flat_map(|s|&s.losses){
+            if !c.places.contains_key(site)||events.is_empty(){return None;}
+            for loss in events{
+                if loss.qty<=0||!c.items.contains_key(&loss.resource){return None;}
+                account(&loss.resource,loss.qty)?;
+            }
+        }
         totals.retain(|_,n|*n!=0);
         Some(totals)
     }
@@ -1269,21 +1301,35 @@ impl Ledger {
 
     // 分区指令只能由约定写者签发。锁、退和交付均沿用同一份暂存及守恒检查。
     pub(crate) fn post_partition(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>)->Result<(),Refusal>{
-        self.post_checked(c,legs,partition,true)
+        self.post_checked(c,legs,partition.map(Posting::Partition),true)
     }
 
     pub(crate) fn check_post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.post_checked(c,legs,None,false)
     }
 
-    fn post_checked(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
-        if legs.iter().any(|leg|matches!(leg.from,Source::Craft)&&!c.craftable(&leg.resource)){return Err(INVALID);}
-        self.settle(c,legs,partition,commit)
+    fn post_checked(&mut self,c:&County,legs:&[Leg],posting:Option<Posting<'_>>,commit:bool)->Result<(),Refusal>{
+        for leg in legs{
+            match &leg.from{
+                Source::Field(unit,stock) if c.geo.stock_source(unit,stock).ok_or(UNKNOWN)?.product!=leg.resource=>return Err(INVALID),
+                Source::Craft if !c.craftable(&leg.resource)=>return Err(INVALID),
+                _=>{}
+            }
+        }
+        self.settle(c,legs,posting,commit)
     }
 
-    fn settle(&mut self,c:&County,legs:&[Leg],partition:Option<crate::game::Partition>,commit:bool)->Result<(),Refusal>{
+    fn settle(&mut self,c:&County,legs:&[Leg],posting:Option<Posting<'_>>,commit:bool)->Result<(),Refusal>{
         if self.shards.is_part(){self.admit(legs)?;}
-        if let (true,[Leg{from,resource,qty,to:None}])=(commit,legs){
+        let (partition,loss)=match posting{
+            Some(Posting::Partition(p))=>(Some(p),None),
+            Some(Posting::Loss{site,resource})=>{
+                if self.shards.is_part(){self.shards.admit(Some(site))?;}
+                (None,Some((site,resource)))
+            }
+            None=>(None,None)
+        };
+        if let (true,None,[Leg{from,resource,qty,to:None}])=(commit,loss,legs){
             if *qty<=0{return Err(INVALID);}
             let (s,row)=match from{
                 Source::Lot(name,key)=>{
@@ -1312,6 +1358,7 @@ impl Ledger {
         // 流水记在货物离开或产出的那一片。
         let mut out = std::collections::BTreeMap::<(ShardId,&str),i128>::new();
         let mut made = std::collections::BTreeMap::<(ShardId,&str),i128>::new();
+        let mut lost=0i128;
         let mut check = Vec::new();
         for leg in legs {
             if leg.qty <= 0 { return Err(INVALID); }
@@ -1338,12 +1385,13 @@ impl Ledger {
                         Source::Field(unit, stock) => {
                             let available = self.stocks(unit).and_then(|r| r.get(stock)).ok_or(UNKNOWN)?;
                             let delta = from_stock.entry(unit.clone()).or_default().entry(stock.clone()).or_default();
-                            *delta += leg.qty;
+                            *delta=delta.checked_add(leg.qty).ok_or(INVALID)?;
                             if *delta > *available { return Err(DENIED); }
                         }
                         Source::Craft => {
                             let s=leg.to.as_ref().map_or(ShardId(0),|(owner,place)|self.home(owner,place.as_ref()).0);
-                            *made.entry((s,good.as_str())).or_default() += leg.qty;
+                            let n=made.entry((s,good.as_str())).or_default();
+                            *n=n.checked_add(leg.qty).ok_or(INVALID)?;
                         }
                         _ => unreachable!(),
                     }
@@ -1396,13 +1444,16 @@ impl Ledger {
                     Ok(i)=>row[i].lot=Some(Held::New(Box::new(piece))),
                     Err(i)=>row.insert(i,Batch{key:Cow::Owned(key),lot:Some(Held::New(Box::new(piece)))}),
                 }
+            } else if loss.is_some_and(|(_,r)|r==good){
+                lost=lost.checked_add(leg.qty).ok_or(INVALID)?;
             } else {
                 let s=match &leg.from{
                     Source::Lot(owner,_)=>self.home(owner,piece.place.as_ref()).0,
                     Source::Field(unit,_)=>self.shards.map().of(unit),
                     Source::Craft=>ShardId(0),
                 };
-                *out.entry((s,good.as_str())).or_default() += leg.qty;
+                let n=out.entry((s,good.as_str())).or_default();
+                *n=n.checked_add(leg.qty).ok_or(INVALID)?;
             }
         }
         check.sort_unstable();
@@ -1413,6 +1464,12 @@ impl Ledger {
                 if lot.good.is_some_and(|g|c.products.vessel[g.0])
                     && Self::space(c,&lot.resource,lots())? < 0 { return Err(DENIED); }
             }
+        }
+        for (&(s,r),n) in &mut out{
+            *n=n.checked_add(self.shards.at(s).outflow.get(r).copied().unwrap_or_default()).ok_or(INVALID)?;
+        }
+        for (&(s,r),n) in &mut made{
+            *n=n.checked_add(self.shards.at(s).production.get(r).copied().unwrap_or_default()).ok_or(INVALID)?;
         }
         if !commit{return Ok(());}
         let packing=legs.iter().any(|leg|c.products.id.get(&leg.resource).is_none_or(|g|c.products.packing_input[g.0]));
@@ -1442,8 +1499,14 @@ impl Ledger {
                 note(&mut at,s);
             }
         }
-        for ((s,id), qty) in out {*self.shards.at_mut(s).outflow.entry(id.to_owned()).or_default() += qty;note(&mut at,s);}
-        for ((s,id), qty) in made {*self.shards.at_mut(s).production.entry(id.to_owned()).or_default() += qty;note(&mut at,s);}
+        for ((s,id), qty) in out {self.shards.at_mut(s).outflow.insert(id.to_owned(),qty);note(&mut at,s);}
+        for ((s,id), qty) in made {self.shards.at_mut(s).production.insert(id.to_owned(),qty);note(&mut at,s);}
+        if let Some((site,resource))=loss{
+            let s=self.shards.map().at(site);
+            self.shards.at_mut(s).losses.entry(c.geo.name(site).to_owned()).or_default()
+                .push(Loss{resource:resource.to_owned(),qty:lost});
+            note(&mut at,s);
+        }
         for s in at{self.shards.at_mut(s).revision+=1;}
         Ok(())
     }
@@ -1467,6 +1530,8 @@ pub struct Leg {
 
 #[cfg(test)]
 mod settlement;
+#[cfg(test)]
+mod material;
 
 // 测试读口。各片合成原来的一张表，按名升序。
 #[cfg(test)]
@@ -1502,7 +1567,13 @@ impl std::ops::Index<&str> for Row<'_>{
 #[cfg(test)]
 impl Ledger{
     pub(crate) fn goods(&self)->Accounts<'_>{Accounts(self.accounts().map(|owner|(owner.as_str(),(owner,self.row(owner)))).collect())}
-    pub(crate) fn outflow(&self)->&Table<i128>{Box::leak(Box::new(self.sum(|s|&s.outflow)))}
+    pub(crate) fn outflow(&self)->&Table<i128>{
+        let mut total=self.sum(|s|&s.outflow);
+        for loss in self.shards.iter().flat_map(|s|s.losses.values().flatten()){
+            *total.entry(loss.resource.clone()).or_default()+=loss.qty;
+        }
+        Box::leak(Box::new(total))
+    }
     pub(crate) fn production(&self)->&Table<i128>{Box::leak(Box::new(self.sum(|s|&s.production)))}
     fn ground(&self)->Table<BTreeSet<(String,String)>>{self.shards.iter().flat_map(|s|s.ground.clone()).collect()}
     // 逐片换下地面索引，再原样换回。
