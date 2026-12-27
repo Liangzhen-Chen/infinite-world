@@ -59,6 +59,14 @@ impl Profile {
         &self.values[index]
     }
 
+    // Compare the same body's capabilities with only this deficit removed.
+    pub(crate) fn impaired(&self,b:&Body,index:usize)->bool{
+        let level=|i:usize|b.needs[i].severity;
+        self.blocking.contains(&index)&&level(index)>0 ||
+            self.readings_at(level).iter().zip(self.readings_at(|i|if i==index{0}else{level(i)}))
+                .any(|(actual,relieved)|actual<relieved)
+    }
+
     pub(crate) fn factor(&self,b:&Body,anchor:Option<&[i64]>,name:&str,scale:i64)->Option<i64>{
         self.skill(self.readings(b,anchor),name,scale)
     }

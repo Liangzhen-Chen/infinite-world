@@ -46,6 +46,14 @@ fn separated_dry_banks_do_not_expand(){
     assert_eq!(EXPANDED.get(),0);
     assert!(c.footpath(&v,&pos,&json!({"x":pos.x+1,"y":pos.y}),1).is_ok());
     assert!(EXPANDED.get()>0);
+    let centre=Cell{w:*w,x:x*n+n/2,y:y*n+n/2};
+    let (land,trail,done)=c.approach(&v,&centre,&target,usize::MAX).unwrap();
+    let edge=trail.last().unwrap();
+    assert_eq!(land,*site);
+    assert!(done);
+    assert_eq!(edge.x,(other[1]*n).clamp(x*n,x*n+n-1));
+    assert_eq!(edge.y,(other[2]*n).clamp(y*n,y*n+n-1));
+    assert!(c.approach(&v,edge,&target,1).is_err());
 }
 
 #[test]
@@ -140,6 +148,14 @@ impl County {
     // enter a private dwelling just because its outline is visible.
     pub(crate) fn footpath(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize)
         ->Result<(String,Vec<Cell>,bool),Refusal>{
+        self.route_to_cell(v,pos,target,stride,false)
+    }
+    pub(crate) fn approach(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize)
+        ->Result<(String,Vec<Cell>,bool),Refusal>{
+        self.route_to_cell(v,pos,target,stride,true)
+    }
+    fn route_to_cell(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize,approach:bool)
+        ->Result<(String,Vec<Cell>,bool),Refusal>{
         let town=self.places[v.site].town.as_deref().ok_or(DENIED)?;
         let start=[pos.x,pos.y];
         let mut goal=[target["x"].as_i64().ok_or(DENIED)?,target["y"].as_i64().ok_or(DENIED)?];
@@ -163,14 +179,15 @@ impl County {
             }else{self.outside(pos.w,p)?};
             (self.places[self.geo.name(s)].town.as_deref()==Some(town)).then_some(s)
         };
-        site(goal).ok_or(DENIED)?;
         let side=self.side();
-        if !self.outdoors.connected(side,pos.w,start,goal,origin,dest){return Err(DENIED);}
+        let connected=site(goal).is_some()&&self.outdoors.connected(side,pos.w,start,goal,origin,dest);
+        if !connected&&!approach{return Err(DENIED);}
         // 短程仍按米展开。超过一块区域的细格数，改在通行性变化的坐标线上走加权边。
         // 起终点和每条边界两侧都保留，空白矩形内的转角可平移到这些线上，不穿墙或跨水。
-        let distance=|[x,y]:Point|(x-goal[0]).abs()+(y-goal[1]).abs();
+        let distance=|[x,y]:Point|i128::from(x.abs_diff(goal[0]))+i128::from(y.abs_diff(goal[1]));
         let mut axes:[Vec<i64>;2]=Default::default();
         for compressed in [false,true]{
+            if !connected&&!compressed{continue;}
             let mut budget=(side*side) as usize;
             if compressed{
                 for i in 0..2{axes[i].extend([start[i],goal[i]]);}
@@ -191,31 +208,16 @@ impl County {
                 budget=axes[0].len()*axes[1].len();
             }
             let mut queue=BinaryHeap::from([Reverse((distance(start),distance(start),start))]);
-            let mut best=HashMap::from([(start,(0i64,start))]);
+            let mut best=HashMap::from([(start,(0i128,start))]);
+            let mut closest=(distance(start),0,start);
             while let Some(Reverse((f,h,here)))=queue.pop(){
                 let cost=best[&here].0;
                 if cost+h!=f {continue;}
                 if budget==0{break;}
                 budget-=1;
                 #[cfg(test)] EXPANDED.set(EXPANDED.get()+1);
-                if here==goal {
-                    let mut turns=vec![];
-                    let mut point=goal;
-                    while point!=start {
-                        turns.push(point);
-                        point=best[&point].1;
-                    }
-                    let mut path=vec![];
-                    for corner in turns.into_iter().rev(){
-                        while point!=corner&&path.len()<stride{
-                            for i in 0..2{point[i]+=(corner[i]-point[i]).signum();}
-                            path.push(Cell{w:pos.w,x:point[0],y:point[1]});
-                        }
-                        if path.len()==stride{break;}
-                    }
-                    let id=self.geo.name(site(point).ok_or(DENIED)?);
-                    return Ok((id.into(),path,point==goal));
-                }
+                closest=closest.min((h,cost,here));
+                if here==goal{break;}
                 for (i,delta) in [(1,1),(0,1),(1,-1),(0,-1)]{
                     let mut next=here;
                     next[i]=if compressed{
@@ -224,13 +226,34 @@ impl County {
                         let Some(&step)=axis.get(index.wrapping_add_signed(delta)) else{continue};
                         step
                     }else{here[i]+delta as i64};
-                    let spent=cost+(next[i]-here[i]).abs();
+                    let spent=cost+i128::from(next[i].abs_diff(here[i]));
                     if best.get(&next).is_some_and(|r|r.0<=spent)||site(next).is_none(){continue;}
                     best.insert(next,(spent,here));
                     let d=distance(next);
                     queue.push(Reverse((spent+d,d,next)));
                 }
             }
+            // Only a complete search can select a reachable stopping point.
+            // A truncated fine search must still try the compressed graph.
+            let end=closest.2;
+            if end!=goal&&!(approach&&compressed){continue;}
+            if end==start{return Err(DENIED);}
+            let mut turns=vec![];
+            let mut point=end;
+            while point!=start {
+                turns.push(point);
+                point=best[&point].1;
+            }
+            let mut path=vec![];
+            for corner in turns.into_iter().rev(){
+                while point!=corner&&path.len()<stride{
+                    for i in 0..2{point[i]+=(corner[i]-point[i]).signum();}
+                    path.push(Cell{w:pos.w,x:point[0],y:point[1]});
+                }
+                if path.len()==stride{break;}
+            }
+            let id=self.geo.name(site(point).ok_or(DENIED)?);
+            return Ok((id.into(),path,point==end));
         }
         Err(DENIED)
     }
@@ -353,7 +376,10 @@ impl Game {
         let settlement=travel.is_none().then(||json!({"id":town,"buildings":buildings,"districts":districts,"tiles":tiles}));
         let currencies:Vec<_>=c.items.iter().filter_map(|(k,item)|item.medium.then_some(k)).collect();
         let urgent:Vec<_>=v.body.needs.iter().filter(|n|n.feel.is_some_and(|x|n.severity>=x)).map(|n|&n.id).collect();
-        json!({"urgent":urgent,"scene":local,"settlement":settlement,"county":{"from":town,"towns":settlements,"roads":roads,"travel":journey,"tiles":country},
+        let profile=&c.parameters.motion[&v.body.species];
+        let impaired:Vec<_>=v.body.needs.iter().enumerate().filter(|(i,n)|n.severity>0&&profile.impaired(&v.body,*i))
+            .map(|(_,n)|&n.id).collect();
+        json!({"urgent":urgent,"impaired":impaired,"scene":local,"settlement":settlement,"county":{"from":town,"towns":settlements,"roads":roads,"travel":journey,"tiles":country},
             "side":n,"day":c.day,"speed":v.speed as f64/c.parameters.metre as f64,"currencies":currencies})
     }
 }

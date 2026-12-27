@@ -1,4 +1,5 @@
 import {windows} from './window-matrix.mjs';
+import {formatGameDuration,formatGameTime} from '../../client/chronicle.mjs';
 import {streetScale} from '../../client/landscape.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
 // PR smoke and manual evidence share real Chrome and the default host. No request interception.
@@ -18,7 +19,7 @@ const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
 const layout=JSON.parse(readFileSync('../client/layout.json'));
 const name=k=>labels[k]?.label??k;
 const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'streets-'))};
-const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
+const host=spawn(process.execPath,['../tools/host/serve.mjs','--trace-dir',join(env.IF_SAVE_ROOT,'logs')],{env,stdio:['ignore','pipe','inherit']});
 const errors=[], actions=[], notes=[];
 const note=(...message)=>{console.log(...message);notes.push(message);};
 const browser=await chromium.launch({channel:process.env.IF_BROWSER_CHANNEL||'chrome'});
@@ -26,7 +27,7 @@ const page=await browser.newPage({viewport:{width:1500,height:920}});
 page.setDefaultTimeout(9500);
 page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
 page.on('pageerror',e=>{errors.push(e.stack);console.error(e.stack);});
-let v;
+let v,verifyWalk;
 const shot=async key=>{
   if(!smoke){
     await page.waitForTimeout(200);
@@ -50,7 +51,12 @@ const play=async(a,choices={},numbers={})=>{
   const confirm=await prepare(page,a,choices,numbers);
   return act(()=>confirm.click());
 };
-const walk=async site=>{const a=row('walk');await play(a,{place:a.slots.place.indexOf(site)});assert.equal(v.here.place,site);};
+const walk=async site=>{
+  const a=row('walk'),control=await prepare(page,a,{place:a.slots.place.indexOf(site)});
+  assert.equal(await control.getAttribute('data-immediate'),'');
+  await act(()=>control.click());assert.equal(v.here.place,site);
+  await verifyWalk();
+};
 const cash=r=>v.self.carried.filter(l=>l.resource===r).reduce((n,l)=>n+Number(l.balance),0);
 const level=k=>page.locator('[data-level="'+k+'"]').click();
 const inspect=async()=>{await page.keyboard.press('Escape');await page.locator('.inspect').click();};
@@ -122,12 +128,13 @@ async function tryPlay(key,fn){
 }
 try{
   const [line]=await Promise.race([once(host.stdout,'data'),once(host,'exit').then(()=>{throw Error('host');})]);
-  const {ready}=JSON.parse(line.toString());
+  const {ready,trace}=JSON.parse(line.toString());
+  assert.ok(trace);
   page.on('response',async r=>{
     if(!r.url().endsWith('/menu'))return;
     const request=r.request().postDataJSON(),reply=await r.json();
     if(request.payload==='ui')v=reply;
-    else actions.push({request,result:reply.result,stopped:reply.stoppedByWatch,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
+    else actions.push({request,seq:reply.stateSeq,from:v?.spatial?.county.from,start:v?.spatial?.scene?.pos,minute:v?.now?.minute,result:reply.result,stopped:reply.stoppedByWatch,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
   });
   const initial=response('ui');
   await page.goto(ready);
@@ -182,6 +189,63 @@ try{
     }).observe(toast,{subtree:true,childList:true});
     return received;
   },walking);
+  const inserts=await page.evaluateHandle(op=>{
+    const list=document.querySelector('.messages-list'),entries=[];
+    let previous=list.firstElementChild,total=list.children.length;
+    new MutationObserver(changes=>{
+      for(const change of changes)for(const item of change.addedNodes){
+        total=Math.min(total+1,20);
+        if(item.dataset.code===op)entries.push({item,previous,total});
+        previous=item;
+      }
+    }).observe(list,{childList:true});
+    return entries;
+  },walking);
+  const expectedToasts=[];
+  let checked=offset,trips=0;
+  const journal=()=>readFileSync(trace+'.jsonl','utf8').split('\n').slice(0,-1).map(JSON.parse)
+    .filter(r=>r.steps?.length||r.act===walking);
+  verifyWalk=async (event='')=>{
+    await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
+    await waitFor(()=>journal().length>trips,5000);
+    const legs=actions.slice(checked).filter(a=>a.request.act===walking);
+    checked=actions.length;
+    assert.ok(legs.length);
+    const first=legs[0],last=legs.at(-1),minutes=v.now.minute-first.minute;
+    const moved=minutes>0||JSON.stringify(v.spatial.scene?.pos)!==JSON.stringify(first.start);
+    const failed=last.result!=='ok'||last.stopped||last.request.stop||event==='pause'||v.now.loadRatio>1;
+    const arrival=v.spatial.settlement&&v.spatial.settlement.id!==first.from;
+    if(failed||arrival)expectedToasts.push(failed?'bad':'ok');
+    assert.deepEqual(await shown.jsonValue(),expectedToasts);
+    const rows=journal();
+    assert.equal(rows.length,++trips);
+    assert.equal(rows.at(-1).kind,'ui');
+    assert.deepEqual(rows.at(-1).steps.map(s=>s.stateSeq),legs.map(a=>a.seq));
+    assert.equal(minutes,legs.reduce((sum,l)=>sum+(l.elapsed??0),0));
+    await panel(page,'memory');await page.locator('.notebook .messages').click();
+    const newest=page.locator('.messages-list li').first();
+    await newest.waitFor();
+    assert.equal(await newest.getAttribute('data-code'),walking);
+    const kind=failed?'bad':'ok';
+    assert.equal(await newest.getAttribute('data-kind'),kind);
+    const text=(await newest.innerText()).trim(),at=formatGameTime(v.now);
+    assert.ok(text.startsWith(at+' · '),text);
+    const body=text.slice(at.length+3);
+    assert.ok(body.trim()&&rows.at(-1).text.startsWith(at+' · '+kind+' · '+body),text);
+    assert.ok(await newest.evaluate((el,entries)=>{
+      const {item,previous,total}=entries.at(-1);
+      return item===el&&item!==previous&&item.nextElementSibling===previous&&el.parentElement.children.length===total;
+    },inserts));
+    assert.equal(await inserts.evaluate(entries=>entries.length),trips);
+    if(!failed||event==='pause'){
+      assert.ok(moved);
+      assert.ok(body.includes(name(v.spatial.county.travel?.to??v.here.place)),body);
+      assert.ok(body.includes(minutes?formatGameDuration(minutes):'不到一分钟'),body);
+    }
+    if(arrival&&!failed)assert.ok(body.includes(name(v.spatial.settlement.id)),body);
+    if(!moved)assert.doesNotMatch(body,/走到了/);
+    await page.keyboard.press('Escape');
+  };
   await tryPlay('maps',async()=>{
     await page.locator('.mini').click();await shot('03-town');
     await level('county');await waitFor(()=>v.spatial.county.backdrop);
@@ -201,7 +265,7 @@ try{
     await page.keyboard.down(key);
     await waitFor(()=>Math.abs(v.spatial.scene.pos.x-pos.x)>=v.spatial.side/4);
     await page.keyboard.up(key);await page.waitForTimeout(550);
-    await shot('17-river');
+    await shot('17-river');await verifyWalk();
     await page.locator('.mini').click();await shot('18-bank');
     await save('load');
     assert.equal(v.here.place,home);
@@ -218,16 +282,41 @@ try{
       await waitFor(()=>v.spatial.scene.pos.x-start.pos.x>start.speed*(smoke?1:2),65000);
     }finally{await page.keyboard.up('d');}
     await page.waitForTimeout(600);
-    const held=measured('corridor-held',start);
+    const held=measured('corridor-held',start);await verifyWalk();
     assert.ok(held.minutes>=(smoke?1:2));
     await shot('05-corridor-held');
     assert.deepEqual(v.spatial.scene.pos,held.end,'motion after release');
     await save('load',2);
     assert.deepEqual(v.spatial.scene.pos,start.pos);
     assert.equal(v.now.minute,start.minute);
+    const still=actions.length,canvas=await page.locator('.world').boundingBox();
+    await page.mouse.click(canvas.x+canvas.width/2,canvas.y+canvas.height/2);
+    await page.waitForTimeout(300);
+    assert.equal(actions.length,still);assert.equal(journal().length,trips);
+    assert.equal(await inserts.evaluate(entries=>entries.length),trips);
+    assert.deepEqual(await shown.jsonValue(),expectedToasts);
     const arrow=await act(()=>page.keyboard.press('ArrowRight'));
-    assert.ok(arrow.trail.length);
+    assert.ok(arrow.trail.length);await verifyWalk();
     assert.ok(v.spatial.scene.pos.x>start.pos.x);
+    await page.waitForTimeout(300);
+    for(let i=0;i<21;i++){
+      const prior=v.spatial.scene.pos.x;
+      await act(()=>page.keyboard.press('ArrowRight'));
+      assert.ok(v.spatial.scene.pos.x>prior);
+      await verifyWalk();
+      await page.waitForTimeout(300);
+    }
+    const repeated=journal().slice(-22).map(r=>r.text.split(' · ')[2]);
+    assert.ok(repeated.some((s,i)=>i&&s===repeated[i-1]));
+    assert.equal(await inserts.evaluate(entries=>entries.at(-1).total),20);
+    const turn=v.spatial.scene.pos.x;
+    await page.keyboard.down('d');
+    await waitFor(()=>v.spatial.scene.pos.x>turn);
+    await page.keyboard.down('a');await page.keyboard.up('d');
+    await waitFor(()=>v.spatial.scene.pos.x<turn);
+    await page.keyboard.up('a');
+    await verifyWalk();
+    assert.ok(journal().at(-1).steps.length>1);
     await save('load',2);
     assert.deepEqual(v.spatial.scene.pos,start.pos);
     assert.equal(v.now.minute,start.minute);
@@ -242,7 +331,7 @@ try{
         await page.mouse.click(box.x+box.width/2+step*streetScale(box.width,box.height),box.y+box.height/2);
         assert.deepEqual((await sent).postDataJSON().cell,expected);
         await waitFor(()=>v.spatial.scene.pos.x===x+step,5000);
-        await page.waitForTimeout(800);
+        await page.waitForTimeout(800);await verifyWalk();
       }
       const clicked=measured('corridor-click',again);
       assert.deepEqual(clicked,held);
@@ -262,7 +351,7 @@ try{
     });
     await page.keyboard.down('d');await page.waitForTimeout(1300);await page.keyboard.up('d');
     await page.waitForTimeout(600);await shot('05-held');
-    measured('short-held',start);
+    measured('short-held',start);await verifyWalk();
     const frames=await page.evaluate(()=>window.framesSeen);
     note('movement-frames',frames.length,Math.max(...frames.slice(1).map((f,i)=>f-frames[i])));
     note('steps',actions.slice(-7));assert.notDeepEqual(v.spatial.scene.pos,before);
@@ -272,12 +361,12 @@ try{
     await act(()=>page.mouse.click(box.x+box.width/2+88,box.y+box.height/2+82));
     await page.waitForTimeout(900);
     assert.notDeepEqual(v.spatial.scene.pos,p);
-    await shot('06-click');
+    await shot('06-click');await verifyWalk();
     await save('load',2);
     assert.deepEqual(v.spatial.scene.pos,p);
     assert.equal(v.now.minute,start.minute);
     await act(()=>page.mouse.click(box.x+box.width/2+88,box.y+box.height/2+82));
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(900);await verifyWalk();
   });
   if(!smoke)await tryPlay('crossing',async()=>{
     const exits=v.spatial.scene.exits;
@@ -292,7 +381,7 @@ try{
       await waitFor(()=>v.spatial.scene?.pos.x===target.x&&v.spatial.scene?.pos.y===target.y);
       assert.equal(v.here.place,target.id);
       assert.ok(v.now.minute>before);
-      await page.waitForTimeout(800);await shot('07-neighbour-'+i);
+      await page.waitForTimeout(800);await shot('07-neighbour-'+i);await verifyWalk();
     }
   });
   await tryPlay('water',async()=>{
@@ -300,6 +389,7 @@ try{
       await page.locator('.mini').click();
       await page.locator('.plot[data-place="'+water[0]+'"]').click();
       await page.locator('.choices [data-op="take"]').first().waitFor();
+      await verifyWalk();await inspect();
     }
     assert.equal(v.here.place,water[0]);
     await shot('08-well');
@@ -390,11 +480,11 @@ try{
     assert.equal(v.offers,null);
     const progress=v.spatial.county.travel;
     assert.equal(typeof progress.marker,'number');
-    await shot('14-road');
+    await shot('14-road');await verifyWalk('pause');
     await save('save');
     await act(()=>page.locator('.journey button').last().click());
     assert.equal(v.spatial.county.travel,null);
-    await shot('14-stop');
+    await shot('14-stop');await verifyWalk();
     await save('load');
     assert.deepEqual(v.spatial.county.travel,progress);
     assert.equal(v.scene,null);
@@ -411,12 +501,14 @@ try{
     assert.ok(segment[0].request.leg);
     assert.equal(segment.at(-1).request.stop,true);
     assert.equal(segment.at(-1).result,'ok');
-    assert.equal((await shown.jsonValue()).length,priorMessages.length+segment.length);
+    await verifyWalk();
+    assert.equal((await shown.jsonValue()).length,priorMessages.length+1);
     await save('load');
     assert.deepEqual(v.spatial.county.travel,progress);
     assert.equal(v.scene,null);
     await page.locator('.journey button').first().click();
     await waitFor(()=>v.spatial.settlement?.id===dest.id,65000);
+    await verifyWalk();
     await shot('15-arrival');await page.locator('.mini').click();await shot('16-village');
     note('arrival-terrain',v.spatial.settlement.tiles.filter(t=>t.cover.length).length,v.spatial.settlement.tiles.filter(t=>t.wet).length);
     assert.ok(v.scene.people.every(p=>!p.listings.some(id=>!v.offers.some(o=>o.id===id))));
@@ -426,8 +518,11 @@ try{
   assert.ok(moves.some(a=>a.request.cell)&&moves.some(a=>a.request.targets?.place));
   if(!smoke)assert.ok(moves.some(a=>a.request.stop)&&moves.some(a=>a.request.leg));
   const receipts=await shown.jsonValue();
-  note('walk-receipts',{actions:moves.length,visible:receipts.length});
-  assert.deepEqual(receipts,moves.map(a=>a.result==='ok'&&!a.stopped?'ok':'bad'));
+  note('walk-receipts',{actions:moves.length,trips,visible:receipts.length});
+  assert.deepEqual(receipts,expectedToasts);
+  assert.equal(journal().length,trips);
+  assert.equal(await inserts.evaluate(entries=>entries.length),trips);
+  assert.deepEqual(journal().flatMap(r=>r.steps.map(s=>s.stateSeq)),moves.map(a=>a.seq));
   assert.deepEqual(problems,[]);
   assert.deepEqual(errors,[]);
   note('desktop-pass',{smoke,commands:actions.length,errors,problems});

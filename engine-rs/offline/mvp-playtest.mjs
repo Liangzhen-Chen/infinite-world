@@ -65,8 +65,9 @@ const enterByMap=async site=>{
   await page.locator('.plot[data-place="'+site+'"]').click();
   await waitFor(()=>v.here.place===site);
 };
-const save=async(op,slot=0)=>{
+const save=async(op,slot=0,confirm)=>{
   const control=await saveControl(page,op,slot);
+  if(confirm!==undefined)assert.equal(await control.getAttribute('data-confirm'),confirm?'load':null);
   const result=await act(()=>control.click());
   await page.keyboard.press('Escape');
   return result;
@@ -137,6 +138,11 @@ try{
   await lastSlot({page,shot,save,count});
   assert.deepEqual(identity(),born);
   await save('save',1);
+  await save('load',1,false);
+  assert.deepEqual(identity(),born);
+  await page.reload();await page.locator('.world').waitFor();await idle();
+  await save('load',1,false);
+  assert.deepEqual(identity(),born);
   const put=row('stow','put'),placed=put.slots.goods.findIndex(id=>!c.items[id].medium);
   assert.ok(placed>=0);
   const resource=put.slots.goods[placed],initialBalance=balance(resource);
@@ -151,7 +157,7 @@ try{
     await act(()=>confirm.click());
     assert.equal(balance(resource),initialBalance);
   }});
-  await save('load',1);
+  await save('load',1,false);
   assert.deepEqual(identity(),born);
   check('window-pick-and-save');
   await desktopBounds(page);await panel(page,"pack");
@@ -211,7 +217,7 @@ try{
   const sip=await play(direct,{point:plan.water,stock:plan.draw.stock},{qty:direct.numbers.qty.min});
   assert.equal(sip.result,'ok');
   assert.deepEqual(v.self.carried,atWater.self.carried);
-  await save('load',2);
+  await save('load',2,true);
   assert.deepEqual(identity(),atWater);
   check('drink-directly-from-source');
   const take=row('take'),stock=take.slots.stock.indexOf(plan.draw.stock),method=take.cascade.method.allow[stock][0];
@@ -283,6 +289,19 @@ try{
   const want=post.cascade.want.allow[good].find(j=>c.items[post.slots.want[j]].medium);
   await play(post,{goods:good,want},{qty:post.numbers.qty.min,wantQty:post.numbers.wantQty.min});
   const listed=v.offers.find(o=>o.mine&&o.give.resource===post.slots.goods[good]);
+  assert.ok(listed);
+  if(v.scene.people.length){
+    const prior=identity(),index=report.actions.length;
+    const nearby=v.scene.people.find(p=>p.pos.x!==v.spatial.scene.pos.x||p.pos.y!==v.spatial.scene.pos.y)??v.scene.people[0];
+    await page.keyboard.press('Escape');await page.locator('.pin.self').click();
+    await (await reveal(page,page.locator('.company:visible'))).click();
+    await (await reveal(page,page.locator('.crowd [data-place="'+nearby.id+'"]:visible'))).click();
+    await page.locator('.dialogue:visible .speech').waitFor();
+    assert.equal(report.actions.length,index);
+    assert.deepEqual(identity(),prior);
+    assert.ok(v.offers.some(o=>o.id===listed.id&&o.mine));
+    check('inspect-without-withdrawing',{id:nearby.id,pos:nearby.pos,at:v.spatial.scene.pos,offer:listed.id});
+  }
   assert.ok(listed);await page.keyboard.press('Escape');await page.locator('.inspect').click();await shot('12-player-listing');
   check('market-listing',{offer:listed,balance:v.self.carried.filter(l=>c.items[l.resource].medium)});
   if(!v.scene.people.length){
@@ -294,8 +313,10 @@ try{
   if(v.scene.people.length){
     await page.keyboard.press('Escape');await page.locator('.pin.self').click();await page.locator('.company').click();
     const person=v.scene.people.find(p=>p.listings.length)||v.scene.people[0];
+    const at=identity(),index=report.actions.length;
     await (await reveal(page,page.locator('.crowd [data-place="'+person.id+'"]:visible'))).click();
     await page.locator('.speech').waitFor();
+    assert.equal(report.actions.length,index);assert.deepEqual(identity(),at);
     assert.ok((await page.locator('.speech').textContent()).trim());
     assert.ok((await page.locator('.facts').textContent()).trim());
     assert.ok(await page.locator('.choices button').count());
@@ -321,7 +342,7 @@ try{
   const file=await downloaded,exportPath=output+'player-save.ind';await file.saveAs(exportPath);await idle();
   const bytes=readFileSync(exportPath);assert.ok(bytes.length>0);
   await play(row('time'),{},{minutes:row('time').numbers.minutes.min});
-  assert.ok(v.now.minute>saved.now.minute);await save('load');assert.deepEqual(identity(),saved);
+  assert.ok(v.now.minute>saved.now.minute);await save('load',0,true);assert.deepEqual(identity(),saved);
   const importFile=async buffer=>{
     const control=await saveControl(page,'import');
     const chooser=page.waitForEvent('filechooser'),reply=response('save_import'),next=response('menu','ui');
@@ -330,7 +351,7 @@ try{
     await idle();return result;
   };
   await play(row('time'),{},{minutes:row('time').numbers.minutes.min});
-  assert.equal((await importFile(bytes)).result,'ok');await save('load');assert.deepEqual(identity(),saved);
+  assert.equal((await importFile(bytes)).result,'ok');await save('load',0,true);assert.deepEqual(identity(),saved);
   await panel(page,'save');await shot('16-save-restored');check('save-export-load-import',{bytes:bytes.length});
   await play(row('time'),{},{minutes:row('time').numbers.minutes.min});
   const broken=unpack(bytes);broken.manifest.saveDigest='0'.repeat(broken.manifest.saveDigest.length);
@@ -339,7 +360,7 @@ try{
   const malformed=await importFile(Buffer.from('这不是一份游戏存档。'));
   assert.equal(malformed.result,'rejected');assert.deepEqual(identity(),live);
   await panel(page,'save');await shot('17-bad-save-refused');
-  await save('load');assert.deepEqual(identity(),saved);check('bad-import-preserves-live-and-slot',{bad:bad.code,malformed:malformed.code});
+  await save('load',0,true);assert.deepEqual(identity(),saved);check('bad-import-preserves-live-and-slot',{bad:bad.code,malformed:malformed.code});
 
   // 真正关闭 Rust 子进程后验证恢复入口，不拦截请求、不伪造宿主响应。
   const children=readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim().split(/\s+/).filter(Boolean).map(Number);

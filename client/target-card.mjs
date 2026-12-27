@@ -88,10 +88,14 @@ export function actionCards({root,node,button,surfaces,viewport,name,trace,getVi
     return form;
   }
   function command(a,link,caption,cls=''){
-    const immediate=a.op==='offer.accept';
+    const immediate=a.op==='offer.accept'||link.target.kind==='place'&&a.op==='walk';
     const b=button(caption,e=>{
       if(e.detail>1)return;
-      if(immediate)prepare(a,link.slots)?.requestSubmit();
+      if(immediate){
+        const form=prepare(a,link.slots);
+        if(form&&link.target.kind==='place')surfaces.close();
+        form?.requestSubmit();
+      }
       else edit(a,link.slots);
     },cls);
     if(immediate)b.dataset.immediate='';

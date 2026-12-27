@@ -65,10 +65,11 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
     const entry = (await V()).menu.find((/** @type {any} */ m) => m.act === act);
     assert.ok(entry, `菜单应有 ${act}`);
     const confirm = await prepare(page,entry,targets,numbers);
+    const before=await V();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await confirm.click();
     const reply = await (await replied).json();
-    await receipt(act,reply);
+    await receipt(act,reply,before);
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };

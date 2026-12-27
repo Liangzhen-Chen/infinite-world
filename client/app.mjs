@@ -305,6 +305,7 @@ export async function mount(caps) {
   const record = (op, reply, targets = {}) => {
     if (reply.result === 'rejected' && chronicle) reply.refusalText = chronicle.formatRefusal(labels, reply, displayView, targets);
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
+    stage?.detach();
     feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
     feedback.replaceChildren(...outcome({ op, ...reply }));
     if (stage) stage.receipt(op,reply);
@@ -659,6 +660,7 @@ export async function mount(caps) {
             if (intents.get(a.actionId)?.() === undefined) return;
             // 续跑的动作第一段发出前就给「停止」：第一段还没回也能叫停。
             if (a.resumable === true) { looping.add(a.actionId); addStop(card, a.actionId); }
+            let elapsed = 0;
             try {
               for (;;) {
                 const intent = intents.get(a.actionId)?.();
@@ -666,7 +668,9 @@ export async function mount(caps) {
                 const raw = await send('menu', intent);
                 if (raw === null) return;
                 const reply = json(raw);
-                if (record(a.act, reply, intent.targets)) return;
+                const continuing = stage && a.resumable === true && reply.result === RESULT_OK && !reply.stoppedByWatch;
+                if (continuing) elapsed += reply.advancedMinutes;
+                else if (record(a.act, reply, intent.targets)) return;
                 const view = await refresh();
                 if (reply.code === STALE) { setNotice('stale'); return; }
                 // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
@@ -679,7 +683,10 @@ export async function mount(caps) {
                 // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
                 const again = a.resumable === true && reply.result === RESULT_OK && reply.advancedMinutes > 0 && looping.has(a.actionId)
                   && Array.isArray(view?.menu) && view.menu.some((/** @type {any} */ m) => m.actionId === a.actionId);
-                if (!again) return;
+                if (!again) {
+                  if (continuing && view) record(a.act, { ...reply, advancedMinutes:elapsed }, intent.targets);
+                  return;
+                }
               }
             } finally {
               // 自然收尾（动作不在菜单了、没推进、出错）：重画一次，卡片上不再留「停止」键；是玩家点的停止则键已摘掉。

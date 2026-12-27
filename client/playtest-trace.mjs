@@ -9,13 +9,13 @@ export function installTrace(viewport) {
   const send = viewport.fetch.bind(viewport);
   const url = new URL('../playtest-trace', viewport.location.href);
   let reset = 0, errors = 0, events = 0;
-  async function post(kind, text) {
+  async function post(kind, text, walkEnd) {
     try {
       if (Date.now() >= reset) { reset = Date.now() + 60000; errors = events = 0; }
       if (kind === 'error' && ++errors > 30 || kind === 'ui' && ++events > 300) return false;
       const response = await send(url, {
         method:'POST', headers:{'content-type':'application/json'}, credentials:'omit', mode:'same-origin',
-        redirect:'error', keepalive:true, body:JSON.stringify({kind, text:text.slice(0,500)}),
+        redirect:'error', keepalive:true, body:JSON.stringify({kind, text:text.slice(0,500), walkEnd}),
       });
       return response.ok;
     } catch { return false; }
@@ -25,11 +25,11 @@ export function installTrace(viewport) {
   // No game request or previously submitted write is retried.
   const unsent=[];
   viewport.addEventListener('online',()=>{
-    for(const {line,resolve} of unsent.splice(0))resolve(post('ui',line));
+    for(const {line,walkEnd,resolve} of unsent.splice(0))resolve(post('ui',line,walkEnd));
   });
-  function notice(line){
-    if(viewport.navigator.onLine)return post('ui',line);
-    return new Promise(resolve=>unsent.push({line,resolve}));
+  function notice(line,walkEnd){
+    if(viewport.navigator.onLine)return post('ui',line,walkEnd);
+    return new Promise(resolve=>unsent.push({line,walkEnd,resolve}));
   }
   const error = text => { void post('error', text); };
   const message = value => typeof value === 'string' ? value : value?.message ?? words.unknown;

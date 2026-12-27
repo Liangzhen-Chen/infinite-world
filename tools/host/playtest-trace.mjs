@@ -149,13 +149,25 @@ export async function startTrace(dir) {
   }
   let current, choices, pending, timer, origin, snapshot;
   const recent = [];
+  // Preserve every host receipt inside the single player-visible trip.
+  // Without a matching desktop summary, keep the original audit records.
+  const legs = [];
+  function flushLegs() {
+    for (const leg of legs.splice(0)) void write(leg);
+  }
   // act 只返回回执。优先复用桌面随后的 view；页面关闭或只调动作接口时才补读。
   function finish(after) {
     clearTimeout(timer);
     if (!pending) return;
     const step = pending;
     pending = undefined;
-    void write({...step, after, changes:changes(step.before, after)});
+    const row = {...step, after, changes:changes(step.before, after)};
+    const walk = choices?.menu?.some(a => a.op === 'walk' && (a.actionId === row.act || a.act === row.act));
+    if (walk && Number.isSafeInteger(row.stateSeq)) legs.push(row);
+    else {
+      flushLegs();
+      void write(row);
+    }
   }
   function needsView(route, raw) {
     if (failed || current && !pending) return false;
@@ -202,13 +214,15 @@ export async function startTrace(dir) {
         if ((size += chunk.length) > 4096) return reply(413);
         chunks.push(chunk);
       }
-      const { kind, text = '' } = JSON.parse(Buffer.concat(chunks).toString());
+      const { kind, text = '', walkEnd } = JSON.parse(Buffer.concat(chunks).toString());
       if (!['mark','error','ui'].includes(kind) || typeof text !== 'string' || text.length > 500) return reply(400);
       if (Date.now() >= reset) { reset = Date.now() + 60000; errors = events = marks = 0; }
       if (kind === 'error' ? ++errors > 30 : kind === 'mark' ? ++marks > 60 : ++events > 300) return reply(429);
       const at = stamp(), last = recent.slice();
       if (pending || !current && kind === 'mark') await snapshot();
-      const ok = await write({...at, kind, text:clean(text) || '这里感觉怪', context:current, recent:kind === 'mark' ? last : undefined});
+      const end = kind === 'ui' && Number.isSafeInteger(walkEnd) ? legs.findLastIndex(leg => leg.stateSeq === walkEnd) : -1;
+      const steps = end < 0 ? undefined : legs.splice(0, end + 1);
+      const ok = await write({...at, kind, text:clean(text) || '这里感觉怪', context:steps?.at(-1).after ?? current, steps, recent:kind === 'mark' ? last : undefined});
       reply(ok ? 204 : 503);
     } catch { if (!res.headersSent) reply(400); }
   }
@@ -221,6 +235,7 @@ export async function startTrace(dir) {
     },
     async close() {
       finish(null);
+      flushLegs();
       await tail;
       await Promise.allSettled([machine.close(), human.close()]);
     },

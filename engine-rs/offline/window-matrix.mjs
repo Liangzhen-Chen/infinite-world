@@ -73,9 +73,29 @@ export async function lastSlot({page,shot,save,count}){
     await panel(page,'save');
     await chosen.waitFor();
     await checkSurface(page);
-    assert.equal((await save(op,slot)).save.slot,slot);
+    assert.equal((await save(op,slot,op==='load'?false:undefined)).save.slot,slot);
   }
   await page.setViewportSize(before);
+}
+
+export async function checkPages(page,rail=null){
+  const surface=page.locator('.sheet:visible,.order:visible,.reading:visible');
+  const list=surface.locator('.sheet-list:visible');
+  const next=surface.locator('[data-next]:visible:enabled');
+  let count=0;
+  do{
+    await checkSurface(page,1,rail);
+    if(!await list.count())break;
+    const pageRows=list.locator(':scope > :visible');
+    count+=await pageRows.count();
+    assert.ok(await pageRows.evaluateAll(rows=>rows.every(row=>{
+      const r=row.getBoundingClientRect(),parent=row.parentElement.getBoundingClientRect();
+      return r.height>=36&&r.top>=parent.top-1&&r.bottom<=parent.bottom+1&&r.left>=parent.left-1&&r.right<=parent.right+1;
+    })),await surface.getAttribute('class'));
+    if(!await next.count())break;
+    await next.click();
+  }while(true);
+  if(await list.count())assert.equal(count,await list.locator(':scope > *').count());
 }
 
 export async function panels({page,shot,row}){
@@ -102,9 +122,25 @@ export async function panels({page,shot,row}){
       await checkSurface(page,0);
     }
   }
+  for(const [width,height] of sizes){
+    await page.setViewportSize({width,height});
+    for(const open of ['pack','memory','map','save','time','body','self','inspect']){
+      const selector={body:'.where',self:'.pin.self',inspect:'.pin.inspect'}[open]??'[data-module="'+open+'"]';
+      await page.locator(selector).first().click();
+      if(open==='save')await page.locator('[data-save-slot="0"]:enabled').waitFor();
+      await checkPages(page,open==='pack'?pack:null);
+      if(open==='memory'){
+        await page.locator('.notebook .messages').click();
+        await checkPages(page);
+      }
+      await page.keyboard.press('Escape');
+    }
+  }
+  await page.setViewportSize(before);
   await pack.dispose();
   const load=await saveControl(page,'load',2);
   await load.waitFor();
+  assert.equal(await load.getAttribute('data-confirm'),'load');
   await page.keyboard.press('Escape');
   await checkSurface(page,0);
   const a=row('time'),value=String(a.numbers.minutes.max);

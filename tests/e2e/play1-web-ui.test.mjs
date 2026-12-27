@@ -56,12 +56,13 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const receipt = receiptHistory(page,rows);
   const noCodes = async (/** @type {string} */ when) => assert.deepEqual((await page.locator('body').textContent() ?? '').match(CODE) ?? [], [], `${when}页面文字里不应有代号`);
   const formOf = (/** @type {string} */ act) => page.locator(`form[data-code="${act}"]`);
-  const submit = async (/** @type {string} */ act) => {
+  const submit = async (/** @type {string} */ act, control=formOf(act).locator('button[type="submit"]')) => {
+    const before=await view();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
-    await formOf(act).locator('button[type="submit"]').click();
+    await control.click();
     const reply = await (await replied).json();
     if(reply.result==='rejected')await page.locator('.order:visible .refusal').waitFor();
-    await receipt(act,reply);
+    await receipt(act,reply,before);
     await page.waitForFunction(() => document.body.dataset.state === '');
     return reply;
   };
@@ -75,8 +76,10 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 取用必须到场（李白 12-11 收口三裁定 a）：先在页面上走到井边（移动卡的目的地下拉选水井）。
   v = await view();
   const walk = v.menu.find((/** @type {any} */ a) => a.act === 'act_walk');
-  await prepare(page,walk,{place:'bld_well_bs'});
-  assert.equal((await submit(walk.act)).result, 'ok');
+  const destination=await prepare(page,walk,{place:'bld_well_bs'});
+  assert.equal(await destination.getAttribute('data-immediate'),'');
+  assert.equal((await submit(walk.act,destination)).result, 'ok');
+  assert.equal((await view()).here.place,'bld_well_bs');
   // 取用类动作：按取用原语选卡；投入一小时应能取到。
   v = await view();
   const draw = v.menu.find(m => m.op === 'take');

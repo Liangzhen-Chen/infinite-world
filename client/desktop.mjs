@@ -1,7 +1,7 @@
 import {surfaces,alerts as makeAlerts} from './surfaces.mjs';
 import {actionCards} from './target-card.mjs';
 import { paintMap } from './landscape.mjs';
-import { assertDay, formatGameTime, formatGameDuration, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
+import { assertDay, fillCopy, formatGameTime, formatGameDuration, formatRefusal, personLabel, formatAgreement, formatTools, formatTradeLoad } from './chronicle.mjs';
 import { projectMemoryBook, renderMemoryBook } from './memory-book.mjs';
 import copy from './chronicle.zh.json' with { type: 'json' };
 
@@ -56,7 +56,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(block&&main.contains(block))root.append(block);
     return block;
   };
-  const stop=()=>{held.clear();destination=null;running=false;};
+  let trip,step;
+  const stop=()=>{held.clear();destination=null;running=false;if(!step)finishWalk();};
   const layers=surfaces({viewport,root,node,button,dock,stop});
   const alerts=makeAlerts({viewport,root,node,button,trace,feedback,notice});
   const positionNotice=()=>{
@@ -218,8 +219,12 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const items=Array.from(slots.children);
     const actions=Array.from(block.querySelectorAll('[data-storage]'));
     for(const action of actions)action.disabled=true;
+    const load=actions.find(b=>b.dataset.storage==='load');
+    if(load)load.setAttribute('aria-haspopup',view.self?'dialog':'false');
     const read=view.saveInfo?Promise.resolve(view.saveInfo):saveInfo();
     read.then(rows=>{
+      if(slots.firstElementChild!==items[0])return;
+      if(load&&rows?.some(r=>r.current))load.setAttribute('aria-haspopup','false');
       for(const [i,r] of (rows??[]).entries()){
         if(!items[i])continue;
         items[i].textContent+=' · '+(r.code?(r.code==='E-SAVE-EMPTY'?words.noSave:words.damaged):
@@ -232,7 +237,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     });
   }
   function confirmLoad(){
-    if(!view.self)return Promise.resolve(true);
+    if(!view.self||panel('save')?.querySelector('[data-storage="load"]')?.getAttribute('aria-haspopup')==='false')return Promise.resolve(true);
     return new Promise(resolve=>{
       let accepted=false;
       const confirm=button(words.read,()=>{accepted=true;layers.close();},'use');
@@ -327,6 +332,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     return (a?.slots.goods??[]).map((resource,goods)=>({a,goods,resource,...a.notes.goods[goods]}))
       .filter(l=>!details().currencies.includes(l.resource));
   }
+  let unloading=false;
   function unload(resource){
     const queue=stowable().filter(l=>resource===undefined||l.resource===resource);
     if(!queue.length)return;
@@ -334,7 +340,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const title=t(resource===undefined?'stowAll':'stowSame'), rows=node('ul','');
     rows.append(...queue.map(l=>node('li','',lot(l)+wear(l))));
     const confirm=button(name(queue[0].a.act),async()=>{
-      confirm.disabled=true;
+      confirm.disabled=unloading=true;
+      const total=queue.length,op=queue[0].a.act;
+      let placed=0;
       try{
         // 每放一批都换了序号，须到最新菜单里重找同一批。关掉窗口即停手。
         while(batches.open&&queue.length){
@@ -343,9 +351,13 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           if(!l)break;
           const done=await perform(l.a,{targets:{goods:l.resource},slots:{goods:l.goods},numbers:{qty:Number(l.qty)}});
           if(!done?.view||done.reply.result!=='ok'||done.reply.code||done.reply.stoppedByWatch)break;
+          placed++;
           rows.firstElementChild.remove();
         }
-      }finally{batches.close();if(details())toggle('pack');}
+        if(placed&&(placed===total||!batches.open)){
+          alerts.say(fillCopy(words.unloaded,{placed,total}),placed===total?'ok':'bad',clock(),false,op);
+        }
+      }finally{unloading=false;batches.close();if(details())toggle('pack');}
     },'use');
     const cancel=button('×',()=>batches.close(),'close');
     cancel.setAttribute('aria-label',t('close'));
@@ -361,8 +373,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const placeName=here?.place!==district&&district?t('position',name(district),name(here.place)):name(here?.place,t('continuing'));
     at.append(node('b','',placeName),node('small','',formatGameTime(now)+'  ·  '+weather));
     bar.replaceChildren(at);
-    // 储备一动用就算告急，不等引擎的体感阈值。
-    const pressing=n=>data.urgent.includes(n.need)||spec.meters[n.status]?.reserve&&n.severity>0;
+    const pressing=n=>data.impaired.includes(n.need);
     for(const need of self.needs){
       const meter=spec.meters[need.status];
       if(!meter)continue;
@@ -630,16 +641,56 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       viewport.requestAnimationFrame(()=>{rendering=false;draw();});
     }
   }
+  // A trip owns only presentation data. Count motion once the matching
+  // snapshot arrives, never from the intended destination or animation.
+  function finishWalk(reason='',kind='bad'){
+    if(!trip||trip.pending)return;
+    const done=trip;trip=null;
+    const {op,source,at,summary,arrival,overloaded,onRoad}=done;
+    if(!summary&&!reason)return;
+    const warning=reason||(onRoad?words.paused:overloaded?words.loadedWalk:'');
+    const text=[warning,summary].filter(Boolean).join(' ');
+    if(warning||arrival)alerts.say(text,warning?kind:'ok',at,false,op,null,source,done.seq);
+    else alerts.archive(text,'ok',at,op,source,done.seq);
+  }
+  function settleWalk(next){
+    if(!trip?.pending)return;
+    const {reply,params}=trip.pending;
+    trip.pending=null;
+    const scene=next.spatial?.scene,pos=scene?.pos,road=next.spatial?.county.travel;
+    const before=details()?.scene?.pos;
+    const moved=pos&&(pos.x!==before?.x||pos.y!==before?.y||next.here?.place!==view.here?.place)
+      ||road&&road.elapsed!==(details()?.county.travel?.elapsed??0);
+    const arrived=next.spatial?.settlement?.id&&next.spatial.settlement.id!==trip.from;
+    if(moved){
+      const elapsed=next.now.minute-trip.start;
+      const time=elapsed?formatGameDuration(elapsed):words.shortWalk;
+      const place=road?name(road.to):[arrived&&name(next.spatial.settlement.id),name(next.here?.place)].filter(Boolean).join(' · ');
+      trip.summary=fillCopy(road?words.alongRoad:words.walked,{place:place||words.here,time});
+      trip.at=formatGameTime(next.now);
+      trip.arrival=arrived;
+      trip.onRoad=!!road;
+      trip.overloaded||=next.now.loadRatio>1;
+    }
+    if(reply.stoppedByWatch)return finishWalk(interruption(reply));
+    if(params?.stop)return finishWalk(words.halted);
+    if(params?.cell){
+      if(!moved||reply.pathDone&&(params.cell.x!==pos?.x||params.cell.y!==pos?.y)){
+        destination=null;held.clear();finishWalk(words.blocked);
+      }else if(!held.size&&(!destination||reply.pathDone&&destination.x===pos.x&&destination.y===pos.y))finishWalk();
+    }else if(!road||!params?.leg||!running&&!stopRequested)finishWalk();
+  }
   function blockedWalk(){
     const reason=view.unavailable?.find(r=>r.op==='walk');
-    alerts.say(reason?refused(reason,true):t('unreachable'),'bad',clock(),false,reason?.act??row('walk')?.act);
+    const text=reason?refused(reason,true):words.blocked;
+    if(trip)finishWalk(text);
+    else alerts.say(text,'bad',clock(),false,reason?.act??row('walk')?.act);
   }
   async function walkStep(action,params){
-    const next=await perform(action,params);
-    // A standalone submitter can return a reply without recording it.
-    // Resolve that here, before another leg or a stop changes lastReply.
-    if(next?.reply&&next.reply!==lastReply)receipt(action.act,next.reply);
-    return next;
+    step={params,source:alerts.source()};
+    try{
+      return await perform(action,params);
+    }finally{step=null;}
   }
   function go(target){
     // 赶路途中停下时没有街景，也没有所在聚落，县图仍须能点镇子继续或改道。
@@ -653,6 +704,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(!details()?.scene)return;
     if(level!=='street')switchTo('street');
     layers.close();focus=null;
+    // The engine only projects visible people at the actor's current site.
+    if(target.person&&view.scene.people.some(p=>p.id===target.person))return inspect('person',target.person);
+    if(target.place&&view.here?.place===target.place)return inspect('here');
     held.clear();destination=target;
     move();
   }
@@ -675,6 +729,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       running=false;
       try{
         if(stopRequested&&details()?.county.travel?.to===place)await advance(place,true);
+        finishWalk();
       }finally{
         stopRequested=travelling=false;
         if(details())controls();
@@ -699,19 +754,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           blockedWalk();
           destination=null;held.clear();break;
         }
-        const {view:next,reply}=await walkStep(action,{cell:{x:goal.x,y:goal.y}})??{};
+        const {view:next,reply}=await walkStep(action,{cell:{x:goal.x,y:goal.y},approach:true})??{};
         if(!next?.spatial?.scene||reply?.result!=='ok'||reply.stoppedByWatch){
           destination=null;held.clear();
           break;
         }
-        if(destination===goal&&next.spatial.scene.pos.x===pos.x&&next.spatial.scene.pos.y===pos.y){
-          destination=null;blockedWalk();break;
-        }
-        if(destination===goal&&lastReply?.pathDone&&!goal.place&&!goal.person)destination=null;
+        if(destination===goal&&reply.pathDone&&!goal.place&&!goal.person)destination=null;
         const segment=trail;
         if(segment)await delay(Math.max(0,segment.dt*(segment.points.length-1)-30));
       }
-    }finally{moving=false;}
+    }finally{moving=false;finishWalk();}
   }
   canvas.onclick=e=>{
     const p=cursor?.from(e.offsetX,e.offsetY);
@@ -742,8 +794,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     alerts.action(copy.trace.move + ' · '+e.code);
     held.set(e.code,keys[e.code]);destination=null;focus=null;move();
   });
-  viewport.addEventListener('keyup',e=>held.delete(e.code));
-  viewport.addEventListener('blur',()=>{held.clear();destination=null;running=false;});
+  viewport.addEventListener('keyup',e=>{if(held.delete(e.code)&&!held.size&&!step)finishWalk();});
+  viewport.addEventListener('blur',stop);
   new viewport.ResizeObserver(()=>{if(details())draw();}).observe(canvas);
   const tinyWindow=()=>viewport.innerWidth<800||viewport.innerHeight<420;
   let reconnect,error='';
@@ -764,7 +816,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       reply.stoppedByWatch?interruption(reply):'';
     const detail=feedback?.textContent&&!reply.stoppedByWatch&&reply.code!=='E-ACT-STALE'&&!(walking&&error);
     const text=detail?feedback.textContent:error||name(op);
-    alerts.say(text,reply.result==='error'?'error':error?'bad':'ok',clock(),detail,op);
+    const kind=reply.result==='error'?'error':error?'bad':'ok';
+    if(walking){
+      trip??={op,source:step?.source??alerts.source(),start:view.now.minute,from:details().county.from,at:clock()};
+      trip.seq=reply.stateSeq;
+      if(reply.result==='ok')trip.pending={reply,params:step?.params};
+      else finishWalk(text,kind);
+    }else{
+      finishWalk();
+      if(!unloading||kind!=='ok'||reply.code)alerts.say(text,kind,clock(),detail,op);
+    }
     const recovery=root.querySelector('.recovery[open]');
     if(recovery&&!recovery.querySelector('.export-log')){
       recovery.append(button(words.exportLog,alerts.exportLog,'export-log'));
@@ -799,6 +860,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     // Newly visible arrivals start at this building's own threshold.
     arrivals=null;
     if(view?.self?.subject!==next.self?.subject||loaded){
+      trip=null;
       if(view?.self&&view.self.subject!==next.self?.subject){
         // The load was requested by the outgoing subject. Its receipt
         // belongs to that subject too, even when the save is valid.
@@ -819,6 +881,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       if(from.size)arrivals={from,start:viewport.performance.now()};
     }
 
+    settleWalk(next);
     if(next.spatial)assertDay(next.spatial.day);
     view=next;loaded=false;
     root.classList.add('visual');
@@ -844,5 +907,5 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     if(layers.current()==='time'){layers.close();time();}
     error='';
   }
-  return {update,receipt,register,confirmLoad,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>layers.current()==='save'?{panel:'save'}:level==='county'?{panel:level}:{}};
+  return {update,receipt,detach:alerts.detach,register,confirmLoad,notify,quick:cards.quick,loaded:()=>loaded,panel:()=>layers.current()==='save'?{panel:'save'}:level==='county'?{panel:level}:{}};
 }

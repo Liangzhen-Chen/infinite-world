@@ -68,10 +68,11 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
     const entry = await entryOf(act);
     assert.ok(entry, `菜单应有 ${act}`);
     const confirm = await prepare(page,entry,targets,numbers);
+    const before=await V();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
     await confirm.click();
     const reply = await (await replied).json();
-    await receipt(act,reply);
+    await receipt(act,reply,before);
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };

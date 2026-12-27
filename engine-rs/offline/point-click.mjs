@@ -41,26 +41,39 @@ export async function inspectPanel(page,key){
 // then visits the notebook and remembers the actual newest DOM node.
 export function receiptHistory(page,rows){
   let previous,history=[],last,repeat=0;
-  return async (op,result)=>{
+  return async (op,result,before=null)=>{
     assert.ok(op);
     const toast=page.locator('.toast:visible');
-    await toast.waitFor();
-    assert.equal(await toast.count(),1);
-    assert.equal(await toast.getAttribute('data-code'),op);
     const kind=result.result==='error'?'error':result.result==='ok'&&!result.stoppedByWatch?'ok':'bad';
-    assert.equal(await toast.getAttribute('data-kind'),kind);
-    const notice=toast.locator('.notice');
-    await notice.waitFor();
-    const text=(await notice.innerText()).trim();
-    assert.ok(text,op);
-    const count=(await toast.locator(':scope > b').innerText()).trim();
-    if(count){
-      assert.equal(last,text);
-      assert.equal(count,'× '+(repeat+1)+' 次');
-      repeat++;
-    }else repeat=1;
-    last=text;
-    assert.equal(await toast.locator('.close').isVisible(),kind!=='ok');
+    let silent=false,text,count;
+    if(kind==='ok'&&before?.menu.some(a=>a.op==='walk'&&a.act===op)){
+      await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
+      const after=await (await page.request.post(new URL('../menu',page.url()).href,{data:{payload:'ui',command:'view'}})).json();
+      assert.equal(after.stateSeq,result.stateSeq);
+      assert.ok(after.now.minute>before.now.minute||after.here?.place!==before.here?.place||
+        JSON.stringify(after.spatial.scene.pos)!==JSON.stringify(before.spatial.scene.pos));
+      silent=before.spatial.county.from===after.spatial.county.from&&after.now.loadRatio<=1;
+    }
+    if(silent){
+      assert.equal(await page.locator('.toast:visible[data-code="'+op+'"]').count(),0);
+    }else{
+      await toast.waitFor();
+      assert.equal(await toast.count(),1);
+      assert.equal(await toast.getAttribute('data-code'),op);
+      assert.equal(await toast.getAttribute('data-kind'),kind);
+      const notice=toast.locator('.notice');
+      await notice.waitFor();
+      text=(await notice.innerText()).trim();
+      assert.ok(text,op);
+      count=(await toast.locator(':scope > b').innerText()).trim();
+      if(count){
+        assert.equal(last,text);
+        assert.equal(count,'× '+(repeat+1)+' 次');
+        repeat++;
+      }else repeat=1;
+      last=text;
+      assert.equal(await toast.locator('.close').isVisible(),kind!=='ok');
+    }
     await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
     await panel(page,'memory');
     await page.locator('.notebook .messages').click();
@@ -70,7 +83,9 @@ export function receiptHistory(page,rows){
     assert.equal(await first.getAttribute('data-code'),op);
     assert.equal(await first.getAttribute('data-kind'),kind);
     const fresh=(await first.innerText()).trim();
-    assert.ok(fresh.endsWith([text,count].filter(Boolean).join(' ')),JSON.stringify({op,text,count,fresh}));
+    assert.ok(fresh,op);
+    if(silent)assert.match(fresh,/走到了.+，用了.+。$/);
+    else assert.ok(fresh.endsWith([text,count].filter(Boolean).join(' ')),JSON.stringify({op,text,count,fresh}));
     if(previous){
       assert.equal(await first.evaluate((row,old)=>row===old,previous),false);
       assert.equal(await rows.nth(1).evaluate((row,old)=>row===old,previous),true);
@@ -97,9 +112,12 @@ export async function saveControl(page,op,slot=0){
   await target.click();
   assert.equal(await target.getAttribute('aria-pressed'),'true');
   const button=page.locator('[data-storage="'+op+'"]');
-  if(op!=='load')return button;
+  await button.waitFor();
+  if(op!=='load'||await button.getAttribute('aria-haspopup')!=='dialog')return button;
   await button.click();
-  return page.locator('[data-confirm="load"]');
+  const confirm=page.locator('[data-confirm="load"]:visible');
+  await confirm.waitFor();
+  return confirm;
 }
 
 export async function choose(page,card,slot,index){

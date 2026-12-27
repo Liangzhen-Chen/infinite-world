@@ -73,7 +73,9 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
       const need = v.self.needs.find((/** @type {any} */ n) => n.status === status);
       const cell = page.locator('.meter.' + meter.key);
       assert.equal(await cell.innerText().then(s => s.trim()), labels['atlas_' + meter.key].label + ' ' + Math.round((1 - need.severity) * 100) + '%');
-      const alarm = v.spatial.urgent.includes(need.need) || meter.reserve === true && need.severity > 0;
+      const alarm = v.spatial.impaired.includes(need.need);
+      assert.equal(await cell.evaluate(e => e.classList.contains('reserve')), meter.reserve === true, status);
+      assert.equal(await cell.evaluate(e => e.style.getPropertyValue('--fill')), Math.round((1-need.severity)*100)+'%', status);
       assert.equal(await cell.evaluate(e => e.classList.contains('low')), alarm, status);
     }
     for (const width of [1500, 900]) {
@@ -138,6 +140,16 @@ test('一键存入逐批用新序号放下，画面过期即停手且不再动�
   v = await show();
   assert.deepEqual(goods(v), []);
   assert.equal(acts.length, first.length);
+  const summary=page.locator('.toast:visible[data-kind="ok"]');
+  assert.equal(await summary.getAttribute('data-code'),acts[0].act);
+  assert.equal(await summary.locator('.notice').innerText(),'共'+first.length+'批，已放下'+first.length+'批。');
+  await panel(page,'memory');await page.locator('.notebook .messages').click();
+  const saved=page.locator('.messages-list li');
+  assert.equal(await saved.count(),2);
+  assert.equal(await saved.first().getAttribute('data-code'),acts[0].act);
+  assert.ok((await saved.first().innerText()).includes('已放下'+first.length+'批'));
+  assert.equal(await saved.nth(1).getAttribute('data-kind'),'bad');
+  await page.keyboard.press('Escape');await panel(page,'pack');
   assert.equal(new Set(acts.map(a => a.stateSeq)).size, first.length);
   assert.deepEqual(acts.map(a => a.targets.goods).sort(), [...first].sort());
   assert.equal(await all.isVisible(), false);

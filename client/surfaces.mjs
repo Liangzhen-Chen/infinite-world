@@ -98,7 +98,13 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     if(b)clicked=b.getAttribute('aria-label')||b.title||b.textContent.trim();
   },true);
   function hide(){toast.hidden=true;last=null;viewport.clearTimeout(timer);}
-  function say(message,kind='ok',at,detail=false,op,code){
+  function detach(){
+    if(feedback&&text.contains(feedback)){
+      text.textContent=feedback.textContent;
+      root.append(feedback);
+    }
+  }
+  function say(message,kind='ok',at,detail=false,op,code,source=clicked,walkEnd){
     if(!message)return;
     viewport.clearTimeout(timer);
     repeat=last===message&&toast.dataset.kind===kind?repeat+1:1;last=message;
@@ -115,17 +121,20 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     count.textContent=repeat>1?' × '+repeat+' '+words.again:'';
     dismiss.hidden=kind==='ok';
     const shown=text.textContent+count.textContent;
-    const line=[at,kind,shown,clicked,viewport.innerWidth+'×'+viewport.innerHeight].filter(Boolean).join(' · ');
+    archive(shown,kind,at,op,source,walkEnd);
+    if(kind==='ok'||kind==='bad')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
+  }
+  function archive(shown,kind,at,op,source=clicked,walkEnd){
+    const line=[at,kind,shown,source,viewport.innerWidth+'×'+viewport.innerHeight].filter(Boolean).join(' · ');
     const entry=node('li','',[at,shown].filter(Boolean).join(' · '));
     entry.title=entry.textContent;
     if(op)entry.dataset.code=op;
     entry.dataset.kind=kind;
     messages.prepend(entry);
     while(messages.childElementCount>20)messages.lastElementChild.remove();
-    trace?.notice(line).then(ok=>{if(!ok)root.dataset.logFailed='';});
-    if(kind==='ok'||kind==='bad')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
+    trace?.notice(line,walkEnd).then(ok=>{if(!ok)root.dataset.logFailed='';});
   }
-  return {say,hide,messages,toast,action(text){clicked=text;trace?.ui(text);},
+  return {say,archive,detach,source:()=>clicked,hide,messages,toast,action(text){clicked=text;trace?.ui(text);},
     reset(){messages.replaceChildren();clicked='';hide();},
     connected(){if(toast.dataset.kind==='offline')hide();},
     restored(op){if(toast.dataset.kind==='error'&&toast.dataset.code===op)hide();},
