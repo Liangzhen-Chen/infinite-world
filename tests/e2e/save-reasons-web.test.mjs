@@ -135,10 +135,14 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   };
   const replace=async (route,i)=>{
     const done=page.waitForResponse(r=>r.url().endsWith('/'+route)&&r.request().postDataJSON().replaceDigest?.length===64);
+    const refreshed=page.waitForResponse(r=>r.url()===menu&&r.request().postDataJSON().panel==='save');
     await prompt.getByRole('button',{name:'覆盖'}).click();
     const written=await (await done).json();
     assert.equal(written.result,'ok');
     assert.equal(written.save.slot,i);
+    const projected=(await (await refreshed).json()).saveInfo[i];
+    assert.equal(projected.previous,false);
+    assert.equal(formatGameTime(projected),formatGameTime(before.now));
     await page.waitForFunction(()=>document.body.dataset.state==='');
     await page.locator('.toast:visible').filter({hasText:'存档 '+(i+1)}).waitFor();
     await assertProgress(i);

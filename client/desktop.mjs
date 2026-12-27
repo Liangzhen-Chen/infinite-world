@@ -187,6 +187,18 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   register('time',time);
   register('save',storage);
   let savePanel;
+  function readStorage(){
+    const opened=savePanel;
+    if(!opened?.render)return;
+    const pending={};
+    opened.pending=pending;
+    return rows=>{
+      if(savePanel!==opened||opened.pending!==pending)return false;
+      opened.rows=rows;
+      opened.render(rows);
+      return true;
+    };
+  }
   function storage(){
     const block=panel('save');
     if(!block)return;
@@ -207,7 +219,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       if(!view.self)viewport.queueMicrotask(()=>{if(!view.self&&!layers.current())cards.refresh();});
     });
     block.classList.add('reading');
-    const opened={selection:{},read:undefined,refresh:undefined};
+    const opened={selection:{},rows:undefined,pending:undefined,render:undefined};
     savePanel=opened;
     const pick=i=>{
       if(select.value!==String(i))opened.selection={};
@@ -228,12 +240,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     for(const action of actions)action.disabled=true;
     const load=actions.find(b=>b.dataset.storage==='load');
     if(load)load.setAttribute('aria-haspopup',view.self?'dialog':'false');
-    opened.refresh=async()=>{
-      const read=saveInfo().catch(()=>null);
-      opened.read=read;
-      const rows=await read;
-      if(savePanel!==opened||opened.read!==read)return;
-      if(!rows)say(words.failed,'error');
+    opened.render=rows=>{
       if(load)load.setAttribute('aria-haspopup',view.self&&!rows?.some(r=>r.current)?'dialog':'false');
       for(const [i,item] of items.entries()){
         const r=rows?.[i];
@@ -245,7 +252,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       }
       for(const b of [...actions,...items])b.disabled=false;
     };
-    opened.refresh();
+    const render=readStorage();
+    saveInfo().catch(()=>null).then(rows=>{if(render(rows)&&!rows)say(words.failed,'error');});
   }
   const departure=node('dialog','departure');
   stage.append(departure);
@@ -265,7 +273,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     });
   }
   async function confirmLoad(){
-    if(!view.self||(await savePanel?.read)?.some(r=>r.current))return true;
+    if(!view.self||savePanel?.rows?.some(r=>r.current))return true;
     return new Promise(resolve=>{
       let accepted=false;
       const confirm=button(words.read,()=>{accepted=true;layers.close();},'use');
@@ -1088,5 +1096,5 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     error='';
   }
   return {update,receipt,detach:alerts.detach,register,confirmLoad,warnButton:cards.warnButton,notify,quick:cards.quick,
-    loaded:()=>loaded,panel:viewOptions,saveSelection:()=>savePanel?.selection,refreshStorage:()=>savePanel?.refresh?.()};
+    loaded:()=>loaded,panel:viewOptions,saveSelection:()=>savePanel?.selection,readStorage};
 }
