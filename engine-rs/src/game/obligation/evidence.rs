@@ -112,7 +112,11 @@ fn actual_recalled_sources_and_completed_deliveries(){
                             if let Action::Walk{place,..}=&activity.action{
                                 let body=actor.body_at(&c,g.minute);
                                 let needs=body.needs.iter().map(|n|(&n.id,n.severity)).collect::<Vec<_>>();
+                                let lots=g.ledger().in_hand(worker).map(|(key,l)|
+                                    (key,l.qty.to_string(),l.spendable)).collect::<Vec<_>>();
+                                let listings=g.posted(g.actors().id(worker)).map(|o|(&o.id,&o.from)).collect::<Vec<_>>();
                                 route.push(json!({"minute":g.minute,"from":actor.site(),"to":place,"due":activity.due,
+                                    "lots":lots,"listings":listings,"item":r.deliver.resource,
                                     "remaining":r.remaining,"deliver":r.place,"deadline":r.deadline_minute,
                                     "mass":g.ledger().mass(&c,worker).to_string(),"needs":needs}));
                             }
