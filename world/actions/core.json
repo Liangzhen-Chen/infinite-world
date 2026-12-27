@@ -494,7 +494,7 @@
  "act_offer_cancel": {
   "class": "acls_work",
   "slots": {
-   "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_mine"], "required": true}
+   "offer": {"kind": "code", "multi": false, "recordKind": "tradeOffer", "filter": ["tf_offer_end"], "required": true}
   },
   "capability": null, "requirement": null,
   "whenRX": "actor.present",
@@ -503,7 +503,7 @@
   "backlash": [], "costRows": [], "skillGain": null, "decision": null,
   "menu": {"group": "menu_trade", "order": 2},
   "shapeFrom": null, "sourceStrength": {},
-  "basis": "撤单（PLAY1 买卖入口，李白 12-02 批，design_spec）：撤回自己挂着的一条要约。槽位 offer 是自己挂的要约记录候选，没有即不出这条"
+  "basis": "撤回自己的要约，或当面回绝向自己提出的一次还价。回绝只结束这次还价，保留原单。"
  },
  "act_offer_renew": {
   "class": "acls_work",

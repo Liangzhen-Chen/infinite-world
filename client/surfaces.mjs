@@ -45,7 +45,7 @@ export function surfaces({viewport,root,node,button,dock,stop}){
   viewport.addEventListener('resize',()=>{position?.();place();});
   viewport.addEventListener('pointerdown',e=>{
     if(active&&!root.classList.contains('opening')&&!root.classList.contains('reshaping')&&!active.box.contains(e.target)&&!dock.contains(e.target)&&
-       !e.target.closest('.recovery,.trace-note,.toast,.meter,.compass,.where,.unload'))close();
+       !e.target.closest(':modal,.trace-note,.toast,.meter,.compass,.where'))close();
   },true);
   function pages(list,footer,size=0,first=0){
     const back=button(words.previous,()=>turn(-1)),next=button(words.next,()=>turn(1)),at=node('span','');
@@ -121,10 +121,11 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     count.textContent=repeat>1?' × '+repeat+' '+words.again:'';
     dismiss.hidden=kind==='ok';
     const shown=text.textContent+count.textContent;
-    archive(shown,kind,at,op,source,walkEnd);
+    const entry=archive(shown,kind,at,op,source,walkEnd);
     if(kind==='ok'||kind==='bad')timer=viewport.setTimeout(hide,kind==='ok'?2500:3000);
+    return entry;
   }
-  function archive(shown,kind,at,op,source=clicked,walkEnd){
+  function archive(shown,kind,at,op,source=clicked,walkEnd,restored=false){
     const line=[at,kind,shown,source,viewport.innerWidth+'×'+viewport.innerHeight].filter(Boolean).join(' · ');
     const entry=node('li','',[at,shown].filter(Boolean).join(' · '));
     entry.title=entry.textContent;
@@ -132,7 +133,8 @@ export function alerts({viewport,root,node,button,trace,feedback,notice}){
     entry.dataset.kind=kind;
     messages.prepend(entry);
     while(messages.childElementCount>20)messages.lastElementChild.remove();
-    trace?.notice(line,walkEnd).then(ok=>{if(!ok)root.dataset.logFailed='';});
+    if(!restored)trace?.notice(line,walkEnd).then(ok=>{if(!ok)root.dataset.logFailed='';});
+    return entry;
   }
   return {say,archive,detach,source:()=>clicked,hide,messages,toast,action(text){clicked=text;trace?.ui(text);},
     reset(){messages.replaceChildren();clicked='';hide();},

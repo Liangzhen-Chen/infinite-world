@@ -113,6 +113,31 @@ fn remote_bridge_and_real_town_pairs(){
     assert_eq!(rejected,0);
 }
 
+#[test]
+fn stall_preview_checks_an_intermediate_site_even_when_the_two_banks_belong_to_the_same_place(){
+    use std::path::Path;
+    let mut day=crate::day0::Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+    let mut c=County::take(&mut day).unwrap();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,c.residents.keys().cloned().collect()).unwrap();
+    let id=c.residents.keys().find(|i|c.places[g.actors()[*i].site()].town.is_some()).unwrap().clone();
+    let site=g.actors()[&id].site().clone();
+    let other=c.places.keys().find(|p|**p!=site&&c.places[*p].town==c.places[&site].town).unwrap().clone();
+    let w=g.actors()[&id].pos().w;
+    let n=c.side();
+    let x=c.outdoors.regions.keys().map(|p|p[1]).max().unwrap()+n;
+    c.places.get_mut(&site).unwrap().dry.extend([[w,x,0],[w,x+2,0]]);
+    c.places.get_mut(&other).unwrap().dry.push([w,x+1,0]);
+    c.outdoors=crate::travel::Ground::compile(&mut c);
+    let v=g.perceive(&c,&id);
+    let from=Cell{w,x:x*n,y:0};
+    let goal=json!({"x":(x+2)*n,"y":0});
+    let (end,_,done)=c.footpath(&v,&from,&goal,usize::MAX).unwrap();
+    assert!(done&&end==site);
+    assert!(c.leaves_by_cell(&v,&from,&goal));
+    assert!(c.leaves_by_cell(&v,&from,&json!({"x":x*n+1,"y":0})));
+}
+
 impl County {
     pub(crate) fn side(&self)->i64 {self.parameters.region/self.parameters.metre}
 
@@ -153,6 +178,11 @@ impl County {
     pub(crate) fn approach(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize)
         ->Result<(String,Vec<Cell>,bool),Refusal>{
         self.route_to_cell(v,pos,target,stride,true)
+    }
+    // 走得出去就会启动 Walk，同地点挪动也按真实动作预警。
+    pub(crate) fn leaves_by_cell(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value)->bool{
+        self.approach(v,pos,target,1).is_ok_and(|(place,path,_)|
+            path.into_iter().next().is_some_and(|landing|crate::game::Action::Walk{place,landing}.closes_stall()))
     }
     fn route_to_cell(&self,v:&SubjectiveView<'_>,pos:&Cell,target:&Value,stride:usize,approach:bool)
         ->Result<(String,Vec<Cell>,bool),Refusal>{

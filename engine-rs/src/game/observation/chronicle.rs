@@ -69,6 +69,8 @@ impl Game{
 pub(crate) enum Event {
     Move, Sleep, Awaken(i64), Wait{elapsed:i64,interrupted:bool}, Reshape, Stop, Failed(String),
     Heard{give:String,qty:i64,want:String,count:i64},
+    Declined{peer:String,give:String,qty:i64,want:String,count:i64},
+    Closed{sleep:bool},
     Goods(Use,String,i128),
     Exchange { peer:Option<String>, give:String, qty:i64, want:String, count:i64, deal:bool },
     Agreement { action:Change, item:String, issuer:String, witnessed:bool,
@@ -108,6 +110,11 @@ fn exchange(actor:&str,peer:Option<&str>,give:&str,qty:i64,want:&str,count:i64,d
 }
 
 impl Event {
+    fn contact(&self,actor:&str,observer:&str)->bool{
+        matches!(self,Self::Exchange{deal:true,..})||actor!=observer&&matches!(self,
+            Self::Heard{..}|Self::Declined{..}|Self::Agreement{action:Change::AcceptAgreement|Change::FulfillAgreement,..})
+    }
+
     fn shown(&self,id:&str,place:Option<&str>,observer:&str)->Value {
         let simple=|kind:&str|json!({"type":kind,"actor":id});
         let mut e=match self{
@@ -116,6 +123,12 @@ impl Event {
             Self::Wait{elapsed,interrupted}=>json!({"type":if *interrupted{"waitStopped"}else{"wait"},"actor":id,"duration":elapsed}),
             Self::Awaken(elapsed)=>json!({"type":"awaken","actor":id,"duration":elapsed}),
             Self::Heard{give,qty,want,count}=>exchange(id,Some(observer),give,*qty,want,*count,false),
+            Self::Declined{peer,give,qty,want,count}=>{
+                let mut row=exchange(id,Some(peer),want,*count,give,*qty,false);
+                row["type"]=json!("declined");
+                row
+            }
+            Self::Closed{sleep}=>simple(if *sleep{"closedBeforeSleep"}else{"closedOnDeparture"}),
             Self::Reshape=>simple("reshape"),
             Self::Stop=>simple("stop"),
             Self::Failed(recipe)=>json!({"type":"failed","actor":id,"recipe":recipe}),
@@ -141,15 +154,29 @@ impl Event {
 }
 
 impl Game {
+    // 在分片归还事件后，只用本刻本人有权知道的事实打断等候。
+    pub(crate) fn contacted(&self,id:&str)->bool{
+        self.contacted_except(id,None)
+    }
+
+    pub(crate) fn contacted_except(&self,id:&str,awaited:Option<&str>)->bool{
+        self.events.iter().rev().take_while(|e|e["minute"].as_i64().is_none_or(|m|m==self.minute))
+            .filter(|e|awaited.is_none_or(|key|e["terms"]["reference"]!=key))
+            .any(|e|e["audience"][id].is_u64()&&Self::event_detail(e).ok().flatten()
+                .is_some_and(|fact|fact.contact(e["actor"].as_str().unwrap_or_default(),id)))
+    }
+
     pub(crate) fn remember(&mut self,c:&County,id:&str,event:Event){
         if !self.seats.contains(id){return;}
         let at=self.actors.get_mut(id).unwrap().recall.serial.stamp(self.minute);
-        self.post_fact(c,id,Some(self.actors[id].site().clone()),event,BTreeMap::from([(id.to_owned(),at.sequence)]));
+        self.post_fact(c,id,Some(self.actors[id].site().clone()),event,BTreeMap::from([(id.to_owned(),at.sequence)]),None);
     }
 
-    fn post_fact(&mut self,c:&County,actor:&str,place:Option<String>,fact:Event,audience:BTreeMap<String,u64>){
-        self.log_event(c,json!({"seq":self.seq(),"kind":"event","ok":true,"actor":actor,"minute":self.minute,
-            "place":place,"audience":audience,"fact":fact}));
+    fn post_fact(&mut self,c:&County,actor:&str,place:Option<String>,fact:Event,audience:BTreeMap<String,u64>,terms:Option<Value>){
+        let mut row=json!({"seq":self.seq(),"kind":"event","ok":true,"actor":actor,"minute":self.minute,
+            "place":place,"audience":audience,"fact":fact});
+        if let Some(terms)=terms{row["terms"]=terms;}
+        self.log_event(c,row);
     }
 
     pub(crate) fn remember_exchange(&mut self,c:&County,o:&Offer,taker:Option<&str>) {
@@ -163,7 +190,20 @@ impl Game {
         if audience.is_empty(){return;}
         let event=Event::Exchange{peer:taker.or(o.party.as_deref()).map(str::to_owned),give:o.give.clone(),qty:o.qty,
             want:o.want.clone(),count:o.want_qty,deal:taker.is_some()};
-        self.post_fact(c,&o.maker,Some(o.place.clone()),event,audience);
+        self.post_fact(c,&o.maker,Some(o.place.clone()),event,audience,None);
+    }
+
+    pub(crate) fn remember_decline(&mut self,c:&County,id:&str,o:&Offer){
+        let mut audience=BTreeMap::new();
+        for who in [id,o.maker.as_str()]{
+            if self.seats.contains(who){
+                let at=self.actors.get_mut(who).unwrap().recall.serial.stamp(self.minute);
+                audience.insert(who.to_owned(),at.sequence);
+            }
+        }
+        if audience.is_empty(){return;}
+        let event=Event::Declined{peer:o.maker.clone(),give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty};
+        self.post_fact(c,id,Some(o.place.clone()),event,audience,None);
     }
 
     // 私下还价只在交谈调度器真正送抵时入账，不进入公示报价。
@@ -172,11 +212,18 @@ impl Game {
         if a.away(){return;}
         let replies=self.talks(id).filter(|o|o.hear==self.minute&&o.party.as_deref()==Some(id)&&
             o.visible(id,a.site(),self.minute)&&self.actors.nearby(self.actors.id(&o.maker)).is_some_and(|b|b.visible_at(a.site())))
-            .map(|o|(o.maker.clone(),o.place.clone(),Event::Heard{give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty}))
+            .map(|o|{
+                let mut terms=json!({"reference":o.id,"until":o.expires});
+                if let Some((qty,want))=o.replied{
+                    terms["priorGive"]=json!(qty.to_string());
+                    terms["priorWant"]=json!(want.to_string());
+                }
+                (o.maker.clone(),o.place.clone(),Event::Heard{give:o.give.clone(),qty:o.qty,want:o.want.clone(),count:o.want_qty},terms)
+            })
             .collect::<Vec<_>>();
-        for (speaker,place,event) in replies{
+        for (speaker,place,event,terms) in replies{
             let at=self.actors.get_mut(id).unwrap().recall.serial.stamp(self.minute);
-            self.post_fact(c,&speaker,Some(place),event,BTreeMap::from([(id.to_owned(),at.sequence)]));
+            self.post_fact(c,&speaker,Some(place),event,BTreeMap::from([(id.to_owned(),at.sequence)]),Some(terms));
         }
     }
 
@@ -198,7 +245,11 @@ impl Game {
         let witnessed=place.is_some()&&self.actors.nearby(self.actors.id(&r.issuer)).is_some_and(|a|!a.away()&&a.visible_at(&r.place));
         // 过期事实在 refund 成功过账之后写入。分成约定未托管报酬，不声称退款。
         let refund=if matches!(action,Change::ExpireAgreement){r.expired_refund()}else{None};
-        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed,refund},audience);
+        let mut terms=json!({"reference":r.id});
+        if matches!(action,Change::AcceptAgreement|Change::FulfillAgreement){
+            terms["transfer"]=json!(r.transfer_qty());
+        }
+        self.post_fact(c,actor,place,Event::Agreement{action,item:r.deliver.resource.clone(),issuer:r.issuer.clone(),witnessed,refund},audience,Some(terms));
     }
 
     pub(crate) fn forget_terms(&mut self,key:&str){
@@ -251,6 +302,7 @@ impl Game {
                 Some(Event::Exchange{peer,give,qty,want,count,deal})=>goods(give)&&goods(want)&&*qty>0&&*count>0&&
                     peer.as_ref().map_or(!deal,|p|p!=actor&&person(p)),
                 Some(Event::Heard{give,qty,want,count})=>goods(give)&&goods(want)&&*qty>0&&*count>0,
+                Some(Event::Declined{peer,give,qty,want,count})=>peer!=actor&&person(peer)&&goods(give)&&goods(want)&&*qty>0&&*count>0,
                 Some(Event::Agreement{item,issuer,action,refund,..})=>goods(item)&&person(issuer)&&
                     refund.as_ref().is_none_or(|(resource,n)|matches!(action,Change::ExpireAgreement)&&goods(resource)&&*n>0),
                 Some(Event::Failed(recipe))=>c.recipes.contains_key(recipe),
@@ -258,12 +310,27 @@ impl Game {
                 _=>true,
             };
             if !valid||event.is_some()&&row.get("code").is_some(){return Err("invalid event".into());}
+            if let Some(terms)=row.get("terms"){
+                let positive=|v:&Value|v.as_str().and_then(|s|s.parse::<i64>().ok()).is_some_and(|n|(1..=crate::wire::MAX_SAFE).contains(&n));
+                let valid=match &event{
+                    Some(Event::Heard{..})=>terms["until"].as_i64().is_some_and(|m|m>minute&&m<=crate::wire::MAX_SAFE)
+                        &&terms.as_object().is_some_and(|t|t.len()==2||
+                            t.len()==4&&positive(&terms["priorGive"])&&positive(&terms["priorWant"])),
+                    Some(Event::Agreement{action:Change::AcceptAgreement|Change::FulfillAgreement,..})=>
+                        terms.as_object().is_some_and(|t|t.len()==2)&&terms["transfer"].as_i64().is_some_and(|n|n>0),
+                    Some(Event::Agreement{..})=>
+                        terms.as_object().is_some_and(|t|t.len()==1),
+                    _=>false,
+                };
+                if !valid||terms["reference"].as_str().is_none_or(str::is_empty){return Err("event terms".into());}
+            }
             let audience=row["audience"].as_object().ok_or("event audience")?;
             for (id,n) in audience{
                 self.actors.find(id).ok_or("event witness")?;
                 let who=self.actors.id(id);
                 let entitled=match &event{
                     Some(Event::Heard{..})=>id!=actor&&audience.len()==1,
+                    Some(Event::Declined{peer,..})=>id==actor||id==peer,
                     Some(Event::Exchange{deal:true,peer:Some(taker),..})=>id==actor||id==taker,
                     Some(Event::Agreement{issuer,..})=>id==actor||id==issuer,
                     None=>id==actor||matches!(row["code"].as_str(),Some("notice_firing"|"notice_heating"))&&
@@ -352,10 +419,12 @@ impl Game {
             let at=Stamp{sequence,minute:e["minute"].as_i64().unwrap()};
             let other=e["actor"].as_str().unwrap();
             let detail=Self::event_detail(e).expect("validated event");
+            let contact=detail.as_ref().is_some_and(|d|d.contact(other,id));
             let mut source=if other==id{"self"}else{"firsthand"};
             let event=if let Some(detail)=detail{
                 let peer=match &detail{
                     Event::Heard{..}=>{source="heard";Some(other)},
+                    Event::Declined{peer,..}=>Some(if id==other{peer.as_str()}else{other}),
                     Event::Exchange{peer,..}=>{
                         source="self";
                         if other==id{peer.as_deref()}else{Some(other)}
@@ -367,6 +436,9 @@ impl Game {
                     _=>None,
                 };
                 let mut event=detail.shown(other,e["place"].as_str(),id);
+                if let Event::Agreement{item,..}=&detail{
+                    if let Some(n)=e["terms"]["transfer"].as_i64(){event["itemQuantity"]=quantity(item,n.into());}
+                }
                 if other!=id&&source=="self"&&matches!(detail,Event::Agreement{..}){event.as_object_mut().unwrap().remove("location");}
                 if let Some(peer)=peer.filter(|p|*p!=id){
                     interactions.insert(peer.to_owned(),(at,event.clone()));
@@ -384,7 +456,21 @@ impl Game {
                 }
                 event
             };
-            rows.push(at.row(c,"event",source,json!({"event":event})));
+            let mut record=json!({});
+            if contact{record["contact"]=json!(true);}
+            if matches!(event["type"].as_str(),Some("trade"|"negotiate")){
+                let medium=|k:&str|c.items[event[k].as_str().unwrap()].medium;
+                if medium("item")!=medium("wanted"){
+                    record["currency"]=event[if medium("item"){"item"}else{"wanted"}].clone();
+                }
+            }
+            if let Some(terms)=e.get("terms"){
+                for key in ["reference","until","priorGive","priorWant"]{
+                    if let Some(value)=terms.get(key){record[key]=value.clone();}
+                }
+            }
+            record["event"]=event;
+            rows.push(at.row(c,"event",source,record));
         }
         for f in &r.people{
             if !f.time.fresh(&c.parameters,self.minute){continue;}

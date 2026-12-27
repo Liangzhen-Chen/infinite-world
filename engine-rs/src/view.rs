@@ -218,7 +218,9 @@ impl Game {
     }
 
     pub fn snapshot_as(&self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
-        if body["panel"]=="restart"{return rejected("E-WIRE-ENVELOPE");}
+        if body["panel"]=="restart" || (body.get("previewCell").is_some() && body.get("previewOffset").is_some()){
+            return rejected("E-WIRE-ENVELOPE");
+        }
         let id=match self.subject(seat){Ok(a)=>a,Err(code)=>return rejected(code)};
         let mut screen=json!({});
         for key in ["panel","subject"] {if let Some(v)=body.get(key){screen[key]=v.clone();}}
@@ -310,6 +312,19 @@ impl Game {
                 let held_mass=self.ledger().mass(c,id);
                 out["offers"]=json!(v.offers.iter().map(|o|{
                     let mut row=o.shown(v.minute);
+                    // 只有本人看得到本人当前交付动作的拒因。
+                    let field=if o.mine{"makerCannot"}else{"cannot"};
+                    if row[field].is_object(){
+                        if let Some((key,lot,n))=self.own_quoted_lot(c,id,&self.offers()[o.id]){
+                            if let Err(why)=self.give_lot(c,id,key,lot,n){
+                                let facts=&mut row[field]["facts"];
+                                facts["ownerReason"]=json!(why);
+                                if let Some(worn)=c.wearable(lot){
+                                    if lot.holding.as_deref()==Some(worn){facts["worn"]=json!(true);}
+                                }
+                            }
+                        }
+                    }
                     if row["cannot"].is_null()&&row["makerCannot"].is_null(){
                         let extra=if o.mine{crate::trade::extra_mass(c,o.give,o.qty,o.want,o.want_qty)}
                             else{crate::trade::extra_mass(c,o.want,o.want_qty,o.give,o.qty)};
@@ -338,6 +353,32 @@ impl Game {
                 "carried":carried,"stored":stored,"needs":needs,"holdings":self.holdings(c,id),"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
         let menu=self.menu_for(c,opening,id,(body["bindings"]==true).then_some(&out));
+        if let Some(who)=id{
+            let count=self.stall_count(who);
+            if count>0{
+                let actor=&self.actors()[who];
+                let walk=menu.rows.iter().find(|a|a["op"]=="walk");
+                let places=walk.and_then(|a|a["slots"]["place"].as_array()).into_iter().flatten()
+                    .filter_map(|v|v.as_str()).collect::<Vec<_>>();
+                let visible=self.perceive(c,who);
+                let will_walk=|target:&Value|walk.is_some()&&c.leaves_by_cell(&visible,actor.pos(),target);
+                let exits=out["spatial"]["scene"]["exits"].as_array().into_iter().flatten()
+                    .filter(|e|will_walk(e)).filter_map(|e|e["id"].as_str()).collect::<Vec<_>>();
+                let mut stall=json!({"count":count,"places":places,"exits":exits,
+                    "sleep":menu.rows.iter().any(|a|a["op"]=="sleep")&&crate::game::Action::Sleep.closes_stall()});
+                // 按键连走时，随本步视图一起返回从实际落点出发的下一步预览。
+                let offset=body.get("previewOffset").and_then(|delta|{
+                    let x=actor.pos().x.checked_add(delta["x"].as_i64()?)?;
+                    let y=actor.pos().y.checked_add(delta["y"].as_i64()?)?;
+                    Some(json!({"x":x,"y":y}))
+                });
+                if let Some(target)=body.get("previewCell").or(offset.as_ref()){
+                    stall["leaving"]=json!(will_walk(target));
+                    if offset.is_some(){stall["previewTarget"]=target.clone();}
+                }
+                out["stall"]=stall;
+            }
+        }
         out["menu"]=Value::Array(menu.rows);
         out["unavailable"]=Value::Array(menu.unavailable);
         out

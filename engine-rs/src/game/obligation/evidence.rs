@@ -95,6 +95,8 @@ fn actual_recalled_sources_and_completed_deliveries(){
     let mut heard=0;
     let mut returns=BTreeMap::<String,ReturnTrip>::new();
     let mut journeys=BTreeMap::<String,usize>::new();
+    // 仅在原断言失败时列出实际路段，不给决策输入加字段。
+    let mut routes=BTreeMap::<String,Vec<Value>>::new();
     for d in 1..=140{
         for _ in 0..c.day{
             g.advance(&c,g.minute+1,None).unwrap();
@@ -104,6 +106,22 @@ fn actual_recalled_sources_and_completed_deliveries(){
                         // 取货及交割两段，另容许途中往返三次取得给养。
                         let steps=journeys.entry(r.id.clone()).or_default();
                         *steps+=1;
+                        let actor=&g.actors()[worker];
+                        let route=routes.entry(r.id.clone()).or_default();
+                        if let Some(activity)=actor.activity(){
+                            if let Action::Walk{place,..}=&activity.action{
+                                let body=actor.body_at(&c,g.minute);
+                                let needs=body.needs.iter().map(|n|(&n.id,n.severity)).collect::<Vec<_>>();
+                                let lots=g.ledger().in_hand(worker).map(|(key,l)|
+                                    (key,l.qty.to_string(),l.spendable)).collect::<Vec<_>>();
+                                let listings=g.posted(g.actors().id(worker)).map(|o|(&o.id,&o.from)).collect::<Vec<_>>();
+                                route.push(json!({"minute":g.minute,"from":actor.site(),"to":place,"due":activity.due,
+                                    "lots":lots,"listings":listings,"item":r.deliver.resource,
+                                    "remaining":r.remaining,"deliver":r.place,"deadline":r.deadline_minute,
+                                    "mass":g.ledger().mass(&c,worker).to_string(),"needs":needs}));
+                            }
+                        }
+                        if *steps>8{eprintln!("FULFILL-ROUTE {} {worker} {}",r.id,json!(route));}
                         assert!(*steps<=8,"{} {worker} {steps} walk segments",r.id);
                     }
                 }

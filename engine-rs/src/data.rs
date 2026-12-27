@@ -68,6 +68,8 @@ pub struct Item {
     pub volume_parts:Table<Vec<[i64;2]>>,
     pub fits: Table<Fit>,
     pub classes: Vec<String>,
+    #[serde(skip)]
+    pub(crate) instanced: bool,
     pub trade: bool,
     pub medium: bool,
 }
@@ -280,6 +282,11 @@ impl County {
             .flat_map(|r|[&r["node"],&r["settlement"]["household"]].map(|name|Some((name.as_str()?.to_owned(),r["gate"].as_str()?.to_owned()))))
             .flatten().collect();
         let mut c: Self = serde_json::from_value(county)?;
+        let components=crate::day0::rule(&day.rules,"items","instancedComponents")?
+            .as_array().ok_or("invalid instancedComponents")?;
+        for item in c.items.values_mut(){
+            item.instanced=item.classes.iter().any(|class|components.iter().any(|k|k.as_str()==Some(class.as_str())));
+        }
         c.seed = day.manifest.seed;
         c.death = crate::day0::rule(&day.rules,"death","terminalStatus")?.as_str().ok_or("missing terminal status")?.into();
         c.weather=crate::environment::Weather::compile(&mut c.environment)?;

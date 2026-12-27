@@ -92,6 +92,8 @@ pub enum Action {
 }
 
 impl Action {
+    pub(crate) fn closes_stall(&self)->bool{matches!(self,Self::Sleep|Self::Walk{..})}
+
     pub(crate) fn activity(&self)->&'static str{
         match self{
             Self::Work{..}=>"gathering",Self::Craft{..}=>"working",Self::Walk{..}=>"walking",
@@ -776,7 +778,7 @@ impl Game {
             actor.sweep(&c.parameters,self.minute);
             actor.project_body(c,self.minute,false,true);
         }
-        let leaving=matches!(action,Action::Sleep|Action::Walk{..});
+        let leaving=action.closes_stall();
         match &action {
             Action::Work{point,stock,..}=>{
                 self.metrics.work+=1;
@@ -799,7 +801,11 @@ impl Game {
         self.actors[i].activity=Some(Activity{started:self.minute,due:end,action,extra,precise,audience,obligation:None});
         if sleep{self.remember(c,&id,Event::Sleep);}
         self.track(c,i);
-        if leaving {self.withdraw(id);}
+        if leaving {
+            let closing=self.seats.contains(id.name())&&self.stall_count(id.name())>0;
+            self.withdraw(id);
+            if closing{self.remember(c,&id,Event::Closed{sleep});}
+        }
         // 一分钟就到的跨簇步行，动身即出件。
         if self.committed(c,i){self.set_off(c,i);}
         Ok(())
@@ -1222,6 +1228,10 @@ impl Game {
         self.act_as(c,opening,body,None)
     }
 
+    pub(crate) fn stall_count(&self,id:&str)->usize{
+        self.posted(self.actors.id(id)).filter(|o|o.expires>self.minute&&o.party.is_none()).count()
+    }
+
     pub fn act_as(&mut self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
         let seq=self.seq();
         if body.get("stateSeq").is_some_and(|v| v != seq) {
@@ -1329,6 +1339,9 @@ impl Game {
             }
         }
         let mut receipt=self.receipt(before,result);
+        if self.stopped&&self.minute>before&&self.subject(seat).ok().flatten().is_some_and(|who|self.contacted(who)){
+            receipt["contact"]=json!(true);
+        }
         if receipt["result"]=="rejected"{
             if let Some(who)=self.subject(seat).ok().flatten(){self.explain_refusal(c,who,&mut receipt,&refusal_targets);}
         }

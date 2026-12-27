@@ -810,6 +810,9 @@
  "why_being_spoken_to": {
   "label": "有人正冲你开口议价，等他说完再跟别人开口"
  },
+ "why_original_offer_gone": {
+  "label": "原来那张单已经没了"
+ },
  "why_maker_not_enough": {
   "label": "这张单挂出的货，挂单人手上不够数了"
  },
@@ -953,13 +956,89 @@
   "label": "看不到该对象",
   "hint": "现在看不到这个对象，换一个再试。"
  },
+ "uitok_save_elsewhere": {
+  "label": "换一格"
+ },
+ "uitok_save_replace": {
+  "label": "覆盖"
+ },
+ "uitok_save_missing": {
+  "label": "这格最近的存档不见了，上一份还能读。想要上一份，先点读档。现在存进去，这格以后读到的就是新进度。"
+ },
+ "uitok_save_backup": {
+  "label": "这格最近的存档坏了，上一份还能读。想要上一份，先点读档。现在存进去，这格以后读到的就是新进度。"
+ },
+ "uitok_save_unreadable": {
+  "label": "存进去，旧的就没了。"
+ },
+ "uitok_save_warning": {
+  "label": "这里存着旧版本的进度，这一版读不了。存进去，旧的就没了。"
+ },
+ "why_save_changed": {
+  "label": "这格存档已经变了，没有写入。请重新选择。"
+ },
+ "uitok_notice_file_read": {
+  "label": "没能读取选中的文件，请检查文件能否打开。"
+ },
+ "why_save_old": {
+  "label": "这是旧版本的存档，现在读不了。"
+ },
+ "why_save_version": {
+  "label": "游戏版本不同，现在读不了。"
+ },
+ "why_save_format": {
+  "label": "不支持这份存档的格式。"
+ },
+ "why_save_rules": {
+  "label": "游戏规则版本不同，现在读不了。"
+ },
+ "why_save_world": {
+  "label": "世界数据版本不同，现在读不了。"
+ },
+ "why_save_seed": {
+  "label": "生成这个世界的种子不同。"
+ },
+ "why_save_origin": {
+  "label": "这份存档的初始世界不同。"
+ },
+ "why_save_seat": {
+  "label": "这份存档由其他角色控制。"
+ },
+ "why_save_halted": {
+  "label": "游戏停止时留下的记录，无法继续。"
+ },
+ "why_save_access": {
+  "label": "无法访问存档文件，请检查读取权限。"
+ },
+ "why_save_incomplete": {
+  "label": "这格的存档不完整，读不了。",
+  "overwrite": "这格的存档不完整，读不了。存进去，剩下的部分也会被换掉。"
+ },
+ "why_save_slot": {
+  "label": "这格里放的是别格的存档，读不了。"
+ },
+ "why_save_manifest": {
+  "label": "存档目录中的清单无法识别。"
+ },
+ "why_save_encoding": {
+  "label": "存档传输内容无法解码。"
+ },
+ "why_save_package": {
+  "label": "无法识别完整的存档文件。"
+ },
+ "why_save_blocks": {
+  "label": "存档内容未通过完整性校验。"
+ },
+ "why_save_state": {
+  "label": "存档中的游戏状态未通过检查。"
+ },
  "E-SAVE-EMPTY": {
-  "label": "槽位为空",
-  "hint": "这个槽位还没有存档。"
+  "label": "这里还没有存档",
+  "hint": "这里还没有存档。"
  },
  "E-SAVE-IMPORT-SIZE": {
-  "label": "导入文件过大",
-  "hint": "这份存档文件太大，没有导入。请确认选的是本游戏导出的存档。"
+  "label": "存档太大",
+  "hint": "这份存档超出了大小限制。"
  },
  "E-SAVE-RULES-MISMATCH": {
   "label": "存档与当前规则不符",
@@ -967,18 +1046,18 @@
  },
  "E-SAVE-SHARD-DIGEST": {
   "label": "存档校验不符",
-  "hint": "存档内容不完整或被改动过，没有读入。请换一份存档。"
+  "hint": "这份存档未通过校验。"
  },
  "E-SAVE-SLOT-INVALID": {
-  "label": "槽位不合",
-  "hint": "没有这个存档槽，请重新选择。"
+  "label": "存档编号无效",
+  "hint": "没有这个存档编号，请重新选择。"
  },
  "E-SAVE-TORN": {
   "label": "存档残缺"
  },
  "E-SAVE-WRITE-FAIL": {
   "label": "写存档失败",
-  "hint": "存档没能写入。请检查磁盘空间后再存一次。"
+  "hint": "写存档失败。请检查磁盘空间和写入权限后再试。"
  },
  "E-WIRE-ENVELOPE": {
   "label": "请求格式不合",
@@ -6520,7 +6599,7 @@
   "label": "技能"
  },
  "uitok_fld_slot": {
-  "label": "槽位"
+  "label": "存档"
  },
  "uitok_fld_solar_term": {
   "label": "节气"
@@ -6702,8 +6781,8 @@
  "tf_offer_here_others": {
   "label": "此地别人的挂单"
  },
- "tf_offer_mine": {
-  "label": "自己的挂单"
+ "tf_offer_end": {
+  "label": "自己的挂单或当面收到的还价"
  },
  "want": {
   "label": "求物"

@@ -181,7 +181,12 @@ export async function mount(caps) {
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
   // 从发请求到整页重画期间锁住重复操作。只有在途停步可等到本次刷新后再核对目标。
-  let inFlight = false;
+  /** @type {Promise<void> | undefined} */
+  let inFlight;
+  const syncStorage = () => {
+    for(const control of root.querySelectorAll('[data-storage], .recovery button, .recovery select'))control.disabled=!!inFlight;
+    stage?.syncStorage();
+  };
   /** @type {(() => void) | undefined} */
   let pendingStop;
   /** @type {string | undefined} */
@@ -189,11 +194,18 @@ export async function mount(caps) {
   /** @template T @param {() => Promise<T>} work @returns {Promise<T | null>} */
   const exclusive = async (work) => {
     if (inFlight) return null;
-    inFlight = true;
+    /** @type {() => void} */
+    let release;
+    inFlight = new Promise(resolve=>{release=resolve;});
+    syncStorage();
+    setNotice('waiting');
     try {
       return await work();
     } finally {
-      inFlight = false;
+      inFlight = undefined;
+      syncStorage();
+      if(root.dataset.state==='waiting')setNotice(null);
+      release();
       const stop = pendingStop;
       pendingStop = undefined;
       stop?.();
@@ -203,7 +215,7 @@ export async function mount(caps) {
     setNotice('waiting');
     try {
       const raw = await net.post(layout.routes[route], body);
-      setNotice(null);
+      if(!inFlight)setNotice(null);
       return raw;
     } catch {
       setNotice('offline');
@@ -212,6 +224,7 @@ export async function mount(caps) {
   };
   /** 信封回复（JSON 文本）→ 对象。 @param {RawReply} raw */
   const json = (raw) => JSON.parse(net.decode(raw.bytes));
+
 
   /** 数，或账本数量的十进制整数串（线上账本数量一律是串）。 @param {unknown} v */
   const isCount = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+$/.test(v));
@@ -232,7 +245,7 @@ export async function mount(caps) {
         const f = el('span');
         const net = Object.entries(layout.netFacts).find(([loss, labels]) => Object.hasOwn(labels, k)
           && isCount(Object(facts)[loss]) && fewer(0, Object(facts)[loss]));
-        const value = num('span', v);
+        const value = num('span', k==='slot'?Number(v)+1:v);
         if (layout.durationFacts.includes(k) && chronicle) value.textContent = chronicle.formatGameDuration(Number(v));
         f.append(named('span', net?.[1][k] ?? layout.facts[k]), ' ', value);
         out.push(f);
@@ -262,7 +275,7 @@ export async function mount(caps) {
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
     if (!r.save?.previous && typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
-    if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
+    if (typeof r.code === 'string' && nameable(r.code) && !r.storageReason) out.push(named('span', r.code, HINT));
     // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
@@ -295,7 +308,7 @@ export async function mount(caps) {
     }
     if (r.save) {
       const slot = el('span');
-      slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot));
+      slot.append(named('span', layout.saveSlot), ' ', num('span', r.save.slot+1));
       out.push(slot);
     }
     return out;
@@ -677,7 +690,7 @@ export async function mount(caps) {
                 if (a.resumable === true && reply.stoppedByWatch === true && view?.menu?.some((/** @type {any} */ m) => m.actionId === a.actionId)) {
                   looping.delete(a.actionId);
                   await refresh();
-                  setNotice('interrupted');
+                  if (!reply.contact) setNotice('interrupted');
                   return;
                 }
                 // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
@@ -715,6 +728,7 @@ export async function mount(caps) {
         b.type = 'button';
         b.dataset.action = a.actionId;
         b.textContent = shown.text;
+        if(stage)stage.warnButton(b,a,view);
         b.addEventListener('click', () => {
           const card = [...bodies[block.menu].querySelectorAll('form')].find((f) => f.dataset.action === a.actionId);
           if (card !== undefined) {
@@ -738,13 +752,16 @@ export async function mount(caps) {
       panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });
       const select = el('select', { code: block.slotToken });
+      const slotName = labels.labelOf(block.slotToken).text;
+      select.setAttribute('aria-label', slotName);
       for (let n = 0; n < view.saveSlotCount; n++) {
         const opt = el('option', { value: n });
         opt.value = String(n);
-        opt.textContent = String(n);
+        // 与面板同名，避免显示编号恰好也是另一格的内部值。
+        opt.textContent = slotName + ' ' + (n+1);
         select.append(opt);
       }
-      label.append(named('span', block.slotToken), select);
+      label.append(select);
       const slot = () => Number(select.value);
       /** @param {string} token @param {() => Promise<void>} fn */
       const button = (token, fn) => {
@@ -753,45 +770,104 @@ export async function mount(caps) {
         b.addEventListener('click', fn);
         return b;
       };
+      /** @param {string} token @param {any} reply */
+      const storageReceipt = (token,reply) => {
+        record(token,{...reply,storageReason:reply.facts?.reason});
+        if(recovery.hidden || reply.result===RESULT_OK)return true;
+        const reason=reply.facts?.reason??reply.code;
+        if(reason)recovery.querySelector('p')?.replaceChildren(named('span',reason,HINT));
+        return false;
+      };
+      /** @param {number} target */
+      const storageSelection = (target) => {
+        const recovering = !recovery.hidden;
+        const selection = stage?.saveSelection();
+        return () => select.isConnected && slot() === target && recovering === !recovery.hidden
+          && (recovering || selection === stage?.saveSelection());
+      };
+      // 引擎核实目标档后才询问，恢复卡与平时共用。
+      /** @param {string} route @param {Record<string, any>} body @param {() => boolean} [selected] */
+      const storageRequest = async (route,body,selected) => {
+        if(selected){
+          if(!selected())return null;
+          body={...body,guardBackup:true};
+        }
+        const raw=await send(route,body);
+        if(!raw)return null;
+        const reply=json(raw);
+        if(reply.result!=='rejected'||!reply.replaceDigest)return reply;
+        if(!selected?.())return null;
+        const prompt=el('dialog',{cls:'departure overwrite'});
+        const text=layout.notices;
+        const agreed=await new Promise(resolve=>{
+          const close=(replace=false)=>{
+            prompt.close();
+            resolve(replace);
+          };
+          const cancel=button(text.otherSlot,async()=>close());
+          const accept=button(text.overwrite,async()=>close(true));
+          accept.dataset.confirm='overwrite';
+          const heading=named('strong',layout.saveSlot);
+          heading.append(' '+((body.saveSlot??body.slot)+1));
+          const reason=reply.facts?.reason??reply.code;
+          const missing='E-SAVE-EMPTY';
+          const incomplete='why_save_incomplete';
+          const details=el('p');
+          if(reply.replacePrevious)details.append(named('span',reply.code===missing?text.replaceMissing:text.replaceBackup));
+          else if(reason==='why_save_old')details.append(named('span',text.replaceWarning));
+          // 有覆盖凭据就有残留。缺清单时引擎仍可能返回空档码。
+          else if(reason===missing||reason===incomplete)details.append(named('span',incomplete,'overwrite'));
+          else details.append(named('span',reason),' ',named('span',text.replaceUnreadable));
+          prompt.append(heading,details,cancel,accept);
+          prompt.addEventListener('cancel',event=>{event.preventDefault();close();});
+          prompt.addEventListener('close',()=>resolve(false),{once:true});
+          root.append(prompt);
+          prompt.showModal();
+          cancel.focus();
+        });
+        prompt.remove();
+        if(!agreed||!selected())return null;
+        const written=await send(route,{...body,replaceDigest:reply.replaceDigest});
+        return written?json(written):null;
+      };
+      /** @param {string} route @param {Record<string, any>} body @param {string} token @param {() => boolean} [selected] */
+      const completeStorage = async (route,body,token,selected) => {
+        const reply=await storageRequest(route,body,selected);
+        if(reply===null||!storageReceipt(token,reply))return;
+        await refresh();
+      };
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
       const saveOp = (op) => async () => {
-        if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
-        await exclusive(async () => {
-        const raw = await send('menu', { payload: 'act', save: op, saveSlot: slot() });
-        if (raw === null) return;
-        const reply = json(raw);
-        record(enumCode('save', op), reply);
-        if (!recovery.hidden && reply.result !== RESULT_OK) {
-          if (reply.code) recovery.querySelector('p')?.replaceChildren(named('span', reply.code, HINT));
-          return;
-        }
-        await refresh();
+        const target=slot();
+        const selected=op==='save'?storageSelection(target):undefined;
+        await exclusive(async()=>{
+          if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
+          await completeStorage('menu',{payload:'act',save:op,saveSlot:target},enumCode('save',op),selected);
         });
       };
       const doExport = () => exclusive(async () => {
-        const raw = await send('export', { slot: slot() });
+        const target=slot();
+        const raw = await send('export', { slot:target });
         if (raw === null) return;
         if (raw.wireBody === WIRE_BODY_BYTES) {
-          files.download([block.exportName.prefix, slot(), block.exportName.suffix].join(''), raw.bytes);
-          record(block.buttons.export, { result: null, save: { slot: slot() } });
-        } else record(block.buttons.export, json(raw));
+          files.download([block.exportName.prefix,target+1,block.exportName.suffix].join(''),raw.bytes);
+          record(block.buttons.export,{result:null,save:{slot:target}});
+        } else storageReceipt(block.buttons.export, json(raw));
       });
       const doImport = async () => {
         // 挑文件不占着请求锁（对话框开着多久都行），挑好了才发。
-        const bytes = await files.pick();
+        const target=slot();
+        const selected=storageSelection(target);
+        let bytes;
+        try { bytes = await files.pick(); }
+        catch {
+          storageReceipt(block.buttons.import,{result:'rejected',code:layout.notices.fileRead});
+          return;
+        }
         if (bytes === null) return;
-        await exclusive(async () => {
-          const raw = await send('import', { slot: slot(), bytes });
-          if (raw === null) return;
-          const result = json(raw);
-          record(block.buttons.import, result);
-          // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
-          if (!recovery.hidden && result.result !== RESULT_OK) {
-            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
-            return;
-          }
-          await refresh();
-        });
+        while(inFlight)await inFlight;
+        // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
+        await exclusive(()=>completeStorage('import',{slot:target,bytes},block.buttons.import,selected));
       };
       const b = block.buttons;
       showRecovery = (code) => {
@@ -805,6 +881,7 @@ export async function mount(caps) {
         else recovery.replaceChildren(message, named('p', layout.notices.slots), restart);
         recovery.hidden = false;
         if (!recovery.open) recovery.showModal();
+        syncStorage();
         restart.scrollIntoView?.({block:'center'});
       };
       if (!valid) {
@@ -814,6 +891,7 @@ export async function mount(caps) {
       const buttons=[button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport)];
       for(const [i,op] of ['save','load','export','import'].entries())buttons[i].dataset.storage=op;
       panel.replaceChildren(label,...buttons);
+      syncStorage();
     },
     /**
      * 「此刻做不了」（服务端 unavailable：与此时此地有关、写者此刻拒了的动作，带写者的原拒因）：只读、灰显，没有可点的东西。
@@ -847,8 +925,10 @@ export async function mount(caps) {
 
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async (restart = false) => {
-    const raw = await send('menu', { payload: 'ui', command: 'view', ...(dom.viewport?{bindings:true}:{}), ...(restart ? {panel:'restart'} : stage?.panel()) });
-    if (raw === null) return null;
+    const renderStorage = !restart ? stage?.readStorage() : undefined;
+    const options = restart ? {panel:'restart'} : renderStorage ? {panel:'save'} : stage?.panel();
+    const raw = await send('menu', { payload: 'ui', command: 'view', ...(dom.viewport?{bindings:true}:{}), ...options });
+    if (raw === null) { renderStorage?.(null); return null; }
     const view = json(raw);
     // 纯菜单宿主只提供动作表。世界视图和故障恢复页才需要时钟及其语言包。
     if (!chronicle && (view.visual || view.now || view.result !== RESULT_OK)) await loadDisplay();
@@ -857,6 +937,7 @@ export async function mount(caps) {
     for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
+      renderStorage?.(null);
       return null;
     }
     if (!recovery.hidden) {
@@ -876,17 +957,25 @@ export async function mount(caps) {
     displayView = view;
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     stage?.update(view);
+    renderStorage?.(view.saveInfo);
     return view;
   };
 
   function mountDesktop() {
-      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,show:()=>exclusive(refresh),
-        saveInfo:()=>exclusive(async()=>{
+      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,busy:()=>!!inFlight,show:()=>exclusive(refresh),
+        saveInfo:async()=>{
           const raw=await send('menu',{payload:'ui',command:'view',panel:'save',bindings:true});
           if(!raw)return null;
           const summary=json(raw);
           if(summary.result!==RESULT_OK){record(layout.title,summary);return null;}
           return summary.saveInfo;
+        },
+        preview: async cell=>exclusive(async()=>{
+          const raw=await send('menu',{payload:'ui',command:'view',previewCell:cell});
+          if(!raw)return null;
+          const next=json(raw);
+          if(next.stateSeq!==stateSeq){await refresh();setNotice('stale');return null;}
+          return next.stall;
         }),
         perform: async (a,params) => {
           if(params.stop&&inFlight){

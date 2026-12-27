@@ -7,7 +7,7 @@ use std::{collections::BTreeSet,fs,io::{self,Write},path::{Path,PathBuf}};
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Layout{slot_dir_prefix:String,pub manifest:String,pub prev_manifest:String,shard_dir:String,shard_ext:String,tmp_suffix:String}
 
-pub(crate) enum Unreadable{Missing,Corrupt}
+pub(crate) enum Unreadable{Missing,Corrupt,Inaccessible,TooLarge,Incomplete}
 
 pub(crate) struct Slot<'a>{dir:PathBuf,layout:&'a Layout,limit:u64}
 
@@ -18,18 +18,36 @@ impl<'a> Slot<'a>{
     pub(crate) fn is_named(&self,name:&str)->bool{self.dir.as_os_str()==name}
     fn blocks(&self)->PathBuf{self.dir.join(&self.layout.shard_dir)}
     fn block(&self,hash:&str)->PathBuf{self.blocks().join(format!("{hash}{}",self.layout.shard_ext))}
+    fn hash(s:&str)->bool{s.len()==64&&s.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'))}
+
+    // replace 发布前的临时文件不属于任何一份进度。旧写法只有进程号，新写法还带序号。
+    fn pending_write(&self,path:&Path)->bool{
+        let Some(name)=path.file_name().and_then(|n|n.to_str()).and_then(|n|n.strip_suffix(&self.layout.tmp_suffix)) else{return false};
+        let Some((base,last))=name.rsplit_once('.') else{return false};
+        let target=|s:&str|if path.parent()==Some(self.dir.as_path()){
+            s==self.layout.manifest||s==self.layout.prev_manifest
+        }else{
+            s.strip_suffix(&self.layout.shard_ext).is_some_and(Self::hash)
+        };
+        let pid=|s:&str|s.parse::<u32>().is_ok_and(|p|p>0&&p.to_string()==s);
+        (target(base)&&pid(last)) || (last.parse::<u64>().is_ok_and(|v|v.to_string()==last)
+            &&base.rsplit_once('.').is_some_and(|(file,id)|target(file)&&pid(id)))
+    }
 
     fn file(&self,path:&Path)->Result<Vec<u8>,Unreadable>{
-        let meta=fs::symlink_metadata(path).map_err(|_|Unreadable::Missing)?;
-        if !meta.is_file()||meta.len()>self.limit{return Err(Unreadable::Corrupt);}
-        fs::read(path).map_err(|_|Unreadable::Corrupt)
+        let meta=fs::symlink_metadata(path).map_err(|e|match e.kind(){
+            io::ErrorKind::NotFound=>Unreadable::Missing,
+            _=>Unreadable::Inaccessible,
+        })?;
+        if !meta.is_file(){return Err(Unreadable::Inaccessible);}
+        if meta.len()>self.limit{return Err(Unreadable::TooLarge);}
+        fs::read(path).map_err(|_|Unreadable::Inaccessible)
     }
     fn manifest(&self,name:&str)->Result<ManifestV2,Unreadable>{
         let bytes=self.file(&self.dir.join(name))?;
         let manifest:ManifestV2=serde_json::from_slice(&bytes).map_err(|_|Unreadable::Corrupt)?;
         // 摘要要拼进路径，只认十六进制原文。
-        let hash=|s:&str|s.len()==64&&s.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'));
-        if serde_json::to_vec(&manifest).ok().as_ref()!=Some(&bytes)||manifest.blocks.values().any(|b|!hash(&b.raw_sha256)){
+        if serde_json::to_vec(&manifest).ok().as_ref()!=Some(&bytes)||manifest.blocks.values().any(|b|!Self::hash(&b.raw_sha256)){
             return Err(Unreadable::Corrupt);
         }
         Ok(manifest)
@@ -41,12 +59,62 @@ impl<'a> Slot<'a>{
         let mut blocks=Blocks::new();
         let mut total=0;
         for (key,row) in &manifest.blocks{
-            let bytes=self.file(&self.block(&row.raw_sha256)).map_err(|_|Unreadable::Corrupt)?;
+            let bytes=self.file(&self.block(&row.raw_sha256)).map_err(|e|match e{
+                Unreadable::Missing=>Unreadable::Incomplete,
+                other=>other,
+            })?;
             total+=bytes.len() as u64;
-            if bytes.len() as u64!=row.enc_len||total>self.limit{return Err(Unreadable::Corrupt);}
+            if total>self.limit{return Err(Unreadable::TooLarge);}
+            if bytes.len() as u64!=row.enc_len{return Err(Unreadable::Incomplete);}
             blocks.insert(key.clone(),bytes);
         }
         Ok(Package{manifest,blocks})
+    }
+
+    fn entries(&self,writable:bool)->Result<Vec<PathBuf>,Unreadable>{
+        let mut paths=Vec::new();
+        let blocks=self.blocks();
+        for dir in [self.dir.as_path(),blocks.as_path()]{
+            let metadata=match fs::symlink_metadata(dir){
+                Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,
+                Ok(m) if m.is_dir()=>m,
+                _=>return Err(Unreadable::Inaccessible),
+            };
+            if writable&&metadata.permissions().readonly(){return Err(Unreadable::Inaccessible);}
+            for entry in fs::read_dir(dir).map_err(|_|Unreadable::Inaccessible)?{
+                let path=entry.map_err(|_|Unreadable::Inaccessible)?.path();
+                if path==blocks{continue;}
+                paths.push(path);
+            }
+        }
+        Ok(paths)
+    }
+
+    // 主备清单都缺时才查占用，只看目录项，不读内容或检查写权限。
+    pub(crate) fn unlisted_fragments(&self)->Result<bool,Unreadable>{
+        for name in [&self.layout.manifest,&self.layout.prev_manifest]{
+            match fs::symlink_metadata(self.dir.join(name)){
+                Err(e) if e.kind()==io::ErrorKind::NotFound=>{},
+                Ok(_)=>return Ok(false),
+                Err(_)=>return Err(Unreadable::Inaccessible),
+            }
+        }
+        Ok(self.entries(false)?.iter().any(|path|!self.pending_write(path)))
+    }
+
+    // 仅在无法读回现役进度时计算。即使清单残缺，也不能把已有文件当空格。
+    pub(crate) fn replacement_key(&self,slot:i64)->Result<Option<String>,Unreadable>{
+        use crate::day0::digest;
+        let mut files=std::collections::BTreeMap::new();
+        let mut only_pending=true;
+        for path in self.entries(true)?{
+            if fs::symlink_metadata(&path).map_err(|_|Unreadable::Inaccessible)?.permissions().readonly(){return Err(Unreadable::Inaccessible);}
+            let name=path.strip_prefix(&self.dir).ok().and_then(Path::to_str).ok_or(Unreadable::Inaccessible)?;
+            files.insert(name.to_owned(),digest(self.file(&path)?));
+            only_pending&=self.pending_write(&path);
+        }
+        if only_pending{return Ok(None);}
+        Ok(Some(digest(serde_json::to_vec(&(slot,files)).map_err(|_|Unreadable::Corrupt)?)))
     }
 
     // 次序不可换：新块落盘，旧清单转为上一份，新清单替换，最后才清孤儿块。任一步断电都有一份完整的档。
@@ -77,6 +145,9 @@ impl<'a> Slot<'a>{
         let previous=match self.manifest(&self.layout.prev_manifest){
             Ok(m)=>Some(m),
             Err(Unreadable::Missing)=>None,
+            Err(Unreadable::Inaccessible|Unreadable::TooLarge|Unreadable::Incomplete)=>{
+                return Err(io::Error::other("cannot verify previous manifest"));
+            }
             // 现役清单已核验落盘。读不懂的上一份本就读不回来，留着只会让孤儿块永远清不掉：删掉它，只按现役清单清扫。
             Err(Unreadable::Corrupt)=>{
                 let prev=self.dir.join(&self.layout.prev_manifest);
@@ -146,6 +217,84 @@ mod tests{
     }
     fn files(slot:&Slot,p:&Package)->BTreeSet<String>{
         p.manifest.blocks.values().map(|b|format!("{}{}",b.raw_sha256,slot.layout.shard_ext)).collect()
+    }
+
+    #[test]
+    fn unlisted_occupancy_ignores_only_unpublished_files_and_write_permissions(){
+        let root=std::env::temp_dir().join(format!("county-slot-unlisted-{}",std::process::id()));
+        let layout=layout();
+        let empty=Slot::new(&root,&layout,0,1<<20);
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        fs::create_dir_all(empty.blocks()).unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        let pending=empty.dir.join(format!("{}.1.0{}",layout.manifest,layout.tmp_suffix));
+        fs::write(&pending,b"unpublished").unwrap();
+        let pending_block=empty.block(&crate::day0::digest(b"unpublished"));
+        let name=pending_block.file_name().unwrap().to_str().unwrap();
+        fs::write(pending_block.with_file_name(format!("{name}.1{}",layout.tmp_suffix)),b"pending").unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        let fragment=empty.block(&crate::day0::digest(b"fragment"));
+        fs::write(&fragment,b"fragment").unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(true)));
+        #[cfg(unix)]{
+            use std::os::unix::fs::PermissionsExt;
+            let readonly=Slot::new(&root,&layout,1,1<<20);
+            fs::create_dir_all(readonly.blocks()).unwrap();
+            fs::set_permissions(&readonly.dir,fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(matches!(readonly.unlisted_fragments(),Ok(false)));
+            fs::set_permissions(&fragment,fs::Permissions::from_mode(0o000)).unwrap();
+            fs::set_permissions(&empty.dir,fs::Permissions::from_mode(0o555)).unwrap();
+            fs::set_permissions(empty.blocks(),fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(matches!(empty.unlisted_fragments(),Ok(true)));
+            fs::set_permissions(&fragment,fs::Permissions::from_mode(0o644)).unwrap();
+            fs::set_permissions(&empty.dir,fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(empty.blocks(),fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(matches!(empty.unlisted_fragments(),Err(Unreadable::Inaccessible)));
+            fs::set_permissions(empty.blocks(),fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&readonly.dir,fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(empty.dir.join(&layout.prev_manifest),b"unreadable manifest").unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        assert_eq!(fs::read(fragment).unwrap(),b"fragment");
+    }
+
+    #[test]
+    fn only_unpublished_writer_names_are_temporary(){
+        let layout=layout();
+        let slot=Slot::new(Path::new("."),&layout,0,1<<20);
+        let targets=[slot.dir.join(&layout.manifest),slot.dir.join(&layout.prev_manifest),
+            slot.block(&crate::day0::digest(b"partial"))];
+        for target in targets{
+            let base=target.file_name().unwrap().to_str().unwrap();
+            assert!(!slot.pending_write(&target));
+            for tag in [".1",".1.0"]{
+                assert!(slot.pending_write(&target.with_file_name(format!("{base}{tag}{}",layout.tmp_suffix))));
+            }
+            for tag in ["",".x",".1.extra",".1.0.2"]{
+                assert!(!slot.pending_write(&target.with_file_name(format!("{base}{tag}{}",layout.tmp_suffix))));
+            }
+        }
+        assert!(!slot.pending_write(&slot.blocks().join(format!("unknown.1.0{}",layout.tmp_suffix))));
+    }
+
+    #[test]
+    fn replacement_block_write_failure_keeps_both_manifests_and_the_readable_backup(){
+        let root=std::env::temp_dir().join(format!("county-slot-write-fail-{}",std::process::id()));
+        let layout=layout();
+        let slot=Slot::new(&root,&layout,0,1<<20);
+        let [first,second,third]=["first","second","third"].map(package);
+        slot.write(&first,None).unwrap();
+        slot.write(&second,Some(&first.manifest)).unwrap();
+        let primary=slot.dir.join(&layout.manifest);
+        fs::write(&primary,b"broken").unwrap();
+        let prev=slot.dir.join(&layout.prev_manifest);
+        let old=fs::read(&prev).unwrap();
+        // 新档需要的一个块无法改名，复现确实进入写入阶段后才失败。
+        fs::create_dir(slot.block(&third.manifest.blocks["b"].raw_sha256)).unwrap();
+        assert!(slot.write(&third,None).is_err());
+        assert_eq!(fs::read(primary).unwrap(),b"broken");
+        assert_eq!(fs::read(prev).unwrap(),old);
+        assert_eq!(slot.read(&layout.prev_manifest).ok().unwrap().blocks,first.blocks);
     }
 
     #[test]

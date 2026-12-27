@@ -336,3 +336,6 @@ fn working_crafting_eating_and_walking_block_the_same_piece(){
     assert!(!g.offers().contains_key(&key));
     g.verify_invariants(&c).unwrap();
 }
+
+mod contacts;
+mod negotiated;
