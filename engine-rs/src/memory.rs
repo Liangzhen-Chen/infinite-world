@@ -486,11 +486,20 @@ impl Game{
 }
 
 impl Recall{
+    fn market_at(&self,site:Site,p:&Parameters,at:i64)->Option<&Tally>{
+        let k=self.markets.binary_search_by_key(&site,|f|f.key).ok()?;
+        let fact=&self.markets[k];
+        fact.time.fresh(p,at).then_some(&fact.value)
+    }
+
+    fn remembers_offers(&self,site:Site,p:&Parameters,at:i64)->bool{
+        self.market_at(site,p,at).is_some_and(|t|!t.bids.is_empty()||!t.asks.is_empty())
+    }
+
     pub fn market_evidence(&self,p:&Parameters,at:i64)->(bool,bool){
         let Some(market)=self.market else{return (false,false)};
         if self.deals.iter().any(|d|d.site==market&&d.fresh(p,at)){return (true,true);}
-        self.markets.iter().find(|m|m.key==market&&m.time.fresh(p,at))
-            .map_or((false,false),|m|(!m.value.bids.is_empty(),!m.value.asks.is_empty()))
+        self.market_at(market,p,at).map_or((false,false),|t|(!t.bids.is_empty(),!t.asks.is_empty()))
     }
 
     pub fn remembers_market(&self,p:&Parameters,at:i64)->bool{
@@ -520,8 +529,7 @@ impl Game{
         }
         let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
         if personal{self.observe_people(c,&id);}
-        if !personal&&!self.has_local_offers(site)&&!self.actors()[i].recall.markets.iter().any(|m|
-            m.key==site&&m.value!=Tally::default()&&m.time.fresh(&c.parameters,now)){return;}
+        if !personal&&!self.has_local_offers(site)&&!self.actors()[i].recall.remembers_offers(site,&c.parameters,now){return;}
         let mut prices=std::collections::BTreeMap::new();
         let mut tally=Tally::default();
         let sum=|rows:&mut Vec<(Good,i128)>,g:Good,n:i64|{
@@ -543,7 +551,7 @@ impl Game{
         }
         let r=self.recall_at_mut(i);
         if personal{r.observe_prices(c,prices,now,arrived);}
-        if tally==Tally::default()&&!r.markets.iter().any(|m|m.key==site&&m.value!=tally&&m.time.fresh(&c.parameters,now)){return;}
+        if tally==Tally::default()&&!r.remembers_offers(site,&c.parameters,now){return;}
         witness(&mut r.markets,site,tally,now,&c.parameters,arrived);
         Fact::firsthand(&mut r.markets,&mut r.origins.markets,site,now);
     }
@@ -558,8 +566,7 @@ impl Game{
         let stock:Vec<_>=a.stock.iter().filter_map(|f|
             f.relay(&a.origins.stock,&b.stock,&b.origins.stock,hop,to,&c.parameters)).collect();
         let markets:Vec<_>=a.markets.iter().filter_map(|f|{
-            if f.value==Tally::default()&&!b.markets.binary_search_by_key(&f.key,|r|r.key)
-                .is_ok_and(|k|b.markets[k].value!=Tally::default()){return None;}
+            if f.value==Tally::default()&&!b.remembers_offers(f.key,&c.parameters,now){return None;}
             f.relay(&a.origins.markets,&b.markets,&b.origins.markets,hop,to,&c.parameters)
         }).collect();
         if stock.is_empty()&&markets.is_empty(){return;}

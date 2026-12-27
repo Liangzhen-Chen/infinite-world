@@ -156,27 +156,39 @@ fn an_expired_order_cannot_refresh_a_live_one(){
     assert!(tested>0);
 }
 
-// 已知缺陷，不是规则。手里只剩过期行情的人本该等于没见过，不会收下空挂牌再转述。
-// 现行写法会收下并改掉第三人的行情。直接修好会改动长局存档，留给后续行为单，届时把末句改为原样保留。
+// 乙告诉甲空板，甲再告诉丙。甲的忙板过期后与已清扫等价，最后有效分钟仍能更正。
 #[test]
-fn known_defect_an_expired_tally_still_passes_on_an_empty_board(){
+fn only_a_live_tally_can_pass_on_an_empty_board(){
     let c=county();
-    let mut g=market_day(&c);
-    let now=g.minute;
-    let &[a,b,z]=&traders(&g)[..3] else{unreachable!()};
-    let site=g.actors[z].recall.market.unwrap();
+    let base=market_day(&c);
+    let now=base.minute;
+    let &[a,b,z]=&traders(&base)[..3] else{unreachable!()};
+    let site=base.actors[z].recall.market.unwrap();
     let busy=Tally{bids:vec![(Good(0),1)],asks:vec![(Good(1),1)]};
     let old=Trace{minute:now-c.parameters.stability-1,repeats:0};
+    let last=Trace{minute:now-c.parameters.stability,repeats:0};
     let heard=Trace{minute:now-10,repeats:0};
     let recent=Trace{minute:now-c.day,repeats:0};
-    for (i,value,time) in [(a,busy.clone(),old),(b,Tally::default(),heard),(z,busy,recent)]{
-        g.recall_at_mut(i).markets=vec![Fact{key:site,value,time}];
+    let [a_id,b_id,z_id]=[a,b,z].map(|i|base.actors.name(i).to_owned());
+    for (prior,swept,passes) in [(old,false,false),(old,true,false),(last,false,true)]{
+        let mut g=copy(&base,&c);
+        for (i,value,time) in [(a,busy.clone(),prior),(b,Tally::default(),heard),(z,busy.clone(),recent)]{
+            let r=g.recall_at_mut(i);
+            r.origins=Default::default();
+            r.markets=vec![Fact{key:site,value,time}];
+        }
+        if swept{g.actors[a].expire_memories(&c.parameters,now);}
+        g.exchange_news(&c,&b_id,&a_id);
+        assert_eq!(g.actors[a].recall.markets.iter().any(|f|f.key==site&&f.value==Tally::default()&&f.time==heard),passes);
+        g.exchange_news(&c,&a_id,&z_id);
+        let [kept]=g.actors[z].recall.markets.as_slice() else{panic!("one market snapshot")};
+        assert_eq!(kept.key,site);
+        if passes{
+            assert!(kept.value==Tally::default()&&kept.time==heard);
+        }else{
+            assert!(kept.value==busy&&kept.time==recent);
+        }
     }
-    let [a_id,b_id,z_id]=[a,b,z].map(|i|g.actors.name(i).to_owned());
-    g.exchange_news(&c,&b_id,&a_id);
-    g.exchange_news(&c,&a_id,&z_id);
-    let kept=&g.actors[z].recall.markets[0];
-    assert!(kept.value==Tally::default()&&kept.time==heard);
 }
 
 #[test]
