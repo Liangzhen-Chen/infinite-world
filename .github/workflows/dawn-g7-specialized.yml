@@ -1,0 +1,63 @@
+name: Dawn G7 targeted verification
+run-name: Dawn G7 ${{ github.sha }}
+on:
+  push:
+    branches:
+      - ci-run/347-dawn-g7-ctx-d0eaae416bde
+permissions:
+  contents: read
+jobs:
+  g7:
+    name: G7 dawn, save and browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and check out the candidate parent
+        shell: bash
+        run: |
+          candidate=$(git rev-parse HEAD^)
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$candidate" = 294fb1a6f06764b72875f8425765c9b601d8a4b2
+          test "$(git rev-parse "$candidate^")" = f933e7513710e0f5e569cacea6fb717a70f8326a
+          test "$(git diff --name-only "$candidate" "$GITHUB_SHA")" = .github/workflows/dawn-g7-specialized.yml
+          git switch --detach "$candidate"
+          printf 'workflow=%s candidate=%s tree=%s base=%s\n' "$GITHUB_SHA" "$candidate" "$(git rev-parse HEAD^{tree})" "$(git rev-parse HEAD^)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: build
+        name: Build candidate and bake its world
+        working-directory: engine-rs
+        run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+          cat target/day0/manifest.json
+      - name: Original dawn cases
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: engine-rs
+        run: |
+          cargo test --lib --release --locked game::spawn::dawn::tests:: -- --nocapture
+      - name: Dawn checkpoint and absolute market replay
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: engine-rs
+        run: |
+          cargo test --lib --release --locked dawn_checkpoint_preserves_arrival_and_rejects_repeated_admission -- --nocapture
+          cargo test --lib --release --locked live_caravan_escrow_resumes_through_next_market -- --nocapture
+      - name: Ten seeded G7 openings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        working-directory: engine-rs
+        run: cargo test --lib --release --locked dawn_default_openings_meet_g7_across_ten_seeds -- --nocapture
+      - id: browser-deps
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        name: Install browser test dependencies
+        run: npm ci
+      - name: Five cold browser starts and lost restart receipt
+        if: ${{ !cancelled() && steps.browser-deps.outcome == 'success' }}
+        run: node --test tests/e2e/dawn-g7-web.test.mjs
+      - name: Walk home, collect stores, cook and reload
+        if: ${{ !cancelled() && steps.browser-deps.outcome == 'success' }}
+        run: node --test --test-name-pattern='从存粮加工' tests/e2e/chronicle-memory-web.test.mjs
