@@ -6,12 +6,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { startHost, view, act, saveAt, loadAt, exportAt, importAt, unpack, inspect, holdingsOf, tamperBlockByte } from '../support/wire-host.mjs';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
+import { observeSaveCase } from '../support/save-evidence.mjs';
 
-test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu 路由，replay 验 状态摘要）', async (t) => {
+test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu 路由，replay 验 状态摘要）', observeSaveCase('smoke', async (t, evidence) => {
   const root = testTempRoot('s13b-smoke-');
   let h = null;
   let B = '';
-  t.after(async () => { if (h) await h.close(); removeTempRoot(root); });
+  t.after(() => evidence.cleanup(async () => {
+    if (h) await h.close();
+    evidence.next('remove-root');
+    removeTempRoot(root);
+  }));
   const ctx = {};
 
   // 每步包一层「停在第 N/6 步」外壳，断言失败与宿主报错都落在具体一步上。
@@ -19,13 +24,16 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     try {
       await fn();
     } catch (e) {
+      if (evidence.enabled) throw new Error(`[E2E 未实现] 停在第 ${n}/6 步「${name}」`, { cause: e });
       throw new Error(`[E2E 未实现] 停在第 ${n}/6 步「${name}」：${e.message}`);
     }
   };
 
   await step(1, '开局（视图、菜单投影、开局快照）', async () => {
+    evidence.next('host');
     h = await startHost({ saveRoot: root });
     B = h.base;
+    evidence.next('opening-view');
     const v = await view(B);
     assert.equal(v.json?.result, 'ok', `界面命令 view 未返回 ok：${v.text}`);
     const menuRows = v.json.menu ?? [];
@@ -35,6 +43,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     assert.ok((origin.slots?.species ?? []).length > 0, '开局菜单 act_choose_origin 缺种族槽候选（S1-3d 步 0 选种族）');
     assert.ok(!wait || wait.blocked, '菜单中 act_wait 若列出则须带 blocked（尚无化身；不列出亦可，S1-3a 合同）');
     ctx.slots = origin.slots;
+    evidence.next('initial-save');
     const s0 = await saveAt(B, 0);
     assert.equal(s0.json?.result, 'ok', `存槽 0 未 ok：${s0.text}`);
     const e0 = await exportAt(B, 0);
@@ -45,6 +54,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
   });
 
   await step(2, 'state.created 新建化身并写另一实体 ref（真实菜单动作）', async () => {
+    evidence.next('create');
     const r = await act(B, 'act_choose_origin', { species: 0, origin: 0, place: 0, lodge: 0 });
     assert.equal(r.json?.result, 'ok', `act_choose_origin 未 ok：${r.text}`);
     assert.ok(r.json.events && r.json.events.to >= r.json.events.from, '结果缺事件序号区间 events');
@@ -52,6 +62,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
   });
 
   await step(3, '真实菜单动作经 Rust 推进并写入会话记录（等待 30 分）', async () => {
+    evidence.next('advance');
     const r = await act(B, 'act_wait', {}, { minutes: 30 });
     assert.equal(r.json?.result, 'ok', `act_wait 30 未 ok：${r.text}`);
     assert.equal(r.json.advancedMinutes, 30, 'advancedMinutes 应为 30');
@@ -59,11 +70,13 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
   });
 
   await step(4, '推进时间：越界分钟数拒收，时钟不动（时钟在第 5 步导出包核）', async () => {
+    evidence.next('reject-invalid-time');
     const r = await act(B, 'act_wait', {}, { minutes: 0 });
     assert.equal(r.json?.result, 'rejected', `minutes=0 应 rejected：${r.text}`);
   });
 
   await step(5, '存槽与导出：清单时钟 = 开局 + 30；新建化身 birthplace 为地点 id', async () => {
+    evidence.next('save-export');
     const s1 = await saveAt(B, 1);
     assert.equal(s1.json?.result, 'ok', `存槽 1 未 ok：${s1.text}`);
     assert.equal(s1.json.save?.slot, 1, '存档结果应回显槽位 1');
@@ -72,6 +85,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const pkg = unpack(e1.buf);
     assert.equal(pkg.manifest.clockMinute, ctx.clock0 + 30, '清单 clockMinute 应为开局 + 30（越界那次不推进）');
 
+    evidence.next('check-player');
     const load = path => JSON.parse(readFileSync(path, 'utf8'));
     const dim = name => load('world/ontology/dimensions/' + name + '.json');
     const rule = (name,key) => load('world/rules/tables/' + name + '.json').rows.find(r=>r.key===key).value;
@@ -117,6 +131,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     }
 
     // 县内各人初始钱按年龄阶段和所属聚落独立核算。检查推进前的开局清单，避免把半小时交易计作发钱。
+    evidence.next('check-residents');
     const residents = dim('person').rows;
     const orgs = Object.values(dim('org').rows);
     const places = dim('place').rows;
@@ -141,6 +156,7 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
       assert.equal(sum(paid),ages[stage.stage].adult ? count : 0,id);
     }
 
+    evidence.next('check-clock');
     const now = v.now;
     assert.equal(now.minute,pkg.manifest.clockMinute);
     assert.deepEqual([now.day,now.minuteOfDay],[Math.floor(now.minute/c.day),now.minute%c.day]);
@@ -155,11 +171,14 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
   });
 
   await step(6, '读档后 恢复会话 验 状态摘要 逐字节一致；续玩时钟连续；导入与篡改', async () => {
+    evidence.next('pre-load-change');
     // 读档前先改状态：读档若是空操作，这 7 分钟会留在状态里，槽 2 摘要就不等于 D1（审卡必须改 ③）。
     const pre = await act(B, 'act_wait', {}, { minutes: 7 });
     assert.equal(pre.json?.result, 'ok', `读档前 act_wait 7 未 ok：${pre.text}`);
+    evidence.next('load');
     const l1 = await loadAt(B, 1);
     assert.equal(l1.json?.result, 'ok', `读档 slot 1 未 ok（读档内部复演校验 状态摘要）：${l1.text}`);
+    evidence.next('write-readback');
     const s2 = await saveAt(B, 2);
     assert.equal(s2.json?.result, 'ok', `读档后存槽 2 未 ok：${s2.text}`);
     const e2 = await exportAt(B, 2);
@@ -168,22 +187,27 @@ test('零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu �
     const vr = await view(B);
     assert.equal(JSON.stringify(vr.json?.now), JSON.stringify(ctx.now1), '读档复演后 view.now 应与存档前逐字节相同');
 
+    evidence.next('resume');
     const w = await act(B, 'act_wait', {}, { minutes: 10 });
     assert.equal(w.json?.result, 'ok', `读档后 act_wait 10 未 ok（续玩）：${w.text}`);
     assert.equal(w.json.advancedMinutes, 10, '读档后 advancedMinutes 应为 10');
     const vw = await view(B);
     assert.equal(vw.json?.now?.minute, ctx.now1.minute + 10, '等待 10 分钟后 view.now.minute 应加 10');
+    evidence.next('save-resumed');
     const s5 = await saveAt(B, 5);
     assert.equal(s5.json?.result, 'ok', `续玩后存槽 5 未 ok：${s5.text}`);
     const e5 = await exportAt(B, 5);
     assert.equal(unpack(e5.buf).manifest.clockMinute, ctx.clock0 + 40, '续玩后时钟应连续为开局 + 40');
 
+    evidence.next('import');
     const imp = await importAt(B, 3, ctx.bytes0);
     assert.equal(imp.json?.result, 'ok', `导入合法字节 slot 3 未 ok：${imp.text}`);
+    evidence.next('load-import');
     const l3 = await loadAt(B, 3);
     assert.equal(l3.json?.result, 'ok', '导入后的槽 3 应可读档');
 
+    evidence.next('reject-tamper');
     const bad = await importAt(B, 4, tamperBlockByte(ctx.bytes0));
     assert.match(bad.text, /E-SAVE-SHARD-DIGEST/, '改一字节的导入应报 E-SAVE-SHARD-DIGEST');
   });
-});
+}));
