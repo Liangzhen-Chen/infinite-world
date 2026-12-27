@@ -184,6 +184,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   register('map',map);
   register('time',time);
   register('save',storage);
+  let saveRead;
   function storage(){
     const block=panel('save');
     if(!block)return;
@@ -221,8 +222,11 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     for(const action of actions)action.disabled=true;
     const load=actions.find(b=>b.dataset.storage==='load');
     if(load)load.setAttribute('aria-haspopup',view.self?'dialog':'false');
-    const read=view.saveInfo?Promise.resolve(view.saveInfo):saveInfo();
-    read.then(rows=>{
+    saveRead=(view.saveInfo?Promise.resolve(view.saveInfo):saveInfo()).catch(()=>{
+      say(words.failed,'error');
+      return null;
+    });
+    saveRead.then(rows=>{
       if(slots.firstElementChild!==items[0])return;
       if(load&&rows?.some(r=>r.current))load.setAttribute('aria-haspopup','false');
       for(const [i,r] of (rows??[]).entries()){
@@ -231,13 +235,13 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
           formatGameTime(r)+(r.previous?' · '+words.old:''));
         items[i].title=items[i].textContent;
       }
-    }).catch(()=>say(words.failed,'error')).finally(()=>{
+    }).finally(()=>{
       if(slots.firstElementChild!==items[0])return;
       for(const b of [...actions,...items])b.disabled=false;
     });
   }
-  function confirmLoad(){
-    if(!view.self||panel('save')?.querySelector('[data-storage="load"]')?.getAttribute('aria-haspopup')==='false')return Promise.resolve(true);
+  async function confirmLoad(){
+    if(!view.self||(await saveRead)?.some(r=>r.current))return true;
     return new Promise(resolve=>{
       let accepted=false;
       const confirm=button(words.read,()=>{accepted=true;layers.close();},'use');
@@ -348,13 +352,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
         while(batches.open&&queue.length){
           const next=queue.shift();
           const l=stowable().find(l=>l.resource===next.resource&&l.durability===next.durability&&l.qty===next.qty);
-          if(!l)break;
+          if(!l){
+            alerts.say(words.reselect,'bad',clock(),false,op);
+            return;
+          }
           const done=await perform(l.a,{targets:{goods:l.resource},slots:{goods:l.goods},numbers:{qty:Number(l.qty)}});
-          if(!done?.view||done.reply.result!=='ok'||done.reply.code||done.reply.stoppedByWatch)break;
+          if(!done?.view||done.reply.result!=='ok'||done.reply.code||done.reply.stoppedByWatch)return;
           placed++;
           rows.firstElementChild.remove();
         }
-        if(placed&&(placed===total||!batches.open)){
+        if(placed){
           alerts.say(fillCopy(words.unloaded,{placed,total}),placed===total?'ok':'bad',clock(),false,op);
         }
       }finally{unloading=false;batches.close();if(details())toggle('pack');}
@@ -658,15 +665,16 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const {reply,params}=trip.pending;
     trip.pending=null;
     const scene=next.spatial?.scene,pos=scene?.pos,road=next.spatial?.county.travel;
-    const before=details()?.scene?.pos;
-    const moved=pos&&(pos.x!==before?.x||pos.y!==before?.y||next.here?.place!==view.here?.place)
-      ||road&&road.elapsed!==(details()?.county.travel?.elapsed??0);
+    const prior=step?.before??view,before=prior.spatial?.scene?.pos;
+    const moved=pos&&(pos.x!==before?.x||pos.y!==before?.y||next.here?.place!==prior.here?.place)
+      ||road&&road.elapsed!==(prior.spatial?.county.travel?.elapsed??0);
     const arrived=next.spatial?.settlement?.id&&next.spatial.settlement.id!==trip.from;
     if(moved){
       const elapsed=next.now.minute-trip.start;
       const time=elapsed?formatGameDuration(elapsed):words.shortWalk;
-      const place=road?name(road.to):[arrived&&name(next.spatial.settlement.id),name(next.here?.place)].filter(Boolean).join(' · ');
-      trip.summary=fillCopy(road?words.alongRoad:words.walked,{place:place||words.here,time});
+      const place=road?name(road.to):[...new Set([arrived&&name(next.spatial.settlement.id),name(next.here?.place)].filter(Boolean))].join(' · ');
+      const template=road?words.alongRoad:params?.stop||reply.stoppedByWatch?words.stoppedAt:words.walked;
+      trip.summary=fillCopy(template,{place:place||words.here,time});
       trip.at=formatGameTime(next.now);
       trip.arrival=arrived;
       trip.onRoad=!!road;
@@ -687,9 +695,15 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     else alerts.say(text,'bad',clock(),false,reason?.act??row('walk')?.act);
   }
   async function walkStep(action,params){
-    step={params,source:alerts.source()};
+    step={params,source:alerts.source(),before:view};
     try{
-      return await perform(action,params);
+      const next=await perform(action,params);
+      // Some embedders return the snapshot instead of driving receipt/update.
+      if(next?.reply&&!step.recorded){
+        receipt(action.act,next.reply);
+        if(next.view)settleWalk(next.view);
+      }
+      return next;
     }finally{step=null;}
   }
   function go(target){
@@ -818,7 +832,9 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
     const text=detail?feedback.textContent:error||name(op);
     const kind=reply.result==='error'?'error':error?'bad':'ok';
     if(walking){
-      trip??={op,source:step?.source??alerts.source(),start:view.now.minute,from:details().county.from,at:clock()};
+      if(step)step.recorded=true;
+      const prior=step?.before??view;
+      trip??={op,source:step?.source??alerts.source(),start:prior.now.minute,from:prior.spatial.county.from,at:clock()};
       trip.seq=reply.stateSeq;
       if(reply.result==='ok')trip.pending={reply,params:step?.params};
       else finishWalk(text,kind);

@@ -1,4 +1,4 @@
-import {panels,windows,lastSlot} from './window-matrix.mjs';
+import {panels,windows,lastSlot,shortLists} from './window-matrix.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds, inspectPanel } from './point-click.mjs';
 // 云端首次上手验收：真实宿主与 Chrome，所有改变世界的操作都由页面控件提交。
 import assert from 'node:assert/strict';
@@ -272,6 +272,11 @@ try{
   const pay=buy.slots.goods.findIndex((id,i)=>c.items[id].medium&&buy.cascade.want.allow[i].some(j=>c.items[buy.slots.want[j]].mass>0&&!c.items[buy.slots.want[j]].medium));
   assert.ok(pay>=0);
   const heavyGood=buy.cascade.want.allow[pay].find(j=>c.items[buy.slots.want[j]].mass>0&&!c.items[buy.slots.want[j]].medium);
+  await shortLists(page,async()=>{
+    await prepare(page,buy,{goods:pay});
+    await page.locator('.order:visible [data-pick="want"]').click();
+    assert.equal(await page.locator('.picker [data-choice]').count(),buy.cascade.want.allow[pay].length);
+  });
   await play(buy,{goods:pay,want:heavyGood},{qty:buy.numbers.qty.min,wantQty:buy.numbers.wantQty.max});
   const heavy=v.offers.find(o=>o.mine&&o.want.resource===buy.slots.want[heavyGood]);
   assert.ok(heavy);assert.ok(heavy.afterTrade.loadRatio>1);assert.equal(heavy.afterTrade.speed,0);
@@ -289,8 +294,7 @@ try{
   const want=post.cascade.want.allow[good].find(j=>c.items[post.slots.want[j]].medium);
   await play(post,{goods:good,want},{qty:post.numbers.qty.min,wantQty:post.numbers.wantQty.min});
   const listed=v.offers.find(o=>o.mine&&o.give.resource===post.slots.goods[good]);
-  assert.ok(listed);
-  if(v.scene.people.length){
+  async function inspectWhileSelling(listing){
     const prior=identity(),index=report.actions.length;
     const nearby=v.scene.people.find(p=>p.pos.x!==v.spatial.scene.pos.x||p.pos.y!==v.spatial.scene.pos.y)??v.scene.people[0];
     await page.keyboard.press('Escape');await page.locator('.pin.self').click();
@@ -299,8 +303,12 @@ try{
     await page.locator('.dialogue:visible .speech').waitFor();
     assert.equal(report.actions.length,index);
     assert.deepEqual(identity(),prior);
-    assert.ok(v.offers.some(o=>o.id===listed.id&&o.mine));
-    check('inspect-without-withdrawing',{id:nearby.id,pos:nearby.pos,at:v.spatial.scene.pos,offer:listed.id});
+    const actual=await (await page.request.post(new URL('../menu',page.url()).href,{data:{payload:'ui',command:'view'}})).json();
+    assert.equal(actual.stateSeq,prior.stateSeq);
+    assert.deepEqual(actual.spatial.scene.pos,v.spatial.scene.pos);
+    assert.ok(actual.offers.some(o=>o.id===listing.id&&o.mine));
+    check('inspect-without-withdrawing',{id:nearby.id,pos:nearby.pos,at:v.spatial.scene.pos,offer:listing.id});
+    await page.keyboard.press('Escape');
   }
   assert.ok(listed);await page.keyboard.press('Escape');await page.locator('.inspect').click();await shot('12-player-listing');
   check('market-listing',{offer:listed,balance:v.self.carried.filter(l=>c.items[l.resource].medium)});
@@ -311,6 +319,28 @@ try{
     }
   }
   if(v.scene.people.length){
+    if(v.offers.some(o=>o.mine&&o.id===listed.id))await inspectWhileSelling(listed);
+    else{
+      // The market can be empty. A real walk withdraws that listing,
+      // so exercise the same action at the place we met the next person.
+      const local=row('offer.post');
+      const goods=local.slots.goods.findIndex((id,i)=>!c.items[id].medium&&local.cascade.want.allow[i].some(j=>c.items[local.slots.want[j]].medium));
+      assert.ok(goods>=0);
+      const want=local.cascade.want.allow[goods].find(j=>c.items[local.slots.want[j]].medium);
+      await play(local,{goods,want},{qty:local.numbers.qty.min,wantQty:local.numbers.wantQty.min});
+      const current=v.offers.find(o=>o.mine&&o.give.resource===local.slots.goods[goods]);
+      assert.ok(current);
+      await inspectWhileSelling(current);
+      const remove=row('offer.cancel');
+      await play(remove,{offer:remove.slots.offer.indexOf(current.id)});
+      assert.ok(!v.offers.some(o=>o.id===current.id));
+    }
+    await shortLists(page,async()=>{
+      await page.locator('.pin.self').click();
+      await (await reveal(page,page.locator('.company:visible'))).click();
+      assert.equal(await page.locator('.crowd [data-place]').count(),v.scene.people.length);
+    });
+    check('small-screen-pickers-and-crowd',{people:v.scene.people.length,goods:buy.cascade.want.allow[pay].length});
     await page.keyboard.press('Escape');await page.locator('.pin.self').click();await page.locator('.company').click();
     const person=v.scene.people.find(p=>p.listings.length)||v.scene.people[0];
     const at=identity(),index=report.actions.length;

@@ -63,10 +63,17 @@ test('R1 真实词表与引擎不可达拒因，展开引导避开人物和地�
   const pin=page.locator('.pin.resident,.pin.seller').first();
   assert.ok(await pin.count());
   const person=await pin.getAttribute('data-place');
+  const sent=[];
+  page.on('request',r=>{if(r.url()===url+'/menu'&&r.postDataJSON().payload==='act')sent.push(r.postDataJSON());});
   await pin.click();
   await page.locator('.dialogue').waitFor({state:'visible'});
   assert.match(await page.locator('.dialogue').innerText(),new RegExp(labels[person].label));
 
+  assert.deepEqual(sent,[]);
+  const stationary=await rpc.call('snapshot',{route:'menu',seat,body:{payload:'ui',command:'view'}});
+  assert.equal(stationary.stateSeq,view.stateSeq);
+  assert.deepEqual(stationary.spatial.scene.pos,view.spatial.scene.pos);
+  assert.deepEqual(stationary.offers,view.offers);
   // 独立桌面部件仍发送真实 HTTP 请求，不替换引擎回执；仅将目的格设到县域外。
   const hints=await page.evaluate(async({view,url,route})=>{
     const base=location.href;

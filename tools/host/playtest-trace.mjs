@@ -220,7 +220,7 @@ export async function startTrace(dir) {
       if (kind === 'error' ? ++errors > 30 : kind === 'mark' ? ++marks > 60 : ++events > 300) return reply(429);
       const at = stamp(), last = recent.slice();
       if (pending || !current && kind === 'mark') await snapshot();
-      const end = kind === 'ui' && Number.isSafeInteger(walkEnd) ? legs.findLastIndex(leg => leg.stateSeq === walkEnd) : -1;
+      const end = kind === 'ui' && Number.isSafeInteger(walkEnd) ? legs.map(leg => leg.stateSeq).lastIndexOf(walkEnd) : -1;
       const steps = end < 0 ? undefined : legs.splice(0, end + 1);
       const ok = await write({...at, kind, text:clean(text) || '这里感觉怪', context:steps?.at(-1).after ?? current, steps, recent:kind === 'mark' ? last : undefined});
       reply(ok ? 204 : 503);

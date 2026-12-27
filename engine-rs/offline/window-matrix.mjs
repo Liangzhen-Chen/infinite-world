@@ -48,7 +48,7 @@ export async function windows({page,shot,save,run,kind}){
       assert.deepEqual(overlaps,[],kind+' '+width+'x'+height);
       await shot('window-'+width+'x'+height+'-'+kind);
     });
-    await save('load',2);
+    await save('load',2,true);
   }
   await page.setViewportSize(before);
 }
@@ -78,7 +78,7 @@ export async function lastSlot({page,shot,save,count}){
   await page.setViewportSize(before);
 }
 
-export async function checkPages(page,rail=null){
+async function checkPages(page,rail=null){
   const surface=page.locator('.sheet:visible,.order:visible,.reading:visible');
   const list=surface.locator('.sheet-list:visible');
   const next=surface.locator('[data-next]:visible:enabled');
@@ -96,6 +96,18 @@ export async function checkPages(page,rail=null){
     await next.click();
   }while(true);
   if(await list.count())assert.equal(count,await list.locator(':scope > *').count());
+}
+
+export async function shortLists(page,open){
+  const before=page.viewportSize();
+  for(const [width,height] of sizes.filter(([width,height])=>width<1000||height<600)){
+    await page.setViewportSize({width,height});
+    await page.keyboard.press('Escape');
+    await open();
+    await checkPages(page);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize(before);
 }
 
 export async function panels({page,shot,row}){
@@ -130,6 +142,11 @@ export async function panels({page,shot,row}){
       if(open==='save')await page.locator('[data-save-slot="0"]:enabled').waitFor();
       await checkPages(page,open==='pack'?pack:null);
       if(open==='memory'){
+        for(const tab of await page.locator('.notebook .bookmarks button:visible').all()){
+          await tab.click();
+          await checkSurface(page);
+          assert.equal(await tab.getAttribute('aria-pressed'),'true');
+        }
         await page.locator('.notebook .messages').click();
         await checkPages(page);
       }

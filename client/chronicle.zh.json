@@ -4,7 +4,7 @@
     "self": "你", "here": "脚下", "near": "附近", "pack": "行囊", "memory": "记事本", "map": "地图", "time": "等一会儿", "save": "存档",
     "body": "身体", "more": "更多", "previous": "上一页", "next": "下一页", "back": "返回", "close": "关闭", "ready": "确定",
     "local": "眼前的东西", "ground": "地上", "mine": "你放的", "other": "别人的", "empty": "这里暂时没有别的东西。",
-    "walked": "走到了{place}，用了{time}。", "alongRoad": "往{place}走了{time}，还在路上。", "shortWalk": "不到一分钟",
+    "walked": "走到了{place}，用了{time}。", "alongRoad": "往{place}走了{time}，还在路上。", "shortWalk": "不到一分钟", "stoppedAt": "现在在{place}，用了{time}。",
     "blocked": "前面过不去。", "halted": "停下了。", "paused": "暂停赶路。", "unloaded": "共{total}批，已放下{placed}批。", "loadedWalk": "负重太大，走得慢了。",
     "unknown": "名字不明的东西", "again": "次", "messages": "刚才的消息", "noMessages": "还没有消息。",
     "logFailed": "这次的日志没记上", "exportLog": "导出日志", "load": "现在的进度没存，要读吗？", "read": "读取存档", "cancel": "取消",

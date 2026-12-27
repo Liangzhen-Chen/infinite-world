@@ -134,7 +134,11 @@ try{
     if(!r.url().endsWith('/menu'))return;
     const request=r.request().postDataJSON(),reply=await r.json();
     if(request.payload==='ui')v=reply;
-    else actions.push({request,seq:reply.stateSeq,from:v?.spatial?.county.from,start:v?.spatial?.scene?.pos,minute:v?.now?.minute,result:reply.result,stopped:reply.stoppedByWatch,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
+    else{
+      const cell=request.cell;
+      const roof=cell&&v?.spatial?.settlement?.buildings.some(b=>!b.id&&cell.x>=b.x&&cell.x<b.x+b.width&&cell.y>=b.y&&cell.y<b.y+b.depth);
+      actions.push({request,roof,pathDone:reply.pathDone,seq:reply.stateSeq,from:v?.spatial?.county.from,start:v?.spatial?.scene?.pos,minute:v?.now?.minute,result:reply.result,stopped:reply.stoppedByWatch,reason:reply.code,elapsed:reply.advancedMinutes,facts:reply.facts,trail:reply.trail?.length,cells:reply.trail});
+    }
   });
   const initial=response('ui');
   await page.goto(ready);
@@ -213,7 +217,13 @@ try{
     assert.ok(legs.length);
     const first=legs[0],last=legs.at(-1),minutes=v.now.minute-first.minute;
     const moved=minutes>0||JSON.stringify(v.spatial.scene?.pos)!==JSON.stringify(first.start);
-    const failed=last.result!=='ok'||last.stopped||last.request.stop||event==='pause'||v.now.loadRatio>1;
+    const blocked=event==='blocked'||last.roof;
+    if(last.request.cell&&last.result==='ok'&&!last.stopped&&last.pathDone){
+      const {x,y}=v.spatial.scene.pos;
+      if(blocked)assert.notDeepEqual({x,y},last.request.cell);
+      else assert.deepEqual({x,y},last.request.cell);
+    }
+    const failed=last.result!=='ok'||last.stopped||last.request.stop||event==='pause'||blocked||v.now.loadRatio>1;
     const arrival=v.spatial.settlement&&v.spatial.settlement.id!==first.from;
     if(failed||arrival)expectedToasts.push(failed?'bad':'ok');
     assert.deepEqual(await shown.jsonValue(),expectedToasts);
@@ -237,7 +247,8 @@ try{
       return item===el&&item!==previous&&item.nextElementSibling===previous&&el.parentElement.children.length===total;
     },inserts));
     assert.equal(await inserts.evaluate(entries=>entries.length),trips);
-    if(!failed||event==='pause'){
+    if(blocked)assert.match(body,/过不去/);
+    if(!failed||event==='pause'||blocked&&last.result==='ok'){
       assert.ok(moved);
       assert.ok(body.includes(name(v.spatial.county.travel?.to??v.here.place)),body);
       assert.ok(body.includes(minutes?formatGameDuration(minutes):'不到一分钟'),body);
@@ -266,6 +277,18 @@ try{
     await waitFor(()=>Math.abs(v.spatial.scene.pos.x-pos.x)>=v.spatial.side/4);
     await page.keyboard.up(key);await page.waitForTimeout(550);
     await shot('17-river');await verifyWalk();
+    const start=v.spatial.scene.pos,box=await page.locator('.world').boundingBox();
+    const edge=bank.x<start.x?bank.x+v.spatial.side:bank.x-1;
+    const target=edge+Math.sign(bank.x-start.x);
+    const x=box.x+box.width/2+(target-start.x)*streetScale(box.width,box.height);
+    assert.ok(x>box.x&&x<box.x+box.width);
+    const blocked=await act(()=>page.mouse.click(x,box.y+box.height/2));
+    assert.equal(actions.at(-1).request.cell.x,target);
+    assert.ok(blocked.pathDone&&blocked.trail.length);
+    assert.equal(v.spatial.scene.pos.x,edge);
+    assert.equal(v.spatial.scene.pos.y,start.y);
+    await verifyWalk('blocked');
+    await shot('17-blocked');
     await page.locator('.mini').click();await shot('18-bank');
     await save('load');
     assert.equal(v.here.place,home);

@@ -109,6 +109,20 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
   v = await show();
   assert.deepEqual(acts.map(a => a.act), [sleep.act]);
   assert.ok(tired() < before, before + ' → ' + tired());
+  const statuses=read('world/ontology/dimensions/status.json').rows;
+  const firstPenalty=statuses.status_sleepy.stages.find((/** @type {any} */ s)=>s.modifiers?.some((/** @type {any} */ m)=>m.value<0)).minSeverity;
+  assert.ok(tired()<firstPenalty);
+  assert.equal(await page.locator('.meter.sleepy.low').count(),0);
+  for(let i=0;i<24&&tired()<firstPenalty;i++){
+    const wait=v.menu.find((/** @type {any} */ a)=>a.op==='time');
+    const result=await send({payload:'act',act:wait.act,numbers:{minutes:Math.min(60,wait.numbers.minutes.max)}});
+    assert.equal(result.result,'ok');
+    v=await show();
+  }
+  assert.ok(tired()>=firstPenalty);
+  v=await load();
+  await check(v);
+  assert.equal(await page.locator('.meter.sleepy.low:visible').count(),1);
   assert.deepEqual(errors, []);
 });
 
