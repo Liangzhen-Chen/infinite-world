@@ -226,7 +226,54 @@ impl Session {
             }
             return Err((-32603, "Invalid reply"));
         }
+        if let Some(root)=std::env::var_os("COUNTY_STREET_CAPTURE") {
+            if params["route"]=="menu" && matches!(method,"snapshot"|"act") {
+                if self.capture_menu(&PathBuf::from(root),method,&params,&result).is_err(){
+                    eprintln!("Street capture write failed");
+                }
+            }
+        }
         Ok(result)
+    }
+
+    // Diagnostic branch only. The browser's real menu requests and responses remain unchanged.
+    // Never use the player's slots. Check the canonical blocks on either side of the capture.
+    fn capture_menu(&self,root:&std::path::Path,method:&str,params:&Value,result:&Value)->std::io::Result<()>{
+        use std::io::Write;
+        let game=&self.game;
+        if root.join("complete").exists(){return Ok(());}
+        let marker=root.join("listed");
+        let was=marker.exists();
+        let listed=game.offers().keys().any(|key|game.offers().get(key)
+            .is_some_and(|o|o.party.is_none() && game.seats.contains(&o.maker)));
+        if listed && !was {std::fs::write(&marker,[])?;}
+        let mut row=json!({"method":method,"params":params,"minute":game.minute,"seq":game.seq(),
+            "result":result["result"],"code":result["code"],"elapsed":result["advancedMinutes"],
+            "stop":result["stoppedByWatch"],"listed":listed});
+        if listed || was {
+            if method=="act" {
+                match self.pack(game,0) {
+                    Ok(p)=>{
+                        let name=format!("{}-{}.save",game.minute,game.seq());
+                        let bytes=p.bytes();
+                        std::fs::write(root.join(&name),&bytes)?;
+                        row["file"]=json!(name);
+                        row["world"]=json!(p.manifest.save_digest);
+                        row["rules"]=json!(p.manifest.engine_rules_digest);
+                        row["sameBytes"]=json!(self.pack(game,0).is_ok_and(|q|q.bytes()==bytes));
+                    },
+                    Err(e)=>row["captureError"]=json!(e)
+                }
+            }else{
+                row["snapshot"]=json!({"offers":result["offers"],"here":result["here"],"now":result["now"],
+                    "people":result["scene"]["people"],"self":result["self"]["subject"],
+                    "accounts":result["self"]["accounts"],"stateSeq":result["stateSeq"]});
+            }
+        }
+        let mut file=std::fs::OpenOptions::new().create(true).append(true).open(root.join("menu.jsonl"))?;
+        writeln!(file,"{row}")?;
+        if was && !listed && method=="snapshot" {std::fs::write(root.join("complete"),[])?;}
+        Ok(())
     }
 
     #[cfg(test)]

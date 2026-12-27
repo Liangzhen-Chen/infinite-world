@@ -3,7 +3,7 @@ import {streetScale} from '../../client/landscape.mjs';
 import { prepare, panel, reveal, saveControl, desktopBounds } from './point-click.mjs';
 // PR smoke and manual evidence share real Chrome and the default host. No request interception.
 import { chromium } from 'playwright-core';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,8 @@ const labels=JSON.parse(readFileSync('../world/i18n/labels.zh.json'));
 const layout=JSON.parse(readFileSync('../client/layout.json'));
 const name=k=>labels[k]?.label??k;
 const env={...process.env,PORT:'0',IF_SAVE_ROOT:mkdtempSync(join(tmpdir(),'streets-'))};
+const capture=!smoke && process.env.GITHUB_EVENT_NAME==='workflow_dispatch';
+if(capture)env.COUNTY_STREET_CAPTURE=mkdtempSync(join(tmpdir(),'street-capture-'));
 const host=spawn(process.execPath,['../tools/host/serve.mjs'],{env,stdio:['ignore','pipe','inherit']});
 const errors=[], actions=[], notes=[];
 const note=(...message)=>{console.log(...message);notes.push(message);};
@@ -434,4 +436,8 @@ try{
 }finally{
   writeFileSync(output+'report.json',JSON.stringify({sha:process.env.GITHUB_SHA,errors,problems,notes,actions},null,2));
   await browser.close();host.kill();
+  if(capture){
+    const probe=spawnSync('python3',['offline/street-capture.py',env.COUNTY_STREET_CAPTURE],{stdio:'inherit'});
+    if(probe.status!==0)console.error('Incomplete street diagnostics');
+  }
 }
