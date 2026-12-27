@@ -7,7 +7,7 @@ use std::{collections::BTreeSet,fs,io::{self,Write},path::{Path,PathBuf}};
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct Layout{slot_dir_prefix:String,pub manifest:String,pub prev_manifest:String,shard_dir:String,shard_ext:String,tmp_suffix:String}
 
-pub(crate) enum Unreadable{Missing,Corrupt}
+pub(crate) enum Unreadable{Missing,Corrupt,Inaccessible,TooLarge,Incomplete}
 
 pub(crate) struct Slot<'a>{dir:PathBuf,layout:&'a Layout,limit:u64}
 
@@ -20,9 +20,13 @@ impl<'a> Slot<'a>{
     fn block(&self,hash:&str)->PathBuf{self.blocks().join(format!("{hash}{}",self.layout.shard_ext))}
 
     fn file(&self,path:&Path)->Result<Vec<u8>,Unreadable>{
-        let meta=fs::symlink_metadata(path).map_err(|_|Unreadable::Missing)?;
-        if !meta.is_file()||meta.len()>self.limit{return Err(Unreadable::Corrupt);}
-        fs::read(path).map_err(|_|Unreadable::Corrupt)
+        let meta=fs::symlink_metadata(path).map_err(|e|match e.kind(){
+            io::ErrorKind::NotFound=>Unreadable::Missing,
+            _=>Unreadable::Inaccessible,
+        })?;
+        if !meta.is_file(){return Err(Unreadable::Inaccessible);}
+        if meta.len()>self.limit{return Err(Unreadable::TooLarge);}
+        fs::read(path).map_err(|_|Unreadable::Inaccessible)
     }
     fn manifest(&self,name:&str)->Result<ManifestV2,Unreadable>{
         let bytes=self.file(&self.dir.join(name))?;
@@ -41,9 +45,13 @@ impl<'a> Slot<'a>{
         let mut blocks=Blocks::new();
         let mut total=0;
         for (key,row) in &manifest.blocks{
-            let bytes=self.file(&self.block(&row.raw_sha256)).map_err(|_|Unreadable::Corrupt)?;
+            let bytes=self.file(&self.block(&row.raw_sha256)).map_err(|e|match e{
+                Unreadable::Missing=>Unreadable::Incomplete,
+                other=>other,
+            })?;
             total+=bytes.len() as u64;
-            if bytes.len() as u64!=row.enc_len||total>self.limit{return Err(Unreadable::Corrupt);}
+            if total>self.limit{return Err(Unreadable::TooLarge);}
+            if bytes.len() as u64!=row.enc_len{return Err(Unreadable::Incomplete);}
             blocks.insert(key.clone(),bytes);
         }
         Ok(Package{manifest,blocks})
@@ -77,6 +85,9 @@ impl<'a> Slot<'a>{
         let previous=match self.manifest(&self.layout.prev_manifest){
             Ok(m)=>Some(m),
             Err(Unreadable::Missing)=>None,
+            Err(Unreadable::Inaccessible|Unreadable::TooLarge|Unreadable::Incomplete)=>{
+                return Err(io::Error::other("cannot verify previous manifest"));
+            }
             // 现役清单已核验落盘。读不懂的上一份本就读不回来，留着只会让孤儿块永远清不掉：删掉它，只按现役清单清扫。
             Err(Unreadable::Corrupt)=>{
                 let prev=self.dir.join(&self.layout.prev_manifest);

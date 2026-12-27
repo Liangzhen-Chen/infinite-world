@@ -39,6 +39,48 @@ const RECOVER_IMPORT:&str="recoverImport";
 type Rpc = Result<Value, (i32, &'static str)>;
 const CODECS:[&dyn SaveCodec;1]=[&IdentityCodec];
 
+// 传输错误码保留原分类。拒因只在发现问题的校验处确定，查档和接管共用。
+#[derive(Clone,Copy,Debug)]
+struct ReadFailure{code:&'static str,reason:&'static str,recoverable:bool}
+
+impl ReadFailure{
+    fn corrupt(reason:&'static str)->Self{Self{code:CORRUPT,reason,recoverable:true}}
+    fn incompatible(reason:&'static str)->Self{Self{code:CORRUPT,reason,recoverable:false}}
+    fn mismatch(reason:&'static str)->Self{Self{code:MISMATCH,reason,recoverable:false}}
+    fn reply(self)->Value{
+        json!({"result":"rejected","code":self.code,"facts":{"reason":self.reason}})
+    }
+}
+
+impl From<&'static str> for ReadFailure{
+    fn from(code:&'static str)->Self{Self{code,reason:code,recoverable:matches!(code,NO_SAVE|CORRUPT)}}
+}
+
+impl From<Unreadable> for ReadFailure{
+    fn from(why:Unreadable)->Self{match why{
+        Unreadable::Missing=>NO_SAVE.into(),
+        Unreadable::Corrupt=>Self::corrupt("why_save_manifest"),
+        Unreadable::Inaccessible=>Self::incompatible("why_save_access"),
+        Unreadable::TooLarge=>SIZE.into(),
+        Unreadable::Incomplete=>Self::corrupt("why_save_incomplete"),
+    }}
+}
+
+// 只比较明确的数字版本。摘要没有先后关系，无法排序的版本也不能断言新旧。
+fn older<const N:usize>(saved:&str,current:&str)->bool{
+    fn parts<const N:usize>(s:&str)->Option<[u64;N]>{
+        let mut fields=s.split('.');
+        let mut values=[0;N];
+        for n in &mut values{
+            let part=fields.next()?;
+            *n=part.parse().ok()?;
+            if part!=n.to_string(){return None;}
+        }
+        fields.next().is_none().then_some(values)
+    }
+    parts::<N>(saved).zip(parts::<N>(current)).is_some_and(|(a,b)|a<b)
+}
+
 pub struct Session {
     d: Day0,
     data: County,
@@ -160,7 +202,7 @@ impl Session {
                         RECOVER_IMPORT
                     }else{route};
                     match self.storage(op, body) {
-                        Ok(v) if route == "save_export" => return Ok(v),
+                        Ok(v) if route == "save_export" && v.get("bytes").is_some() => return Ok(v),
                         Ok(v) => v,
                         Err(code) => rejected(code)
                     }
@@ -251,42 +293,73 @@ impl Session {
     }
     fn format(&self)->&str{self.d.wire["exportFormat"].as_str().unwrap_or_default()}
 
-    fn restore(&self, text: &str) -> Result<Game, &'static str> {
-        // 候选局面只借用静态数据。候选解码/核验的异常不能污染正在玩的世界。
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.restore_candidate(text)))
-            .unwrap_or(Err(CORRUPT))
+    #[cfg(test)]
+    fn restore(&self,text:&str)->Result<Game,&'static str>{
+        self.decode_import(text).map_err(|e|e.code)
     }
 
-    fn restore_candidate(&self, text: &str) -> Result<Game, &'static str> {
-        if text.len() as u64 > self.limit { return Err(SIZE); }
-        self.unpack(&Package::parse(&save::from_base64(text).ok_or(CORRUPT)?).ok_or(CORRUPT)?)
+    fn decode_import(&self, text: &str) -> Result<Game, ReadFailure> {
+        // 候选局面只借用静态数据。候选解码/核验的异常不能污染正在玩的世界。
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.restore_candidate(text)))
+            .unwrap_or(Err(CORRUPT.into()))
+    }
+
+    fn restore_candidate(&self, text: &str) -> Result<Game, ReadFailure> {
+        if text.len() as u64 > self.limit { return Err(SIZE.into()); }
+        let bytes=save::from_base64(text).ok_or(ReadFailure::corrupt("why_save_encoding"))?;
+        let package=Package::parse(&bytes).ok_or_else(||{
+            // 早期文本包只能辨认格式，不解码、不迁移。
+            if let Ok(header)=serde_json::from_slice::<Value>(&bytes){
+                if let Some(format)=header["format"].as_str().filter(|_|header["manifest"].is_object()&&header["shards"].is_object()){
+                    return self.format_error(format);
+                }
+            }
+            ReadFailure::corrupt("why_save_package")
+        })?;
+        self.unpack(&package)
     }
 
     // 读档的唯一入口。身份、摘要、局面与重编码逐项核过才交出局面，另核席位是否归本会话。
-    fn unpack(&self,package:&Package)->Result<Game,&'static str>{
+    fn unpack(&self,package:&Package)->Result<Game,ReadFailure>{
         let fresh=self.examine(package)?;
-        if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(CORRUPT);}
+        if fresh.birth.is_none()&&fresh.seats!=self.controls||fresh.birth.is_some()&&!self.controls.is_empty(){return Err(ReadFailure::incompatible("why_save_seat"));}
         Ok(fresh)
     }
 
-    fn examine(&self,package:&Package)->Result<Game,&'static str>{
+    fn examine(&self,package:&Package)->Result<Game,ReadFailure>{
         // 槽文件、旧档备份与外部导入共用候选核验，任何候选失败都不改活动世界。
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(||self.examine_candidate(package)))
-            .unwrap_or(Err(CORRUPT))
+            .unwrap_or(Err(CORRUPT.into()))
     }
 
-    fn examine_candidate(&self,package:&Package)->Result<Game,&'static str>{
-        let m=&package.manifest;
-        if m.format!=self.format(){return Err(CORRUPT);}
-        if m.engine_version!=env!("CARGO_PKG_VERSION")||m.engine_rules_digest!=save::engine_rules_digest()
-            ||m.data_packs_digest!=self.d.manifest.world_digest||m.day0!=self.d.manifest.state_digest||m.seed!=self.d.manifest.seed{
-            return Err(MISMATCH);
+    fn format_error(&self,format:&str)->ReadFailure{
+        let old=self.format().rsplit_once('v').is_some_and(|(family,version)|
+            format.rsplit_once('v').is_some_and(|(other,n)|family==other&&older::<1>(n,version)));
+        ReadFailure::incompatible(if old{"why_save_old"}else{"why_save_format"})
+    }
+
+    fn check_identity(&self,m:&ManifestV2)->Result<(),ReadFailure>{
+        if m.format!=self.format(){return Err(self.format_error(&m.format));}
+        let version=env!("CARGO_PKG_VERSION");
+        if m.engine_version!=version{
+            return Err(ReadFailure::mismatch(if older::<3>(&m.engine_version,version){"why_save_old"}else{"why_save_version"}));
         }
+        if m.engine_rules_digest!=save::engine_rules_digest(){return Err(ReadFailure::mismatch("why_save_rules"));}
+        if m.data_packs_digest!=self.d.manifest.world_digest{return Err(ReadFailure::mismatch("why_save_world"));}
+        if m.seed!=self.d.manifest.seed{return Err(ReadFailure::mismatch("why_save_seed"));}
+        if m.day0!=self.d.manifest.state_digest{return Err(ReadFailure::mismatch("why_save_origin"));}
+        Ok(())
+    }
+
+    fn examine_candidate(&self,package:&Package)->Result<Game,ReadFailure>{
+        let m=&package.manifest;
+        self.check_identity(m)?;
         self.slot(&json!(m.slot))?;
-        let raw=package.raw(&CODECS).ok_or(CORRUPT)?;
-        let fresh=self.checked_state(Game::from_blocks(&self.data,&raw).ok_or(CORRUPT)?)?;
+        let raw=package.raw(&CODECS).ok_or(ReadFailure::corrupt("why_save_blocks"))?;
+        let fresh=self.checked_state(Game::from_blocks(&self.data,&raw).ok_or(CORRUPT)?)
+            .map_err(|_|ReadFailure::corrupt("why_save_state"))?;
         // 清单与各块都要能由还原出的局面重新写出同样的字节。
-        if self.pack(&fresh,m.slot)?.bytes()!=package.bytes(){return Err(CORRUPT);}
+        if self.pack(&fresh,m.slot)?.bytes()!=package.bytes(){return Err(CORRUPT.into());}
         Ok(fresh)
     }
 
@@ -297,14 +370,14 @@ impl Session {
             let name=path.file_name().and_then(|n|n.to_str()).ok_or(NO_SAVE)?;
             let slot=(0..self.slots).map(|n|Slot::new(std::path::Path::new(""),&self.layout,n,self.limit)).position(|s|s.is_named(name)).ok_or(SLOT)?;
             let root=path.parent().unwrap_or(std::path::Path::new(""));
-            let package=Slot::new(root,&self.layout,slot as i64,self.limit).read(&self.layout.manifest).map_err(refusal)?;
+            let package=Slot::new(root,&self.layout,slot as i64,self.limit).read(&self.layout.manifest).map_err(|e|ReadFailure::from(e).code)?;
             if package.manifest.slot!=slot as i64{return Err(CORRUPT.into());}
             package
         }else{
             if std::fs::metadata(path)?.len()>self.limit{return Err(SIZE.into());}
             Package::parse(&std::fs::read(path)?).ok_or(CORRUPT)?
         };
-        let game=self.examine(&package)?;
+        let game=self.examine(&package).map_err(|e|e.code)?;
         serde_json::to_writer(&mut out,&package.manifest)?;
         out.write_all(b"\n")?;
         serde_json::to_writer(&mut out,&game)?;
@@ -316,34 +389,42 @@ impl Session {
         v.as_i64().filter(|n| (0..self.slots).contains(n)).ok_or(SLOT)
     }
 
-    fn read_slot(&self,at:&Slot<'_>,name:&str,slot:i64)->Result<(Package,Game),&'static str>{
-        let package=at.read(name).map_err(refusal)?;
-        if package.manifest.slot!=slot{return Err(CORRUPT);}
-        let game=self.unpack(&package)?;
-        Ok((package,game))
+    fn ready(game:Game)->Result<Game,ReadFailure>{
+        if Self::playable(&game){Ok(game)}else{Err(ReadFailure::incompatible("why_save_halted"))}
+    }
+
+    fn read_slot<T>(&self,at:&Slot<'_>,slot:i64,backup:bool,inspect:impl Fn(Package)->Result<T,ReadFailure>)
+        ->Result<(T,bool),ReadFailure>{
+        let read=|name:&str|{
+            let package=at.read(name)?;
+            if package.manifest.slot!=slot{return Err(ReadFailure::corrupt("why_save_slot"));}
+            inspect(package)
+        };
+        match read(&self.layout.manifest){
+            Err(primary) if backup&&primary.recoverable=>read(&self.layout.prev_manifest)
+                .map(|v|(v,true)).map_err(|other|{
+                    // 主档缺失时保留原协议码，同时说明备份为何也读不了。
+                    if primary.code==NO_SAVE{ReadFailure{code:NO_SAVE,..other}}else{primary}
+                }),
+            result=>result.map(|v|(v,false)),
+        }
     }
 
     fn slot_info(&self,slot:i64,live:&std::cell::OnceCell<Option<String>>)->Value{
         let at=Slot::new(&self.root,&self.layout,slot,self.limit);
-        let inspect=|name:&str|{
-            let package=at.read(name).map_err(refusal)?;
-            if package.manifest.slot!=slot{return Err(CORRUPT);}
+        let inspect=|package:Package|{
             let minute=if let Some((_,minute))=self.verified.get(&slot).filter(|(v,_)|*v==digest(package.bytes())){
                 *minute
-            }else{self.unpack(&package)?.minute};
+            }else{Self::ready(self.unpack(&package)?)?.minute};
             let current=minute==self.game.minute && live.get_or_init(||
                 self.pack(&self.game,slot).ok().map(|p|p.manifest.merkle_root)
             ).as_ref()==Some(&package.manifest.merkle_root);
             Ok((minute,current))
         };
         let clock=|(minute,current):(i64,bool),previous:bool|json!({"current":current,"day":minute/self.data.day,"minuteOfDay":minute%self.data.day,"previous":previous});
-        match inspect(&self.layout.manifest){
-            Ok(minute)=>clock(minute,false),
-            Err(code @ (NO_SAVE|CORRUPT))=>match inspect(&self.layout.prev_manifest){
-                Ok(minute)=>clock(minute,true),
-                Err(other)=>json!({"code":if code==NO_SAVE{other}else{code}}),
-            },
-            Err(code)=>json!({"code":code}),
+        match self.read_slot(&at,slot,true,inspect){
+            Ok((minute,previous))=>clock(minute,previous),
+            Err(e)=>json!({"code":e.code,"reason":e.reason}),
         }
     }
 
@@ -358,10 +439,12 @@ impl Session {
         let clock = match op {
             "save" | "save_import" | RECOVER_IMPORT => {
                 let loaded = if op != "save" {
-                    Some(self.restore(body["bytes"].as_str().ok_or(CORRUPT)?)?)
+                    match self.decode_import(body["bytes"].as_str().ok_or(CORRUPT)?).and_then(Self::ready){
+                        Ok(game)=>Some(game),
+                        Err(e)=>return Ok(e.reply()),
+                    }
                 } else { None };
                 let source = loaded.as_ref().unwrap_or(&self.game);
-                if loaded.is_some() && !Self::playable(source){return Err(CORRUPT);}
                 let started=std::time::Instant::now();
                 self.validate_state(source)?;
                 if self.metrics{eprintln!("INVARIANTS minute={} elapsed={:?}",source.minute,started.elapsed());}
@@ -371,15 +454,22 @@ impl Session {
                     if let Err(e)=std::fs::write(&dump,package.bytes()){eprintln!("SAVE raw dump: {e}");}
                 }
                 // 常规覆盖只比整包摘要。冷启动或外部替换时，不能让未知旧档挤掉可用备份。
-                let old=at.read(&self.layout.manifest).ok().filter(|old|
-                    self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(old.bytes()))
-                        ||old.manifest.slot==slot&&self.unpack(old).is_ok_and(|g|Self::playable(&g)));
+                let old=match self.read_slot(&at,slot,false,|old|{
+                    if !self.verified.get(&slot).is_some_and(|(v,_)|*v==digest(old.bytes())){
+                        Self::ready(self.unpack(&old)?)?;
+                    }
+                    Ok(old)
+                }){
+                    Ok((p,_))=>Some(p),
+                    Err(e) if e.recoverable=>None,
+                    Err(e)=>return Ok(e.reply()),
+                };
                 let minute=source.minute;
                 let verified=(digest(package.bytes()),minute);
                 let receipt=loaded.as_ref().map(|_|{
                     // 无可轮换的主档时，只有核过原备份才能说它可用。
-                    let backup=old.is_some() || self.read_slot(&at,&self.layout.prev_manifest,slot)
-                        .is_ok_and(|(_,g)|Self::playable(&g));
+                    let backup=old.is_some() || at.read(&self.layout.prev_manifest).is_ok_and(|p|
+                        p.manifest.slot==slot&&self.unpack(&p).is_ok_and(|g|Self::playable(&g)));
                     json!({"result":"ok","save":{"slot":slot,"clockMinute":minute},
                         "facts":{"written":true,"backupAvailable":backup,"switched":op==RECOVER_IMPORT}})
                 });
@@ -408,12 +498,12 @@ impl Session {
                 minute
             }
             "load" | "save_export" => {
-                let (package,restored)=match self.read_slot(&at,&self.layout.manifest,slot){
-                    Err(code @ (NO_SAVE|CORRUPT)) if op=="load"=>{
-                        previous=true;
-                        self.read_slot(&at,&self.layout.prev_manifest,slot).map_err(|_|code)?
-                    }
-                    other=>other?,
+                let (package,restored)=match self.read_slot(&at,slot,op=="load",|p|{
+                    let game=Self::ready(self.unpack(&p)?)?;
+                    Ok((p,game))
+                }){
+                    Ok((result,used))=>{previous=used;result},
+                    Err(e)=>return Ok(e.reply()),
                 };
                 if !previous && Self::playable(&restored){self.verified.insert(slot,(digest(package.bytes()),restored.minute));}
                 if op == "save_export" { return Ok(json!({"bytes":save::to_base64(&package.bytes())})); }
@@ -436,14 +526,14 @@ impl Session {
     }
 }
 
-fn refusal(why:Unreadable)->&'static str{match why{Unreadable::Missing=>NO_SAVE,Unreadable::Corrupt=>CORRUPT}}
-
 type Table = serde_json::Map<String, Value>;
 
 #[cfg(test)]
 mod health;
 #[cfg(test)]
 mod save_v2;
+#[cfg(test)]
+mod save_reasons;
 #[cfg(test)]
 mod second_push_013b;
 #[cfg(test)]

@@ -262,7 +262,7 @@ export async function mount(caps) {
   const outcome = (r) => {
     const out = [named('span', String(r.op))];
     if (!r.save?.previous && typeof r.result === 'string') out.push(named('span', enumCode('result', r.result)));
-    if (typeof r.code === 'string' && nameable(r.code)) out.push(named('span', r.code, HINT));
+    if (typeof r.code === 'string' && nameable(r.code) && !r.storageReason) out.push(named('span', r.code, HINT));
     // 时间走了就先说用时（做成了的，和做到一半没做成的都说：没做成不等于什么都没发生，李白 12-13 R2），再说结算的事实（实际比原本要的少时：实际几件、原本要几件）。
     if (r.advancedMinutes > 0) {
       const took = num('span', r.advancedMinutes);
@@ -753,6 +753,14 @@ export async function mount(caps) {
         b.addEventListener('click', fn);
         return b;
       };
+      /** @param {string} token @param {any} reply */
+      const storageReceipt = (token,reply) => {
+        record(token,{...reply,storageReason:reply.facts?.reason});
+        if(recovery.hidden || reply.result===RESULT_OK)return true;
+        const reason=reply.facts?.reason??reply.code;
+        if(reason)recovery.querySelector('p')?.replaceChildren(named('span',reason,HINT));
+        return false;
+      };
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
       const saveOp = (op) => async () => {
         if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
@@ -760,11 +768,7 @@ export async function mount(caps) {
         const raw = await send('menu', { payload: 'act', save: op, saveSlot: slot() });
         if (raw === null) return;
         const reply = json(raw);
-        record(enumCode('save', op), reply);
-        if (!recovery.hidden && reply.result !== RESULT_OK) {
-          if (reply.code) recovery.querySelector('p')?.replaceChildren(named('span', reply.code, HINT));
-          return;
-        }
+        if(!storageReceipt(enumCode('save',op),reply))return;
         await refresh();
         });
       };
@@ -774,22 +778,23 @@ export async function mount(caps) {
         if (raw.wireBody === WIRE_BODY_BYTES) {
           files.download([block.exportName.prefix, slot(), block.exportName.suffix].join(''), raw.bytes);
           record(block.buttons.export, { result: null, save: { slot: slot() } });
-        } else record(block.buttons.export, json(raw));
+        } else storageReceipt(block.buttons.export, json(raw));
       });
       const doImport = async () => {
         // 挑文件不占着请求锁（对话框开着多久都行），挑好了才发。
-        const bytes = await files.pick();
+        let bytes;
+        try { bytes = await files.pick(); }
+        catch {
+          storageReceipt(block.buttons.import,{result:'rejected',code:layout.notices.fileRead});
+          return;
+        }
         if (bytes === null) return;
         await exclusive(async () => {
           const raw = await send('import', { slot: slot(), bytes });
           if (raw === null) return;
           const result = json(raw);
-          record(block.buttons.import, result);
           // 恢复态下宿主导入成功即已接管该盘，不再补发读档。
-          if (!recovery.hidden && result.result !== RESULT_OK) {
-            if (result.code) recovery.querySelector('p')?.replaceChildren(named('span', result.code, HINT));
-            return;
-          }
+          if(!storageReceipt(block.buttons.import,result))return;
           await refresh();
         });
       };

@@ -55,16 +55,18 @@ const files = {
   },
   /** 选一个文件，读成 base64（save_import 的 bytes 字段）；取消即 null。 @returns {Promise<string | null>} */
   pick() {
-    return new Promise((resolve) => {
+    return new Promise((resolve,reject) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.addEventListener('change', async () => {
+      input.addEventListener('change', () => {
         const f = input.files?.[0];
         if (!f) { resolve(null); return; }
-        const buf = new Uint8Array(await f.arrayBuffer());
-        const parts = [];
-        for (let i = 0; i < buf.length; i += CHUNK) parts.push(String.fromCharCode(...buf.subarray(i, i + CHUNK)));
-        resolve(btoa(parts.join('')));
+        f.arrayBuffer().then(buffer=>{
+          const buf = new Uint8Array(buffer);
+          const parts = [];
+          for (let i = 0; i < buf.length; i += CHUNK) parts.push(String.fromCharCode(...buf.subarray(i, i + CHUNK)));
+          return btoa(parts.join(''));
+        }).then(resolve,reject);
       });
       input.addEventListener('cancel', () => resolve(null));
       input.click();

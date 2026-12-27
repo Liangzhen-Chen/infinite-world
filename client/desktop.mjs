@@ -231,7 +231,8 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
       if(load&&rows?.some(r=>r.current))load.setAttribute('aria-haspopup','false');
       for(const [i,r] of (rows??[]).entries()){
         if(!items[i])continue;
-        items[i].textContent+=' · '+(r.code?(r.code==='E-SAVE-EMPTY'?words.noSave:words.damaged):
+        const reason=r.reason??r.code;
+        items[i].textContent+=' · '+(reason?(reason==='E-SAVE-EMPTY'?words.noSave:name(reason,words.unreadable)):
           formatGameTime(r)+(r.previous?' · '+words.old:''));
         items[i].title=items[i].textContent;
       }
