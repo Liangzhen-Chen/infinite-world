@@ -1292,7 +1292,9 @@ impl Game {
                 let a=&self.actors[&actor];
                 let mut fraction=WalkFraction::at_rate(a.walk_fraction,v.speed)?;
                 let stride=fraction.cells_until_tick(c.parameters.metre);
-                let (place,trail,done)=c.footpath(&v,a.pos(),target,stride)?;
+                let (place,trail,done)=if body["approach"]==true{
+                    c.approach(&v,a.pos(),target,stride)
+                }else{c.footpath(&v,a.pos(),target,stride)}?;
                 let landing=trail.last().ok_or(DENIED)?.clone();
                 let mut duration=fraction.charge(trail.len(),c.parameters.metre)?;
                 // 跨簇至少占一分钟，不足的零头并在这一分钟里。

@@ -1,3 +1,4 @@
+import { prepare, receiptHistory, inspectPanel, inspectWait } from '../../engine-rs/offline/point-click.mjs';
 // 做工练艺 v1 网页端到端：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock。操作全经页面卡片：开局 → 拿起存放的燕麦 → 走到设施固定配着工具的地方 → 做工 → 身上与技能变化；再做一次缺料，记录栏说明原因。
 // 地点、配方、物品一律从世界数据与 view 回复里挑，期望件数取配方行。
 import { test } from 'node:test';
@@ -58,22 +59,17 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('requestfailed', (r) => errors.push(r.url()));
   const logRows = page.locator(`[data-code="${LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block}"] li`);
+  const receipt = receiptHistory(page,logRows);
   /** 在页面卡片上选候选（按 view 里的编号）、填数、提交；返回回包。 @param {string} act @param {Record<string, string>} targets @param {Record<string, number>} [numbers] */
   const play = async (act, targets, numbers = {}) => {
     const entry = (await V()).menu.find((/** @type {any} */ m) => m.act === act);
     assert.ok(entry, `菜单应有 ${act}`);
-    const card = page.locator(`form[data-action="${entry.actionId}"]`);
-    for (const [slot, id] of Object.entries(targets)) {
-      const i = entry.slots[slot].indexOf(id);
-      assert.ok(i >= 0, `${act} 的 ${slot} 候选应有 ${id}`);
-      await card.locator(`select[data-code="${slot}"]`).selectOption(String(i));
-    }
-    for (const [name, n] of Object.entries(numbers)) await card.locator(`input[data-code="${name}"]`).fill(String(n));
-    const rows = await logRows.count();
+    const confirm = await prepare(page,entry,targets,numbers);
+    const before=await V();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
-    await card.locator('button[type="submit"]').click();
+    await confirm.click();
     const reply = await (await replied).json();
-    await logRows.nth(rows).waitFor();
+    await receipt(act,reply,before);
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };
@@ -87,7 +83,7 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   const lodge = opening.slots.lodge.find((/** @type {string} */ id) => PLACES[id]?.parent === village && !equipped(id));
   assert.ok(village && lodge, '前提：有带灶房的可开局聚落与落脚处');
   assert.equal((await play(opening.act, { place: village, lodge })).result, 'ok');
-  await page.locator('form[data-action="act_wait"]').waitFor();
+  await inspectWait(page);
 
   const opened = await V();
   assert.equal(opened.menu.some((/** @type {any} */ m) => m.act === 'act_craft'), false, '开局住处没有工具，不列做工');
@@ -106,6 +102,7 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   const skill = (/** @type {any} */ v) => v.self.skills.find((/** @type {any} */ s) => s.skill === RECIPE.skill)?.base ?? 0;
   assert.ok(skill(after) > skill(before), '做工长技能');
   const carriedDef = LAYOUT.blocks.flatMap((/** @type {any} */ b) => b.tables ?? []).find((/** @type {any} */ x) => x.path === 'self.carried');
+  await inspectPanel(page,'self');
   assert.equal(await page.locator(`ul[data-code="${carriedDef.token}"] li[data-code="${OUT_RES}"]`).count(), 1, '身上表里看得到产物');
 
   // 收口四（李白 12-13 批）：料用完了，做工不进可执行菜单；画面上「此刻做不了」灰显这一条、写明缺料，没有可点的卡片（原先是点了才在记录栏说缺料）。
@@ -113,6 +110,8 @@ test('做工练艺网页端到端：拿起原料、走到有工具的地方、�
   assert.equal(lacking.menu.some((/** @type {any} */ m) => m.act === 'act_craft'), false, '缺料：做工不进可执行菜单');
   assert.equal(lacking.unavailable.find((/** @type {any} */ u) => u.act === 'act_craft')?.facts.reason, 'why_missing_input', JSON.stringify(lacking.unavailable));
   const greyed = page.locator('ul.unavailable li[data-code="act_craft"]');
+  await page.locator('.where').click();
+  await page.locator('[data-info="unavailable"]').click();
   await greyed.waitFor();
   assert.equal(await page.locator('form[data-action="act_craft"]').count(), 0, '画面上没有可点的做工卡');
   assert.equal(await greyed.getAttribute('aria-disabled'), 'true', '灰显项标明不可用');

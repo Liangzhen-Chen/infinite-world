@@ -1,3 +1,4 @@
+import { desktopBounds, panel } from '../../engine-rs/offline/point-click.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -66,11 +67,12 @@ test('真实桌面可收起引导、调宽行囊和从记事本定位人物地�
     assert.equal(r.result,'ok',JSON.stringify(r));return r;
   };
   await reload();
+  await desktopBounds(page);await panel(page,'pack');
   const guide = page.locator('.operation-guide');
   assert.match(await guide.innerText(),/按住 WASD.*点击街景地面.*拖动行囊左侧/);
   await guide.getByRole('button',{name:'收起提示'}).click();
   assert.equal(await guide.locator('.guide-body').isVisible(),false);
-  await reload();
+  await reload();await desktopBounds(page);await panel(page,'pack');
   assert.equal(await guide.locator('.guide-body').isVisible(),false);
   await guide.getByRole('button',{name:'操作提示'}).click();
   assert.equal(await guide.locator('.guide-body').isVisible(),true);

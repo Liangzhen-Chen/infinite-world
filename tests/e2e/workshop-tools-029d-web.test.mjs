@@ -44,7 +44,7 @@ async function visit(t, resident) {
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(ready);
   await page.waitForFunction(() => document.body.classList.contains('inworld') && document.body.dataset.state === '');
-  await page.locator('.nearby .inspect').click();
+  await page.locator('.pins .inspect').click();
   const facts = await page.locator('.dialogue .facts').innerText();
   return { view, facts, errors };
 }

@@ -161,6 +161,26 @@ impl Actor {
         self.body.score(c,name,minute,self.anchor.as_ref().map(|(_,levels)|levels.as_slice()))
     }
 
+    // Keep the committed levels and dynamic modifiers used by motion.
+    // Compare against relieving only the displayed deficit.
+    pub(crate) fn impairments<'a>(&self,c:&County,b:&'a Body)->Vec<&'a str>{
+        let p=&c.parameters.motion[&b.species];
+        let anchor=self.anchor.as_ref().map(|(_,levels)|levels.as_slice());
+        let actual=AbilityEvaluator::evaluate(c,b,anchor);
+        let mut levels:Vec<_>=b.needs.iter().enumerate().map(|(i,n)|anchor.map_or(n.severity,|v|v[i])).collect();
+        let mut impaired=vec![];
+        for (i,n) in b.needs.iter().enumerate(){
+            if levels[i]<=0{continue;}
+            let saved=std::mem::take(&mut levels[i]);
+            let relieved=AbilityEvaluator::evaluate(c,b,Some(&levels));
+            if p.blocking.contains(&i)||actual.iter().zip(relieved.iter()).any(|(x,y)|x<y){
+                impaired.push(n.id.as_str());
+            }
+            levels[i]=saved;
+        }
+        impaired
+    }
+
     pub fn motion(&self,c:&County,b:&Body)->Motion{
         b.motion(c,self.anchor.as_ref().map(|(_,levels)|levels.as_slice()))
     }

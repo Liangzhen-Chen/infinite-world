@@ -1,3 +1,4 @@
+import { prepare } from '../../engine-rs/offline/point-click.mjs';
 // 主角长生慢重塑网页端到端：真宿主 + 真浏览器，零 mock。开局 → 背上住处口粮走到水井边（现场有水有干料）→ 一直等到饥渴身毁 → 页面显示重塑地点与已聚拢量、不能重选来历 → 页面按钮静待一次 → 原地苏醒后接着能做事。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,9 +54,9 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   const click = async (act, settle = true) => {
     const entry = entryOf(await V(), act);
     assert.ok(entry, `菜单应有 ${act}`);
-    const card = page.locator(`form[data-action="${entry.actionId}"]`);
+    const confirm=await prepare(page,entry);
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
-    await card.locator('button[type="submit"]').click();
+    await confirm.click();
     const reply = await (await replied).json();
     if (settle) await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
@@ -138,7 +139,9 @@ test('身毁慢重塑网页端到端：可观测进度、不重选来历、苏�
   const woke = await audit(2);
   assert.equal(Object.keys(woke.reshape ?? {}).length, 0, '重塑走完，聚拢记录已清');
   await page.reload();
-  await page.locator('form[data-action]').first().waitFor();
+  await page.locator('[data-module="time"]').click();
+  await page.locator('.drawer [data-command="act_wait"]').click();
+  await page.locator('form[data-action="act_wait"]').waitFor();
   assert.equal(await rows.count(), 0);
   assert.equal(view.self.subject, avatar);
   assert.equal((await click('act_wait')).result, 'ok');

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { saveControl, panel } from '../../engine-rs/offline/point-click.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { connect } from 'node:net';
@@ -128,7 +129,8 @@ test('slot rollback shows the actual earlier minute, also after process loss',as
   writeFileSync(slot,'partial');
   const load=async selector=>{
     const done=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().save==='load');
-    await page.locator(selector+'button[data-code="uitok_btn_load"]').evaluate(e=>{if(e instanceof HTMLButtonElement)e.click();});
+    if(selector)await page.locator(selector+'button[data-code="uitok_btn_load"]').click();
+    else await (await saveControl(page,'load',0)).click();
     const result=await (await done).json();
     assert.equal(result.save.clockMinute,old);
     assert.equal(result.save.previous,true);
@@ -168,7 +170,8 @@ test('stop pressed during a real leg is sent after that leg settles',async t=>{
     await route.continue();
   });
   const map=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().panel==='county');
-  await page.locator('[data-level="county"]').click();
+  await panel(page,'map');
+  await page.locator('[data-map-level="county"]').click();
   await (await map).finished();
   await page.waitForFunction(()=>document.body.dataset.state!=='waiting');
   await page.locator('.town[data-place="'+dest.id+'"]').click();
@@ -207,7 +210,9 @@ for(const reason of ['watch','stale','batch','refusals']){
           document.body.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',bubbles:true}));
           document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}));
           await new Promise(resolve=>setTimeout(resolve,0));
-          hints.push(root.querySelector('.hint').textContent);
+          const shown=root.querySelector('.hint');
+          if(!shown.getBoundingClientRect().height)throw Error('hidden reason');
+          hints.push(shown.textContent);
         }
         return hints;
       }
@@ -218,14 +223,20 @@ for(const reason of ['watch','stale','batch','refusals']){
         v.self.carried=[item,{...item}];
         put.slots.goods=[item.resource,item.resource];
         put.notes.goods=[{carried:true,carriedIndex:1},{carried:true,carriedIndex:0}];
+        put.bindings=put.notes.goods.map(({carriedIndex},goods)=>({target:{kind:'carried',key:carriedIndex},slots:{goods}}));
         v.menu=[put];
         const form=document.createElement('form'),select=document.createElement('select');
         form.dataset.action=put.actionId;
         select.dataset.code='goods';
         select.append(new Option('0','0'),new Option('1','1'));
-        form.append(select);main.append(form);
+        const editor=document.createElement('dialog'),label=document.createElement('label');
+        editor.className='order';label.append(select);
+        form.append(document.createElement('h3'),label);editor.append(form);main.append(editor);
         stage.update(v);
-        return Array.from(root.querySelectorAll('.kit .item button'),button=>{
+        const pack=root.querySelector('[data-module="pack"]');
+        if(!(pack instanceof HTMLButtonElement))throw Error('missing inventory entry');
+        pack.click();
+        return Array.from(root.querySelectorAll('.kit .item button[data-command]'),button=>{
           if(!(button instanceof HTMLButtonElement))throw Error('invalid shortcut');
           select.selectedIndex=-1;
           button.click();
@@ -237,7 +248,9 @@ for(const reason of ['watch','stale','batch','refusals']){
       document.body.dispatchEvent(event);
       document.body.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}));
       await new Promise(resolve=>setTimeout(resolve,0));
-      return root.querySelector('.hint').textContent;
+      const shown=root.querySelector('.hint');
+      if(!shown.getBoundingClientRect().height)throw Error('hidden interruption');
+      return shown.textContent;
     },{v,reason});
     if(reason==='refusals')return assert.deepEqual(hint,['atlas_unreachable','why_overloaded','why_unconscious','E-ACT-BUSY','peer '+v.self.subject]);
     if(reason==='batch')return assert.deepEqual(hint,['1','0']);

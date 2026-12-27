@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { testTempRoot, removeTempRoot } from '../accept/temp-root.mjs';
 
@@ -83,8 +84,17 @@ test('静待重塑中途现场断料：页面停止续发并提示，再点才�
   const submit = page.locator(`form[data-action="${entryOf(view, 'act_await_reshape').actionId}"] button[type="submit"]`);
   await submit.click();
   const interrupted = page.locator('[data-state="interrupted"]');
-  await interrupted.waitFor({ state: 'attached' });
+  await interrupted.waitFor();
   const sent = replies.length;
+  await t.test('中断发生时直接看到原因，无须打开面板，普通提示四秒内消失', async () => {
+    const layout=JSON.parse(readFileSync(new URL('client/layout.json',REPO),'utf8'));
+    const labels=JSON.parse(readFileSync(new URL('world/i18n/labels.zh.json',REPO),'utf8'));
+    const message=page.locator('.toast:visible[data-kind="bad"]');
+    assert.equal(await message.count(),1);
+    assert.equal(await message.locator('.notice').innerText(),labels[layout.notices.interrupted].label);
+    assert.ok(await message.locator('.close').isVisible());
+    await message.waitFor({state:'hidden',timeout:4000});
+  });
   assert.equal(replies.at(-1).stoppedByWatch, true, JSON.stringify(replies));
   assert.ok(replies.slice(0, -1).every((r) => r.stoppedByWatch === undefined), '被打断之后不再续发');
   // 页面停住了：再过一会儿也没有新请求，身体还没醒。

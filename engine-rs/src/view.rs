@@ -62,6 +62,7 @@ impl Menu {
             if row["op"]!="walk" || ["slots","numbers","targets","leg","stop"].iter().any(|k|body.get(k).is_some()) {return Err(SLOT);}
             return Ok(Selection::default());
         }
+        if body.get("approach").is_some(){return Err(SLOT);}
         if (body.get("leg").is_some()||body.get("stop").is_some()) && row["op"]!="walk" {return Err(SLOT);}
         if body.get("leg").is_some_and(|n|n.as_i64().unwrap_or(0)<1) ||
            body.get("stop").is_some_and(|b|b!=true||body.get("leg").is_some()) {return Err(SLOT);}
@@ -336,7 +337,7 @@ impl Game {
                 }).collect::<Vec<_>>(),
                 "carried":carried,"stored":stored,"needs":needs,"holdings":self.holdings(c,id),"skills":skills});
         } else if body["subject"].as_str().is_some_and(|site|!c.homes.contains_key(site)){return unobserved;}
-        let menu=self.menu(c,opening,id);
+        let menu=self.menu_for(c,opening,id,(body["bindings"]==true).then_some(&out));
         out["menu"]=Value::Array(menu.rows);
         out["unavailable"]=Value::Array(menu.unavailable);
         out

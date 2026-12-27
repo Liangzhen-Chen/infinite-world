@@ -1,3 +1,4 @@
+import { prepare, saveControl } from '../../engine-rs/offline/point-click.mjs';
 // 同一 Rust 世界，宿主按路径分配席位。所有动作均通过真实表单提交。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -64,16 +65,9 @@ async function player(browser,url){
   };
   const act=async(op,slots={},numbers={})=>{
     const a=op==='create'?opening:row(op);
-    const card=page.locator('form[data-action="'+(a.actionId??a.act)+'"]');
-    for(const [key,value] of Object.entries(slots)){
-      const index=typeof value==='string'?a.slots[key].indexOf(value):value;
-      assert.ok(index>=0,JSON.stringify({op,key,value}));
-      await card.locator('select[data-code="'+key+'"]').selectOption(String(index));
-    }
-    for(const [key,n] of Object.entries(numbers))await card.locator('input[data-code="'+key+'"]').fill(String(n));
-    return click(card.locator('button[type="submit"]'));
+    return click(await prepare(page,a,slots,numbers));
   };
-  const slot=op=>click(page.locator('button[data-code="'+save.buttons[op]+'"]'));
+  const slot=async op=>click(await saveControl(page,op));
   const book=async()=>{
     await page.locator('[data-module="memory"]').click();
     const box=page.locator('.notebook');
@@ -237,9 +231,11 @@ test('在集市亲见的报价、双方约定、外村隔离和逐条读档',asy
     await route.fulfill({response,json});
   },{times:1});
   await b.page.reload();
-  await b.page.locator('.entries').getByText(/有些记录没能读出来/).waitFor({state:'attached'});
+  await b.page.locator('[data-module="memory"]').click();
+  await b.page.locator('.entries').getByText(/有些记录没能读出来/).waitFor();
   const diagnostic=await (await warning).args()[1].evaluate(({field,id})=>({field,id}));
   assert.deepEqual(diagnostic,{field:'at.day',id:damaged.id});
+  await b.page.locator('.notebook .close').click();
   const partial=await b.book();
   assert.match(partial[0],/等了1分钟/);
   assert.notEqual(partial[0],pages[0]);
@@ -348,7 +344,7 @@ test('从存粮加工、取水、采柴到开火，回退只读已核验的存�
   const back=await p.slot('load');
   assert.equal(back.save.rollbackMinutes,latest.save.clockMinute-saved.save.clockMinute);
   assert.equal(back.save.clockMinute,saved.save.clockMinute);
-  const message=await p.page.locator('.feedback strong').innerText();
+  const message=await p.page.locator('.toast:visible .feedback strong:visible').innerText();
   assert.match(message,/第\d+天 · \d\d:\d\d.*早了1分钟/);
   assert.deepEqual(p.v.memory,rows);
   assert.deepEqual(await p.book(),dom);

@@ -1,4 +1,18 @@
 {
+  "screen": {
+    "tiny": "窗口太小了，拉大一点再玩。进度不会丢。",
+    "self": "你", "here": "脚下", "near": "附近", "pack": "行囊", "memory": "记事本", "map": "地图", "time": "等一会儿", "save": "存档",
+    "body": "身体", "more": "更多", "previous": "上一页", "next": "下一页", "back": "返回", "close": "关闭", "ready": "确定",
+    "local": "眼前的东西", "ground": "地上", "mine": "你放的", "other": "别人的", "empty": "这里暂时没有别的东西。",
+    "walked": "走到了{place}，用了{time}。", "alongRoad": "往{place}走了{time}，还在路上。", "shortWalk": "不到一分钟", "stoppedAt": "现在在{place}，用了{time}。",
+    "blocked": "前面过不去。", "halted": "停下了。", "paused": "暂停赶路。", "unloaded": "共{total}批，已放下{placed}批。", "loadedWalk": "负重太大，走得慢了。",
+    "unknown": "名字不明的东西", "again": "次", "messages": "刚才的消息", "noMessages": "还没有消息。",
+    "logFailed": "这次的日志没记上", "exportLog": "导出日志", "load": "现在的进度没存，要读吗？", "read": "读取存档", "cancel": "取消",
+    "noSave": "空", "damaged": "存档损坏", "old": "可从备份恢复", "noAction": "眼下没有能做的事。",
+    "unavailable": "现在做不了的事", "now": "周围情况", "possessions": "随身和存放的东西", "morePeople": "看看见过的人",
+    "choose": "选择", "reselect": "请重新选择目标。", "quick": "常用操作", "wait": "等待", "craft": "做东西", "sell": "摆出来卖", "hire": "找人干活",
+    "failed": "没办成", "offline": "与游戏断开了，正在重新连接。", "unmapped": "动作尚未安排位置", "dismiss": "收起"
+  },
   "trace": {
     "map": "切换地图",
     "cell": "点击地面",

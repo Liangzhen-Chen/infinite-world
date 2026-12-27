@@ -165,7 +165,13 @@ impl Session {
                         Err(code) => rejected(code)
                     }
                 } else if body["payload"] == "ui" {
-                    self.game.snapshot_as(&self.data, &self.d.initial.opening, body,seat)
+                    let mut screen=self.game.snapshot_as(&self.data, &self.d.initial.opening, body,seat);
+                    if body["panel"]=="save"&&screen["result"]=="ok"{
+                        // Only compare snapshots from this read. Loading can reuse both a minute and an input sequence.
+                        let live=std::cell::OnceCell::new();
+                        screen["saveInfo"]=Value::Array((0..self.slots).map(|slot|self.slot_info(slot,&live)).collect());
+                    }
+                    screen
                 } else if body["payload"] == "report" {
                     if self.data.errors.iter().any(|id| body["code"] == *id) { json!({"result":"received"}) }
                     else { rejected(FORMAT) }
@@ -315,6 +321,30 @@ impl Session {
         if package.manifest.slot!=slot{return Err(CORRUPT);}
         let game=self.unpack(&package)?;
         Ok((package,game))
+    }
+
+    fn slot_info(&self,slot:i64,live:&std::cell::OnceCell<Option<String>>)->Value{
+        let at=Slot::new(&self.root,&self.layout,slot,self.limit);
+        let inspect=|name:&str|{
+            let package=at.read(name).map_err(refusal)?;
+            if package.manifest.slot!=slot{return Err(CORRUPT);}
+            let minute=if let Some((_,minute))=self.verified.get(&slot).filter(|(v,_)|*v==digest(package.bytes())){
+                *minute
+            }else{self.unpack(&package)?.minute};
+            let current=minute==self.game.minute && live.get_or_init(||
+                self.pack(&self.game,slot).ok().map(|p|p.manifest.merkle_root)
+            ).as_ref()==Some(&package.manifest.merkle_root);
+            Ok((minute,current))
+        };
+        let clock=|(minute,current):(i64,bool),previous:bool|json!({"current":current,"day":minute/self.data.day,"minuteOfDay":minute%self.data.day,"previous":previous});
+        match inspect(&self.layout.manifest){
+            Ok(minute)=>clock(minute,false),
+            Err(code @ (NO_SAVE|CORRUPT))=>match inspect(&self.layout.prev_manifest){
+                Ok(minute)=>clock(minute,true),
+                Err(other)=>json!({"code":if code==NO_SAVE{other}else{code}}),
+            },
+            Err(code)=>json!({"code":code}),
+        }
     }
 
     fn storage(&mut self, route: &str, body: &Value) -> Result<Value, &'static str> {

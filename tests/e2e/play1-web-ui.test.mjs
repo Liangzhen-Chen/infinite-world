@@ -1,3 +1,4 @@
+import { prepare, receiptHistory, inspectPanel } from '../../engine-rs/offline/point-click.mjs';
 // PLAY-1 网页端：真宿主子进程加真浏览器（零 mock），走开局、打水、被拒、放下、等待。
 // 动作按 view 回复的结构挑选，不写死动作代号；期望值由同一时刻的 view 回复与语言包推出。
 // 判定：此刻块的环境读数与 view 一致；被拒时反馈区显示该错误码在语言包里的 hint；被拒后填写仍在；没有显示名的持有按种类计数；
@@ -52,14 +53,16 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const feedback = page.locator('.feedback');
   const logBlock = LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block;
   const rows = page.locator(`[data-code="${logBlock}"] li`);
+  const receipt = receiptHistory(page,rows);
   const noCodes = async (/** @type {string} */ when) => assert.deepEqual((await page.locator('body').textContent() ?? '').match(CODE) ?? [], [], `${when}页面文字里不应有代号`);
   const formOf = (/** @type {string} */ act) => page.locator(`form[data-code="${act}"]`);
-  const submit = async (/** @type {string} */ act) => {
-    const before = await rows.count();
+  const submit = async (/** @type {string} */ act, control=formOf(act).locator('button[type="submit"]')) => {
+    const before=await view();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
-    await formOf(act).locator('button[type="submit"]').click();
+    await control.click();
     const reply = await (await replied).json();
-    await rows.nth(before).waitFor();
+    if(reply.result==='rejected')await page.locator('.order:visible .refusal').waitFor();
+    await receipt(act,reply,before);
     await page.waitForFunction(() => document.body.dataset.state === '');
     return reply;
   };
@@ -73,17 +76,17 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 取用必须到场（李白 12-11 收口三裁定 a）：先在页面上走到井边（移动卡的目的地下拉选水井）。
   v = await view();
   const walk = v.menu.find((/** @type {any} */ a) => a.act === 'act_walk');
-  await formOf(walk.act).locator('select[data-code="place"]').selectOption(String(walk.slots.place.indexOf('bld_well_bs')));
-  assert.equal((await submit(walk.act)).result, 'ok');
+  const destination=await prepare(page,walk,{place:'bld_well_bs'});
+  assert.equal(await destination.getAttribute('data-immediate'),'');
+  assert.equal((await submit(walk.act,destination)).result, 'ok');
+  assert.equal((await view()).here.place,'bld_well_bs');
   // 取用类动作：按取用原语选卡；投入一小时应能取到。
   v = await view();
   const draw = v.menu.find(m => m.op === 'take');
   // 取用对象与取用法现在还有土、柴（李白 12-06 批 G）：这条要的是打水，下拉里选水井、水与提水（取用点除了跟前的井还有脚下的镇地面，页面保留着先前的选择）。
-  await formOf(draw.act).locator('select[data-code="point"]').selectOption(String(draw.slots.point.indexOf('bld_well_bs')));
-  await formOf(draw.act).locator('select[data-code="stock"]').selectOption(String(draw.slots.stock.indexOf('mat_water')));
-  await formOf(draw.act).locator('select[data-code="method"]').selectOption(String(draw.slots.method.indexOf('hmethod_draw_liquid')));
-  await formOf(draw.act).locator('input').fill('60');
+  await prepare(page,draw,{point:'bld_well_bs',stock:'mat_water',method:'hmethod_draw_liquid'},{minutes:60});
   const drew = await submit(draw.act);
+  await feedback.waitFor();
   assert.equal(drew.result, 'ok', JSON.stringify(drew));
   assert.equal(await feedback.getAttribute('data-result'), 'ok');
   assert.equal(await feedback.locator('[data-value]').first().getAttribute('data-value'), String(drew.advancedMinutes), '反馈区应显示用时');
@@ -93,12 +96,14 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   assert.equal(full.menu.some((/** @type {any} */ a) => a.act === draw.act), false, '装满后：取用不在可执行菜单里');
   assert.ok(full.unavailable.some((/** @type {any} */ u) => u.act === draw.act && u.facts.reason === 'why_no_container'), JSON.stringify(full.unavailable));
   const greyed = page.locator(`ul.unavailable li[data-code="${draw.act}"]`).filter({ hasText: LABELS.why_no_container.label });
+  await page.locator('.where').click();await page.locator('[data-info="unavailable"]').click();
   await greyed.first().waitFor();
   assert.equal(await formOf(draw.act).count(), 0, '画面上没有可点的取用卡');
   assert.equal(await greyed.first().getAttribute('aria-disabled'), 'true', '灰显项标明不可用');
   assert.equal(await greyed.first().locator('button, select, input').count(), 0, '灰显项里没有可点、可填的东西');
 
   // 此刻块：layout 里每个有读数的数值行都画出原数，没有读数的不画。
+  await inspectPanel(page,'now');
   v = await view();
   const at = (/** @type {string} */ path) => path.split('.').reduce((/** @type {any} */ x, k) => x?.[k], v);
   const now = LAYOUT.blocks.find((/** @type {any} */ b) => b.rows?.some((/** @type {any} */ r) => r.path.startsWith('now.')));
@@ -115,6 +120,7 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   }
 
   // 没有显示名的持有：按种类计数；指化身自己的一行只写种类。
+  await inspectPanel(page,'self');
   /** @type {Map<string, number>} */
   const unnamed = new Map();
   for (const h of v.self.holdings) if (!LABELS[h.template ?? h.subject] && h.subject !== v.self.subject) unnamed.set(h.kind, (unnamed.get(h.kind) ?? 0) + 1);
@@ -131,11 +137,13 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   // 被拒：放下的件数超过手里所有；反馈区显示语言包里这个错误码的 hint，填写保留，世界不变。
   const [goods] = v.menu.filter((/** @type {any} */ a) => a.op === 'stow' && a.direction === 'put');
   const tooMany = v.self.accounts.reduce((/** @type {number} */ n, /** @type {any} */ a) => n + Number(a.balance), 1);
-  await formOf(goods.act).locator('input').fill(String(tooMany));
+  await prepare(page,goods,{},{qty:tooMany});
   const refused = await submit(goods.act);
+  await feedback.waitFor();
   assert.equal(refused.result, 'rejected', JSON.stringify(refused));
   assert.equal(await feedback.getAttribute('data-result'), 'rejected');
   assert.equal(await feedback.locator(`[data-code="${refused.code}"]`).textContent(), LABELS[refused.code].hint);
+  await prepare(page,goods);
   assert.equal(await formOf(goods.act).locator('input').inputValue(), String(tooMany), '被拒后数值应保留，方便改了再试');
   assert.deepEqual((await view()).now, v.now, '被拒后此刻不变');
 
@@ -153,12 +161,12 @@ test('PLAY-1：环境读数、拒绝原因、填写保留、无名持有计数�
   const held = (/** @type {string} */ r) => carried.filter((/** @type {any} */ c) => c.resource === r).map((/** @type {any} */ c) => Number(c.balance));
   const several = again.slots[slot].findIndex((/** @type {string} */ r) => again.slots[slot].filter((/** @type {string} */ x) => x === r).length === 1 && held(r).length === 1 && held(r)[0] > Number(kept));
   assert.ok(several >= 0, '前提：随身有一种只此一批、不止两件的货可放下');
-  await formOf(goods.act).locator(`select[data-code="${slot}"]`).selectOption(String(several));
-  await formOf(goods.act).locator('input').fill(kept);
+  await prepare(page,again,{goods:several},{qty:kept});
   assert.equal((await submit(goods.act)).result, 'ok');
   const wait = v.menu.find((/** @type {any} */ a) => a.op === 'time');
-  await formOf(wait.act).locator('input').fill('30');
+  await prepare(page,wait,{},{minutes:30});
   assert.equal((await submit(wait.act)).advancedMinutes, 30);
+  await prepare(page,(await view()).menu.find(a=>a.act===goods.act),{goods:again.slots.goods[several]});
   assert.equal(await formOf(goods.act).locator('input').inputValue(), kept, '做别的事后，卡上亲手填的数值仍保留（不是重画成默认量）');
 
   await noCodes('试玩后');

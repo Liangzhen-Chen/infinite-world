@@ -50,7 +50,7 @@ const server = createServer((req, raw) => {
   raw.setHeader('Save-Slot-Count', rust.saveSlotCount);
   const res = wrapRes(raw);
   if (trace && req.method === 'GET' && (path === `/${CLIENT.mount}/` || path === `/${CLIENT.mount}/${CLIENT.index}`)) {
-    res.send = body => raw.end((typeof body === 'string' ? body : Buffer.from(body).toString('utf8')).replace('<body ', '<body data-playtest '));
+    res.send = body => raw.end((typeof body === 'string' ? body : Buffer.from(body).toString('utf8')).replace('<body ', '<body data-playtest="'+trace.session+'" '));
   }
   const post = req.method === 'POST' ? posts.get(path) : undefined;
   const get = req.method === 'GET' ? gets.find((g) => (typeof g.path === 'string' ? g.path === path : g.path.test(path))) : undefined;

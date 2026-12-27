@@ -1,3 +1,4 @@
+import { prepare, receiptHistory, inspectWait } from '../../engine-rs/offline/point-click.mjs';
 // 首片五类动作网页闭环端到端（李白 12-02）：真宿主（tools/host/serve.mjs）+ 真浏览器，零 mock、不改任何数值。操作全经页面卡片：
 // 开局 → 等 → 睡到不困、再点给拒因 → 吃喝 → 走到居民家门口挂单、撤单、再挂单收面粉，居民自己去舂了回来卖给化身 → 走到灶房自己做工长技能。
 // 地点、配方、物品从世界数据与 view 回复里挑。
@@ -60,23 +61,18 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('requestfailed', (r) => errors.push(r.url()));
   const logRows = page.locator(`[data-code="${LAYOUT.blocks.find((/** @type {any} */ b) => b.kind === 'log').block}"] li`);
+  const receipt = receiptHistory(page,logRows);
   const entryOf = async (/** @type {string} */ act) => (await V()).menu.find((/** @type {any} */ m) => m.act === act);
   /** 在页面卡片上选候选（按 view 里的编号）、填数、提交；返回回包。 @param {string} act @param {Record<string, string>} [targets] @param {Record<string, number>} [numbers] */
   const play = async (act, targets = {}, numbers = {}) => {
     const entry = await entryOf(act);
     assert.ok(entry, `菜单应有 ${act}`);
-    const card = page.locator(`form[data-action="${entry.actionId}"]`);
-    for (const [slot, id] of Object.entries(targets)) {
-      const i = entry.slots[slot].indexOf(id);
-      assert.ok(i >= 0, `${act} 的 ${slot} 候选应有 ${id}`);
-      await card.locator(`select[data-code="${slot}"]`).selectOption(String(i));
-    }
-    for (const [name, n] of Object.entries(numbers)) await card.locator(`input[data-code="${name}"]`).fill(String(n));
-    const rows = await logRows.count();
+    const confirm = await prepare(page,entry,targets,numbers);
+    const before=await V();
     const replied = page.waitForResponse((r) => r.url() === menuUrl && r.request().postDataJSON().payload === 'act');
-    await card.locator('button[type="submit"]').click();
+    await confirm.click();
     const reply = await (await replied).json();
-    await logRows.nth(rows).waitFor();
+    await receipt(act,reply,before);
     await page.waitForFunction(() => document.body.dataset.state !== 'waiting');
     return reply;
   };
@@ -97,7 +93,7 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   const lodge = opening.slots.lodge.find((/** @type {string} */ id) => PLACES[id]?.parent === village && !equipped(id));
   assert.ok(village && lodge, '前提：有带灶房的聚落与落脚处');
   await okPlay(opening.act, { place: village, lodge });
-  await page.locator('form[data-action="act_wait"]').waitFor();
+  await inspectWait(page);
 
   // 休息：等出睡眠债，睡到不困；每次睡都还债、推进时钟；不困时再点给拒因。
   await okPlay('act_wait', {}, { minutes: 600 });
@@ -111,6 +107,8 @@ test('首片网页闭环：休息、移动、吃喝、挂单买卖、做工练�
   assert.equal(rested.menu.some((/** @type {any} */ m) => m.act === 'act_sleep'), false, '不困：睡觉不进可执行菜单');
   assert.equal(rested.unavailable.find((/** @type {any} */ u) => u.act === 'act_sleep')?.facts.reason, 'why_not_tired', JSON.stringify(rested.unavailable));
   const greyed = page.locator('ul.unavailable li[data-code="act_sleep"]');
+  await page.locator('.where').click();
+  await page.locator('[data-info="unavailable"]').click();
   await greyed.waitFor();
   assert.equal(await page.locator('form[data-action="act_sleep"]').count(), 0, '画面上没有可点的睡觉卡');
   assert.equal(await greyed.getAttribute('aria-disabled'), 'true', '灰显项标明不可用');

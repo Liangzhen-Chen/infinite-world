@@ -53,6 +53,7 @@ const RULE_SOURCES:&[(&str,&[u8])]=&[
     ("ledger/owners.rs",include_bytes!("../ledger/owners.rs")),
     ("memory.rs",include_bytes!("../memory.rs")),
     ("menu.rs",include_bytes!("../menu.rs")),
+    ("menu/bindings.rs",include_bytes!("../menu/bindings.rs")),
     ("mind.rs",include_bytes!("../mind.rs")),
     ("mind/agreements.rs",include_bytes!("../mind/agreements.rs")),
     ("mind/belief_023.rs",include_bytes!("../mind/belief_023.rs")),

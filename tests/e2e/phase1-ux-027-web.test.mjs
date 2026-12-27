@@ -1,3 +1,4 @@
+import { panel } from '../../engine-rs/offline/point-click.mjs';
 // 真实宿主、真实首日：身体读数、批次卸货、地类中文名、摊主名与畸形请求。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,12 +68,15 @@ const goods = (/** @type {any} */ v) => {
 test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async t => {
   const { send, show, open } = await start(t);
   const { page, errors, acts, load } = await open();
-  const check = async (/** @type {any} */ v) => {
+  const firstPage=page;
+  const check = async (/** @type {any} */ v, page=firstPage) => {
     for (const [status, meter] of Object.entries(atlas.meters)) {
       const need = v.self.needs.find((/** @type {any} */ n) => n.status === status);
       const cell = page.locator('.meter.' + meter.key);
       assert.equal(await cell.innerText().then(s => s.trim()), labels['atlas_' + meter.key].label + ' ' + Math.round((1 - need.severity) * 100) + '%');
-      const alarm = v.spatial.urgent.includes(need.need) || meter.reserve === true && need.severity > 0;
+      const alarm = v.spatial.impaired.includes(need.need);
+      assert.equal(await cell.evaluate(e => e.classList.contains('reserve')), meter.reserve === true, status);
+      assert.equal(await cell.evaluate(e => e.style.getPropertyValue('--fill')), Math.round((1-need.severity)*100)+'%', status);
       assert.equal(await cell.evaluate(e => e.classList.contains('low')), alarm, status);
     }
     for (const width of [1500, 900]) {
@@ -100,11 +104,64 @@ test('顶栏五项身体读数照引擎给数，困了点精力就睡下', async
   assert.ok(sleep);
   const before = tired();
   await page.locator('.meter.sleepy').click();
+  await page.locator('[data-remedy="sleep"]').click();
+  await page.locator('.toast:visible .feedback[data-result="ok"]').waitFor();
   await page.waitForFunction(() => document.querySelector('.feedback')?.getAttribute('data-result') !== null && document.body.dataset.state === '');
   v = await show();
   assert.deepEqual(acts.map(a => a.act), [sleep.act]);
   assert.ok(tired() < before, before + ' → ' + tired());
+  const statuses=read('world/ontology/dimensions/status.json').rows;
+  const firstPenalty=statuses.status_sleepy.stages.find((/** @type {any} */ s)=>s.modifiers?.some((/** @type {any} */ m)=>m.value<0)).minSeverity;
+  assert.ok(tired()<firstPenalty);
+  assert.equal(await page.locator('.meter.sleepy.low').count(),0);
+  // 读数每次推进都会变化，行动能力按身体结算拍生效。
+  async function awakeDay({send,load,page},state,onBeat){
+    const startMinute=state.now.minute,budget=24*60,stops=[];
+    const need=()=>state.self.needs.find(n=>n.status==='status_sleepy');
+    const tired=()=>need().severity;
+    const impaired=()=>state.spatial.impaired.includes(need().need);
+    const progress=()=>({startMinute,elapsed:state.now.minute-startMinute,severity:tired(),firstPenalty,impaired:impaired(),stops});
+    const end=startMinute+budget;
+    assert.equal(end%c.parameters.tick===0,onBeat);
+    assert.ok(tired()<firstPenalty);
+    assert.equal(impaired(),false);
+    await check(state,page);
+    assert.equal(await page.locator('.meter.sleepy.low').count(),0);
+    while(state.now.minute<end){
+      const wait=state.menu.find(a=>a.op==='time');
+      const from=state.now.minute;
+      const minutes=Math.min(60,wait.numbers.minutes.max,end-from);
+      const result=await send({payload:'act',act:wait.act,numbers:{minutes}});
+      assert.equal(result.result,'ok');
+      state=await load();
+      const elapsed=state.now.minute-from;
+      if(result.stoppedByWatch||elapsed<minutes){
+        stops.push({from,minutes,elapsed,watch:result.stoppedByWatch,peer:result.watchSeat,
+          reason:result.facts?.reason??result.code,impaired:state.spatial.impaired});
+      }
+      assert.equal(elapsed,result.advancedMinutes,JSON.stringify(progress()));
+      assert.ok(Number.isSafeInteger(elapsed)&&elapsed>0&&elapsed<=minutes,JSON.stringify(progress()));
+      await check(state,page);
+      if(state.now.minute<end)assert.equal(impaired(),false);
+    }
+    t.diagnostic(JSON.stringify(progress()));
+    assert.equal(state.now.minute,end);
+    assert.ok(tired()>=firstPenalty);
+    assert.equal(impaired(),onBeat);
+    if(onBeat)assert.equal(await page.locator('.meter.sleepy.low:visible').count(),1);
+    else{
+      assert.ok(stops.some(stop=>stop.watch&&stop.elapsed<stop.minutes));
+      assert.equal(await page.locator('.meter.sleepy.low').count(),0);
+    }
+  }
+  await awakeDay({send,load,page},v,false);
   assert.deepEqual(errors, []);
+  const fresh=await start(t);
+  const origin=await fresh.open(),initial=await origin.load();
+  assert.equal(initial.now.minute,0);
+  assert.equal(initial.self.subject,v.self.subject);
+  await awakeDay({send:fresh.send,load:origin.load,page:origin.page},initial,true);
+  assert.deepEqual(origin.errors,[]);
 });
 
 test('一键存入逐批用新序号放下，画面过期即停手且不再动别的货', async t => {
@@ -117,23 +174,34 @@ test('一键存入逐批用新序号放下，画面过期即停手且不再动�
   const dialog = page.locator('.unload');
   const confirm = dialog.locator('.use');
   // 确认窗开着时世界已往前走，第一批就该被拒，其余一批也不发。
-  await all.click();
+  await panel(page,'pack');await all.click();
   assert.equal(await dialog.locator('li').count(), first.length);
   const wait = v.menu.find((/** @type {any} */ a) => a.op === 'time');
   assert.equal((await send({ payload: 'act', act: wait.act, numbers: { minutes: 1 } })).result, 'ok');
   await confirm.click();
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(acts.length, 1);
+  await page.locator('.toast:visible[data-kind="bad"] .notice').waitFor();
   v = await show();
   assert.deepEqual(goods(v), first);
   // 画面已随拒收刷新，再来一次全部放下。
   acts.length = 0;
-  await all.click();
+  await panel(page,'pack');await all.click();
   await confirm.click();
   await dialog.waitFor({ state: 'hidden' });
   v = await show();
   assert.deepEqual(goods(v), []);
   assert.equal(acts.length, first.length);
+  const summary=page.locator('.toast:visible[data-kind="ok"]');
+  assert.equal(await summary.getAttribute('data-code'),acts[0].act);
+  assert.equal(await summary.locator('.notice').innerText(),'共'+first.length+'批，已放下'+first.length+'批。');
+  await panel(page,'memory');await page.locator('.notebook .messages').click();
+  const saved=page.locator('.messages-list li');
+  assert.equal(await saved.count(),2);
+  assert.equal(await saved.first().getAttribute('data-code'),acts[0].act);
+  assert.ok((await saved.first().innerText()).includes('已放下'+first.length+'批'));
+  assert.equal(await saved.nth(1).getAttribute('data-kind'),'bad');
+  await page.keyboard.press('Escape');await panel(page,'pack');
   assert.equal(new Set(acts.map(a => a.stateSeq)).size, first.length);
   assert.deepEqual(acts.map(a => a.targets.goods).sort(), [...first].sort());
   assert.equal(await all.isVisible(), false);
@@ -158,6 +226,7 @@ test('同类多批有编号，卸下同类只动这一类', async t => {
   assert.deepEqual(goods(await show()).sort(), [resource, resource, other].sort());
   const { page, errors, acts, load } = await open();
   await load();
+  await panel(page,'pack');
   const rows = page.locator('.kit .item').filter({ hasText: labels[resource].label + ' #' });
   assert.deepEqual((await rows.allInnerTexts()).map(text => /#(\d+)/.exec(text)[1]), ['1', '2']);
   await page.locator('.kit .same').getByRole('button', { name: labels.atlas_stowSame.label + ' (2)', exact: true }).click();

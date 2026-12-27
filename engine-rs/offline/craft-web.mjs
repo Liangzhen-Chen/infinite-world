@@ -1,3 +1,4 @@
+import {prepare,saveControl,panel} from './point-click.mjs';
 // 从真实宿主读档，在浏览器里选配方和批数。固定设施转可拾取工具的现场只在单测副本中使用。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -49,19 +50,25 @@ async function play(browser,tag,code,reason,batches,asked) {
     const initial = response('ui');
     await page.goto(ready);
     assert.equal((await initial).result,'ok');
+    await panel(page,'save');
+    await page.locator('[data-save-slot]:visible:enabled').first().waitFor();
+    const visibleSlots=[];
+    for(;;){
+      visibleSlots.push(...await page.locator('[data-save-slot]:visible').evaluateAll(buttons=>buttons.map(b=>b.dataset.saveSlot)));
+      const next=page.locator('.reading [data-next]:visible:enabled');
+      if(!await next.count())break;
+      await next.click();
+    }
+    assert.deepEqual(visibleSlots,Array.from({length:saveSlotCount},(_,i)=>String(i)));
     assert.deepEqual(await page.locator('select[data-code="'+save.slotToken+'"] option').evaluateAll(options=>options.map(o=>o.getAttribute('value'))),
       Array.from({length:saveSlotCount},(_,i)=>String(i)));
-    await page.locator('select[data-code="'+save.slotToken+'"]').selectOption('1');
-    const [load,view] = await click(page.locator('button[data-code="'+save.buttons.load+'"]'));
+    const [load,view] = await click(await saveControl(page,'load',1));
     assert.equal(load.result,'ok',JSON.stringify(load));
     assert.equal(view.now.minute,at);
     assert.equal(view.self.subject,sample.maker);
-    const card = page.locator('form[data-code="'+sample.act+'"]');
     const index = view.menu.find(a=>a.act===sample.act).slots.recipe.indexOf(sample.recipe);
     assert.ok(index>=0);
-    await card.locator('select[data-code="recipe"]').selectOption({index});
-    await card.locator('input[data-code="batches"]').fill(String(asked));
-    const [reply,after] = await click(card.locator('button[type="submit"]'));
+    const [reply,after] = await click(await prepare(page,view.menu.find(a=>a.act===sample.act),{recipe:index},{batches:asked}));
     assert.equal(reply.result,'rejected',JSON.stringify(reply));
     assert.equal(reply.code,code);
     assert.deepEqual(reply.facts,{reason,batches,asked,failed:0});
@@ -87,7 +94,7 @@ async function play(browser,tag,code,reason,batches,asked) {
     console.log('CRAFT-DISPLAY',tag,code,text.replace(/\s+/g,' '));
     if(tag==='partial'){
       const expected = json('target/craft-expected.json');
-      const [saved] = await click(page.locator('button[data-code="'+save.buttons.save+'"]'));
+      const [saved] = await click(await saveControl(page,'save',1));
       assert.equal(saved.result,'ok');
       const game = inspect(join(root,'county','slot-1'),join(site,'engine-rs/target/day0')).state;
       assert.equal(game.minute,at+dt);

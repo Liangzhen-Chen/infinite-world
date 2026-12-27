@@ -142,6 +142,10 @@ function person({line,oval,poly},x,y,color,stride,player) {
   oval('#d6a275',x,y-23,5,6);oval('#322921',x,y-26,6,4);oval('#322921',x+1,y-30,3);
 }
 
+export function streetScale(w,h){
+  return Math.max(8,Math.min(17,w/80,h/46));
+}
+
 export function paintMap(canvas,view,level,pose,theme,dpr) {
   const s=surface(canvas,dpr), {g,w,h,rect,oval,line,trace,poly}=s;
   const {settlement:town,county,side:n}=view.spatial;
@@ -154,7 +158,7 @@ export function paintMap(canvas,view,level,pose,theme,dpr) {
   if(!countyMap&&pose)bounds.push(pose);
   if(!countyMap)for(const t of tiles)if(t.wet)bounds.push(t);
   if(!bounds.length)bounds.push(pose);
-  const cam=street?{...pose,z:Math.max(8,Math.min(17,w/80,h/46))}:fit(bounds,w,h,mini?12:135,ratio,n);
+  const cam=street?{...pose,z:streetScale(w,h)}:fit(bounds,w,h,mini?12:135,ratio,n);
   const z=cam.z, sy=z*ratio, hits=[];
   const xy=p=>[w/2+(p.x-cam.x)*z,h/2-(p.y-cam.y)*sy];
   const from=(x,y)=>({x:Math.round(cam.x+(x-w/2)/z),y:Math.round(cam.y-(y-h/2)/sy)});

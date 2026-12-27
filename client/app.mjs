@@ -52,6 +52,7 @@ export async function mount(caps) {
   const logBlock = layout.blocks.find((/** @type {any} */ b) => b.kind === 'log');
   /** @type {number | undefined} 上次 view 回复的世界状态序号；动作上行带它，服务端据此拒过期画面上的点选 */
   let stateSeq;
+  /** @type {ReturnType<typeof import('./desktop.mjs').desktop> | undefined} */
   let stage;
   let displayView;
   /** @type {typeof import('./chronicle.mjs')} */
@@ -173,8 +174,9 @@ export async function mount(caps) {
 
   /** 页头提示（R29-7.8 四条之一，或清空）。 @param {string | null} key */
   const setNotice = (key) => {
-    notice.replaceChildren(...(key === null ? [] : [named('span', layout.notices[key])]));
+    if(!stage)notice.replaceChildren(...(key === null ? [] : [named('span', layout.notices[key])]));
     root.dataset.state = key ?? '';
+    stage?.notify(key,notice.textContent);
   };
 
   /** 发一条上行并解出回复；连不上返回 null 并亮「连不上」。 @param {string} route @param {unknown} body */
@@ -301,13 +303,13 @@ export async function mount(caps) {
 
   /** 显示当前回执和本页操作记录。 @param {string} op 发起的动作或操作代号 @param {any} reply */
   const record = (op, reply, targets = {}) => {
-    if (reply.result === 'rejected' && chronicle) reply = { ...reply, refusalText: chronicle.formatRefusal(labels, reply, displayView, targets) };
+    if (reply.result === 'rejected' && chronicle) reply.refusalText = chronicle.formatRefusal(labels, reply, displayView, targets);
     if (layout.recovery.codes.includes(reply.code) && reply.stateSeq === undefined) showRecovery(reply.code);
-    stage?.receipt(op,reply);
+    stage?.detach();
     feedback.dataset.result = reply.save?.previous ? 'previous' : String(reply.result);
     feedback.replaceChildren(...outcome({ op, ...reply }));
-    // 只保留本页操作的文字回执，不持有事件批次或历史回复。
-    if (logBlock) {
+    if (stage) stage.receipt(op,reply);
+    else if (logBlock) {
       const panel = bodies[logBlock.block];
       const list = panel.firstElementChild ?? el('ul');
       const li = el('li', { code: op });
@@ -474,19 +476,11 @@ export async function mount(caps) {
     menu(block, view) {
       // 整页重画前读下各卡片正选着的候选与填着的数，重画后填回，连续做同一件事不必重填（只读 DOM，不另存）。
       const drafts = draftsOf(bodies[block.block]);
-      /** @type {any[]} 按菜单组（menu_group）分块，组的次序即回复里的次序 */
-      const groups = [];
-      /** @type {any} */
-      let group = null;
+      const editors = [];
       const rows = at(view, block.path);
       const described = describedOf(block, view);
       intents.clear();
       for (const a of Array.isArray(rows) ? rows : []) {
-        if (group === null || group.dataset.code !== a.group) {
-          group = el('fieldset', { cls: 'group', code: a.group });
-          group.append(named('legend', a.group));
-          groups.push(group);
-        }
         const card = el('form', { cls: 'card', code: a.act });
         card.dataset.action = a.actionId;
         card.append(named('h3', a.act));
@@ -649,6 +643,7 @@ export async function mount(caps) {
           numReads.push(() => [name, Number(input.value)]);
         }
         const submit = named('button', block.submit);
+        submit.dataset.group=a.group;
         submit.type = 'submit';
         card.append(submit);
         /** 有哪个槽没得选（没有候选，或级联收窄后一个不剩）：这张卡交不出去。 */
@@ -665,6 +660,7 @@ export async function mount(caps) {
             if (intents.get(a.actionId)?.() === undefined) return;
             // 续跑的动作第一段发出前就给「停止」：第一段还没回也能叫停。
             if (a.resumable === true) { looping.add(a.actionId); addStop(card, a.actionId); }
+            let elapsed = 0;
             try {
               for (;;) {
                 const intent = intents.get(a.actionId)?.();
@@ -672,7 +668,9 @@ export async function mount(caps) {
                 const raw = await send('menu', intent);
                 if (raw === null) return;
                 const reply = json(raw);
-                if (record(a.act, reply, intent.targets)) return;
+                const continuing = stage && a.resumable === true && reply.result === RESULT_OK && !reply.stoppedByWatch;
+                if (continuing) elapsed += reply.advancedMinutes;
+                else if (record(a.act, reply, intent.targets)) return;
                 const view = await refresh();
                 if (reply.code === STALE) { setNotice('stale'); return; }
                 // 服务端说是中途被打断（现场有变）且事还没完：交回给玩家，不续发。提示放在最后一次重画之后，免得被它清掉。
@@ -685,7 +683,10 @@ export async function mount(caps) {
                 // 续：还在跑（动作还在菜单里）、这一段确实推进了（没推进就停，防空转）、没被点停止。
                 const again = a.resumable === true && reply.result === RESULT_OK && reply.advancedMinutes > 0 && looping.has(a.actionId)
                   && Array.isArray(view?.menu) && view.menu.some((/** @type {any} */ m) => m.actionId === a.actionId);
-                if (!again) return;
+                if (!again) {
+                  if (continuing && view) record(a.act, { ...reply, advancedMinutes:elapsed }, intent.targets);
+                  return;
+                }
               }
             } finally {
               // 自然收尾（动作不在菜单了、没推进、出错）：重画一次，卡片上不再留「停止」键；是玩家点的停止则键已摘掉。
@@ -693,9 +694,14 @@ export async function mount(caps) {
             }
           });
         });
-        group.append(card);
+        if(view.visual){
+          const editor=el('dialog',{cls:'order'});
+          editor.setAttribute('aria-label',labels.labelOf(a.act).text);
+          editor.append(card);
+          editors.push(editor);
+        }else editors.push(card);
       }
-      bodies[block.block].replaceChildren(...groups);
+      bodies[block.block].replaceChildren(...editors);
     },
     quick(block, view) {
       // 快捷操作：layout.groups 列出的菜单组里的每个菜单条目一个按钮，点了即提交菜单块里同一 actionId 的卡片（用卡片此刻的选择与数），不另写动作逻辑。
@@ -711,7 +717,10 @@ export async function mount(caps) {
         b.textContent = shown.text;
         b.addEventListener('click', () => {
           const card = [...bodies[block.menu].querySelectorAll('form')].find((f) => f.dataset.action === a.actionId);
-          if (card !== undefined) card.requestSubmit();
+          if (card !== undefined) {
+            if(stage)stage.quick(a);
+            else card.requestSubmit();
+          }
         });
         buttons.push(b);
       }
@@ -721,7 +730,10 @@ export async function mount(caps) {
       const panel = bodies[block.block];
       const valid = Number.isSafeInteger(view.saveSlotCount) && view.saveSlotCount > 0;
       // 槽配置错误不占用请求状态，其他菜单动作仍可正常结束。
-      if (!valid) notice.replaceChildren(named('span', layout.notices.slots));
+      if (!valid) {
+        if(stage)stage.notify('slots',labels.labelOf(layout.notices.slots).text);
+        else notice.replaceChildren(named('span', layout.notices.slots));
+      }
       if (valid && panel.dataset.count === String(view.saveSlotCount)) return;
       panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });
@@ -742,7 +754,9 @@ export async function mount(caps) {
         return b;
       };
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
-      const saveOp = (op) => () => exclusive(async () => {
+      const saveOp = (op) => async () => {
+        if(op==='load'&&stage&&recovery.hidden&&!await stage.confirmLoad())return;
+        await exclusive(async () => {
         const raw = await send('menu', { payload: 'act', save: op, saveSlot: slot() });
         if (raw === null) return;
         const reply = json(raw);
@@ -752,7 +766,8 @@ export async function mount(caps) {
           return;
         }
         await refresh();
-      });
+        });
+      };
       const doExport = () => exclusive(async () => {
         const raw = await send('export', { slot: slot() });
         if (raw === null) return;
@@ -781,6 +796,7 @@ export async function mount(caps) {
       const b = block.buttons;
       showRecovery = (code) => {
         looping.clear();
+        label.hidden=false;
         const message = named('p', code, HINT);
         const restart = button(layout.recovery.restart, async () => {
           await exclusive(() => refresh(true));
@@ -795,7 +811,9 @@ export async function mount(caps) {
         panel.replaceChildren(named('p', layout.notices.slots));
         return;
       }
-      panel.replaceChildren(label, button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport));
+      const buttons=[button(b.save, saveOp('save')), button(b.load, saveOp('load')), button(b.export, doExport), button(b.import, doImport)];
+      for(const [i,op] of ['save','load','export','import'].entries())buttons[i].dataset.storage=op;
+      panel.replaceChildren(label,...buttons);
     },
     /**
      * 「此刻做不了」（服务端 unavailable：与此时此地有关、写者此刻拒了的动作，带写者的原拒因）：只读、灰显，没有可点的东西。
@@ -829,12 +847,13 @@ export async function mount(caps) {
 
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async (restart = false) => {
-    const raw = await send('menu', { payload: 'ui', command: 'view', ...(restart ? {panel:'restart'} : stage?.panel()) });
+    const raw = await send('menu', { payload: 'ui', command: 'view', ...(dom.viewport?{bindings:true}:{}), ...(restart ? {panel:'restart'} : stage?.panel()) });
     if (raw === null) return null;
     const view = json(raw);
     // 纯菜单宿主只提供动作表。世界视图和故障恢复页才需要时钟及其语言包。
     if (!chronicle && (view.visual || view.now || view.result !== RESULT_OK)) await loadDisplay();
     travellingTo = view.spatial?.county?.travel?.to;
+    if (dom.viewport && !stage && (view.visual || view.result !== RESULT_OK)) mountDesktop();
     for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
@@ -851,10 +870,24 @@ export async function mount(caps) {
     }
     stateSeq = typeof view.stateSeq === 'number' ? view.stateSeq : undefined;
     measures = new Map((Array.isArray(view.measures) ? view.measures : []).map((/** @type {any} */ m) => [m.resource, m]));
+    if(displayView?.self?.subject!==view.self?.subject||stage?.loaded()) {
+      for(const b of layout.blocks)if(b.kind==='menu')bodies[b.block].replaceChildren();
+    }
     displayView = view;
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
-    if (dom.viewport && view.visual && !stage) {
-      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,show:()=>exclusive(refresh),
+    stage?.update(view);
+    return view;
+  };
+
+  function mountDesktop() {
+      stage=desktop({root,main,el,labels,amountNode,amountOf,layout,viewport:dom.viewport,trace:dom.trace,notice,feedback,show:()=>exclusive(refresh),
+        saveInfo:()=>exclusive(async()=>{
+          const raw=await send('menu',{payload:'ui',command:'view',panel:'save',bindings:true});
+          if(!raw)return null;
+          const summary=json(raw);
+          if(summary.result!==RESULT_OK){record(layout.title,summary);return null;}
+          return summary.saveInfo;
+        }),
         perform: async (a,params) => {
           if(params.stop&&inFlight){
             if(pendingStop)return null;
@@ -873,10 +906,7 @@ export async function mount(caps) {
         }
       });
       for(const mod of caps.modules??[])stage.register(mod.key,mod.open,mod.render);
-    }
-    stage?.update(view);
-    return view;
-  };
+  }
 
   await exclusive(refresh);
 }

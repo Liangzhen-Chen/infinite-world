@@ -1,11 +1,20 @@
 use crate::{body::Table,data::County,game::Game,ledger::DENIED,view::{Menu,SubjectiveView}};
 use serde_json::{json,Value};
 use std::collections::BTreeSet;
+mod bindings;
 
 impl Game {
     pub fn menu(&self,c:&County,opening:&[Value],subject:Option<&str>)->Menu {
+        self.menu_for(c,opening,subject,None)
+    }
+
+    pub(crate) fn menu_for(&self,c:&County,opening:&[Value],subject:Option<&str>,screen:Option<&Value>)->Menu {
         let mut menu=Menu{optional:Table::new(),causes:Table::new(),blocked_targets:Table::new(),rows:vec![],unavailable:vec![],keys:Table::new()};
-        let Some(id)=subject else {menu.rows=opening.to_vec();return menu};
+        let Some(id)=subject else {
+            menu.rows=opening.to_vec();
+            if screen.is_some(){for row in &mut menu.rows{bindings::single(row,"opening");}}
+            return menu
+        };
         let actor=&self.actors()[id];
         let blocked=actor.incapacity(c);
         if let Some((place,_,_))=actor.on_road() {
@@ -26,6 +35,7 @@ impl Game {
                 }
             }
             for row in &mut menu.unavailable{self.explain_refusal(c,id,row,&json!({}));}
+            if screen.is_some(){for row in &mut menu.rows{bindings::single(row,"travel");}}
             return menu;
         }
         let mut v=self.perceive(c,id);
@@ -64,6 +74,7 @@ impl Game {
                 continue;
             }
             let mut r=json!({"act":action,"actionId":action,"op":op,"group":rule["menu"]["group"],"slots":{},"numbers":{}});
+            let mut tools=Vec::new();
             if let Some(direction)=c.direction(primitive) {r["direction"]=json!(direction);}
             let mut deliveries=std::collections::BTreeMap::new();
             if matches!(op,"offer.accept"|"offer.counter"){
@@ -182,7 +193,8 @@ impl Game {
                         let mut notes=Vec::new();
                         let mut choices=Vec::new();
                         for (name,recipe) in &c.recipes{
-                            match self.craft_plan(c,id,name,1,self.minute,None){
+                            let mut chosen=Vec::new();
+                            match self.craft_preview(c,id,name,screen.map(|_|&mut chosen)){
                               Err("why_missing_fuel")=>why=Some("why_missing_fuel"),
                               Err("why_missing_input")=>{
                                 // 只把当前确能使用的器具对应的缺料放在前面。仍由动作层核验器具，
@@ -201,6 +213,7 @@ impl Game {
                               Ok(plan)=>{
                                 let (_,label)=c.learning.bands.iter().find(|(up,_)|*up>=plan.failure).expect("craft band");
                                 notes.push(json!({"minutes":plan.minutes,"sure":label}));
+                                if screen.is_some(){tools.push(chosen);}
                                 choices.push(name.clone());
                               }
                             }
@@ -273,6 +286,9 @@ impl Game {
                     r["cascade"]["want"]=json!({"by":"source","allow":allow});
                 }
                 self.suggestions(c,&v,&menu,rule,&mut r);
+                if let Some(screen)=screen{
+                    self.bind_menu_row(screen,id,&mut r,menu.keys.get(action),&carried,&tools);
+                }
                 menu.rows.push(r);
             } else if let Some(reason)=why {
                 menu.causes.insert(action.clone(),reason);

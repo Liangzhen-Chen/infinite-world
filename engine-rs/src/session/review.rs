@@ -5,6 +5,7 @@ use std::path::Path;
 mod boundaries;
 mod parity;
 mod property;
+mod bindings;
 
 fn session()->Session {
     let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
