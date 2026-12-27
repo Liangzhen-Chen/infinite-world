@@ -231,26 +231,35 @@ pub struct Fact<K,V>{pub key:K,pub value:V,pub time:Trace}
 #[derive(Clone,Copy,Serialize,serde::Deserialize,PartialEq,Eq,Debug)]
 struct Hop{speaker:Option<Person>,received:i64}
 type Routes<K>=BTreeMap<K,Box<[Hop]>>;
+type Departures<K>=BTreeMap<K,i64>;
 #[derive(Clone,Default,Serialize,serde::Deserialize)]
 pub(crate) struct Origins{
     stock:Routes<Tap>,
     markets:Routes<Site>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    left_stock:Departures<Tap>,
+    #[serde(default,skip_serializing_if="BTreeMap::is_empty")]
+    left_markets:Departures<Site>,
 }
 impl Origins{
-    fn empty(&self)->bool{self.stock.is_empty()&&self.markets.is_empty()}
+    fn empty(&self)->bool{
+        self.stock.is_empty()&&self.markets.is_empty()&&self.left_stock.is_empty()&&self.left_markets.is_empty()
+    }
 }
 
+type Report<K,V>=(Fact<K,V>,Box<[Hop]>);
 impl<K:Copy+Ord,V:Clone+PartialEq> Fact<K,V>{
     // 比较的是同一个快照。只有时刻、内容都相同才比较路径，不能从同一分钟
     // 不同的数量倒推有人说谎。没有可核实的独立样本时，各跳同用对称先验，
     // 因而较短路径的权重大。既有亲见和相同路径都不重记。
     fn relay(&self,paths:&Routes<K>,known:&[Self],heard:&Routes<K>,hop:Hop,to:Person,p:&Parameters)
-        ->Option<(Self,Box<[Hop]>)>{
+        ->Option<Report<K,V>>{
         let time=self.time.relayed(p,hop.received)?;
         let path=paths.get(&self.key).map_or(&[][..],|v|v.as_ref());
         if path.iter().any(|h|h.speaker==Some(to)||h.received>hop.received){return None;}
         if let Ok(k)=known.binary_search_by_key(&self.key,|f|f.key){
             let old=&known[k];
+            if old.value==self.value&&!heard.contains_key(&self.key)&&old.time.fresh(p,hop.received){return None;}
             if old.time.minute>time.minute{return None;}
             if old.time.minute==time.minute&&
                 (old.value!=self.value||heard.get(&self.key).is_none_or(|r|r.len()<=path.len()+1)){return None;}
@@ -259,18 +268,46 @@ impl<K:Copy+Ord,V:Clone+PartialEq> Fact<K,V>{
         Some((Self{key:self.key,value:self.value.clone(),time},chain))
     }
 
-    fn receive((fact,path):(Self,Box<[Hop]>),book:&mut Vec<Self>,paths:&mut Routes<K>){
+    fn receive((fact,path):Report<K,V>,book:&mut Vec<Self>,paths:&mut Routes<K>,left:&mut Departures<K>){
+        left.remove(&fact.key);
         paths.insert(fact.key,path);
         match book.binary_search_by_key(&fact.key,|r|r.key){
             Ok(i)=>book[i]=fact,Err(i)=>book.insert(i,fact),
         }
     }
 
-    fn firsthand(book:&mut [Self],paths:&mut Routes<K>,key:K,now:i64){
-        if paths.remove(&key).is_some(){
-            let i=book.binary_search_by_key(&key,|f|f.key).expect("observed snapshot");
-            book[i].time=Trace{minute:now,repeats:0};
-        }
+    // 听说后第一次亲见看原事分钟。已经亲见过的只认实际离场，不能拿上次记录的年龄猜。
+    fn firsthand(book:&mut Vec<Self>,paths:&mut Routes<K>,left:&mut Departures<K>,key:K,value:V,now:i64,p:&Parameters){
+        let returned=left.remove(&key).is_some_and(|at|at<now);
+        let heard=paths.remove(&key).is_some();
+        witness(book,key,value,now,p,heard||returned);
+    }
+
+    fn clear_lapsed(book:&mut Vec<Self>,paths:&mut Routes<K>,left:&mut Departures<K>,p:&Parameters,now:i64){
+        book.retain(|f|{
+            if f.time.fresh(p,now){return true;}
+            paths.remove(&f.key);
+            left.remove(&f.key);
+            false
+        });
+    }
+
+    // 一格的附注只能随正文存在。传闻的每一跳都在原事之后，允许同分钟接续。
+    fn sound(book:&[Self],paths:&Routes<K>,left:&Departures<K>,who:Person,count:usize,start:i64,now:i64)->bool{
+        if book.windows(2).any(|w|w[0].key>=w[1].key)||book.iter().any(|f|!(start..=now).contains(&f.time.minute)){return false;}
+        let trace=|key:&K|book.binary_search_by_key(key,|f|f.key).ok().map(|i|book[i].time);
+        left.iter().all(|(key,at)|trace(key).is_some_and(|t|(t.minute..=now).contains(at)))&&
+        paths.iter().all(|(key,path)|{
+            let Some(t)=trace(key) else{return false};
+            if t.repeats!=0||path.is_empty(){return false;}
+            let mut last=t.minute;
+            let mut speakers=std::collections::BTreeSet::new();
+            path.iter().all(|h|{
+                if !(last..=now).contains(&h.received)||h.speaker.is_some_and(|i|i==who||i.0>=count||!speakers.insert(i)){return false;}
+                last=h.received;
+                true
+            })&&left.get(key).is_none_or(|at|*at>=last)
+        })
     }
 }
 
@@ -281,7 +318,7 @@ pub(crate) fn witness<'a,K:Copy+Ord,V:PartialEq>(book:&'a mut Vec<Fact<K,V>>,key
         Ok(i)=>{
             let old=&mut book[i];
             let changed=old.value!=value||!old.time.fresh(p,at);
-            let revisit=arrived&&old.time.minute!=at;
+            let revisit=arrived&&old.time.minute<at;
             if changed{
                 old.value=value;
                 old.time=fresh;
@@ -358,19 +395,17 @@ impl Actor{
         self.forget_lapsed(p,now);
         self.recall.prices.retain(|f|f.time.fresh(p,now));
         self.observations.retain(|o|o.trace().fresh(p,now));
-        self.recall.markets.retain(|e|e.time.fresh(p,now));
+        let Recall{markets,origins,..}=&mut self.recall;
+        Fact::clear_lapsed(markets,&mut origins.markets,&mut origins.left_markets,p,now);
     }
     // 存盘也用它剔除过期项，写出的档与何时清扫无关。
     // 上面三类暂不在内，存盘照写过期行（A-94 第 2、3 条）：过期的行情、见闻和报价还会影响下一次记忆怎么写，
-    // 存盘时先剔掉，读档续玩就与连续运行分岔。行情一条是 A-90 登记的已知缺陷，随行为单修好后移进来。
+    // 行情的来路和离场分钟与正文同存同清。
     pub(crate) fn forget_lapsed(&mut self,p:&Parameters,now:i64){
         self.recall.people.retain(|f|f.time.fresh(p,now));
         self.trials.retain(|e|e.seen.fresh(p,now));
-        self.recall.stock.retain(|e|e.time.fresh(p,now));
-        let Recall{stock,markets,origins,..}=&mut self.recall;
-        origins.stock.retain(|key,_|stock.binary_search_by_key(key,|r|r.key).is_ok());
-        origins.markets.retain(|key,_|markets.binary_search_by_key(key,|r|r.key)
-            .is_ok_and(|k|markets[k].time.fresh(p,now)));
+        let Recall{stock,origins,..}=&mut self.recall;
+        Fact::clear_lapsed(stock,&mut origins.stock,&mut origins.left_stock,p,now);
         // 忘的是近况，不是家里有谁、每天吃多少。
         let Recall{kin,relatives,..}=&mut self.recall;
         kin.retain(|e|{
@@ -486,6 +521,41 @@ impl Game{
 }
 
 impl Recall{
+    pub(crate) fn public_memory_valid(&self,c:&County,who:Person,count:usize,now:i64)->bool{
+        let o=&self.origins;
+        Fact::sound(&self.stock,&o.stock,&o.left_stock,who,count,c.at,now)&&
+        self.stock.iter().all(|f|f.key.0<c.geo.sources.len()&&f.value>=0)&&
+        Fact::sound(&self.markets,&o.markets,&o.left_markets,who,count,c.at,now)&&
+        self.markets.iter().all(|f|f.key.0<c.geo.names.len()&&
+            [&f.value.bids,&f.value.asks].into_iter().all(|rows|
+                rows.windows(2).all(|w|w[0].0<w[1].0)&&rows.iter().all(|(g,q)|g.0<c.products.names.len()&&*q>0)))
+    }
+
+    // 只在真实换地和出入境时调用。相邻地点共同可见的取用点没有离开视野。
+    pub(crate) fn relocate(&mut self,c:&County,from:Option<Site>,to:Option<Site>,now:i64){
+        if from==to{return;}
+        let old=from.map_or(&[][..],|s|c.geo.nearby[s.0].as_slice());
+        let new=to.map_or(&[][..],|s|c.geo.nearby[s.0].as_slice());
+        let o=&mut self.origins;
+        for &key in old{
+            if !new.contains(&key)&&self.stock.binary_search_by_key(&key,|f|f.key).is_ok(){
+                o.left_stock.insert(key,now);
+            }
+        }
+        if let Some(site)=from.filter(|s|self.markets.binary_search_by_key(s,|f|f.key).is_ok()){
+            o.left_markets.insert(site,now);
+        }
+        // 例行行程落位未必立即观察。同刻已回到视野，晚些时候再看也不能误作跨分钟。
+        for key in new{
+            if o.left_stock.get(key)==Some(&now){o.left_stock.remove(key);}
+        }
+        if let Some(site)=to.filter(|s|o.left_markets.get(s)==Some(&now)){o.left_markets.remove(&site);}
+    }
+
+    pub(crate) fn see_stock(&mut self,key:Tap,qty:i128,now:i64,p:&Parameters){
+        Fact::firsthand(&mut self.stock,&mut self.origins.stock,&mut self.origins.left_stock,key,qty,now,p);
+    }
+
     fn market_at(&self,site:Site,p:&Parameters,at:i64)->Option<&Tally>{
         let k=self.markets.binary_search_by_key(&site,|f|f.key).ok()?;
         let fact=&self.markets[k];
@@ -514,20 +584,60 @@ impl Recall{
 
 }
 
+// 只暂存听者会收下的条目。交谈的所有方向都读完以后才落入个人记忆。
+#[derive(Default)]
+struct News{
+    stock:Vec<Report<Tap,i128>>,
+    markets:Vec<Report<Site,Tally>>,
+    kin:Vec<Kin>,
+}
+impl News{
+    fn receive(self,r:&mut Recall){
+        for row in self.stock{Fact::receive(row,&mut r.stock,&mut r.origins.stock,&mut r.origins.left_stock);}
+        for row in self.markets{Fact::receive(row,&mut r.markets,&mut r.origins.markets,&mut r.origins.left_markets);}
+        for next in self.kin{
+            r.relatives.release(next.id);
+            match r.kin.binary_search_by_key(&next.id,|k|k.id){Ok(i)=>r.kin[i]=next,Err(i)=>r.kin.insert(i,next)}
+        }
+    }
+
+    // 多位家人谈到同一格，先取最新原事。同一原事保留较短的路径。
+    fn combine(&mut self,mut other:Self){
+        self.stock.append(&mut other.stock);
+        self.markets.append(&mut other.markets);
+        self.kin.append(&mut other.kin);
+    }
+    fn resolve(&mut self){
+        use std::cmp::Reverse;
+        fn newest<K:Copy+Ord,V:PartialEq>(rows:&mut Vec<Report<K,V>>){
+            rows.sort_by_key(|(f,_)|(f.key,Reverse(f.time.minute)));
+            rows.dedup_by(|(next,path),(kept,route)|{
+                if next.key!=kept.key{return false;}
+                if next.time.minute==kept.time.minute&&next.value==kept.value&&path.len()<route.len(){
+                    std::mem::swap(path,route);
+                }
+                true
+            });
+        }
+        newest(&mut self.stock);
+        newest(&mut self.markets);
+        self.kin.sort_by_key(|k|(k.id,Reverse(k.seen.minute)));
+        self.kin.dedup_by_key(|k|k.id);
+    }
+}
+
 impl Game{
     pub fn public_facts(&mut self,c:&County,id:impl Whom,arrived:bool){
         let id=id.whom(self.actors());
+        let personal=self.seats.contains(id.name())&&!self.actors()[id].away();
+        self.observe_public(c,id,arrived,personal);
+    }
+
+    fn observe_public(&mut self,c:&County,id:crate::index::Who<'_>,arrived:bool,personal:bool){
         let i=id.i();
         let site=self.actors()[i].location();
         let now=self.minute;
-        self.remember_stock(c,i,site,arrived);
-        if !self.actors()[i].recall.origins.stock.is_empty(){
-            let r=self.recall_at_mut(i);
-            for &key in &c.geo.nearby[site.0]{
-                Fact::firsthand(&mut r.stock,&mut r.origins.stock,key,now);
-            }
-        }
-        let personal=self.seats.contains(id.name())&&!self.actors()[i].away();
+        self.remember_stock(c,i,site);
         if personal{self.observe_people(c,&id);}
         if !personal&&!self.has_local_offers(site)&&!self.actors()[i].recall.remembers_offers(site,&c.parameters,now){return;}
         let mut prices=std::collections::BTreeMap::new();
@@ -552,11 +662,20 @@ impl Game{
         let r=self.recall_at_mut(i);
         if personal{r.observe_prices(c,prices,now,arrived);}
         if tally==Tally::default()&&!r.remembers_offers(site,&c.parameters,now){return;}
-        witness(&mut r.markets,site,tally,now,&c.parameters,arrived);
-        Fact::firsthand(&mut r.markets,&mut r.origins.markets,site,now);
+        Fact::firsthand(&mut r.markets,&mut r.origins.markets,&mut r.origins.left_markets,site,tally,now,&c.parameters);
     }
 
-    fn tell(&mut self,c:&County,from:Person,to:Person){
+    fn before_talking(&mut self,c:&County,people:&[Person]){
+        let names=self.names().clone();
+        for &i in people{
+            let a=&self.actors()[i];
+            if !a.away()&&!self.actors().is_afloat(i)&&a.able(c){
+                self.observe_public(c,crate::index::Who::of(&names,i),false,false);
+            }
+        }
+    }
+
+    fn news(&self,c:&County,from:Person,to:Person)->News{
         let now=self.minute;
         let a=&self.actors()[from].recall;
         let b=&self.actors()[to].recall;
@@ -569,24 +688,29 @@ impl Game{
             if f.value==Tally::default()&&!b.remembers_offers(f.key,&c.parameters,now){return None;}
             f.relay(&a.origins.markets,&b.markets,&b.origins.markets,hop,to,&c.parameters)
         }).collect();
-        if stock.is_empty()&&markets.is_empty(){return;}
-        let b=self.recall_at_mut(to);
-        for row in stock{Fact::receive(row,&mut b.stock,&mut b.origins.stock);}
-        for row in markets{Fact::receive(row,&mut b.markets,&mut b.origins.markets);}
+        News{stock,markets,kin:Vec::new()}
+    }
+
+    fn tell(&mut self,c:&County,from:Person,to:Person){
+        let pending=self.news(c,from,to);
+        pending.receive(self.recall_at_mut(to));
     }
 
     pub fn exchange_news(&mut self,c:&County,x:&str,y:&str){
         let (a,b)=(self.actors().id(x),self.actors().id(y));
+        self.before_talking(c,&[a,b]);
+        // 先算回话。tell 也会先完整计算去话，两个方向都已确定才写第一笔。
+        let reply=self.news(c,b,a);
         self.tell(c,a,b);
-        self.tell(c,b,a);
+        reply.receive(self.recall_at_mut(a));
     }
 
     // TALK.kin 允许家中碰面时转述其他家人先前的自述。按原事发时刻比新旧，
     // 传话不延长有效期，也不向交易对象传递。只转述已有消息，不查外出者实况。
-    fn relay_kin(&mut self,c:&County,from:Person,to:Person){
+    fn home_news(&self,c:&County,from:Person,to:Person)->News{
         let sender=&self.actors()[from];
         let listener=&self.actors()[to];
-        let mut changes=Vec::new();
+        let mut changes=self.news(c,from,to);
         for report in &sender.recall.kin{
             let Some(seen)=report.seen.relayed(&c.parameters,self.minute) else{continue};
             if report.id==to||listener.family.binary_search(&report.id).is_err(){continue;}
@@ -597,24 +721,29 @@ impl Game{
             next.direct=false;
             next.courses=listener.body.needs.iter().map(|n|sender.body.needs.iter().position(|v|v.id==n.id)
                 .map_or(Reported::default(),|i|report.courses[i])).collect();
-            changes.push(next);
+            changes.kin.push(next);
         }
-        let Recall{kin:target,relatives,..}=self.recall_at_mut(to);
-        for next in changes{
-            relatives.release(next.id);
-            match target.binary_search_by_key(&next.id,|k|k.id){Ok(i)=>target[i]=next,Err(i)=>target.insert(i,next)}
-        }
+        changes
     }
 
     pub fn welcome(&mut self,c:&County,id:&str){
         let a=self.actors().id(id);
-        for b in self.housemates(a){
-            self.share_home_goods(a,b);
-            self.tell(c,a,b);
-            self.relay_kin(c,a,b);
-            self.tell(c,b,a);
-            self.relay_kin(c,b,a);
+        let mut peers=self.housemates(a);
+        if peers.is_empty(){return;}
+        peers.sort_unstable();
+        self.before_talking(c,&peers);
+        let mut replies=News::default();
+        let mut outgoing=Vec::with_capacity(peers.len());
+        for &b in &peers{
+            outgoing.push((b,self.home_news(c,a,b)));
+            replies.combine(self.home_news(c,b,a));
         }
+        if peers.len()>1{replies.resolve();}
+        for (b,news) in outgoing{
+            self.share_home_goods(a,b);
+            news.receive(self.recall_at_mut(b));
+        }
+        replies.receive(self.recall_at_mut(a));
     }
 }
 

@@ -866,6 +866,7 @@ impl Game {
             self.migrate(i,self.shards.map().at(location));
         }
         let a=&mut self.actors[i];
+        if moved{a.recall.relocate(c,Some(a.location),Some(location),self.minute);}
         a.location=location;
         a.site=place;
         a.pos=landing;

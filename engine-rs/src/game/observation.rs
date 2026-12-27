@@ -17,13 +17,13 @@ impl Game{
         &mut self.actors[i].recall
     }
 
-    pub(crate) fn remember_stock(&mut self,c:&County,i:Person,site:Site,arrived:bool){
+    pub(crate) fn remember_stock(&mut self,c:&County,i:Person,site:Site){
         let now=self.minute;
         let r=&mut self.actors[i].recall;
         for &tap in &c.geo.nearby[site.0]{
             let row=c.geo.source(tap).1;
             let qty=self.ledger.reserves()[&row.unit][&row.stock];
-            witness(&mut r.stock,tap,qty,now,&c.parameters,arrived);
+            r.see_stock(tap,qty,now,&c.parameters);
         }
     }
 

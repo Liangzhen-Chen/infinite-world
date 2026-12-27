@@ -479,6 +479,7 @@ impl Game{
                 a
             };
             a.catch_up(c,self.minute);
+            a.recall.relocate(c,None,Some(a.location),self.minute);
             let v=a.visit.as_mut().unwrap();
             v.entered=self.minute;
             v.trips+=1;
@@ -562,6 +563,7 @@ impl Game{
             let a=&mut self.actors[i];
             a.project_body(c,now,false,true);
             a.visit.as_mut().unwrap().departed=Some(now);
+            a.recall.relocate(c,Some(a.location),None,now);
             self.leave(i);
             return Ok(());
         }

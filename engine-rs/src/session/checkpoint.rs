@@ -151,11 +151,7 @@ impl Session {
                 ||a.observations.iter().any(|o|o.site.0>=site_count||o.minute<c.at||o.minute>now||
                     o.goods_seen.minute<c.at||o.goods_seen.minute>o.minute||o.stored.iter().any(|l|l.balance<=0||!c.items.contains_key(&l.resource))||
                     o.household.iter().any(|(g,q)|g.0>=goods||*q<0))
-                ||a.recall.stock.windows(2).any(|pair|pair[0].key>=pair[1].key)
-                ||a.recall.stock.iter().any(|r|r.key.0>=c.geo.sources.len()||r.time.minute>now||r.value<0)
-                ||a.recall.markets.windows(2).any(|pair|pair[0].key>=pair[1].key)
-                ||a.recall.markets.iter().any(|m|m.key.0>=site_count||m.time.minute>now||
-                    m.value.bids.iter().chain(&m.value.asks).any(|(g,q)|g.0>=goods||*q<0))
+                ||!a.recall.public_memory_valid(c,i,point.actors().len(),now)
                 ||a.trials.iter().any(|e|e.site.0>=site_count||e.need>=b.needs.len()||!c.items.contains_key(&e.resource))
                 ||a.recall.buffer.is_some_and(|n|n<0)
                 ||a.recall.market.is_some_and(|k|k.0>=site_count)

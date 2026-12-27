@@ -144,6 +144,7 @@ impl Game{
         for i in self.actors.ids(){
             let a=&self.actors[i];
             a.body.verify_status_rows(&c.statuses,self.minute)?;
+            if !a.recall.public_memory_valid(c,i,self.actors.len(),self.minute){return Err("invalid public memory");}
             if c.geo.by_name.get(&a.site)!=Some(&a.location)
                 ||a.familiar.iter().any(|s|s.0>=sites){return Err("invalid actor location");}
             if let Some(x)=&a.activity{
@@ -301,7 +302,7 @@ mod tests{
                     a.expire_memories(&c.parameters,now);
                     // 三类例外放回去。
                     let b=&late.actors[i];
-                    a.recall.markets=b.recall.markets.clone();
+                    a.recall.restore_market_exception(&b.recall);
                     a.recall.prices=b.recall.prices.clone();
                     a.observations=b.observations.clone();
                 }

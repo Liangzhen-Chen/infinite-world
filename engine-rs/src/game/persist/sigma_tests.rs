@@ -153,7 +153,7 @@ fn sigma_blocks_roundtrip_and_a29_sweep_bitwise_identical(){
             let a=&mut swept.actors[i];
             a.expire_memories(&c.parameters,late.minute);
             let b=&late.actors[i];
-            a.recall.markets=b.recall.markets.clone();
+            a.recall.restore_market_exception(&b.recall);
             a.recall.prices=b.recall.prices.clone();
             a.observations=b.observations.clone();
         }
