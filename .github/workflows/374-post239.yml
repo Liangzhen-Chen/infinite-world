@@ -1,0 +1,94 @@
+name: 374 post-239 resident comparison
+
+on:
+  push:
+    branches: [ci-run/374-post239]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  resident-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      BASE: f933e7513710e0f5e569cacea6fb717a70f8326a
+      CANDIDATE: 0b942708fa259af690eeecc259804f79a5438801
+      EVIDENCE: ${{ runner.temp }}/374-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Bind repositories, grid inputs and shared native host
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$EVIDENCE"
+          test "$GITHUB_REPOSITORY" = Liangzhen-Chen/infinite-world
+          test "$GITHUB_REPOSITORY_ID" = 1444773409
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE^")" = "$BASE"
+          git diff --name-status "$BASE" "$CANDIDATE" | tee "$EVIDENCE/formal-paths.tsv"
+          test "$(git diff --name-only "$BASE" "$CANDIDATE" | wc -l)" = 8
+          git diff --quiet "$BASE" "$CANDIDATE" -- engine-rs tools/bake world/rules
+          git diff --name-status "$CANDIDATE" "$GITHUB_SHA" | tee "$EVIDENCE/diagnostic-paths.tsv"
+          for ref in "$BASE" "$CANDIDATE" "$GITHUB_SHA"; do
+            git show -s --format='%H %T %P' "$ref"
+          done | tee "$EVIDENCE/trees.txt"
+          node --version | tee "$EVIDENCE/node-version.txt"
+          python3 --version | tee "$EVIDENCE/python-version.txt"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17974459118" > "$EVIDENCE/host-origin.json"
+          jq -e --arg sha "$BASE" '
+            .name == "native-host" and .expired == false and .workflow_run.id == 52107185981
+            and .workflow_run.repository_id == 1444773409 and .workflow_run.head_sha == $sha
+            and .digest == "sha256:f7bd0933ade2bf8b33cc3e415262359fb1cf6e876d37f1de9660f7e4565ad065"
+          ' "$EVIDENCE/host-origin.json"
+          host="$RUNNER_TEMP/374-native-host.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17974459118/zip" > "$host"
+          echo "f7bd0933ade2bf8b33cc3e415262359fb1cf6e876d37f1de9660f7e4565ad065  $host" | sha256sum --check
+          unzip -p "$host" release/county > "$RUNNER_TEMP/374-county"
+          unzip -p "$host" day0/manifest.json > "$EVIDENCE/host-day0-origin.json"
+          sha256sum "$RUNNER_TEMP/374-county" | tee "$EVIDENCE/host-sha256.txt"
+          for side in base candidate; do
+            ref="$BASE"
+            grid_blob=6b550e9a7afad975dba1aed99c727ced88126595
+            if [[ "$side" == candidate ]]; then
+              ref="$CANDIDATE"
+              grid_blob=8229742031b3030c42c84aecd5656011da8d0200
+            fi
+            side_root="$RUNNER_TEMP/374-$side"
+            git worktree add --detach "$side_root" "$ref"
+            mkdir "$EVIDENCE/$side"
+            (
+              cd "$side_root"
+              test "$(git rev-parse HEAD)" = "$ref"
+              test -z "$(git status --porcelain)"
+              test "$(git hash-object --no-filters world/bake/grid-w0.json)" = "$grid_blob"
+              test "$(git hash-object --no-filters engine-rs/offline/cloud.mjs)" = 600630708793f6177413d48d48c6db0ab383bc10
+              git ls-tree HEAD world/bake/grid-w0.json world/ontology/dimensions/place.json world/ontology/dimensions/org.json world/geo/locations.json engine-rs/offline/cloud.mjs engine-rs/Cargo.lock > "$EVIDENCE/$side/inputs.txt"
+              jq -er '.header.inputDigest' world/bake/grid-w0.json > "$EVIDENCE/$side/grid-input-digest.txt"
+              install -D -m 0755 "$RUNNER_TEMP/374-county" engine-rs/target/release/county
+              # Day-0 load checks the input digest of the existing grid before using it.
+              engine-rs/target/release/county --day0 world engine-rs/target/day0
+              cp engine-rs/target/day0/manifest.json "$EVIDENCE/$side/day0-manifest.json"
+            )
+          done
+          cmp "$EVIDENCE/host-day0-origin.json" "$EVIDENCE/base/day0-manifest.json"
+      - name: Compare resident state and behavior under the original 140-day schedule
+        run: python3 .github/diagnostics/374-post239.py "$RUNNER_TEMP/374-base" "$RUNNER_TEMP/374-candidate" "$EVIDENCE"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: 374-post239-resident-evidence
+          path: ${{ env.EVIDENCE }}
+          retention-days: 7
+          if-no-files-found: error
