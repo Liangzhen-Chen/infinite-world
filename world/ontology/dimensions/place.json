@@ -21557,20 +21557,20 @@
    "terrain": "terrain_hill"
   },
   "loc_ms_huipeng": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huipeng）；terrain 取旧文本\"平原\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 4562 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huipeng）；terrain 取旧文本\"平原\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，旧坐标的种子到原父站点足迹 4562 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；苏轼 2026-12-27 据文字推定，桑坂园外路口正西 2.4 千米。",
    "coord": {
-    "x": 22000,
-    "y": 4200
+    "x": 11600,
+    "y": -9580
    },
    "originSite": "loc_bs",
    "parent": "loc_county_xichui_longqu",
    "terrain": "terrain_plain"
   },
   "loc_ms_huixi": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huixi）；terrain 取旧文本\"湿地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 9405 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huixi）；terrain 取旧文本\"湿地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，旧坐标的种子到原父站点足迹 9405 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；苏轼 2026-12-27 据文字推定，苇汀下游雾滩正东 1.8 千米。",
    "coord": {
-    "x": 31800,
-    "y": 5500
+    "x": 36200,
+    "y": -8200
    },
    "originSite": "loc_bs",
    "parent": "loc_county_xichui_longqu",

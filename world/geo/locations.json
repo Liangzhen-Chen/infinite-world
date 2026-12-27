@@ -23358,8 +23358,8 @@
     "parent": "loc_bs",
     "scope": "loc_bs_weiting",
     "coordinates": [
-      31.8,
-      5.5
+      36.2,
+      -8.2
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23367,7 +23367,7 @@
       1440
     ],
     "owner": null,
-    "purpose": "已立意的狐、鼬、獭、龟自愿共居的芦滩精怪之乡",
+    "purpose": "已通灵的狐、鼬、獭、龟自愿共居的芦滩精怪之乡",
     "rooms": [],
     "inventory": {},
     "mapHierarchy": [
@@ -23400,7 +23400,7 @@
       "motions": [
         {
           "id": "open_bank",
-          "name": "是否将空芦棚留给新来立意者"
+          "name": "是否将空芦棚留给新来的通灵精怪"
         },
         {
           "id": "reed_trade",
@@ -23417,7 +23417,7 @@
             "npc_ms_hx_xianpu",
             "npc_ms_hx_yixian"
           ],
-          "claim": "给新来立意者留空棚，先问愿不愿留下，再谈怎样分担口粮。",
+          "claim": "给新来的通灵精怪留空棚，先问愿不愿留下，再谈怎样分担口粮。",
           "stances": {
             "open_bank": "approve",
             "reed_trade": "approve"
@@ -23445,7 +23445,7 @@
           "item": "item_herb",
           "species": "monster_red_ear_fox",
           "place": "site_ms_hx_dew",
-          "use": "露根圃照看的药草，经纤蒲本人库存交易取得，用于喂灵与借形"
+          "use": "露根圃照看的药草，经纤蒲本人库存交易取得，可用于照料野兽或修习借形"
         },
         {
           "item": "item_fish",
@@ -23471,7 +23471,7 @@
       "entryRule": "公共岸路可行；私宅与议事棚须当面许可",
       "noMechanics": "公共林地、窟道与营地只登记通行、作息与有限库存；不新增工作站、产量或收费服务"
     },
-    "description": "回汐埠在苇汀下游雾滩外的回水湾，水岸与高芦台间架着低棚。这里住着已经立意的狐、鼬、獭、龟，水边留给善水的，干岸留给穴居的。居民仍保留本相，借形只是暂时换个样子。新来的先在认岸芦门招呼，不因会说话就能取走别家的粮。"
+    "description": "回汐埠在苇汀下游雾滩外的回水湾，水岸与高芦台间架着低棚。这里住着已经通灵的狐、鼬、獭、龟，水边留给善水的，干岸留给穴居的。居民仍保留本相，借形只是暂时换个样子。新来的先在认岸芦门招呼，不因会说话就能取走别家的粮。"
   },
   {
     "id": "site_ms_hx_reed",
@@ -23480,8 +23480,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.83,
-      5.5
+      36.23,
+      -8.2
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23514,8 +23514,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.826,
-      5.516
+      36.226,
+      -8.184
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23536,7 +23536,7 @@
       "entryRule": "公共小径可行，取草须交易或获许可",
       "noMechanics": "只登记通行与作息；不新增工作站、产量或收费服务"
     },
-    "description": "露根圃夹在高芦台与回水湾之间，纤蒲沿湿土种着药草，把能踩的缝隙用碎芦茎标出来。白天她在这里换出自己拣好的药草。听息的野兽留在圃边也会受灵地滋养，觉醒需要逐日积累。圃中的草并非无主，想带走仍须先问她。",
+    "description": "露根圃夹在高芦台与回水湾之间，纤蒲沿湿土种着药草，把能踩的缝隙用碎芦茎标出来。白天她在这里换出自己拣好的药草。尚未通灵的野兽有时也在圃边停留。圃中的草并非无主，想带走仍须先问她。",
     "access": {
       "mode": "public"
     }
@@ -23548,8 +23548,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.814,
-      5.527
+      36.214,
+      -8.173
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23582,8 +23582,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.798,
-      5.53
+      36.198,
+      -8.17
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23604,7 +23604,7 @@
       "entryRule": "公共矮台，教导须双方同意",
       "noMechanics": "只登记通行与作息；不新增工作站、产量或收费服务"
     },
-    "description": "听潮矮台是芦台边的一块旧木板，敲穗白天伏在板后，慢慢听来客把话说完。新立意者在这里练习把愿与不愿说清，年长者会等它们停顿。这里没有一敲即会的捷径，也不颁主持仪式的凭据；要做点化，仍须向白石镇已登记的师承求教。",
+    "description": "听潮矮台是芦台边的一块旧木板，敲穗白天伏在板后，慢慢听来客把话说完。刚通灵的精怪在这里练习把愿与不愿说清，年长者会等它们停顿。这里没有一敲即会的捷径，也不颁主持仪式的凭据；要做点化，仍须向白石镇已登记的师承求教。",
     "access": {
       "mode": "public"
     }
@@ -23616,8 +23616,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.782,
-      5.524
+      36.182,
+      -8.176
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23650,8 +23650,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.772,
-      5.511
+      36.172,
+      -8.189
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23684,8 +23684,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.77,
-      5.495
+      36.17,
+      -8.205
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23718,8 +23718,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.777,
-      5.48
+      36.177,
+      -8.22
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23740,7 +23740,7 @@
       "entryRule": "议事区，须敲穗当面许可",
       "noMechanics": "只登记通行与作息；不新增工作站、产量或收费服务"
     },
-    "description": "议汐棚的矮顶用旧芦席搭成，傍晚漪衡、敲穗、纤蒲和芦迟在这里谈空棚与芦界。接岸派想给新来立意者留住处，静滩派担心存粮和汛水。敲穗听完双方再将芦记放稳，外客想进棚须先在听潮矮台向她取得当面许可。",
+    "description": "议汐棚的矮顶用旧芦席搭成，傍晚漪衡、敲穗、纤蒲和芦迟在这里谈空棚与芦界。接岸派想给新来的通灵精怪留住处，静滩派担心存粮和汛水。敲穗听完双方再将芦记放稳，外客想进棚须先在听潮矮台向她取得当面许可。",
     "access": {
       "mode": "council",
       "requiresConsent": true,
@@ -23754,8 +23754,8 @@
     "parent": "loc_ms_huixi",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.791,
-      5.471
+      36.191,
+      -8.229
     ],
     "terrain": "湿地",
     "openHours": [
@@ -23806,8 +23806,8 @@
     "parent": "loc_bs",
     "scope": "loc_bs_sangban",
     "coordinates": [
-      22,
-      4.2
+      11.6,
+      -9.58
     ],
     "terrain": "平原",
     "openHours": [
@@ -23928,8 +23928,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      22.03,
-      4.2
+      11.63,
+      -9.58
     ],
     "terrain": "平原",
     "openHours": [
@@ -23962,8 +23962,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      22.026,
-      4.216
+      11.626,
+      -9.564
     ],
     "terrain": "平原",
     "openHours": [
@@ -23997,8 +23997,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      22.014,
-      4.227
+      11.614,
+      -9.553
     ],
     "terrain": "平原",
     "openHours": [
@@ -24031,8 +24031,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      21.998,
-      4.23
+      11.598,
+      -9.55
     ],
     "terrain": "平原",
     "openHours": [
@@ -24065,8 +24065,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      21.982,
-      4.224
+      11.582,
+      -9.556
     ],
     "terrain": "平原",
     "openHours": [
@@ -24099,8 +24099,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      21.972,
-      4.211
+      11.572,
+      -9.569
     ],
     "terrain": "平原",
     "openHours": [
@@ -24133,8 +24133,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      21.97,
-      4.195
+      11.57,
+      -9.585
     ],
     "terrain": "平原",
     "openHours": [
@@ -24167,8 +24167,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      21.977,
-      4.18
+      11.577,
+      -9.6
     ],
     "terrain": "平原",
     "openHours": [
@@ -24203,8 +24203,8 @@
     "parent": "loc_ms_huipeng",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      21.991,
-      4.171
+      11.591,
+      -9.609
     ],
     "terrain": "平原",
     "openHours": [
@@ -24255,8 +24255,8 @@
     "parent": "site_ms_hx_water",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.807,
-      5.471
+      36.207,
+      -8.229
     ],
     "terrain": "湿地",
     "openHours": [
@@ -24295,8 +24295,8 @@
     "parent": "site_ms_hx_water",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.821,
-      5.479
+      36.221,
+      -8.221
     ],
     "terrain": "湿地",
     "openHours": [
@@ -24335,8 +24335,8 @@
     "parent": "site_ms_hx_land",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.829,
-      5.493
+      36.229,
+      -8.207
     ],
     "terrain": "湿地",
     "openHours": [
@@ -24375,8 +24375,8 @@
     "parent": "site_ms_hx_land",
     "scope": "loc_ms_huixi",
     "coordinates": [
-      31.829,
-      5.509
+      36.229,
+      -8.191
     ],
     "terrain": "湿地",
     "openHours": [
@@ -24415,8 +24415,8 @@
     "parent": "site_ms_gs_tents",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      22.007,
-      4.171
+      11.607,
+      -9.609
     ],
     "terrain": "平原",
     "openHours": [
@@ -24456,8 +24456,8 @@
     "parent": "site_ms_gs_tents",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      22.021,
-      4.179
+      11.621,
+      -9.601
     ],
     "terrain": "平原",
     "openHours": [
@@ -24498,8 +24498,8 @@
     "parent": "site_ms_gs_carts",
     "scope": "loc_ms_huipeng",
     "coordinates": [
-      22.029,
-      4.193
+      11.629,
+      -9.587
     ],
     "terrain": "平原",
     "openHours": [
