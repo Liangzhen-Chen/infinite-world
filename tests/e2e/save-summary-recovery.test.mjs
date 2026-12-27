@@ -91,7 +91,16 @@ test('摘要断线只提示一次，取消读档与迟到摘要保留当前局�
     assert.equal(requests.filter(b=>b.save==='load').length,0);
   }finally{await cancelled.release();}
   await first.waitFor();
-  assert.equal(await confirmation.count(),0);
+  assert.equal(await page.locator('[data-confirm="load"]:visible').count(),0);
+  assert.equal(await page.locator('.drawer').evaluate(node=>/** @type {HTMLElement} */(node).hidden),true);
+  assert.equal(await confirmation.evaluateAll(nodes=>nodes.some(node=>node.closest('dialog[open]'))),false);
+  assert.equal(await confirmation.evaluateAll(nodes=>nodes.some(node=>{
+    /** @type {HTMLElement} */(node).focus({preventScroll:true});
+    return node===document.activeElement;
+  })),false);
+  await assert.rejects(confirmation.click({trial:true}),{name:'TimeoutError'});
+  assert.ok(await storage.isVisible());
+  assert.ok(await first.isEnabled());
   assert.deepEqual((await view(base)).json.now,current.now);
 
   await close();
