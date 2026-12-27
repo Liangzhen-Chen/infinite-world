@@ -1,0 +1,484 @@
+name: 347 isolated sale identity and idle-player equivalence
+on:
+  push:
+    branches: ['ci-run/347-2a-equivalence']
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      BASE: 'd5747ace5b0465bb9da5932e71c1addc09553aff'
+      ALPHA: '91cc0867a858812e04b1fd648b9b45b56f50d318'
+      COUNTY_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: diagnostic
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: A
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: B
+          ref: ${{ env.ALPHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify both checkouts and the isolated workflow parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          {
+            echo "diagnostic $(git -C diagnostic rev-parse HEAD)"
+            echo "parent     $(git -C diagnostic rev-parse HEAD^)"
+            echo "baseline   $(git -C A rev-parse HEAD)"
+            echo "candidate  $(git -C B rev-parse HEAD)"
+            rustc -Vv
+            cargo -V
+            node -v
+            python -V
+          } | tee evidence/identity.txt
+          test "$(git -C diagnostic rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C diagnostic rev-parse HEAD^)" = "$ALPHA"
+          test "$(git -C diagnostic diff --name-only HEAD^ HEAD)" = '.github/workflows/347-2a-equivalence.yml'
+          test "$(git -C A rev-parse HEAD)" = "$BASE"
+          test "$(git -C B rev-parse HEAD)" = "$ALPHA"
+          test -z "$(git -C A status --porcelain)"
+          test -z "$(git -C B status --porcelain)"
+      - name: Add a baseline-only historical witness using the same real setup and settlement assertions
+        shell: python
+        run: |
+          from pathlib import Path
+          wait=Path("A/engine-rs/src/trade/multi_piece/wait.rs")
+          path=wait.with_suffix("")/"historical_evidence.rs"
+          path.parent.mkdir(exist_ok=True)
+          helpers,tests=Path("B/engine-rs/src/trade/multi_piece/wait/negotiated.rs").read_text().split("#[test]",1)
+          assert not path.exists() and "fn deliver_piece" in helpers
+          path.write_text(helpers+r'''#[test]
+          fn historical_payment_and_reply_keys(){
+              let (c,base,p)=pair();
+              for index in 0..2{
+                  for depth in 0..=4{
+                      let mut g=copy_game(&c,&base);
+                      let root=issue(&c,&mut g,&p,index,c.parameters.expiry);
+                      let key=chain(&c,&mut g,&p,index,&root,depth);
+                      if depth>0{hear(&c,&mut g,&key);}
+                      let mut g=copy_game(&c,&g);
+                      // At equal quantities PaymentStock selects the lower key on the paying leg only.
+                      let actual=if depth%2==1{0}else{index};
+                      println!("BASELINE listed={index} depth={depth} root={root} key={key} wrong={}",actual!=index);
+                      deliver_piece(&c,&mut g,&p,&key,actual);
+                      let who=if depth%2==1{&p.seller}else{&p.buyer};
+                      no_write(&c,&mut g,who,&key,&p.keys[1-index],DENIED);
+                  }
+                  for depth in 1..=2{
+                      for cause in ["withdraw","expiry","ground","substitute"]{
+                          if cause=="substitute"&&depth==2{continue;}
+                          let mut g=copy_game(&c,&base);
+                          let life=if cause=="expiry"{depth as i64*c.parameters.turn}else{c.parameters.expiry};
+                          let root=issue(&c,&mut g,&p,index,life);
+                          let key=chain(&c,&mut g,&p,index,&root,depth);
+                          if cause=="ground"{put(&c,&mut g,&p,index);}
+                          hear(&c,&mut g,&key);
+                          if cause=="withdraw"{cancel(&c,&mut g,&p,&root);}
+                          if cause=="expiry"||cause=="withdraw"{assert!(!g.offers().contains_key(&root));}
+                          println!("BASELINE cause={cause} depth={depth} listed={index} root={root} key={key}");
+                          if cause=="ground"&&depth==2{
+                              refused(&c,&mut g,&p.buyer,&key,"why_maker_put_down");
+                              continue;
+                          }
+                          if cause=="substitute"{
+                              let next=say(&c,&mut g,&p.seller,&p.keys[1-index],&key,&root);
+                              hear(&c,&mut g,&next);
+                              deliver_piece(&c,&mut g,&p,&next,1-index);
+                              continue;
+                          }
+                          let actual=if cause=="ground"{1-index}else if depth==1{0}else{index};
+                          if cause!="ground"{
+                              let mut again=copy_game(&c,&g);
+                              let (id,lot)=if depth==1{(&p.seller,&p.keys[index])}else{(&p.buyer,&p.purse)};
+                              let next=say(&c,&mut again,id,lot,&key,&root);
+                              hear(&c,&mut again,&next);
+                              println!("BASELINE orphan re-quoted {}",next);
+                              deliver_piece(&c,&mut again,&p,&next,if depth==1{index}else{0});
+                          }
+                          deliver_piece(&c,&mut g,&p,&key,actual);
+                      }
+                  }
+              }
+              let mut g=copy_game(&c,&base);
+              bulk(&c,&mut g,&p);
+          }
+          ''')
+          with wait.open("a") as src:
+              src.write("\nmod historical_evidence;\n")
+      - name: Reproduce the exact baseline delivery first, then require alpha to honor the original listing
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs="$PWD/evidence"
+          check_cases() {
+            local side="$1" pattern="$2" number="$3" label="$4"
+            local log="$logs/$side-$label.log"
+            if ! cargo test --release --locked --lib "trade::multi_piece::wait::$pattern" -- --test-threads=1 --nocapture > "$log" 2>&1; then
+              tail -c 4200 "$log"
+              return 1
+            fi
+            grep -F "test result: ok. $number passed;" "$log"
+          }
+          for side in A B; do
+            (
+              cd "$side/engine-rs"
+              cargo build --release --locked
+              target/release/county --day0 ../world target/day0
+              cp target/day0/manifest.json "$logs/$side-manifest.json"
+              if [[ "$side" == A ]]; then
+                check_cases A historical_evidence:: 1 historical
+                grep 'wrong=true' "$logs/A-historical.log"
+                test "$(grep -c 'wrong=true' "$logs/A-historical.log")" -eq 2
+              else
+                check_cases B negotiated:: 2 negotiated
+                grep 'LISTED index=1 depth=[13]' "$logs/B-negotiated.log"
+                grep -m 1 'why_original_offer_gone' "$logs/B-negotiated.log"
+              fi
+              check_cases "$side" counter_acceptance_and_put_down_are_exclusive_in_either_order 1 existing
+            )
+          done
+      - name: Add the same passive observers to both throwaway release builds
+        shell: python
+        run: |
+          from pathlib import Path
+          import hashlib
+          probe=r'''//! Temporary evidence only. Never calls perception, settlement, RNG or lazy quote evaluation.
+          use crate::{data::County,game::Game};
+          use serde::Serialize;
+          use sha2::{Digest,Sha256};
+          use std::cell::RefCell;
+
+          pub(crate) fn emit<T:Serialize+?Sized>(kind:&str,data:&T){
+              eprintln!("E347\t{}\t{}",kind,serde_json::to_string(data).unwrap());
+          }
+
+          // Each controller starts a fresh process. The serial execution setting keeps the event stream ordered.
+          thread_local!{
+              static LAST:RefCell<Vec<Vec<u8>>> = RefCell::new(Vec::new());
+          }
+          pub(crate) fn barrier(g:&Game){
+              let people=g.actors();
+              LAST.with(|saved|{
+                  let mut last=saved.borrow_mut();
+                  let mut buf=Vec::new();
+                  last.resize_with(people.len(),Vec::new);
+                  for i in people.ids(){
+                      let a=&people[i];
+                      buf.clear();
+                      serde_json::to_writer(&mut buf,&(people.name(i),a.site(),a.pos(),people.is_afloat(i),
+                          a.activity(),a.lost,a.alarm_time(),a.autonomous,a.settled)).unwrap();
+                      if buf!=last[i.0]{
+                          eprintln!("E347\tactor\t{}",std::str::from_utf8(&buf).unwrap());
+                          std::mem::swap(&mut last[i.0],&mut buf);
+                      }
+                  }
+              });
+              // Serialized from the fully merged ledger. Includes all owners/lots and field balances.
+              let ledger=serde_json::to_vec(g.ledger()).unwrap();
+              emit("balance",&(g.minute,people.len(),ledger.len(),format!("{:x}",Sha256::digest(&ledger))));
+          }
+          pub(crate) fn opening(g:&Game,c:&County){
+              emit("opening",&(g.minute,c.seed,c.at,c.day,&g.birth,&g.seats,g.actors().len()));
+              barrier(g);
+          }
+          '''
+          driver=r'''import assert from 'node:assert/strict';
+          import {mkdtempSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join} from 'node:path';
+          import {connect} from '../bridge.mjs';
+          import {c,opening} from './browser.mjs';
+
+          // Same slots and the same daily step RPCs as offline/cloud.mjs --days 140, without save/load.
+          const rpc=connect(mkdtempSync(join(tmpdir(),'eq347-')));
+          const ok=r=>{assert.equal(r.result,'ok',JSON.stringify([r.code,r.facts]));return r;};
+          try{
+            await rpc.call('createSession',{});
+            const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+            const slots={place:0,lodge,species:0,origin:0};
+            assert.ok(lodge>=0);
+            console.log(JSON.stringify({at:c.at,day:c.day,slots,act:opening.act,days:140}));
+            ok(await rpc.call('act',{route:'menu',body:{payload:'act',act:opening.act,slots}}));
+            for(let i=1;i<=140;i++){
+              const r=ok(await rpc.call('step',{minutes:c.day}));
+              assert.equal(r.advancedMinutes,c.day);
+              console.log(JSON.stringify({i,minute:c.at+i*c.day}));
+            }
+            const v=ok(await rpc.call('snapshot',{route:'menu',body:{payload:'ui',command:'view'}}));
+            assert.equal(v.now.minute,c.at+140*c.day);
+            console.log(JSON.stringify({complete:true,minute:v.now.minute}));
+          }finally{rpc.close();}
+          '''
+          for side in ["A","B"]:
+              root=Path(side)/"engine-rs"
+              src=root/"src"
+              (src/"evidence347.rs").write_text(probe)
+              (root/"offline/equivalence347.mjs").write_text(driver)
+              lib=src/"lib.rs"
+              lib.write_text(lib.read_text()+"\nmod evidence347;\n")
+              def insert(path,needle,code,*,before=False,n=1):
+                  path=src/path
+                  s=path.read_text()
+                  if s.count(needle)!=n:
+                      raise ValueError((path,needle,n,s.count(needle)))
+                  path.write_text(s.replace(needle,code+needle if before else needle+code))
+              def tap(path,needle,kind,expr,**kw):
+                  insert(path,needle,'crate::evidence347::emit("'+kind+'",&('+expr+'));',**kw)
+              # Never consult the wall clock, RNG, quote caches or any mutation method.
+              g="game.rs"
+              insert(g,"*self=next;","crate::evidence347::opening(self,c);")
+              tap(g,"self.record(c,json!({\"step\":minutes}));","step","self.minute,minutes")
+              tap(g,"let result = self.advance(c,before+minutes,None);","stepEnd","self.minute,result.is_ok()")
+              tap(g,"diary.step=step();","order","diary.cluster,format!(\"{:?}\",diary.step)")
+              tap(g,"self.actors[i].wake=Some(time);","wake","self.minute,i,time")
+              tap(g,"if let Some(at)=self.actors[i].wake.take(){","unwake","self.minute,i,at")
+              tap(g,"let x=self.actors[i].activity.take()?;","finish","self.minute,i,&x,x.precise")
+              tap(g,"fn track(&mut self,c:&County,i:Person){","track","self.minute,i,self.actors[i].activity(),self.actors[i].alarm_time()")
+              tap(g,"a.pos=landing;","land","i,a.site(),a.pos(),precise")
+              tap(g,"a.lost=true;","death","id,a.site(),a.pos()")
+              tap(g,"a.lost=false;","revive","id,a.site(),a.pos()")
+              tap("game/crossing.rs","for (key,msg) in self.outbox.take(){","send","key,&msg")
+              tap("game/crossing.rs","for msg in self.mail.take_due(self.minute){","receive","self.minute,&msg")
+              tap("game/obligation.rs","fn record(&mut self,row:Agreement,live:bool){","agreement","&row,live")
+              sc="scheduler.rs"
+              tap(sc,"self.minute=at;","minute","at")
+              tap(sc,"let out=guarded(||self.individual(c,i,watch,phase));","individual","now,phase,id",before=True)
+              insert(sc,"self.trace_minute(c);","crate::evidence347::barrier(self);")
+              l="ledger.rs"
+              tap(l,"fn replace(&mut self,owner:Owner,key:String,mut lot:Option<Lot>,at:&mut Vec<ShardId>){","row","self.owners.name(owner),&key,&lot")
+              tap(l,"self.owners.at_mut(owner).version+=1;","account","self.owners.name(owner),self.version(owner)")
+              tap(l,"lot.wear=Some((left,day));","wear","&*lot",n=2)
+              tap(l,"lot.holding=held;","holding","&*lot")
+              tap(l,"*have=balance;","regrowth","&unit,stock,balance,total")
+              insert(l,"self.settle(c,legs,partition,commit)",'let result347=',before=True)
+              insert(l,"let result347=self.settle(c,legs,partition,commit)",';if commit&&result347.is_ok(){crate::evidence347::emit("posted",legs);}result347')
+              t="trade.rs"
+              tap(t,"fn remove(&mut self,people:&Population,key:&str,pause:bool){","remove","key,pause")
+              tap(t,"fn extend(&mut self,key:&str,expiry:i64){","extend","key,expiry")
+              # Both versions have identical logical listing terms. Read source identity from the ledger on publish.
+              tap(t,"self.apply_listing(Change(Edit::Publish(offer)));","publish",
+                  "self.minute,&offer.id,&offer.maker,&offer.from,&offer.give,offer.qty,&offer.want,offer.want_qty,&offer.thread,&offer.party,offer.hear,offer.expires,self.ledger().lot(&offer.maker,&offer.from)",before=True)
+              tap(t,"fn submit_trade(&mut self,c:&County,id:impl Whom,op:&str,s:TradeInput<'_>)->Result<Value,Refusal>{\n        let id=id.whom(self.actors());",
+                  "request","self.minute,id.name(),op,s.offer,s.lot,s.qty,s.want_qty,s.want,s.minutes")
+              tap(t,"self.hand_over(c,legs)?;","deal","self.minute,&o.id,id.name(),&o.thread,legs")
+              print(side,"read-only collector",hashlib.sha256(probe.encode()).hexdigest(),"driver",hashlib.sha256(driver.encode()).hexdigest())
+      - name: Rebuild only the two instrumented executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          for side in A B; do
+            (cd "$side/engine-rs" && cargo build --release --locked)
+            git -C "$side" diff -- src engine-rs/src > "evidence/$side-observers.diff"
+          done
+          cmp A/engine-rs/src/evidence347.rs B/engine-rs/src/evidence347.rs
+          cmp A/engine-rs/offline/equivalence347.mjs B/engine-rs/offline/equivalence347.mjs
+          cp A/engine-rs/src/evidence347.rs A/engine-rs/offline/equivalence347.mjs evidence/
+      - name: Compare the ordered event streams through the first divergence or 140 days
+        shell: python
+        run: |
+          import collections, hashlib, itertools, json, os, signal, subprocess
+          from pathlib import Path
+
+          out=Path("evidence")
+          procs={}
+          tails={x:collections.deque(maxlen=6) for x in "AB"}
+          counts=collections.Counter()
+          digest=hashlib.sha256()
+          last=collections.deque(maxlen=8)
+          published={}
+          removed=set()
+          context={}
+          days=[]
+          opening=None
+          clock=None
+          last_balance=None
+          wrong=None
+
+          def save(name,data):
+              (out/name).write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
+
+          def records(side):
+              for line in procs[side].stderr:
+                  if line.startswith(b"E347\t"):
+                      if not line.endswith(b"\n") or line.count(b"\t")!=2:
+                          raise RuntimeError((side,"truncated record",line[:300]))
+                      yield line
+                  else:
+                      tails[side].append(line[:800].decode(errors="replace"))
+                      if b"E347" in line or b"panicked at" in line:
+                          raise RuntimeError((side,list(tails[side])))
+
+          def decode(line):
+              if line is None:
+                  return ["EOF",None]
+              _,kind,value=line.split(b"\t",2)
+              return [kind.decode(),json.loads(value)]
+
+          def describe(kind,data):
+              if kind=="deal":
+                  at,key,taker,thread,legs=data
+              elif kind=="publish":
+                  at,key,thread=data[0],data[1],data[8]
+              elif kind=="request":
+                  at,key=data[0],data[3]
+                  offer=published.get(key)
+                  thread=offer[8] if offer else None
+              else:
+                  return None
+              root=published.get(thread)
+              detail=dict(event=kind,key=key,offer=published.get(key),thread=thread,root=root)
+              if root is not None:
+                  detail.update(rootRemoved=thread in removed,rootExpired=root[11]<=at)
+                  lot=root[12] or {}
+                  if lot.get("instance") and not lot.get("loose"):
+                      detail.update(expectedSource=root[2:4],expectedInstance=lot["instance"])
+                      if kind=="deal":
+                          actual=[x["from"]["Lot"] for x in legs if isinstance(x["from"],dict)
+                                  and x["from"].get("Lot",[None])[0]==root[2] and x["resource"]==root[4]]
+                          detail.update(actualSources=actual,wrongPiece=bool(actual) and actual!=[root[2:4]])
+                      elif kind=="publish" and data[2]==root[2]:
+                          detail.update(replySource=data[2:4],changedQuote=data[3]!=root[3])
+              return detail
+
+          def nearby(first,stream):
+              rows=[decode(first)]
+              if rows[0][0] not in ("EOF","minute","order","deal","stepEnd","balance","publish"):
+                  for line in itertools.islice(stream,40):
+                      item=decode(line)
+                      rows.append(item)
+                      if item[0] in ("order","minute","stepEnd","balance","deal","publish"):
+                          break
+              return dict(first=rows[0],after=rows[1:],trade=[d for k,v in rows if (d:=describe(k,v))])
+
+          def status(state):
+              return dict(state=state,opening=opening,throughMinute=clock,commonRecords=sum(counts.values()),
+                          commonSha256=digest.hexdigest(),tags=counts,lastBalance=last_balance,
+                          commonWrongPiece=wrong,completedDays=len(days))
+
+          save("scope.json",{
+              "command":"One create, one player seat, then 140 daily step RPCs with no further acts. COUNTY_THREADS=1.",
+              "comparison":"Exact ordered UTF-8 records from each process, through first difference. SHA-256 over the common prefix includes line breaks.",
+              "minute":"Scheduler instants, including daily boundaries. No synthetic events for skipped idle minutes.",
+              "actor":"At creation and after every merged instant, emit changes in person-index order: name,site,pos,afloat,activity,lost,wake,autonomous,settled. Unchanged rows inherit previous values.",
+              "order":"Intra-minute cluster/step and tie. individual = minute,phase,name. Wake, activity, land, death, revival and crossing messages in actual execution order.",
+              "request":"minute,actor,op,offer,lot,qty,wantQty,want,minutes",
+              "publish":"minute,key,maker,from,give,qty,want,wantQty,thread,party,hear,expires,lot",
+              "deal":"After successful handover: minute,offer,taker,thread,legs. Wrong piece requires evidence of a different seller lot for an instanced root.",
+              "ledger":"Ordered row, wear, holding, account, regrowth, agreement and committed posting records plus SHA-256 of the complete merged serialized ledger at each barrier.",
+              "limit":"Observed events and state fields above, excluding text, private plans, caches, RNG internals and wall time. A changed quote alone does not establish a wrong delivery."
+          })
+          try:
+              for side in "AB":
+                  with (out/(side+".driver")).open("wb") as log:
+                      procs[side]=subprocess.Popen(["node","offline/equivalence347.mjs"],cwd=side+"/engine-rs",
+                          stdout=log,stderr=subprocess.PIPE,bufsize=1048576,start_new_session=True,
+                          env={**os.environ,"COUNTY_METRICS":"1"})
+              streams=[records(side) for side in "AB"]
+              for n,(a,b) in enumerate(itertools.zip_longest(*streams),1):
+                  if a!=b:
+                      left=nearby(a,streams[0])
+                      right=nearby(b,streams[1])
+                      proof=dict(**status("different"),index=n,before=[decode(v) for v in last],
+                                 context=context,A=left,B=right)
+                      if "request" in context:
+                          proof["requestedTerms"]=describe("request",context["request"])
+                      if any(d.get("wrongPiece") for d in left["trade"]):
+                          proof["finding"]="A delivered a different piece from the original listing"
+                      elif any(d.get("changedQuote") for d in left["trade"]):
+                          proof["finding"]="A changed the source on a quote. No wrong delivery established at first difference"
+                      else:
+                          proof["finding"]="No wrong delivery established at first difference"
+                      save("first.json",proof)
+                      print("FIRST DIFFERENCE",n,"previous minute",clock,proof["finding"],flush=True)
+                      for side,near in zip("AB",[left,right]):
+                          print(side,json.dumps(near["first"],ensure_ascii=False)[:900],flush=True)
+                      raise SystemExit(1)
+                  last.append(a)
+                  digest.update(a)
+                  kind=a.split(b"\t",2)[1].decode()
+                  counts[kind]+=1
+                  if kind not in ("opening","step","stepEnd","minute","order","individual","request","deal",
+                                   "publish","remove","extend","balance"):
+                      continue
+                  _,v=decode(a)
+                  if kind=="opening":
+                      assert opening is None and v[1]==0 and v[0]==v[2] and v[3]>0 and len(v[5])==1 and v[6]>1,v
+                      opening=v
+                      clock=v[0]
+                      print("Opening",opening,flush=True)
+                  elif kind=="step":
+                      assert v==[clock,opening[3]] and counts[kind]==len(days)+1
+                  elif kind=="minute":
+                      assert v>clock and last_balance[0]==clock,(v,clock,last_balance)
+                      clock=v
+                      context.clear()
+                  elif kind=="balance":
+                      assert v[0]==clock and counts[kind]==counts["minute"]+1
+                      last_balance=v
+                  elif kind=="stepEnd":
+                      assert v==[clock,True] and clock==opening[0]+counts[kind]*opening[3] and last_balance[0]==clock
+                      days.append([counts[kind],clock,n,digest.hexdigest(),last_balance,dict(counts)])
+                      with (out/"days.jsonl").open("a") as log:
+                          print(json.dumps(days[-1]),file=log)
+                      if len(days)%10==0:
+                          print("Equal through day",len(days),"minute",clock,"records",n,flush=True)
+                  elif kind=="publish":
+                      published[v[1]]=v
+                      removed.discard(v[1])
+                  elif kind=="remove":
+                      removed.add(v[0])
+                  elif kind=="extend" and v[0] in published:
+                      published[v[0]][11]=v[1]
+                  elif kind=="deal":
+                      d=describe(kind,v)
+                      if wrong is None and d.get("wrongPiece"):
+                          wrong=dict(index=n,deal=v,evidence=d)
+                  else:
+                      if kind=="order":
+                          context.clear()
+                      context[kind]=v
+              for side,process in procs.items():
+                  assert process.wait()==0,(side,list(tails[side]))
+              assert counts["opening"]==1 and counts["step"]==counts["stepEnd"]==len(days)==140
+              assert counts["balance"]==counts["minute"]+1 and counts["actor"]>=opening[6]
+              for tag in ("individual","order","land","track","request","publish","deal","row","posted"):
+                  assert counts[tag]>0,tag
+              assert (out/"A.driver").read_bytes()==(out/"B.driver").read_bytes()
+              assert json.loads((out/"A.driver").read_text().splitlines()[-1])=={"complete":True,"minute":clock}
+              assert wrong is None,wrong
+              save("equal.json",status("equal"))
+              print(json.dumps(status("equal"),ensure_ascii=False),flush=True)
+          finally:
+              for proc in procs.values():
+                  if proc.poll() is None:
+                      try:
+                          os.killpg(proc.pid,signal.SIGTERM)
+                      except ProcessLookupError:
+                          pass
+              save("prefix.json",status("common prefix"))
+              save("stderr-tail.json",{x:list(tails[x]) for x in "AB"})
+      - name: Keep focused test logs, comparison scope, prefix digests and first evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: equivalence-347-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
