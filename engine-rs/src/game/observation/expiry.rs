@@ -160,7 +160,7 @@ fn an_expired_order_cannot_refresh_a_live_one(){
 #[test]
 fn only_a_live_tally_can_pass_on_an_empty_board(){
     let c=county();
-    let base=market_day(&c);
+    let mut base=market_day(&c);
     let now=base.minute;
     let &[a,b,z]=&traders(&base)[..3] else{unreachable!()};
     let site=base.actors[z].recall.market.unwrap();
@@ -170,6 +170,29 @@ fn only_a_live_tally_can_pass_on_an_empty_board(){
     let heard=Trace{minute:now-10,repeats:0};
     let recent=Trace{minute:now-c.day,repeats:0};
     let [a_id,b_id,z_id]=[a,b,z].map(|i|base.actors.name(i).to_owned());
+    // 在目标市场之外当面传旧闻，同一时刻没有脚下行情可写。
+    let meeting=base.actors[a].location();
+    let place=c.geo.name(meeting);
+    assert!(meeting!=site,"meeting must be out of sight of the target board");
+    for id in [&b_id,&z_id]{
+        let guest=&base.actors[id];
+        if guest.location()!=meeting{
+            let (_,landing)=c.walk(guest.site(),guest.pos(),place,now,guest.body.speed)
+                .expect("meeting place must be reachable");
+            base.land(&c,id,place.to_owned(),landing,None);
+        }
+    }
+    assert!(!base.has_local_offers(meeting),"meeting place has its own listings");
+    for i in [a,b,z]{
+        let guest=&base.actors[i];
+        assert!(guest.location()==meeting&&guest.visible_at(place)
+            &&!guest.visible_at(c.geo.name(site))&&!guest.away()&&!guest.busy()
+            &&!base.actors.is_afloat(i)&&guest.able(&c),
+            "{} must be able to meet and see locally",base.actors.name(i));
+        assert!(base.standing(&c,base.actors.name(i),place).next().is_none());
+    }
+    base.verify_invariants(&c).unwrap();
+    println!("Meeting at {place} in minute {now}, away from {}",c.geo.name(site));
     for (prior,swept,passes) in [(old,false,false),(old,true,false),(last,false,true)]{
         let mut g=copy(&base,&c);
         for (i,value,time) in [(a,busy.clone(),prior),(b,Tally::default(),heard),(z,busy.clone(),recent)]{
