@@ -788,8 +788,12 @@ export async function mount(caps) {
         const prompt=el('dialog',{cls:'departure overwrite'});
         const text=layout.notices;
         const agreed=await new Promise(resolve=>{
-          const cancel=button(text.otherSlot,async()=>prompt.close());
-          const accept=button(text.overwrite,async()=>prompt.close('replace'));
+          const close=(replace=false)=>{
+            prompt.close();
+            resolve(replace);
+          };
+          const cancel=button(text.otherSlot,async()=>close());
+          const accept=button(text.overwrite,async()=>close(true));
           accept.dataset.confirm='overwrite';
           const heading=named('strong',layout.saveSlot);
           heading.append(' '+((body.saveSlot??body.slot)+1));
@@ -803,7 +807,8 @@ export async function mount(caps) {
           else if(reason===missing||reason===incomplete)details.append(named('span',incomplete,'overwrite'));
           else details.append(named('span',reason),' ',named('span',text.replaceUnreadable));
           prompt.append(heading,details,cancel,accept);
-          prompt.addEventListener('close',()=>resolve(prompt.returnValue==='replace'),{once:true});
+          prompt.addEventListener('cancel',event=>{event.preventDefault();close();});
+          prompt.addEventListener('close',()=>resolve(false),{once:true});
           root.append(prompt);
           prompt.showModal();
           cancel.focus();
@@ -818,7 +823,6 @@ export async function mount(caps) {
         const reply=await storageRequest(route,body,selected);
         if(reply===null||!storageReceipt(token,reply))return;
         await refresh();
-        if(selected)await stage?.refreshStorage();
       };
       /** 存档、读档走 menu 路由的 act 载荷（卷二 :1012），按钮键即 save_op 值。 @param {string} op */
       const saveOp = (op) => async () => {
@@ -904,8 +908,10 @@ export async function mount(caps) {
 
   /** 重发 view，按 layout 整页重画（不缓存上一次的回复）。 */
   const refresh = async (restart = false) => {
-    const raw = await send('menu', { payload: 'ui', command: 'view', ...(dom.viewport?{bindings:true}:{}), ...(restart ? {panel:'restart'} : stage?.panel()) });
-    if (raw === null) return null;
+    const renderStorage = !restart ? stage?.readStorage() : undefined;
+    const options = restart ? {panel:'restart'} : renderStorage ? {panel:'save'} : stage?.panel();
+    const raw = await send('menu', { payload: 'ui', command: 'view', ...(dom.viewport?{bindings:true}:{}), ...options });
+    if (raw === null) { renderStorage?.(null); return null; }
     const view = json(raw);
     // 纯菜单宿主只提供动作表。世界视图和故障恢复页才需要时钟及其语言包。
     if (!chronicle && (view.visual || view.now || view.result !== RESULT_OK)) await loadDisplay();
@@ -914,6 +920,7 @@ export async function mount(caps) {
     for (const b of layout.blocks) if (b.kind === 'save') draw.save(b, raw);
     if (view.result !== 'ok') {
       record(layout.title, view);
+      renderStorage?.(null);
       return null;
     }
     if (!recovery.hidden) {
@@ -933,6 +940,7 @@ export async function mount(caps) {
     displayView = view;
     for (const b of layout.blocks) if (b.kind !== 'save') draw[b.kind](b, view);
     stage?.update(view);
+    renderStorage?.(view.saveInfo);
     return view;
   };
 
