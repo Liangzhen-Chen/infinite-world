@@ -79,6 +79,7 @@ const RULE_SOURCES:&[(&str,&[u8])]=&[
     ("spatial.rs",include_bytes!("../spatial.rs")),
     ("tier.rs",include_bytes!("../tier.rs")),
     ("trade.rs",include_bytes!("../trade.rs")),
+    ("trade/backing.rs",include_bytes!("../trade/backing.rs")),
     ("travel.rs",include_bytes!("../travel.rs")),
     ("view.rs",include_bytes!("../view.rs")),
     ("wear.rs",include_bytes!("../wear.rs")),

@@ -953,24 +953,60 @@
   "label": "看不到该对象",
   "hint": "现在看不到这个对象，换一个再试。"
  },
- "uitok_notice_file_read": {"label":"没能读取选中的文件，请检查文件能否打开。"},
- "why_save_old": {"label":"这是旧版本的存档，现在读不了。"},
- "why_save_version": {"label":"游戏版本不同，现在读不了。"},
- "why_save_format": {"label":"不支持这份存档的格式。"},
- "why_save_rules": {"label":"游戏规则版本不同，现在读不了。"},
- "why_save_world": {"label":"世界数据版本不同，现在读不了。"},
- "why_save_seed": {"label":"生成这个世界的种子不同。"},
- "why_save_origin": {"label":"这份存档的初始世界不同。"},
- "why_save_seat": {"label":"这份存档由其他角色控制。"},
- "why_save_halted": {"label":"游戏停止时留下的记录，无法继续。"},
- "why_save_access": {"label":"无法访问存档文件，请检查读取权限。"},
- "why_save_incomplete": {"label":"存档文件缺失或长度不符。"},
- "why_save_slot": {"label":"存档编号与所在位置不符。"},
- "why_save_manifest": {"label":"存档目录中的清单无法识别。"},
- "why_save_encoding": {"label":"存档传输内容无法解码。"},
- "why_save_package": {"label":"无法识别完整的存档文件。"},
- "why_save_blocks": {"label":"存档内容未通过完整性校验。"},
- "why_save_state": {"label":"存档中的游戏状态未通过检查。"},
+ "uitok_notice_file_read": {
+  "label": "没能读取选中的文件，请检查文件能否打开。"
+ },
+ "why_save_old": {
+  "label": "这是旧版本的存档，现在读不了。"
+ },
+ "why_save_version": {
+  "label": "游戏版本不同，现在读不了。"
+ },
+ "why_save_format": {
+  "label": "不支持这份存档的格式。"
+ },
+ "why_save_rules": {
+  "label": "游戏规则版本不同，现在读不了。"
+ },
+ "why_save_world": {
+  "label": "世界数据版本不同，现在读不了。"
+ },
+ "why_save_seed": {
+  "label": "生成这个世界的种子不同。"
+ },
+ "why_save_origin": {
+  "label": "这份存档的初始世界不同。"
+ },
+ "why_save_seat": {
+  "label": "这份存档由其他角色控制。"
+ },
+ "why_save_halted": {
+  "label": "游戏停止时留下的记录，无法继续。"
+ },
+ "why_save_access": {
+  "label": "无法访问存档文件，请检查读取权限。"
+ },
+ "why_save_incomplete": {
+  "label": "存档文件缺失或长度不符。"
+ },
+ "why_save_slot": {
+  "label": "存档编号与所在位置不符。"
+ },
+ "why_save_manifest": {
+  "label": "存档目录中的清单无法识别。"
+ },
+ "why_save_encoding": {
+  "label": "存档传输内容无法解码。"
+ },
+ "why_save_package": {
+  "label": "无法识别完整的存档文件。"
+ },
+ "why_save_blocks": {
+  "label": "存档内容未通过完整性校验。"
+ },
+ "why_save_state": {
+  "label": "存档中的游戏状态未通过检查。"
+ },
  "E-SAVE-EMPTY": {
   "label": "这里还没有存档",
   "hint": "这里还没有存档。"
