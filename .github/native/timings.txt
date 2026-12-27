@@ -1,0 +1,13 @@
+# Historical seconds only, never selectors or assertions. Cargo/libtest owns membership.
+# Run 52057525399 job 160964709386: 60 + (completion UTC - libtest warning UTC).
+# Refresh from the per-test elapsed times in native receipts when the workload changes.
+176 src/lib.rs accounting::county_day_accounting
+112 src/lib.rs cluster::isolation::shard_boundary_permutation_state_and_behavior_equivalent
+77 src/lib.rs day0::tests::seeds::thirty_two_seeds_all_open
+65 src/lib.rs game::caravan::baishi_town_013b::outland_025b_rest_and_meals_come_from_real_stock
+1014 src/lib.rs game::obligation::evidence::actual_recalled_sources_and_completed_deliveries
+997 src/lib.rs game::obligation::quotes::residents_vary_payment_and_deadlines
+72 src/lib.rs game::observation::expiry::expired_memories_change_neither_sight_nor_choice
+875 src/lib.rs game::regrowth::harvest_030b::takeover_140_day_trajectory_and_observed_household_deposits
+367 src/lib.rs session::checkpoint::tests::live_caravan_escrow_resumes_through_next_market
+572 src/lib.rs session::health::real_county_140_days
