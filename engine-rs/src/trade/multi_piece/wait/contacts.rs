@@ -146,6 +146,39 @@ fn reserved_piece_reopens_on_unlock_without_reposting(){
 }
 
 #[test]
+fn private_reply_and_contract_updates_in_one_minute_keep_their_own_references(){
+    let (c,mut g,issuer,worker,good)=tools();
+    let money=coin(&c,&g,&worker);
+    let key=post(&c,&mut g,&issuer,&good,1,&money,2);
+    let other=g.ledger().in_hand(&issuer).find(|(k,l)|l.resource==good&&**k!=g.offers()[&key].from).unwrap().0.clone();
+    let mut action=Selection::default();
+    action.lot=Some((issuer.clone(),other));
+    action.targets.insert("want".into(),money.clone());
+    action.numbers.extend([("qty".into(),1),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
+    let contract=g.mutate_obligation(&c,&issuer,"obligation.post",&action).unwrap()["id"].as_str().unwrap().to_owned();
+    let reply=counter(&c,&mut g,&worker,&key,&money);
+    let heard=g.offers()[&reply].hear;
+    g.advance(&c,heard,None).unwrap();
+    let mut delivery=Selection::default();
+    delivery.targets.insert("id".into(),contract.clone());
+    g.mutate_obligation(&c,&worker,"obligation.accept",&delivery).unwrap();
+    delivery.lot=Some((worker.clone(),g.payment(&worker,&money,1).unwrap()));
+    g.mutate_obligation(&c,&worker,"obligation.fulfill",&delivery).unwrap();
+    assert!(g.offers().contains_key(&key));
+    let restored=restore(&c,&g);
+    let mut ids=BTreeSet::new();
+    for (kind,reference) in [("negotiate",&reply),("acceptAgreement",&contract),("fulfillAgreement",&contract)]{
+        let rows=events(&c,&restored,&issuer,kind);
+        let row=rows.iter().find(|r|r["reference"].as_str()==Some(reference.as_str())).unwrap();
+        assert_eq!(row["at"]["minute"],heard);
+        assert_eq!(row["contact"],true);
+        assert_eq!(row["event"]["actor"],worker);
+        assert_eq!(row["event"]["itemQuantity"]["qty"],"1");
+        assert!(ids.insert(row["id"].as_str().unwrap().to_owned()));
+    }
+}
+
+#[test]
 fn a_household_member_picking_up_the_listed_piece_closes_it(){
     let (c,mut g)=start();
     let (seller,peer)=c.residents.keys().find_map(|owner|{
