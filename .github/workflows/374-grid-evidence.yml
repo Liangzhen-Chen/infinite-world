@@ -5,74 +5,101 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   grid-evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
     env:
       FORMAL_HEAD: 09a65b8394cd3312e73d8b42386dd5fd3dfcdeed
+      EVIDENCE_HEAD: 1e477a09967eba56ee033d1d888313c2704b58e7
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
-      - name: Confirm isolated inputs and retain old grid
+      - name: Verify and load the grid from the first attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          EVIDENCE="$RUNNER_TEMP/grid-374"
+          EVIDENCE="$RUNNER_TEMP/grid-374-native"
           printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
-          mkdir -p "$EVIDENCE"
+          mkdir -p "$EVIDENCE/source"
+          test "$GITHUB_REPOSITORY" = Liangzhen-Chen/infinite-world
           test "$GITHUB_REF" = refs/heads/ci-run/374-grid-evidence
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$FORMAL_HEAD"
-          test "$(git rev-parse HEAD~2)" = c9521fb9983d4addeb5159f9c46084f0a8e99867
-          diff -u <(git diff --name-only "$FORMAL_HEAD" HEAD) <(printf '%s\n' \
-            .github/diagnostics/374-grid-evidence.py \
-            .github/diagnostics/374-grid-evidence.rs \
-            .github/workflows/374-grid-evidence.yml)
-          printf 'formal=%s\ndiagnostic=%s\n' "$FORMAL_HEAD" "$GITHUB_SHA" > "$EVIDENCE/heads.txt"
-          cp world/bake/grid-w0.json "$EVIDENCE/grid-w0.before.json"
-      - name: Native grid check, rebake and genesis
-        working-directory: engine-rs
+          test "$(git rev-parse HEAD^)" = "$EVIDENCE_HEAD"
+          test "$(git rev-parse HEAD~2)" = "$FORMAL_HEAD"
+          diff -u <(git diff --name-only "$EVIDENCE_HEAD" HEAD) <(printf '%s\n' \
+            .github/diagnostics/374-grid-evidence.rs .github/workflows/374-grid-evidence.yml)
+          git diff --exit-code "$FORMAL_HEAD" HEAD -- world engine-rs client tools
+          printf 'formal=%s\nfirstDiagnostic=%s\nnewDiagnostic=%s\n' \
+            "$FORMAL_HEAD" "$EVIDENCE_HEAD" "$GITHUB_SHA" > "$EVIDENCE/heads.txt"
+
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/runs/52083065606/attempts/1" > "$EVIDENCE/source/run.json"
+          gh api "$api/artifacts/17965637194" > "$EVIDENCE/source/artifact.json"
+          jq -e --arg sha "$EVIDENCE_HEAD" '
+            .id == 52083065606 and .run_attempt == 1 and .head_sha == $sha and
+            .repository.id == 1444773409 and .head_repository.id == 1444773409
+          ' "$EVIDENCE/source/run.json"
+          jq -e --arg sha "$EVIDENCE_HEAD" '
+            .id == 17965637194 and .expired == false and
+            .digest == "sha256:5fbfd172fe5fa6fe3a5e769687a85639445f4b516b5ad1a244fe9fa6f2899613" and
+            .workflow_run.id == 52083065606 and .workflow_run.head_sha == $sha and
+            .workflow_run.repository_id == 1444773409 and .workflow_run.head_repository_id == 1444773409
+          ' "$EVIDENCE/source/artifact.json"
+          gh api "$api/artifacts/17965637194/zip" > "$EVIDENCE/source/attempt1.zip"
+          cd "$EVIDENCE/source"
+          echo '5fbfd172fe5fa6fe3a5e769687a85639445f4b516b5ad1a244fe9fa6f2899613  attempt1.zip' | sha256sum -c
+          unzip -q attempt1.zip grid-w0.before.json grid-w0.json sha256.txt heads.txt day0-manifest.json placement-and-distances.json
+          grep -Fx "formal=$FORMAL_HEAD" heads.txt
+          grep -Fx "diagnostic=$EVIDENCE_HEAD" heads.txt
+          echo '4ed259e38b0fa1a2e2202fcfc55221e7f476703ecd1f93ba78d32e78efe820f4  grid-w0.json' | sha256sum -c
+          jq -e '.header.inputDigest == "7e98a1d8457da044556d9c8cc1f1d5c8b78c4bace52cee5fd8869788801db0c2"' grid-w0.json
+          cp grid-w0.json "$GITHUB_WORKSPACE/world/bake/grid-w0.json"
+          cmp grid-w0.json "$GITHUB_WORKSPACE/world/bake/grid-w0.json"
+      - name: Verify the 27 source positions and their registered walking edges
         run: |
-          cargo build --release --locked
-          if target/release/county --grid ../world --check > "$EVIDENCE/before-check.log" 2>&1; then
-            cat "$EVIDENCE/before-check.log"
-            echo "Old grid unexpectedly matched the relocated placement input"
-            exit 1
-          fi
-          cat "$EVIDENCE/before-check.log"
-          grep -F 'grid-w0.json' "$EVIDENCE/before-check.log" | grep -F '字节起不一致'
-          target/release/county --grid ../world --write 2>&1 | tee "$EVIDENCE/rebake.log"
-          cp ../world/bake/grid-w0.json "$EVIDENCE/grid-w0.json"
-          git diff --binary -- ../world/bake/grid-w0.json > "$EVIDENCE/grid-w0.patch"
-          target/release/county --grid ../world --check 2>&1 | tee "$EVIDENCE/after-check.log"
-          sha256sum "$EVIDENCE/grid-w0.before.json" "$EVIDENCE/grid-w0.json" \
-            "$EVIDENCE/grid-w0.patch" > "$EVIDENCE/sha256.txt"
-          target/release/county --day0 ../world target/day0 2>&1 | tee "$EVIDENCE/genesis.log"
-          cp target/day0/manifest.json "$EVIDENCE/day0-manifest.json"
-      - name: Check both layouts, route edges and recorded distances
-        if: ${{ !cancelled() && hashFiles('world/bake/grid-w0.json') != '' }}
-        run: |
-          test -f "$EVIDENCE/grid-w0.json"
+          cp "$EVIDENCE/source"/grid-w0{.before,}.json "$EVIDENCE/"
           python3 .github/diagnostics/374-grid-evidence.py "$EVIDENCE" | tee "$EVIDENCE/placement.log"
-      - name: Observe native ground, facility footprints and dry approaches
-        if: ${{ !cancelled() && hashFiles('engine-rs/target/day0/manifest.json') != '' }}
+          cmp "$EVIDENCE/source/placement-and-distances.json" "$EVIDENCE/placement-and-distances.json" ||
+            jq -ne --slurpfile old "$EVIDENCE/source/placement-and-distances.json" \
+              --slurpfile new "$EVIDENCE/placement-and-distances.json" '
+              ($old[0] | map(del(.dateUtc))) == ($new[0] | map(del(.dateUtc)))'
+      - name: Compile the probe without executing it
         working-directory: engine-rs
         run: |
           cp ../.github/diagnostics/374-grid-evidence.rs src/day0/grid_374_evidence.rs
           printf '\n#[cfg(test)]\nmod grid_374_evidence;\n' >> src/day0.rs
-          cargo test --release --locked --lib day0::grid_374_evidence::rebaked_grid -- \
-            --exact --nocapture 2>&1 | tee "$EVIDENCE/native-placement.log"
+          if ! cargo test --release --locked --lib --no-run --message-format=json \
+            > "$EVIDENCE/compile.jsonl" 2> "$EVIDENCE/compile.stderr.log"; then
+            cat "$EVIDENCE/compile.stderr.log"
+            jq -r 'select(.reason == "compiler-message") | .message.rendered // empty' "$EVIDENCE/compile.jsonl"
+            exit 1
+          fi
+          cat "$EVIDENCE/compile.stderr.log"
+          jq -ers '[.[] | select(.reason == "compiler-artifact" and .profile.test and .target.name == "county") |
+            .executable | select(type == "string")] | unique |
+            if length == 1 then .[0] else error("expected exactly one compiled library test executable") end' \
+            "$EVIDENCE/compile.jsonl" > "$EVIDENCE/test-executable.txt"
+      - name: Measure all facilities and both approach seams
+        working-directory: engine-rs
+        run: |
+          executable="$(cat "$EVIDENCE/test-executable.txt")"
+          test -x "$executable"
+          "$executable" --exact day0::grid_374_evidence::rebaked_grid --nocapture \
+            2>&1 | tee "$EVIDENCE/native-placement.log"
           grep -q 'test result: .*1 passed' "$EVIDENCE/native-placement.log"
-      - name: Retain grid and verification evidence
+      - name: Retain source, compiler output and point evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: grid-374-${{ github.sha }}
-          path: ${{ runner.temp }}/grid-374/
+          name: grid-374-native-${{ github.sha }}
+          path: ${{ runner.temp }}/grid-374-native/
           if-no-files-found: error
           retention-days: 14
