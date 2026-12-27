@@ -64,6 +64,34 @@ fn read_reasons_preserve_both_manifests_and_unsaved_progress(){
 }
 
 #[test]
+fn unlisted_fragments_share_the_reason_across_list_load_save_import_and_recovery(){
+    let mut s=session("unlisted");
+    assert_eq!(act(&mut s,"save")["result"],"ok");
+    let bytes=s.encode(&s.game,0).unwrap();
+    fs::rename(s.root.join("slot-0").join(&s.layout.manifest),s.root.join("detached-manifest")).unwrap();
+    let before=s.files(0);
+    let reason=json!({"code":NO_SAVE,"reason":"why_save_incomplete"});
+    assert_eq!(summary(&mut s),reason);
+    for request in [json!({"route":"menu","body":{"payload":"act","save":"load","saveSlot":0}}),
+        json!({"route":"menu","body":{"payload":"act","save":"save","saveSlot":0,"guardBackup":true}}),
+        json!({"route":"save_export","body":{"slot":0}})]{
+        let reply=s.dispatch("act",request).unwrap();
+        assert_eq!(reply["result"],"rejected");
+        assert_eq!(reply["code"],reason["code"]);
+        assert_eq!(reply["facts"]["reason"],reason["reason"]);
+    }
+    for method in ["act",RECOVER_IMPORT]{
+        let reply=s.dispatch(method,json!({"route":"save_import","body":{"slot":0,"bytes":bytes,"guardBackup":true}})).unwrap();
+        assert_eq!(reply["result"],"rejected");
+        assert_eq!(reply["code"],NO_SAVE);
+        assert_eq!(reply["facts"]["reason"],"why_save_incomplete");
+        assert!(reply["replaceDigest"].is_string());
+        assert!(s.files(0)==before);
+        assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
+    }
+}
+
+#[test]
 fn missing_is_distinct_from_unreadable_and_damaged_backup(){
     let mut s=session("missing");
     assert_eq!(summary(&mut s)["reason"],NO_SAVE);

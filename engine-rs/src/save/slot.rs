@@ -71,11 +71,8 @@ impl<'a> Slot<'a>{
         Ok(Package{manifest,blocks})
     }
 
-    // 仅在无法读回现役进度时计算。即使清单残缺，也不能把已有文件当空格。
-    pub(crate) fn replacement_key(&self,slot:i64)->Result<Option<String>,Unreadable>{
-        use crate::day0::digest;
-        let mut files=std::collections::BTreeMap::new();
-        let mut only_pending=true;
+    fn entries(&self,writable:bool)->Result<Vec<PathBuf>,Unreadable>{
+        let mut paths=Vec::new();
         let blocks=self.blocks();
         for dir in [self.dir.as_path(),blocks.as_path()]{
             let metadata=match fs::symlink_metadata(dir){
@@ -83,15 +80,38 @@ impl<'a> Slot<'a>{
                 Ok(m) if m.is_dir()=>m,
                 _=>return Err(Unreadable::Inaccessible),
             };
-            if metadata.permissions().readonly(){return Err(Unreadable::Inaccessible);}
+            if writable&&metadata.permissions().readonly(){return Err(Unreadable::Inaccessible);}
             for entry in fs::read_dir(dir).map_err(|_|Unreadable::Inaccessible)?{
                 let path=entry.map_err(|_|Unreadable::Inaccessible)?.path();
                 if path==blocks{continue;}
-                if fs::symlink_metadata(&path).map_err(|_|Unreadable::Inaccessible)?.permissions().readonly(){return Err(Unreadable::Inaccessible);}
-                let name=path.strip_prefix(&self.dir).ok().and_then(Path::to_str).ok_or(Unreadable::Inaccessible)?;
-                files.insert(name.to_owned(),digest(self.file(&path)?));
-                only_pending&=self.pending_write(&path);
+                paths.push(path);
             }
+        }
+        Ok(paths)
+    }
+
+    // 主备清单都缺时才查占用，只看目录项，不读内容或检查写权限。
+    pub(crate) fn unlisted_fragments(&self)->Result<bool,Unreadable>{
+        for name in [&self.layout.manifest,&self.layout.prev_manifest]{
+            match fs::symlink_metadata(self.dir.join(name)){
+                Err(e) if e.kind()==io::ErrorKind::NotFound=>{},
+                Ok(_)=>return Ok(false),
+                Err(_)=>return Err(Unreadable::Inaccessible),
+            }
+        }
+        Ok(self.entries(false)?.iter().any(|path|!self.pending_write(path)))
+    }
+
+    // 仅在无法读回现役进度时计算。即使清单残缺，也不能把已有文件当空格。
+    pub(crate) fn replacement_key(&self,slot:i64)->Result<Option<String>,Unreadable>{
+        use crate::day0::digest;
+        let mut files=std::collections::BTreeMap::new();
+        let mut only_pending=true;
+        for path in self.entries(true)?{
+            if fs::symlink_metadata(&path).map_err(|_|Unreadable::Inaccessible)?.permissions().readonly(){return Err(Unreadable::Inaccessible);}
+            let name=path.strip_prefix(&self.dir).ok().and_then(Path::to_str).ok_or(Unreadable::Inaccessible)?;
+            files.insert(name.to_owned(),digest(self.file(&path)?));
+            only_pending&=self.pending_write(&path);
         }
         if only_pending{return Ok(None);}
         Ok(Some(digest(serde_json::to_vec(&(slot,files)).map_err(|_|Unreadable::Corrupt)?)))
@@ -197,6 +217,45 @@ mod tests{
     }
     fn files(slot:&Slot,p:&Package)->BTreeSet<String>{
         p.manifest.blocks.values().map(|b|format!("{}{}",b.raw_sha256,slot.layout.shard_ext)).collect()
+    }
+
+    #[test]
+    fn unlisted_occupancy_ignores_only_unpublished_files_and_write_permissions(){
+        let root=std::env::temp_dir().join(format!("county-slot-unlisted-{}",std::process::id()));
+        let layout=layout();
+        let empty=Slot::new(&root,&layout,0,1<<20);
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        fs::create_dir_all(empty.blocks()).unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        let pending=empty.dir.join(format!("{}.1.0{}",layout.manifest,layout.tmp_suffix));
+        fs::write(&pending,b"unpublished").unwrap();
+        let pending_block=empty.block(&crate::day0::digest(b"unpublished"));
+        let name=pending_block.file_name().unwrap().to_str().unwrap();
+        fs::write(pending_block.with_file_name(format!("{name}.1{}",layout.tmp_suffix)),b"pending").unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        let fragment=empty.block(&crate::day0::digest(b"fragment"));
+        fs::write(&fragment,b"fragment").unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(true)));
+        #[cfg(unix)]{
+            use std::os::unix::fs::PermissionsExt;
+            let readonly=Slot::new(&root,&layout,1,1<<20);
+            fs::create_dir_all(readonly.blocks()).unwrap();
+            fs::set_permissions(&readonly.dir,fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(matches!(readonly.unlisted_fragments(),Ok(false)));
+            fs::set_permissions(&fragment,fs::Permissions::from_mode(0o000)).unwrap();
+            fs::set_permissions(&empty.dir,fs::Permissions::from_mode(0o555)).unwrap();
+            fs::set_permissions(empty.blocks(),fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(matches!(empty.unlisted_fragments(),Ok(true)));
+            fs::set_permissions(&fragment,fs::Permissions::from_mode(0o644)).unwrap();
+            fs::set_permissions(&empty.dir,fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(empty.blocks(),fs::Permissions::from_mode(0o000)).unwrap();
+            assert!(matches!(empty.unlisted_fragments(),Err(Unreadable::Inaccessible)));
+            fs::set_permissions(empty.blocks(),fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&readonly.dir,fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(empty.dir.join(&layout.prev_manifest),b"unreadable manifest").unwrap();
+        assert!(matches!(empty.unlisted_fragments(),Ok(false)));
+        assert_eq!(fs::read(fragment).unwrap(),b"fragment");
     }
 
     #[test]

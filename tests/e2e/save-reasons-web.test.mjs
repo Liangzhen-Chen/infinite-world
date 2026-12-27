@@ -67,6 +67,8 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   assert.ok((await page.locator('[data-save-slot="0"]').textContent()).includes(oldText));
   assert.match(await page.locator('[data-save-slot="1"]').textContent(),/规则版本不同/);
   assert.match(await page.locator('[data-save-slot="3"]').textContent(),/空/);
+  assert.match(await page.locator('[data-save-slot="5"]').textContent(),/这格的存档不完整，读不了。/);
+  assert.doesNotMatch(await page.locator('[data-save-slot="5"]').textContent(),/空|没有存档/);
   await check(load,'menu');
   await check(await saveControl(page,'export'),'save_export');
   await check(await saveControl(page,'import',2),'save_import',old);
@@ -101,7 +103,7 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     assert.equal(await slotRow(i).getAttribute('aria-pressed'),'true');
   };
   // 延后交付真实宿主回包，让玩家可以先关面板或换格。
-  const deferMenu=async match=>{
+  const deferMenu=async (match,url=menu,decode=response=>response.json())=>{
     let capture,resume,deliver;
     const captured=new Promise(resolve=>{capture=resolve;});
     const release=new Promise(resolve=>{resume=resolve;});
@@ -112,17 +114,24 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
       if(taken||!match(route.request().postDataJSON()))return route.fallback();
       taken=true;
       const response=await route.fetch();
-      capture(await response.json());
+      capture(await decode(response));
       await release;
       await route.fulfill({response});
       deliver(undefined);
     };
-    await page.route(menu,delay);
+    await page.route(url,delay);
     return {response:captured,release:async()=>{
       resume(undefined);
       if(taken)await delivered;
-      await page.unroute(menu,delay);
+      await page.unroute(url,delay);
     }};
+  };
+  const assertLocked=async()=>{
+    assert.equal(await page.locator('body').getAttribute('data-state'),'waiting');
+    const controls=panel.locator('[data-storage], [data-save-slot]');
+    assert.ok(await controls.count()>0);
+    const disabled=await controls.evaluateAll(nodes=>nodes.every(node=>node.matches(':disabled')));
+    assert.ok(disabled);
   };
   const open=async (op,i)=>{
     const button=await saveControl(page,op,i);
@@ -134,12 +143,27 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     assert.ok(await prompt.getByRole('button',{name:'换一格'}).evaluate(b=>b===document.activeElement));
   };
   const replace=async (route,i)=>{
+    const held=await deferMenu(body=>body.panel==='save');
+    const writes=[];
+    const track=request=>{
+      if(request.url().endsWith('/'+route)&&(route!=='menu'||request.postDataJSON()?.save))writes.push(request);
+    };
+    page.on('request',track);
     const done=page.waitForResponse(r=>r.url().endsWith('/'+route)&&r.request().postDataJSON().replaceDigest?.length===64);
     const refreshed=page.waitForResponse(r=>r.url()===menu&&r.request().postDataJSON().panel==='save');
-    await prompt.getByRole('button',{name:'覆盖'}).click();
-    const written=await (await done).json();
-    assert.equal(written.result,'ok');
-    assert.equal(written.save.slot,i);
+    try{
+      await prompt.getByRole('button',{name:'覆盖'}).click();
+      const written=await (await done).json();
+      assert.equal(written.result,'ok');
+      assert.equal(written.save.slot,i);
+      await held.response;
+      await assertLocked();
+      await panel.locator('[data-storage="save"]').evaluate(button=>/** @type {HTMLButtonElement} */ (button).click());
+      assert.equal(writes.length,1);
+    }finally{
+      await held.release();
+      page.off('request',track);
+    }
     const projected=(await (await refreshed).json()).saveInfo[i];
     assert.equal(projected.previous,false);
     assert.equal(formatGameTime(projected),formatGameTime(before.now));
@@ -154,7 +178,8 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
     await visited.click();
     assert.equal((await captured.response).facts.reason,'why_save_old');
     await panel.locator('button.close').click();
-    await saveControl(page,'save',1);
+    await page.locator('[data-module="save"]').click();
+    await assertLocked();
   }finally{await captured.release();}
   await page.waitForFunction(()=>document.body.dataset.state==='');
   assert.equal(await prompt.count(),0);
@@ -209,20 +234,33 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
       const mode=statSync(dir(1)).mode&0o777;
       chmodSync(dir(1),0o555);
       try{
-        const failed=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().replaceDigest);
-        await prompt.getByRole('button',{name:'覆盖'}).click();
-        const denial=await (await failed).json();
-        assert.equal(denial.result,'rejected');
-        assert.equal(denial.facts.reason,'why_save_access');
-        await page.locator('.toast:visible [data-result="rejected"]').filter({hasText:/权限/}).waitFor();
-        assert.ok(await panel.isVisible());
+        const held=await deferMenu(body=>body.panel==='save');
+        try{
+          const failed=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().replaceDigest);
+          await prompt.getByRole('button',{name:'覆盖'}).click();
+          const denial=await (await failed).json();
+          assert.equal(denial.result,'rejected');
+          assert.equal(denial.facts.reason,'why_save_access');
+          await page.locator('.toast:visible [data-result="rejected"]').filter({hasText:/权限/}).waitFor();
+          assert.ok(await panel.isVisible());
+          await held.response;
+          await assertLocked();
+        }finally{await held.release();}
+        await page.waitForFunction(()=>document.body.dataset.state==='');
       }finally{chmodSync(dir(1),mode);}
       assert.deepEqual(files(),initial);
       const read=await saveControl(page,'load',1);
+      let reads=0;
+      const countRead=request=>{
+        if(request.url()===menu&&request.postDataJSON()?.save==='load')reads++;
+      };
+      page.on('request',countRead);
       const fallback=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().save==='load');
       await read.click();
       assert.equal((await (await fallback).json()).save.previous,true);
       await page.waitForFunction(()=>document.body.dataset.state==='');
+      page.off('request',countRead);
+      assert.equal(reads,1);
       assert.deepEqual(files(),initial);
     }
     await open('save',1);
@@ -256,14 +294,20 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
   try{
     await page.locator('[data-module="save"]').click();
     assert.equal((await summary.response).saveInfo[3].reason,'E-SAVE-EMPTY');
+    assert.ok(await panel.locator('[data-storage], [data-save-slot]').evaluateAll(nodes=>nodes.every(node=>node.matches(':disabled'))));
     await panel.locator('button.close').click();
     const empty=await saveControl(page,'save',3);
     assert.match(await slotRow(3).textContent(),/空/);
     const fresh=page.waitForResponse(r=>r.url().endsWith('/menu')&&r.request().postDataJSON().saveSlot===3);
-    await empty.click();
-    const saved=await (await fresh).json();
-    assert.equal(saved.result,'ok');
-    assert.equal(saved.save.slot,3);
+    const held=await deferMenu(body=>body.panel==='save');
+    try{
+      await empty.click();
+      const saved=await (await fresh).json();
+      assert.equal(saved.result,'ok');
+      assert.equal(saved.save.slot,3);
+      await held.response;
+      await assertLocked();
+    }finally{await held.release();}
     await assertProgress(3);
   }finally{await summary.release();}
   await assertProgress(3);
@@ -291,7 +335,13 @@ test('旧版、规则不同、空档和备份导入在真实面板及恢复卡�
 
   const exportButton=await saveControl(page,'export',3);
   const download=page.waitForEvent('download');
-  await exportButton.click();
+  const exportUrl=new URL('../save_export',ready).href;
+  const heldExport=await deferMenu(()=>true,exportUrl,response=>response.body());
+  try{
+    await exportButton.click();
+    await heldExport.response;
+    await assertLocked();
+  }finally{await heldExport.release();}
   assert.equal((await download).suggestedFilename(),'if-save-slot-4.ind');
   if(process.platform==='linux'){
     const pid=Number(readFileSync('/proc/'+host.pid+'/task/'+host.pid+'/children','utf8').trim());
