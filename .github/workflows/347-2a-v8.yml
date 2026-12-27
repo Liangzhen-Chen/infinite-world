@@ -1,0 +1,844 @@
+name: 347 v8 bilateral delivery and 140-day traces
+on:
+  push:
+    branches: ['ci-run/347-2a-v8']
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      BASE: 'd5747ace5b0465bb9da5932e71c1addc09553aff'
+      ALPHA: '326ee5086cebe81169392be6c2320d883d8ddbca'
+      COUNTY_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: diagnostic
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: A
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: B
+          ref: ${{ env.ALPHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify both checkouts and the isolated workflow parent
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          {
+            echo "diagnostic $(git -C diagnostic rev-parse HEAD)"
+            echo "parent     $(git -C diagnostic rev-parse HEAD^)"
+            echo "baseline   $(git -C A rev-parse HEAD)"
+            echo "candidate  $(git -C B rev-parse HEAD)"
+            rustc -Vv
+            cargo -V
+            node -v
+            python -V
+          } | tee evidence/identity.txt
+          test "$(git -C diagnostic rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C diagnostic rev-parse HEAD^)" = "$ALPHA"
+          test "$(git -C diagnostic diff --name-only HEAD^ HEAD)" = '.github/workflows/347-2a-v8.yml'
+          test "$(git -C A rev-parse HEAD)" = "$BASE"
+          test "$(git -C B rev-parse HEAD)" = "$ALPHA"
+          test -z "$(git -C A status --porcelain)"
+          test -z "$(git -C B status --porcelain)"
+      - name: Add a baseline-only historical witness using the same real setup and settlement assertions
+        shell: python
+        run: |
+          from pathlib import Path
+          wait=Path("A/engine-rs/src/trade/multi_piece/wait.rs")
+          path=wait.with_suffix("")/"historical_evidence.rs"
+          path.parent.mkdir(exist_ok=True)
+          helpers,tests=Path("B/engine-rs/src/trade/multi_piece/wait/negotiated.rs").read_text().split("#[test]",1)
+          assert not path.exists() and "fn deliver_piece" in helpers
+          path.write_text(helpers+r'''#[test]
+          fn historical_payment_and_reply_keys(){
+              let (c,base,p)=pair();
+              for index in 0..2{
+                  for depth in 0..=4{
+                      let mut g=copy_game(&c,&base);
+                      let root=issue(&c,&mut g,&p,index,c.parameters.expiry);
+                      let key=chain(&c,&mut g,&p,index,&root,depth);
+                      if depth>0{hear(&c,&mut g,&key);}
+                      let mut g=copy_game(&c,&g);
+                      // At equal quantities PaymentStock selects the lower key on the paying leg only.
+                      let actual=if depth%2==1{0}else{index};
+                      println!("BASELINE listed={index} depth={depth} root={root} key={key} wrong={}",actual!=index);
+                      deliver_piece(&c,&mut g,&p,&key,actual);
+                      let who=if depth%2==1{&p.seller}else{&p.buyer};
+                      no_write(&c,&mut g,who,&key,&p.keys[1-index],DENIED);
+                  }
+                  for depth in 1..=2{
+                      for cause in ["withdraw","expiry","ground","substitute"]{
+                          if cause=="substitute"&&depth==2{continue;}
+                          let mut g=copy_game(&c,&base);
+                          let life=if cause=="expiry"{depth as i64*c.parameters.turn}else{c.parameters.expiry};
+                          let root=issue(&c,&mut g,&p,index,life);
+                          let key=chain(&c,&mut g,&p,index,&root,depth);
+                          if cause=="ground"{put(&c,&mut g,&p,index);}
+                          hear(&c,&mut g,&key);
+                          if cause=="withdraw"{cancel(&c,&mut g,&p,&root);}
+                          if cause=="expiry"||cause=="withdraw"{assert!(!g.offers().contains_key(&root));}
+                          println!("BASELINE cause={cause} depth={depth} listed={index} root={root} key={key}");
+                          if cause=="ground"&&depth==2{
+                              refused(&c,&mut g,&p.buyer,&key,"why_maker_put_down");
+                              continue;
+                          }
+                          if cause=="substitute"{
+                              let next=say(&c,&mut g,&p.seller,&p.keys[1-index],&key,&root);
+                              hear(&c,&mut g,&next);
+                              deliver_piece(&c,&mut g,&p,&next,1-index);
+                              continue;
+                          }
+                          let actual=if cause=="ground"{1-index}else if depth==1{0}else{index};
+                          if cause!="ground"{
+                              let mut again=copy_game(&c,&g);
+                              let (id,lot)=if depth==1{(&p.seller,&p.keys[index])}else{(&p.buyer,&p.purse)};
+                              let next=say(&c,&mut again,id,lot,&key,&root);
+                              hear(&c,&mut again,&next);
+                              println!("BASELINE orphan re-quoted {}",next);
+                              deliver_piece(&c,&mut again,&p,&next,if depth==1{index}else{0});
+                          }
+                          deliver_piece(&c,&mut g,&p,&key,actual);
+                      }
+                  }
+              }
+              let mut g=copy_game(&c,&base);
+              bulk(&c,&mut g,&p);
+          }
+          ''')
+          with wait.open("a") as src:
+              src.write("\nmod historical_evidence;\n")
+      - name: Reproduce the exact baseline delivery first, then require alpha to honor the original listing
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs="$PWD/evidence"
+          check_cases() {
+            local side="$1" pattern="$2" number="$3" label="$4"
+            local log="$logs/$side-$label.log"
+            if ! cargo test --release --locked --lib "trade::multi_piece::wait::$pattern" -- --test-threads=1 --nocapture > "$log" 2>&1; then
+              tail -c 4200 "$log"
+              return 1
+            fi
+            grep -F "test result: ok. $number passed;" "$log"
+          }
+          for side in A B; do
+            (
+              cd "$side/engine-rs"
+              cargo build --release --locked
+              target/release/county --day0 ../world target/day0
+              cp target/day0/manifest.json "$logs/$side-manifest.json"
+              if [[ "$side" == A ]]; then
+                check_cases A historical_evidence:: 1 historical
+                grep 'wrong=true' "$logs/A-historical.log"
+                test "$(grep -c 'wrong=true' "$logs/A-historical.log")" -eq 2
+              else
+                check_cases B negotiated:: 6 negotiated
+                grep 'LISTED index=1 depth=[13]' "$logs/B-negotiated.log"
+                grep -m 1 'why_original_offer_gone' "$logs/B-negotiated.log"
+              fi
+              grep -m 1 'BULK ' "$logs/$side-"*.log
+              check_cases "$side" waiting_escrow_is_unavailable_for_sale_and_released_once_on_delivery 1 escrow
+              check_cases "$side" counter_acceptance_and_put_down_are_exclusive_in_either_order 1 existing
+            )
+          done
+      - name: Add the same passive observers to both throwaway release builds
+        shell: python
+        run: |
+          from pathlib import Path
+          import hashlib
+          probe=r'''//! Temporary evidence only. Never calls perception, settlement, RNG or lazy quote evaluation.
+          use crate::{data::County,game::Game};
+          use serde::Serialize;
+          use sha2::{Digest,Sha256};
+          use std::cell::RefCell;
+
+          pub(crate) fn emit<T:Serialize+?Sized>(kind:&str,data:&T){
+              eprintln!("E347\t{}\t{}",kind,serde_json::to_string(data).unwrap());
+          }
+
+          // Each controller starts a fresh process. The serial execution setting keeps the event stream ordered.
+          thread_local!{
+              static LAST:RefCell<Vec<Vec<u8>>> = RefCell::new(Vec::new());
+          }
+          pub(crate) fn barrier(g:&Game,c:&County){
+              let people=g.actors();
+              LAST.with(|saved|{
+                  let mut last=saved.borrow_mut();
+                  let mut buf=Vec::new();
+                  last.resize_with(people.len(),Vec::new);
+                  for i in people.ids(){
+                      let a=&people[i];
+                      buf.clear();
+                      serde_json::to_writer(&mut buf,&(people.name(i),a.site(),a.pos(),people.is_afloat(i),
+                          a.activity(),a.lost,a.alarm_time(),a.autonomous,a.settled)).unwrap();
+                      if buf!=last[i.0]{
+                          eprintln!("E347\tactor\t{}",std::str::from_utf8(&buf).unwrap());
+                          std::mem::swap(&mut last[i.0],&mut buf);
+                      }
+                  }
+              });
+              for id in &g.seats{
+                  let a=people.find(id);
+                  emit("seat",&(g.minute,id,a.map(|a|(a.site(),a.pos(),a.lost,a.visible_at(a.site()),
+                      a.autonomous,a.activity(),a.body_at(c,g.minute).fatal()))));
+              }
+              // Serialized from the fully merged ledger. Includes all owners/lots and field balances.
+              let ledger=serde_json::to_vec(g.ledger()).unwrap();
+              emit("balance",&(g.minute,people.len(),ledger.len(),format!("{:x}",Sha256::digest(&ledger))));
+          }
+          pub(crate) fn opening(g:&Game,c:&County){
+              emit("opening",&(g.minute,c.seed,c.at,c.day,&g.birth,&g.seats,g.actors().len()));
+              barrier(g,c);
+              census(g,c);
+          }
+          pub(crate) fn census(g:&Game,c:&County){
+              let mut alive=0usize;
+              let mut hungry=Vec::new();
+              let mut lost=Vec::new();
+              for id in c.residents.keys(){
+                  if let Some(a)=g.actors().find(id){
+                      if a.lost{lost.push(id);continue;}
+                      alive+=1;
+                      let body=a.body_at(c,g.minute);
+                      if let Some(n)=body.needs.iter().find(|n|n.id==c.usage.home.energy_need){
+                          if n.severity>0&&n.feel.is_some_and(|f|n.severity>=f){hungry.push(id);}
+                      }
+                  }
+              }
+              emit("census",&(g.minute,c.residents.len(),alive,hungry,lost));
+              emit("state",g);
+          }
+          '''
+          driver=r'''import assert from 'node:assert/strict';
+          import {mkdtempSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {join} from 'node:path';
+          import {connect} from '../bridge.mjs';
+          import {c,opening} from './browser.mjs';
+
+          // Same slots and the same daily step RPCs as offline/cloud.mjs --days 140, without save/load.
+          const rpc=connect(mkdtempSync(join(tmpdir(),'eq347-')));
+          const ok=r=>{assert.equal(r.result,'ok',JSON.stringify([r.code,r.facts]));return r;};
+          try{
+            await rpc.call('createSession',{});
+            const lodge=opening.slots.lodge.indexOf(c.homes[opening.slots.place[0]][0]);
+            const slots={place:0,lodge,species:0,origin:0};
+            assert.ok(lodge>=0);
+            console.log(JSON.stringify({at:c.at,day:c.day,slots,act:opening.act,days:140}));
+            ok(await rpc.call('act',{route:'menu',body:{payload:'act',act:opening.act,slots}}));
+            for(let i=1;i<=140;i++){
+              const r=ok(await rpc.call('step',{minutes:c.day}));
+              assert.equal(r.advancedMinutes,c.day);
+              console.log(JSON.stringify({i,minute:c.at+i*c.day}));
+            }
+            const v=ok(await rpc.call('snapshot',{route:'menu',body:{payload:'ui',command:'view'}}));
+            assert.equal(v.now.minute,c.at+140*c.day);
+            console.log(JSON.stringify({complete:true,minute:v.now.minute}));
+          }finally{rpc.close();}
+          '''
+          for side in ["A","B"]:
+              root=Path(side)/"engine-rs"
+              src=root/"src"
+              (src/"evidence347.rs").write_text(probe)
+              (root/"offline/equivalence347.mjs").write_text(driver)
+              lib=src/"lib.rs"
+              lib.write_text(lib.read_text()+"\nmod evidence347;\n")
+              def insert(path,needle,code,*,before=False,n=1):
+                  path=src/path
+                  s=path.read_text()
+                  if s.count(needle)!=n:
+                      raise ValueError((path,needle,n,s.count(needle)))
+                  path.write_text(s.replace(needle,code+needle if before else needle+code))
+              def tap(path,needle,kind,expr,**kw):
+                  insert(path,needle,'crate::evidence347::emit("'+kind+'",&('+expr+'));',**kw)
+              # Never consult the wall clock, RNG, quote caches or any mutation method.
+              g="game.rs"
+              insert(g,"*self=next;","crate::evidence347::opening(self,c);")
+              tap(g,"self.record(c,json!({\"step\":minutes}));","step","self.minute,minutes")
+              tap(g,"let result = self.advance(c,before+minutes,None);","stepEnd","self.minute,result.is_ok()")
+              insert(g,"let result = self.advance(c,before+minutes,None);","crate::evidence347::census(self,c);")
+              tap(g,"diary.step=step();","order","diary.cluster,format!(\"{:?}\",diary.step)")
+              tap(g,"self.actors[i].wake=Some(time);","wake","self.minute,i,time")
+              tap(g,"if let Some(at)=self.actors[i].wake.take(){","unwake","self.minute,i,at")
+              tap(g,"let x=self.actors[i].activity.take()?;","finish","self.minute,i,&x,x.precise")
+              tap(g,"fn track(&mut self,c:&County,i:Person){","track","self.minute,i,self.actors[i].activity(),self.actors[i].alarm_time()")
+              tap(g,"a.pos=landing;","land","i,a.site(),a.pos(),precise")
+              tap(g,"a.lost=true;","death","self.minute,id,a.site(),a.pos()")
+              tap(g,"a.lost=false;","revive","self.minute,id,a.site(),a.pos()")
+              tap("game/crossing.rs","for (key,msg) in self.outbox.take(){","send","key,&msg")
+              tap("game/crossing.rs","for msg in self.mail.take_due(self.minute){","receive","self.minute,&msg")
+              tap("game/obligation.rs","fn record(&mut self,row:Agreement,live:bool){","agreement","&row,live")
+              sc="scheduler.rs"
+              tap(sc,"self.minute=at;","minute","at")
+              tap(sc,"let out=guarded(||self.individual(c,i,watch,phase));","individual","now,phase,id",before=True)
+              insert(sc,"self.trace_minute(c);","crate::evidence347::barrier(self,c);")
+              l="ledger.rs"
+              tap(l,"fn replace(&mut self,owner:Owner,key:String,mut lot:Option<Lot>,at:&mut Vec<ShardId>){","row","self.owners.name(owner),&key,&lot")
+              tap(l,"self.owners.at_mut(owner).version+=1;","account","self.owners.name(owner),self.version(owner)")
+              tap(l,"lot.wear=Some((left,day));","wear","&*lot",n=2)
+              tap(l,"lot.holding=held;","holding","&*lot")
+              tap(l,"*have=balance;","regrowth","&unit,stock,balance,total")
+              insert(l,"self.settle(c,legs,partition,commit)",'let result347=',before=True)
+              insert(l,"let result347=self.settle(c,legs,partition,commit)",';if commit&&result347.is_ok(){crate::evidence347::emit("posted",legs);}result347')
+              t="trade.rs"
+              tap(t,"fn remove(&mut self,people:&Population,key:&str,pause:bool){","remove","key,pause")
+              tap(t,"fn extend(&mut self,key:&str,expiry:i64){","extend","key,expiry")
+              # Keep the previous event protocol. Observe selected identities at publication and at the ledger boundary.
+              publish="self.apply_listing(Change(Edit::Publish(offer)));"
+              tap(t,publish,"publish",
+                  "self.minute,&offer.id,&offer.maker,&offer.from,&offer.give,offer.qty,&offer.want,offer.want_qty,&offer.thread,&offer.party,offer.hear,offer.expires,self.ledger().lot(&offer.maker,&offer.from)",before=True)
+              given='self.ledger().lot(&offer.maker,&offer.from).and_then(|l|l.instance.as_deref())' if side=="A" else 'offer.instance.as_deref()'
+              tap(t,publish,"terms","&offer.id,offer.seq,&offer.place,&offer.words,offer.start,offer.replied,offer.previous,"+given,before=True)
+              if side=="B":
+                  tap(t,publish,"want_from","&offer.id,&offer.want_from",before=True)
+              head="fn submit_trade(&mut self,c:&County,id:impl Whom,op:&str,s:TradeInput<'_>)->Result<Value,Refusal>{"
+              insert(t,head,r'''
+                  use crate::evidence347::emit;
+                  let who=id.whom(self.actors());
+                  emit("request",&(self.minute,who.name(),op,s.offer,s.lot,s.qty,s.want_qty,s.want,s.minutes));
+                  let answer=matches!(op,"offer.accept"|"offer.counter");
+                  let parties=if answer{
+                      s.offer.and_then(|k|self.offers().get(k)).map(|o|{
+                          let mut goods=Vec::new();
+                          for (owner,item,n,take,qty,maker) in [
+                              (o.maker.as_str(),&o.give,o.qty,&o.want,o.want_qty,true),
+                              (who.name(),&o.want,o.want_qty,&o.give,o.qty,false)]{
+                              if let Some(a)=self.actors().nearby(self.actors().id(owner)){
+                                  for (k,l) in self.ledger().within(owner,a.site()).filter(|(_,l)|l.resource==o.give||l.resource==o.want){
+                                      if l.resource!=*item{goods.push((owner,k,l,None,None));continue;}
+                                      let check=if l.instance.is_some(){
+                                          self.side_lot(c,owner,k,l,n,take,qty,maker).err()
+                                      }else{None};
+                                      goods.push((owner,k,l,self.handover(c,owner,k,n).err(),check));
+                                  }
+                              }
+                          }
+                          emit("stock",&(&o.id,goods,c.items[&o.give].medium,c.items[&o.want].medium,
+                              s.lot.and_then(|(holder,k)|self.ledger().lot(holder,k)),o.expires,o.visible(who.name(),self.actors()[who].site(),self.minute)));
+                          (o.maker.clone(),o.give.clone(),o.want.clone())
+                      })
+                  }else{None};
+                  let out=self.submit_observed347(c,id,op,s);
+                  if let Some((maker,give,want))=parties{
+                      let mut held=Vec::new();
+                      for owner in [maker.as_str(),who.name()]{
+                          if self.actors().nearby(self.actors().id(owner)).is_some(){
+                              for (key,lot) in self.ledger().in_hand(owner).filter(|(_,l)|l.resource==give||l.resource==want){
+                                  held.push((owner,key,lot));
+                              }
+                          }
+                      }
+                      emit("received",&held);
+                  }
+                  emit("response",&(self.minute,who.name(),op,out.as_ref().err()));
+                  out
+              }
+
+              '''+head.replace("submit_trade","submit_observed347"))
+              tap(t,"self.hand_over(c,legs)?;","tender",
+                  "self.minute,&o.id,legs.iter().map(|l|match &l.from{Source::Lot(h,k)=>self.ledger().lot(h,k),_=>None}).collect::<Vec<_>>()",before=True)
+              tap(t,"self.hand_over(c,legs)?;","deal","self.minute,&o.id,id.name(),&o.thread,legs")
+              print(side,"read-only collector",hashlib.sha256(probe.encode()).hexdigest(),"driver",hashlib.sha256(driver.encode()).hexdigest())
+      - name: Rebuild only the two instrumented executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          for side in A B; do
+            (cd "$side/engine-rs" && cargo build --release --locked)
+            git -C "$side" diff -- src engine-rs/src > "evidence/$side-observers.diff"
+          done
+          cmp A/engine-rs/src/evidence347.rs B/engine-rs/src/evidence347.rs
+          cmp A/engine-rs/offline/equivalence347.mjs B/engine-rs/offline/equivalence347.mjs
+          cp A/engine-rs/src/evidence347.rs A/engine-rs/offline/equivalence347.mjs evidence/
+      - name: Preserve both 140-day traces and audit each reply before deciding the outcome
+        shell: python
+        run: |
+          import collections,contextlib,csv,gzip,hashlib,itertools,json,os,signal,subprocess,sys,traceback,time
+          from pathlib import Path
+          from collections import Counter,deque
+          out=Path("evidence")
+          def dump(v):
+              return json.dumps(v,ensure_ascii=False,separators=(",",":"))
+          def save(name,v):
+              (out/name).write_text(json.dumps(v,ensure_ascii=False,indent=2)+"\n")
+          def put(f,v):
+              print(dump(v),file=f)
+          def digest(b):
+              return hashlib.sha256(b).hexdigest()
+          def decode(b):
+              if b is None: return ["EOF",None]
+              _,tag,v=b.split(b"\t",2)
+              return [tag.decode(),json.loads(v)]
+          def small(b):
+              return decode(b) if b is None or len(b)<20000 else ["large",len(b),digest(b)]
+
+          failures=Counter()
+          def require(condition,kind,details=None):
+              if not condition:
+                  failures[kind]+=1
+                  if failures[kind]<=3:
+                      print("FAIL",kind,str(details)[:420],flush=True)
+
+          save("scope.json",dict(
+              base=os.environ["BASE"],alpha=os.environ["ALPHA"],diagnostic=os.environ["GITHUB_SHA"],
+              setup="COUNTY_THREADS=1. Independent sessions, seed 0, one opening act, 140 daily step RPCs and final snapshot. No input after creation.",
+              raw="A and B gzip TSVs retain every E347 record, including full Game state on creation and daily. First event mismatch is retained without skipping either stream. Day states compared separately, stripping only B offers[*].want_from. Any other state or event discrepancy fails.",
+              actor="Initial and subsequent changes in index order: name, site, position, afloat, activity, lost, alarm, autonomous, settled. Updates at every merged scheduler instant. Death and revival recorded separately.",
+              seat="At every barrier: minute, id, [site,pos,lost,visible_at_own_site,autonomous,activity,projected_fatal]. Presence and survival checked separately. No interpolation of unscheduled instants.",
+              census="Midnight resident hunger uses projected energy_need severity > 0 and >= feel with a defined feel. Death events including revivals and resident counts are distinct.",
+              ledger="Every posted leg, row, holding, wear, regrowth, account and agreement in execution order plus complete serialized ledger SHA256 at every merge.",
+              transaction="One row per accept/counter request including rejects. Depth of addressed offer (root=0), counterDepth is the resulting depth if published. First explicit promise per owner and resource follows the parent actually answered. Origin, previous and latest identities retained after removal.",
+              terms="At publication A reads the lot instance, B reads stored instance. B want_from audited independently against the preceding give. Daily raw storage comparisons keep instance even if missing on A.",
+              verdict="Shadow evaluation at the observed request, no intervention in decisions. Test both promised pieces against local ledger/handovers before transfer. Counter selection is not delivery. A wrong delivery requires posted legs and confirmed receiver instances. Earlier illegal counters flagged separately. Unknown evidence and unrelated divergence stay separate.",
+              pairing="Join by minute, actor, operation, target offer and occurrence. Compare full requests, quoted terms, named promises, selected and delivered lots, balances, responses and posts. Equality of a transaction is local and never erases an earlier event difference."
+          ))
+
+          class History:
+              def __init__(self,side):
+                  self.side=side
+                  self.book={}
+                  self.removed=set()
+                  self.rows={}
+                  self.pending=None
+                  self.serial=Counter()
+                  self.replies=Counter()
+                  self.blocked=set()
+              def event(self,tag,v,index):
+                  if tag=="request":
+                      require(self.pending is None,"nested request",v)
+                      self.pending=dict(request=v,index=index)
+                  elif tag=="remove":
+                      self.removed.add(v[0])
+                  elif tag=="extend":
+                      if v[0] in self.book:self.book[v[0]]["expires"]=v[1]
+                  elif tag=="response":
+                      p=self.pending
+                      self.pending=None
+                      r=p["request"]
+                      require(v[:3]==r[:3],"unmatched response",v)
+                      if r[2] in ("offer.accept","offer.counter"):
+                          self.replies[r[2]]+=1
+                          self.record(p,v[3])
+                  elif tag in ("publish","terms","want_from","stock","received","tender","deal"):
+                      p=self.pending
+                      if p is None:
+                          require(False,"event outside request",[tag,v])
+                          return
+                      p[tag]=v
+                      if tag==("terms" if self.side=="A" else "want_from"):self.publish(p)
+                  elif tag=="posted" and self.pending is not None:
+                      self.pending.setdefault("posted",[]).append(v)
+
+              def publish(self,p):
+                  at,key,who,batch,good,n,want,m,thread,party,hear,expires,lot=p["publish"]
+                  prior=p["request"][3] if thread else None
+                  parent=self.book.get(prior)
+                  iid=(lot or {}).get("instance")
+                  require(lot and lot["resource"]==good and lot["owner"]==who and p["terms"][-1]==iid,"publication identity",key)
+                  require(not thread or parent and parent["root"]==thread and parent["maker"]==party and
+                          parent["want"]==good and parent["give"]==want,"missing parent",key)
+                  expected=parent["listed"] if parent else None
+                  if self.side=="B":
+                      binding={"Piece":{"instance":expected}} if expected else "Any"
+                      require(p.get("want_from")==[key,binding],"binding",[key,binding,p.get("want_from")])
+                  promises=parent["promises"].copy() if parent else {}
+                  prior_piece=promises.get((who,good))
+                  changed=bool(prior_piece and prior_piece[0]!=iid)
+                  if iid:promises.setdefault((who,good),(iid,key))
+                  if self.side=="B":require(not changed,"B changed named item",key)
+                  chain=(parent["chain"] if parent else [])+[key]
+                  self.book[key]=dict(maker=who,give=good,want=want,qty=n,wantQty=m,listed=iid,
+                      promises=promises,root=thread or key,chain=chain,expires=expires,place=p["terms"][2],
+                      changed=(parent["changed"] if parent else [])+([key] if changed else []))
+                  self.removed.discard(key)
+
+              def record(self,p,reason):
+                  at,actor,op,key,selected,qty,ask,_,_=p["request"]
+                  counter=op=="offer.counter"
+                  k=(at,actor,op,key)
+                  self.serial[k]+=1
+                  identity=(*k,self.serial[k])
+                  row=dict(minute=at,day=1+(at-self.start)//self.day,minuteOfDay=(at-self.start)%self.day,
+                           actor=actor,op=op,offer=key,occurrence=self.serial[k],event=p["index"],
+                           request=p["request"],result=reason or "ok",actual=[],unknown=[],wrong=[],wouldReject=None,
+                           v8Reason=None,submitted=(p.get("publish") or [None,None])[1])
+                  self.rows[identity]=row
+                  order=self.book.get(key)
+                  stock=p.get("stock")
+                  if not order or not stock:
+                      row["unknown"].append("target unavailable at observation")
+                      return
+                  _,goods,moneyA,moneyB,selection,expiry,visible=stock
+                  maker=order["maker"]
+                  root=order["root"]
+                  quote=self.book.get(root)
+                  depth=len(order["chain"])-1
+                  give,want=order["give"],order["want"]
+                  promises=order["promises"]
+                  pair=[(maker,give,order["qty"],actor),(actor,want,order["wantQty"],maker)]
+                  bindings=[promises.get((who,item)) for who,item,_,_ in pair]
+                  price=[(item,n) for (_,item,n,_),money in zip(pair,[moneyA,moneyB]) if money]
+                  newPrice=[(item,n) for item,n,money in [(want,qty,moneyB),(give,ask,moneyA)] if money] if counter else None
+                  row.update(maker=maker,counterPrice=newPrice,place=order["place"],root=root,depth=depth,chain=order["chain"],
+                      counterDepth=depth+1 if counter and not reason else None,changedEarlier=order["changed"],
+                      blockedEarlier=[x for x in order["chain"] if x in self.blocked],
+                      rootRemoved=root in self.removed,rootExpired=quote["expires"]<=at if quote else None,
+                      rootTerms=[quote[x] for x in ("maker","give","qty","want","wantQty","listed")] if quote else None,
+                      legs=pair,price=price,listed=order["listed"],bindings=bindings,
+                      selected=(selection or {}).get("instance"),proposed=p.get("publish"),stock=stock,
+                      tender=p.get("tender"),receipt=p.get("received"),deal=p.get("deal"),posted=p.get("posted",[]))
+                  if not quote:row["unknown"].append("root not observed")
+                  checks=[]
+                  for i,((who,item,n,_),bound) in enumerate(zip(pair,bindings)):
+                      if not bound:continue
+                      hit=[(k,l,why,side) for h,k,l,why,side in goods if h==who and l["resource"]==item and l.get("instance")==bound[0]]
+                      why=None
+                      if len(hit)!=1:
+                          if hit:row["unknown"].append("duplicate instance")
+                          why="why_maker_not_enough" if i==0 else "why_not_enough"
+                      else:
+                          _,lot,why,side=hit[0]
+                          if i==0:
+                              why={"why_already_put_down":"why_maker_put_down","why_held_piece":"why_maker_held_piece",
+                                   "why_vessel_not_empty":"why_maker_vessel_not_empty","why_set_aside":"why_maker_not_enough"}.get(why,why)
+                          elif lot["place"] is not None or not lot["spendable"]:why="why_not_enough"
+                          if not counter and not why:why=side
+                      if n!=1:why="quantity conflicts with a single instance"
+                      if why:checks.append([who,why])
+                  if counter and bindings[1] and row["selected"]!=bindings[1][0]:
+                      checks.append([actor,"E-ACT-PRECONDITION: different counter instance"])
+                  if counter and bindings[0] and ask!=1:checks.append([actor,"E-ACT-PRECONDITION: wantQty must be one"])
+                  if not visible or actor==maker or expiry<=at:checks.insert(0,[actor,"E-ACT-PRECONDITION: unavailable offer"])
+                  row["checks"]=checks
+                  if checks:
+                      row.update(wouldReject=True,v8Reason=checks)
+                      if row["submitted"]:self.blocked.add(row["submitted"])
+                  elif reason and any(bindings) and not counter and reason in ("why_not_enough","why_maker_not_enough","why_held_piece","why_vessel_not_empty"):
+                      row["unknown"].append("prior refusal may change when selecting a different instance")
+                      row["v8Reason"]="undetermined: "+reason
+                  else:
+                      row.update(wouldReject=bool(reason),v8Reason=reason or "deliverable under observed terms")
+                  if reason:
+                      if p.get("deal") or p.get("publish"):row["unknown"].append("effects after refusal")
+                      return
+                  if counter:
+                      if "publish" not in p or "deal" in p:row["unknown"].append("counter effects")
+                      return
+                  if not all(t in p for t in ["deal","tender","received","posted"]):
+                      row["unknown"].append("missing transfer proof")
+                      return
+                  legs=p["deal"][4]
+                  sent=p["tender"][2]
+                  if legs not in p["posted"] or len(sent)!=len(legs) or p["deal"][:3]!=[at,key,actor]:
+                      row["unknown"].append("unmatched posting")
+                  before=Counter()
+                  after=Counter()
+                  for h,k,l,_,_ in goods:
+                      if l["place"] is None:before[h,l["resource"]]+=int(l["qty"])
+                  for h,k,l in p["received"]:after[h,l["resource"]]+=int(l["qty"])
+                  for i,((who,item,n,to),bound) in enumerate(zip(pair,bindings)):
+                      moved=[]
+                      for leg,src in zip(legs,sent):
+                          h,k=leg["from"]["Lot"]
+                          if h!=who or leg["resource"]!=item:continue
+                          if not src or src["owner"]!=who or src["resource"]!=item or leg["to"]!=[to,None]:
+                              row["unknown"].append("source or destination mismatch")
+                              continue
+                          actual=src.get("instance")
+                          if actual and not any(h2==to and l["resource"]==item and l["instance"]==actual and l["owner"]==to
+                                                for h2,_,l in p["received"]):
+                              row["unknown"].append("receiver missing instance")
+                          moved.append([k,leg["qty"],actual])
+                      if sum(int(x[1]) for x in moved)!=n:row["unknown"].append("quantity mismatch")
+                      if bound:
+                          if len(moved)!=1 or not moved[0][2]:row["unknown"].append("unproven instance")
+                          elif moved[0][2]!=bound[0]:row["wrong"].append([who,item,bound[0],moved[0][2]])
+                      row["actual"].append(dict(owner=who,to=to,good=item,qty=n,lots=moved,
+                          sourceBefore=before[who,item],sourceAfter=after[who,item],
+                          destBefore=before[to,item],destAfter=after[to,item]))
+                      if before[who,item]-after[who,item]!=n or after[to,item]-before[to,item]!=n:
+                          row["unknown"].append("balance mismatch")
+                  if row["unknown"]:row["wouldReject"]=None
+
+
+          import re
+          # The only newly permitted field is adjacent to give in the serialized Offer.
+          binding_field=re.compile(rb',"want_from":(?:"Any"|"Legacy"|\{"Piece":\{"instance":"(?:[^"\\]|\\.)*"\}\})(?=,"give":)')
+          class Stream:
+              def __init__(self,side,stack):
+                  self.side=side
+                  self.hist=History(side)
+                  self.count=Counter()
+                  self.sha=hashlib.sha256()
+                  self.days=[]
+                  self.states=[]
+                  self.seat=None
+                  self.balance=None
+                  self.opening=None
+                  self.clock=None
+                  self.presence=Counter()
+                  self.firstLoss=None
+                  self.context={}
+                  self.line=0
+                  self.census=None
+                  self.daily=stack.enter_context((out/(side+"-days.jsonl")).open("w"))
+                  self.raw=stack.enter_context(gzip.open(out/(side+"-events.tsv.gz"),"wb",compresslevel=1))
+                  self.err=stack.enter_context(gzip.open(out/(side+"-stderr.gz"),"wb",compresslevel=1))
+                  self.want=stack.enter_context((out/(side+"-want_from.jsonl")).open("w"))
+                  self.trade=stack.enter_context((out/(side+"-trade-events.jsonl")).open("w"))
+                  self.player=stack.enter_context(gzip.open(out/(side+"-seat.jsonl.gz"),"wt",compresslevel=1))
+                  self.tail=deque(maxlen=8)
+                  self.begun=time.monotonic()
+                  self.proc=subprocess.Popen(["node","offline/equivalence347.mjs"],cwd=side+"/engine-rs",
+                      stdout=stack.enter_context((out/(side+".driver")).open("wb")),stderr=subprocess.PIPE,
+                      bufsize=1048576,start_new_session=True,env={**os.environ,"COUNTY_METRICS":"1"})
+
+              def observe(self,tag,v):
+                  c=self.count
+                  if tag=="opening":
+                      self.opening=v
+                      self.clock=self.hist.start=v[0]
+                      self.hist.day=v[3]
+                      require(v[1]==0 and v[0]==v[2] and v[3]>0 and len(v[5])==1 and v[6]>1,"opening",v)
+                  elif tag=="step":
+                      require(v==[self.clock,self.hist.day] and c[tag]==len(self.days)+1,"step",v)
+                  elif tag=="minute":
+                      require(v>self.clock and self.balance and self.balance[0]==self.clock,"minute",v)
+                      self.clock=v
+                      self.context.clear()
+                  elif tag=="seat":
+                      self.seat=v
+                      put(self.player,v)
+                      at,who,a=v
+                      seated=at==self.clock and who==self.opening[5][0] and a is not None
+                      visible=seated and a[3]
+                      alive=seated and not a[2] and not a[6]
+                      self.presence.update(dict(samples=1,seated=int(seated),visible=int(visible),alive=int(alive)))
+                      if not (visible and alive) and self.firstLoss is None:self.firstLoss=v
+                      require(seated and visible and alive and a[4] is None,"seat "+self.side,v)
+                  elif tag=="balance":
+                      require(v[0]==self.clock and c[tag]==c["minute"]+1 and self.seat and self.seat[0]==self.clock,
+                              "ledger barrier",v)
+                      self.balance=v
+                  elif tag=="census":
+                      self.census=v
+                      require(v[0]==self.clock and v[1]==v[2]+len(v[4]),"resident census",v[:3])
+                  elif tag=="stepEnd":
+                      require(v==[self.clock,True] and self.clock==self.hist.start+c[tag]*self.hist.day and
+                          self.balance[0]==self.clock and self.states[-1]["minute"]==self.clock,"stepEnd",v)
+                      receipt=dict(day=c[tag],minute=self.clock,event=self.line,hash=self.sha.hexdigest(),balance=self.balance,
+                          counts=dict(c),seat=self.seat,seatTotals=dict(self.presence),census=self.census,
+                          hungry=len(self.census[3]),lost=len(self.census[4]),transactions=dict(self.hist.replies),
+                          state=self.states[-1],elapsedSeconds=round(time.monotonic()-self.begun,2))
+                      self.days.append(receipt)
+                      put(self.daily,receipt)
+                      self.daily.flush()
+                      if len(self.days)%10==0:print(self.side,"day",len(self.days),self.clock,c["deal"],flush=True)
+                  elif tag in ("request","response","publish","terms","want_from","stock","received","tender","deal","remove","extend","posted"):
+                      if tag!="posted" or self.hist.pending is not None:
+                          put(self.trade,[self.line,self.clock,tag,v])
+                      self.hist.event(tag,v,self.line)
+                      if tag=="want_from":put(self.want,v)
+                  if tag in ("order","individual","request","publish","deal","response","death","revive"):
+                      self.context[tag]=v
+                  if tag=="death" and v[1] in self.opening[5]:require(False,"player death "+self.side,v)
+
+              def records(self):
+                  seen={"opening","step","stepEnd","seat","census","minute","balance","order","individual",
+                        "request","response","publish","terms","want_from","stock","received","tender","deal",
+                        "remove","extend","posted","death","revive"}
+                  for b in self.proc.stderr:
+                      if not b.startswith(b"E347\t"):
+                          self.err.write(b)
+                          self.tail.append(b[:700].decode(errors="replace"))
+                          require(b"E347" not in b and b"panicked at" not in b,"bad stderr",b[:300])
+                          continue
+                      self.raw.write(b)
+                      self.line+=1
+                      tag=b.split(b"\t",2)[1].decode()
+                      self.count[tag]+=1
+                      require(b.endswith(b"\n") and b.count(b"\t")==2,"malformed trace",b[:300])
+                      if tag=="state":
+                          stripped,num=binding_field.subn(b"",b) if self.side=="B" else (b,0)
+                          self.states.append(dict(minute=self.clock,rawIndex=self.line,bytes=len(b),raw=digest(b),
+                                                  compared=digest(stripped),wantFields=num))
+                          del stripped
+                          continue
+                      if tag!="want_from":self.sha.update(b)
+                      if tag in seen and (tag!="posted" or self.hist.pending is not None):
+                          try:
+                              self.observe(tag,decode(b)[1])
+                          except Exception:
+                              require(False,"observer "+self.side+" "+tag,traceback.format_exc()[-400:])
+                      if tag!="want_from":yield b
+
+              def finish(self):
+                  c=self.count
+                  require(self.proc.wait()==0,"driver "+self.side,list(self.tail))
+                  driver=(out/(self.side+".driver")).read_text().splitlines()
+                  require(len(driver)==142 and json.loads(driver[-1])==dict(complete=True,minute=self.clock),"driver completion",driver[-2:])
+                  require(c["opening"]==1 and c["step"]==c["stepEnd"]==len(self.days)==140 and
+                          len(self.states)==c["census"]==141,"full days",c)
+                  require(c["seat"]==c["balance"]==c["minute"]+1 and c["actor"]>=self.opening[6],"full coverage",c)
+                  require(c["request"]==c["response"] and c["publish"]==c["terms"] and self.hist.pending is None,
+                          "request coverage",c)
+                  require(c["want_from"]==(c["terms"] if self.side=="B" else 0),"want coverage",c)
+                  require(self.hist.replies["offer.accept"]+self.hist.replies["offer.counter"]==len(self.hist.rows)
+                          and c["deal"]==sum(r["op"]=="offer.accept" and r["result"]=="ok" for r in self.hist.rows.values()),
+                          "transaction coverage",c)
+                  for tag in ("individual","order","land","track","request","publish","deal","row","posted"):
+                      require(c[tag]>0,"absent tag "+tag)
+                  return dict(opening=self.opening,minute=self.clock,days=len(self.days),eventSha=self.sha.hexdigest(),counts=c,
+                            seat=self.presence,firstLoss=self.firstLoss,census=self.census,requests=self.hist.replies,
+                            depths=Counter(str(r.get("depth")) for r in self.hist.rows.values()),
+                            firstDay=self.days[:1],lastDay=self.days[-1:],elapsedSeconds=round(time.monotonic()-self.begun,2))
+
+
+          def inventory(A,B):
+              all_classes=("baseline_wrong_instance","v8_reject_baseline_correct","agree","insufficient_evidence","other_divergence")
+              counts=Counter({k:0 for k in all_classes})
+              by_op={op:Counter() for op in ("offer.counter","offer.accept")}
+              def equal(a,b):
+                  return {k:v for k,v in a.items() if k!="event"}=={k:v for k,v in b.items() if k!="event"}
+              def classify(a,b):
+                  if a and not a["unknown"] and a["wrong"]:return all_classes[0]
+                  if a and not a["unknown"] and a["actual"] and a["wouldReject"] and any(a["bindings"]):return all_classes[1]
+                  if any(r and r["unknown"] for r in (a,b)):return all_classes[3]
+                  if not a or not b:return all_classes[4]
+                  if (a["wouldReject"] and a["result"]=="ok") or a["blockedEarlier"]:return all_classes[4]
+                  if equal(a,b):return all_classes[2]
+                  return all_classes[4]
+              fields=["minute","day","minuteOfDay","actor","maker","op","offer","root","depth","counterDepth","legs",
+                      "price","counterPrice","request","bindings","listed","selected","submitted","actual","result","wouldReject","v8Reason",
+                      "wrong","unknown","changedEarlier","blockedEarlier","rootRemoved","rootExpired","event"]
+              with (out/"transactions.jsonl").open("w") as detail,(out/"transactions.csv").open("w",newline="",encoding="utf-8-sig") as index:
+                  writer=csv.writer(index)
+                  writer.writerow(["category","sameRequest","sameOutcome"]+[side+"_"+k for side in "AB" for k in fields])
+                  for key in sorted(set(A)|set(B)):
+                      a,b=A.get(key),B.get(key)
+                      cls=classify(a,b)
+                      counts[cls]+=1
+                      by_op[key[2]][cls]+=1
+                      sameRequest=bool(a and b and a["request"]==b["request"])
+                      sameOutcome=bool(a and b and equal(a,b))
+                      if b and b["result"]=="ok":
+                          require(not b["wrong"] and not b["wouldReject"] and not b["unknown"],"B delivery or quote",key)
+                      put(detail,dict(category=cls,key=key,sameRequest=sameRequest,sameOutcome=sameOutcome,A=a,B=b))
+                      writer.writerow([cls,sameRequest,sameOutcome]+[dump((r or {}).get(k)) for r in (a,b) for k in fields])
+              require(counts["agree"]==sum(counts.values()),"transaction exceptions",counts)
+              return dict(categories=counts,byOperation=by_op,union=sum(counts.values()),baseline=len(A),alpha=len(B))
+
+          def states(a,b):
+              differences=[]
+              with (out/"state-comparison.jsonl").open("w") as f:
+                  for i,(x,y) in enumerate(itertools.zip_longest(a,b)):
+                      same=bool(x and y and x["minute"]==y["minute"] and x["compared"]==y["compared"])
+                      put(f,dict(day=i,A=x,B=y,equal=same))
+                      if not same:differences.append(i)
+              require(not differences,"daily serialized state",differences)
+              if differences:
+                  day=differences[0]
+                  print("First state difference",day,flush=True)
+                  def state(side):
+                      with gzip.open(out/(side+"-events.tsv.gz"),"rb") as raw:
+                          rows=(b for b in raw if b.startswith(b"E347\tstate\t"))
+                          b=next(itertools.islice(rows,day,day+1),None)
+                          if not b:return None
+                          return decode(binding_field.sub(b"",b) if side=="B" else b)[1]
+                  def difference(x,y,path):
+                      if type(x)==type(y) and isinstance(x,(dict,list)):
+                          if isinstance(x,list):
+                              keys=range(min(len(x),len(y)))
+                          else:
+                              keys=sorted(set(x)|set(y))
+                          for k in keys:
+                              if isinstance(x,dict) and (k not in x or k not in y):
+                                  return [path+[k],x.get(k),y.get(k)]
+                              if x[k]!=y[k]:return difference(x[k],y[k],path+[k])
+                          return [path,len(x),len(y)]
+                      return [path,str(x)[:500],str(y)[:500]]
+                  x,y=state("A"),state("B")
+                  save("first-state.json",dict(day=day,firstField=difference(x,y,[]),
+                       differingSections=[k for k in sorted(set(x or {})|set(y or {})) if (x or {}).get(k)!=(y or {}).get(k)]))
+              return differences
+
+          prefix=hashlib.sha256()
+          tags=Counter()
+          prior=deque(maxlen=12)
+          mismatch=None
+          differentRecords=0
+          streams={}
+          summary={}
+          with contextlib.ExitStack() as stack:
+              try:
+                  for side in "AB":streams[side]=Stream(side,stack)
+                  a,b=streams.values()
+                  with (out/"event-comparison.jsonl").open("w") as trace:
+                      for i,(x,y) in enumerate(itertools.zip_longest(a.records(),b.records()),1):
+                          if x!=y:
+                              differentRecords+=1
+                              if mismatch is None:
+                                  mismatch=dict(index=i,A=small(x),B=small(y),rawIndexes=[a.line,b.line],minute=[a.clock,b.clock],
+                                      lastBalance=[a.balance,b.balance],contextA=a.context.copy(),contextB=b.context.copy(),
+                                      before=[small(v) for v in prior],after=[],prefixSha=prefix.hexdigest(),tags=dict(tags))
+                                  save("first.json",mismatch)
+                                  print("FIRST EVENT DIFFERENCE",i,a.clock,b.clock,str(mismatch["A"])[:380],str(mismatch["B"])[:380],flush=True)
+                          if mismatch is None:
+                              prior.append(x)
+                              prefix.update(x)
+                              tags[x.split(b"\t",2)[1].decode()]+=1
+                          elif i>mismatch["index"] and len(mismatch["after"])<40:
+                              mismatch["after"].append([small(x),small(y)])
+                              if len(mismatch["after"])==40:save("first.json",mismatch)
+                          if i%100000==0:
+                              put(trace,[i,a.line,b.line,a.clock,b.clock,differentRecords])
+                      put(trace,[i,a.line,b.line,a.clock,b.clock,differentRecords])
+                  require(mismatch is None,"ordered event discrepancy",differentRecords)
+                  if mismatch:save("first.json",mismatch)
+                  for side,s in streams.items():summary[side]=s.finish()
+                  require((out/"A.driver").read_bytes()==(out/"B.driver").read_bytes(),"daily drivers")
+              finally:
+                  for s in streams.values():
+                      if s.proc.poll() is None:
+                          try:os.killpg(s.proc.pid,signal.SIGTERM)
+                          except ProcessLookupError:pass
+                  save("stderr-tail.json",{k:list(s.tail) for k,s in streams.items()})
+                  save("prefix.json",dict(sha256=prefix.hexdigest(),commonRecords=sum(tags.values()),tags=tags,
+                           differentRecords=differentRecords,firstIndex=mismatch and mismatch["index"]))
+          summary["transactions"]=inventory(a.hist.rows,b.hist.rows)
+          save("categories.json",summary["transactions"])
+          summary["differentDays"]=states(a.states,b.states)
+          summary["differentRecords"]=differentRecords
+          summary["failures"]=failures
+          save("summary.json",summary)
+          print(dump(summary["transactions"]),flush=True)
+          for side in "AB":
+              info=summary[side]
+              print(side,"days",info["days"],"deals",info["counts"]["deal"],"deaths",info["counts"]["death"],
+                  "seat",info["seat"],"day 140 hunger",len(info["census"][3]),"lost",len(info["census"][4]),flush=True)
+          print("final failures",dict(failures),flush=True)
+          sys.exit(int(bool(failures)))
+      - name: Keep complete audit, raw streams and focused results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v8-347-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1
