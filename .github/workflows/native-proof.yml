@@ -1,0 +1,36 @@
+name: Native 372 isolated failure
+on:
+  push:
+    branches: [ci-run/native-372-negative-1]
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: Prove the baseline application and actual shard runner are untouched
+        run: |
+          git diff --exit-code d5747ace5b0465bb9da5932e71c1addc09553aff HEAD -- . ':(exclude).github'
+          git diff --exit-code 46b43b209efc643ab70e818f4aedf63f70769624 HEAD -- .github/native .github/workflows/ci.yml .github/workflows/county-rust.yml
+
+  county:
+    uses: ./.github/workflows/native-proof-call.yml
+
+  full:
+    if: ${{ always() && github.event_name != 'pull_request' }}
+    needs: [checks, county]
+    runs-on: ubuntu-latest
+    steps:
+      - if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          NATIVE: ${{ needs.county.outputs.native-verified }}
+        run: |
+          jq -e 'length == 2 and all(.[]; .result == "success")' <<< "$NEEDS"
+          test "$NATIVE" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA"
+      - if: cancelled()
+        run: exit 1

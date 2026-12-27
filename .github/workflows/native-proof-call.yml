@@ -1,0 +1,221 @@
+name: Native receipt negative control
+on:
+  workflow_call:
+    outputs:
+      native-verified:
+        value: ${{ jobs.native.outputs.verified }}
+permissions:
+  contents: read
+
+jobs:
+  county:
+    if: github.event_name != 'workflow_dispatch' || !inputs.compare_release
+    runs-on: ubuntu-latest
+    outputs:
+      host: ${{ steps.inventory.outputs.host }}
+      bundle: ${{ steps.upload.outputs.artifact-id }}
+    defaults:
+      run:
+        working-directory: engine-rs
+        shell: bash
+    env:
+      RUST_BACKTRACE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建 Rust 宿主与校验真实创世
+        run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+          cat target/day0/manifest.json
+      - id: inventory
+        run: python3 ../.github/native/native.py host
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-host
+          path: |
+            engine-rs/target/release/county
+            engine-rs/target/day0/
+          if-no-files-found: error
+          retention-days: 2
+
+  native-build:
+    if: github.event_name != 'workflow_dispatch' || !inputs.compare_release
+    runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.build.outputs.plan }}
+      matrix: ${{ steps.build.outputs.matrix }}
+      bundle: ${{ steps.upload.outputs.artifact-id }}
+    defaults: &native-defaults
+      run:
+        working-directory: engine-rs
+        shell: bash
+    env: &native-env
+      RUST_BACKTRACE: '1'
+      COUNTY_AUDIT_STATE: ${{ github.workspace }}/engine-rs/target/minute-state.json
+      COUNTY_PROTOCOL_TEMP: ${{ github.workspace }}/engine-rs/target/protocol
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --prefix ..
+      - run: python3 ../.github/native/test_native.py
+      - id: build
+        name: Compile once, enumerate every harness and run doc-tests
+        run: |
+          lscpu
+          test ! -e target
+          python3 ../.github/native/native.py build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native/build/plan.json
+          if-no-files-found: error
+          retention-days: 7
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native/build/
+          if-no-files-found: error
+          retention-days: 1
+
+  native-shard:
+    needs: [county, native-build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        shard: [batch-0, batch-1]
+    defaults: *native-defaults
+    env: *native-env
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --prefix ..
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.county.outputs.bundle || 'missing' }}
+          merge-multiple: true
+          path: engine-rs/target
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.native-build.outputs.bundle || 'missing' }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/native/build
+      - name: Damage only this runner's downloaded binaries
+        if: matrix.shard == 'batch-1'
+        run: |
+          for file in "$RUNNER_TEMP"/native/build/test-*; do
+            test -f "$file"
+            printf 'bad digest' >> "$file"
+          done
+      - id: run
+        env:
+          SHARD: ${{ matrix.shard }}
+          PLAN_SHA: ${{ needs.native-build.outputs.plan }}
+          HOST_SHA: ${{ needs.county.outputs.host }}
+        run: |
+          lscpu
+          python3 ../.github/native/native.py shard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: receipt-${{ github.run_attempt }}-${{ matrix.shard }}-${{ steps.run.outputs.digest }}
+          path: ${{ runner.temp }}/native/receipt/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  native:
+    if: ${{ always() && (github.event_name != 'workflow_dispatch' || !inputs.compare_release) }}
+    needs: [county, native-build, native-shard]
+    runs-on: ubuntu-latest
+    defaults: *native-defaults
+    env: *native-env
+    outputs:
+      verified: ${{ steps.verified.outputs.run }}
+    steps:
+      - name: Require all upstream jobs, including on cancellation
+        if: always()
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -e 'length == 3 and all(.[]; .result == "success")' <<< "$NEEDS"
+        working-directory: .
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --prefix ..
+        if: ${{ !cancelled() }}
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() && needs.county.result == 'success' }}
+        with:
+          artifact-ids: ${{ needs.county.outputs.bundle || 'missing' }}
+          merge-multiple: true
+          path: engine-rs/target
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() && needs.native-build.result == 'success' }}
+        with:
+          name: native-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native/build
+      - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          pattern: receipt-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/native/receipts
+      - name: Match actual results to every compiled test and restore test outputs
+        if: ${{ !cancelled() }}
+        env:
+          PLAN_SHA: ${{ needs.native-build.outputs.plan }}
+          HOST_SHA: ${{ needs.county.outputs.host }}
+        run: python3 ../.github/native/native.py aggregate
+      - name: 手动复核失能拦截的反证
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -eu
+          trap 'git restore src/mind.rs' EXIT
+          sha256sum target/release/county > target/negative-host.sha256
+          cargo test --lib --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan
+          sed -i '/if !game\.actors()\[id\]\.able(c){/,/^        }/d' src/mind.rs
+          if git diff --quiet -- src/mind.rs; then
+            echo "ERROR: sed failed to remove able(c) guard in src/mind.rs" >&2
+            exit 1
+          fi
+          if cargo test --lib --release --locked suppressed_need_blocks_even_a_resident_with_a_valid_plan > target/negative.log 2>&1; then
+            cat target/negative.log
+            exit 1
+          fi
+          grep 'suppressed_need_blocks_even_a_resident_with_a_valid_plan .* FAILED' target/negative.log
+          sha256sum --check target/negative-host.sha256
+      - name: 逐分钟与整日推进、存读一致性
+        if: ${{ !cancelled() }}
+        run: |
+          sha256sum "$COUNTY_AUDIT_STATE" > "$COUNTY_AUDIT_STATE.sha256"
+          mkdir "$COUNTY_PROTOCOL_TEMP"
+          TMPDIR="$COUNTY_PROTOCOL_TEMP" node --test tests/protocol.mjs
+          node offline/check-day.mjs
+      - if: ${{ !cancelled() }}
+        run: node offline/recovery.mjs
+      - if: ${{ !cancelled() }}
+        run: node offline/share-web.mjs
+      - if: ${{ !cancelled() }}
+        run: node offline/culture-web.mjs
+      - if: ${{ !cancelled() }}
+        run: node offline/craft-web.mjs
+      - if: cancelled()
+        run: exit 1
+        working-directory: .
+      - id: verified
+        if: success() && !cancelled()
+        run: echo "run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+        working-directory: .
