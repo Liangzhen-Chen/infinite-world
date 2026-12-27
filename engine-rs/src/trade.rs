@@ -149,13 +149,10 @@ pub(crate) struct Change<'a>(Edit<'a>);
 enum Edit<'a>{
     Publish(Offer),
     Remove{key:&'a str,pause:bool},
-    Rebind{key:&'a str,from:&'a str},
     Extend{key:&'a str,expires:i64},
 }
 impl<'a> Change<'a>{
-    pub(crate) fn invalidated(&self)->Option<&'a str>{match self.0{
-        Edit::Remove{key,..}|Edit::Rebind{key,..}=>Some(key),_=>None
-    }}
+    pub(crate) fn removed(&self)->Option<&'a str>{if let Edit::Remove{key,..}=self.0{Some(key)}else{None}}
     pub(crate) fn apply(self,orders:&mut Offers,people:&Population,ids:&mut IdAuthority){
         match self.0{
             Edit::Publish(o)=>{
@@ -164,7 +161,6 @@ impl<'a> Change<'a>{
                 orders.publish(people,o);
             }
             Edit::Remove{key,pause}=>orders.remove(people,key,pause),
-            Edit::Rebind{key,from}=>orders.get_mut(key).expect("listed offer").from=from.into(),
             Edit::Extend{key,expires}=>orders.extend(key,expires),
         }
     }
@@ -599,6 +595,9 @@ pub struct Offer{
     pub place:String,
     pub maker:String,
     pub from:String,
+    // 成件的原始身份随条款存档。仅凭现有账本无法区分已交出的成件和合过批的散货。
+    #[serde(skip_serializing_if="Option::is_none")]
+    instance:Option<String>,
     pub give:String,
     pub qty:i64,
     pub want:String,
@@ -685,8 +684,8 @@ impl<'a> QuotePayment<'a>{
             .chain(self.lots.iter().copied().filter(|_|!self.from_ledger))
     }
     fn evaluate(&self,o:&Quote<'_>)->Result<(),Refusal>{
-        if let Some(pay)=self.game.bound_payment(self.c,self.id,o.thread,o.want,o.want_qty){
-            return self.game.side_payment(self.c,self.id,pay?.pieces(),o.give,o.qty,false);
+        if let Some(pay)=self.game.bound_payment(self.c,self.id,o.thread,o.want_qty)?{
+            return self.game.side_payment(self.c,self.id,pay.pieces(),o.give,o.qty,false);
         }
         let payment=self.stock.get_or_init(||{
             let mut payment=BTreeMap::<Good,PaymentStock<'_>>::new();
@@ -714,7 +713,7 @@ impl Offer{
             self.id==numbered("offer",site,self.seq)&&(1..=ids.site_offer_seq(site)).contains(&self.seq))
     }
     fn valid_numbers(&self)->bool{
-        self.expires<=MAX_SAFE && std::iter::once((self.qty,self.want_qty)).chain(self.replied)
+        self.instance.as_ref().is_none_or(|key|!key.is_empty()&&self.qty==1)&&self.expires<=MAX_SAFE && std::iter::once((self.qty,self.want_qty)).chain(self.replied)
             .chain(self.previous).chain(self.words.iter().map(|w|(w.qty,w.want)))
             .all(|(q,w)|quantity(q.into()).is_some()&&quantity(w.into()).is_some())
     }
@@ -876,12 +875,14 @@ impl Game {
                     Ok(())
                 })()
             };
-            let answerable=!waiting&&!busy&&face.is_ok()&&(quiet||
+            let reply_error=terms.and_then(|(c,_,_)|self.check_reply(c,&id,o).err());
+            let answerable=reply_error.is_none()&&!waiting&&!busy&&face.is_ok()&&(quiet||
                 !self.other_talk(incoming.iter().copied(),&id,&o.maker)&&!self.other_talk(self.talking(maker),&o.maker,&id));
-            let mut reason=absent.or(busy.then_some("why_maker_busy"));
-            let mut cannot=OnceCell::from(None);
+            let own_error=reply_error.filter(|_|self.own_original(&id,o.thread.as_deref()).is_some());
+            let mut reason=reply_error.filter(|_|own_error.is_none()).or(absent).or(busy.then_some("why_maker_busy"));
+            let mut cannot=OnceCell::from(own_error);
             let mut payer=None;
-            if let Some((c,_lots,from_ledger))=terms.filter(|_|!busy&&absent.is_none()){
+            if let Some((c,_lots,from_ledger))=terms.filter(|_|reason.is_none()&&own_error.is_none()){
                 reason=self.maker_side_cached(c,o,&mut checked).err();
                 if maker!=me&&reason.is_none(){
                     if let Err(reason)=face{cannot=OnceCell::from(Some(reason));}
@@ -893,6 +894,7 @@ impl Game {
                     }
                 }
             }
+            let answerable=answerable&&(reason.is_none()||terms.is_none_or(|(c,_,_)|self.counter_piece(c,o).is_ok()));
             let word=o.words.iter().find(|w|w.speaker==me);
             rows.push(Quote{goods:o.goods(),reason,cannot,payment:payer,
                 #[cfg(test)] evaluations:std::cell::Cell::new(0),
@@ -924,17 +926,19 @@ impl Game {
     fn side_lot(&self,c:&County,who:&str,key:&str,lot:&crate::ledger::Lot,qty:i64,take:&str,n:i64,maker:bool)->Result<(),Refusal>{
         self.side_payment(c,who,&[PaymentPiece{key,lot,qty}],take,n,maker)
     }
-    fn side_payment(&self,c:&County,who:&str,pieces:&[PaymentPiece<'_>],take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+    fn check_piece(&self,c:&County,who:&str,p:&PaymentPiece<'_>,maker:bool)->Result<(),Refusal>{
         let missing=if maker{"why_maker_not_enough"}else{"why_not_enough"};
-        for p in pieces{
-            if p.lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
-            if p.lot.qty<p.qty.into()||maker&&!p.lot.spendable{return Err(missing);}
-            self.give_lot(c,who,p.key,p.lot,p.qty).map_err(|why|match (maker,why){
-                (true,"why_held_piece")=>"why_maker_held_piece",
-                (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
-                _=>why,
-            })?;
-        }
+        if p.lot.place.is_some(){return Err(if maker{"why_maker_put_down"}else{"why_already_put_down"});}
+        if p.lot.qty<p.qty.into(){return Err(missing);}
+        self.give_lot(c,who,p.key,p.lot,p.qty).map_err(|why|match (maker,why){
+            (true,"why_held_piece")=>"why_maker_held_piece",
+            (true,"why_vessel_not_empty")=>"why_maker_vessel_not_empty",
+            _=>why,
+        })?;
+        Ok(())
+    }
+    fn side_payment(&self,c:&County,who:&str,pieces:&[PaymentPiece<'_>],take:&str,n:i64,maker:bool)->Result<(),Refusal>{
+        for p in pieces{self.check_piece(c,who,p,maker)?;}
         if c.products.needs_vessel(take){
             let need=if maker{"why_maker_no_container"}else{"why_no_container"};
             let capacity=self.ledger().room(c,who,take,None).map_err(|_|need)?;
@@ -1226,6 +1230,12 @@ impl Game {
     fn submit_trade(&mut self,c:&County,id:impl Whom,op:&str,s:TradeInput<'_>)->Result<Value,Refusal>{
         let id=id.whom(self.actors());
         if !self.actors()[id].able(c){return Err("E-ACT-CAPACITY");}
+        // 拒绝旧号时不借机清理到期单。先按当前时刻核验可见性和原约。
+        if matches!(op,"offer.counter"|"offer.accept"){
+            let o=s.offer.and_then(|k|self.offers().get(k))
+                .filter(|o|o.visible(&id,self.actors()[id].site(),self.minute)&&o.maker!=id.name()).ok_or(DENIED)?;
+            self.check_reply(c,&id,o)?;
+        }
         self.expire();
         let now=self.minute;
         let actor=&self.actors()[id];
@@ -1242,12 +1252,13 @@ impl Game {
         let (want,expires)=match op {
             "offer.post"=>(s.want.ok_or(INVALID)?.to_owned(),add(s.minutes.ok_or(INVALID)?)?),
             "offer.accept"|"offer.counter"=>{
-                let o=old.as_ref().filter(|o|o.visible(&id,&site,now) && o.maker!=id.name()).ok_or(DENIED)?;
+                let o=old.as_ref().ok_or(DENIED)?;
                 self.face(c,id,&o.maker)?;
                 let root=o.thread.clone().unwrap_or_else(||o.id.clone());
                 if op=="offer.accept"{
-                    let pay=self.bound_payment(c,&id,o.thread.as_deref(),&o.want,o.want_qty)
-                        .unwrap_or_else(||self.payment_group(c,&id,&o.want,o.want_qty))?;
+                    let pay=match self.bound_payment(c,&id,o.thread.as_deref(),o.want_qty)?{
+                        Some(pay)=>pay,None=>self.payment_group(c,&id,&o.want,o.want_qty)?,
+                    };
                     self.side_payment(c,&id,pay.pieces(),&o.give,o.qty,false)?;
                     self.side(c,&o.maker,&o.from,o.qty,&o.want,o.want_qty,true)?;
                     self.mobile_goods(c,&id,&o.want,o.want_qty,&o.give,o.qty,false)?;
@@ -1263,7 +1274,7 @@ impl Game {
                     };
                     #[cfg(test)]
                     self.observe_vessel_sale(c,legs,true);
-                    self.deliver(c,legs,None,Some(&o.id))?;
+                    self.hand_over(c,legs)?;
                     #[cfg(test)]
                     if self.fail_exchange {panic!("injected after payment before removing offer");}
                     self.apply_listing(Change(Edit::Remove{key:&o.id,pause:false}));
@@ -1311,6 +1322,7 @@ impl Game {
                     }
                     return Ok(json!({"qty":o.qty,"wantQty":o.want_qty}));
                 }
+                self.counter_piece(c,o)?;
                 if !self.can_answer(id,&o.maker){return Err(DENIED);}
                 start=if o.party.is_none(){o.words.iter().find(|w|w.speaker==id.i()).map_or(now,|w|w.began)}else{o.start};
                 replied=Some((o.qty,o.want_qty));
@@ -1335,13 +1347,14 @@ impl Game {
         if lot.resource==want || !c.items.get(&want).is_some_and(|i|i.trade){return Err(DENIED);}
         if old.as_ref().is_some_and(|o|o.want!=lot.resource){return Err(DENIED);}
         if !self.counter_lot(&id,thread.as_deref(),key){return Err(DENIED);}
+        let instance=if lot.loose{None}else{Some(lot.instance.clone().ok_or(DENIED)?)};
         let give=lot.resource.clone();
         if let Some(o)=old.as_ref().filter(|o|o.party.as_deref()==Some(&id)){self.apply_listing(Change(Edit::Remove{key:&o.id,pause:true}));}
         let here=c.geo.by_name[&site];
         let seq=self.ledger().ids().peek_offer(here).ok_or(INVALID)?;
         let tag=numbered("offer",here,seq);
         let offer=Offer{slot:0,uid:0,is_visitor:c.visitors.contains_key(id.name()),pair:Some(GoodsPair::new(c,&give,&want)),publisher:Some(id.i()),
-            words:Vec::new(),seq,id:tag,place:site.clone(),maker:id.name().into(),from:key.to_owned(),give,qty,
+            words:Vec::new(),seq,id:tag,place:site.clone(),maker:id.name().into(),from:key.to_owned(),instance,give,qty,
             want,want_qty,party:party.clone(),thread,hear,start,replied,previous:old.as_ref().and_then(|o|o.replied),expires};
         if let Some(previous)=&old{
             if previous.party.is_none(){

@@ -58,9 +58,6 @@ pub(crate) struct Wear{
 }
 
 impl Wear{
-    pub(crate) fn destinations(&self)->impl Iterator<Item=(&str,&str)>{
-        self.split.iter().map(|(from,to,_)|(from.as_str(),to.as_str()))
-    }
     pub(crate) fn parts(self)->(u64,Vec<(String,i64)>,Vec<(String,String,crate::ledger::Lot)>){
         (self.issued,self.updates,self.split)
     }

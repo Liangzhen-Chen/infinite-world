@@ -77,10 +77,9 @@ pub(crate) enum Event {
         #[serde(default,skip_serializing_if="Option::is_none")] refund:Option<(String,i64)> },
 }
 
-#[derive(Clone,Copy,Serialize,Deserialize)]
+#[derive(Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
-pub(crate) enum Use { Gather, Ground, Spill, Ingest, Pick, Put, WearClothes, Doff, Takeout, Craft, CancelOffer, RenewOffer,
-    SoldOut, UsedUp, HandedOver, TakenAway, ReplyUnavailable }
+pub(crate) enum Use { Gather, Ground, Spill, Ingest, Pick, Put, WearClothes, Doff, Takeout, Craft, CancelOffer, RenewOffer }
 #[derive(Clone,Copy,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub(crate) enum Change { PostAgreement, AcceptAgreement, FulfillAgreement, CancelAgreement, BreachAgreement, ExpireAgreement }
@@ -168,14 +167,9 @@ impl Game {
     }
 
     pub(crate) fn remember(&mut self,c:&County,id:&str,event:Event){
-        self.remember_for(c,id,event,None);
-    }
-
-    pub(crate) fn remember_for(&mut self,c:&County,id:&str,event:Event,reference:Option<&str>){
         if !self.seats.contains(id){return;}
         let at=self.actors.get_mut(id).unwrap().recall.serial.stamp(self.minute);
-        self.post_fact(c,id,Some(self.actors[id].site().clone()),event,BTreeMap::from([(id.to_owned(),at.sequence)]),
-            reference.map(|key|json!({"reference":key})));
+        self.post_fact(c,id,Some(self.actors[id].site().clone()),event,BTreeMap::from([(id.to_owned(),at.sequence)]),None);
     }
 
     fn post_fact(&mut self,c:&County,actor:&str,place:Option<String>,fact:Event,audience:BTreeMap<String,u64>,terms:Option<Value>){
@@ -324,7 +318,7 @@ impl Game {
                             t.len()==4&&positive(&terms["priorGive"])&&positive(&terms["priorWant"])),
                     Some(Event::Agreement{action:Change::AcceptAgreement|Change::FulfillAgreement,..})=>
                         terms.as_object().is_some_and(|t|t.len()==2)&&terms["transfer"].as_i64().is_some_and(|n|n>0),
-                    Some(Event::Agreement{..}|Event::Goods(Use::SoldOut|Use::UsedUp|Use::HandedOver|Use::TakenAway|Use::ReplyUnavailable,..))=>
+                    Some(Event::Agreement{..})=>
                         terms.as_object().is_some_and(|t|t.len()==1),
                     _=>false,
                 };

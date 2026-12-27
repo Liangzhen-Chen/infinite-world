@@ -92,10 +92,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub(crate) fn changes_site(origin:&str,place:&str)->bool{origin!=place}
-    fn leaves(&self,site:&str)->bool{
-        matches!(self,Self::Sleep)||matches!(self,Self::Walk{place,..} if Self::changes_site(site,place))
-    }
+    pub(crate) fn closes_stall(&self)->bool{matches!(self,Self::Sleep|Self::Walk{..})}
 
     pub(crate) fn activity(&self)->&'static str{
         match self{
@@ -601,7 +598,7 @@ impl Game {
     pub fn offers(&self)->&Offers{&self.offers}
     pub fn book(&self)->&crate::trade::OfferIndex{self.offers.book()}
     pub(crate) fn apply_listing(&mut self,change:crate::trade::Change<'_>){
-        if let Some(uid)=change.invalidated().and_then(|key|self.offers.get(key)).map(|o|o.uid){self.scratch.forget(&uid);}
+        if let Some(uid)=change.removed().and_then(|key|self.offers.get(key)).map(|o|o.uid){self.scratch.forget(&uid);}
         change.apply(&mut self.offers,&self.actors,self.ledger.ids_mut());
     }
 
@@ -781,7 +778,7 @@ impl Game {
             actor.sweep(&c.parameters,self.minute);
             actor.project_body(c,self.minute,false,true);
         }
-        let leaving=action.leaves(actor.site());
+        let leaving=action.closes_stall();
         match &action {
             Action::Work{point,stock,..}=>{
                 self.metrics.work+=1;
@@ -886,11 +883,10 @@ impl Game {
     }
 
     // 随身件的持有人只记在账本批次上，过账即移交。
-    #[cfg(test)]
     pub(crate) fn hand_over(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
-        self.deliver(c,legs,None,None)
+        self.deliver(c,legs,None)
     }
-    pub(crate) fn deliver(&mut self,c:&County,legs:&[Leg],partition:Option<Partition>,sale:Option<&str>)->Result<(),Refusal>{
+    fn deliver(&mut self,c:&County,legs:&[Leg],partition:Option<Partition>)->Result<(),Refusal>{
         for leg in legs {
             let (crate::ledger::Source::Lot(from,key),Some((to,None)))=(&leg.from,&leg.to) else{return Err(DENIED)};
             if self.actors.find(to).is_none()||from==to{return Err(DENIED);}
@@ -906,8 +902,7 @@ impl Game {
             Some((from,to,self.ledger.lot(from,key).unwrap().instance.clone()?))
         }).collect()}else{vec![]};
         if let Some(change)=partition {self.ledger.post_partition(c,legs,Some(change))?;}
-        else{self.post_ledger(c,legs)?;}
-        self.settle_listings(c,legs,sale,Use::HandedOver);
+        else{self.post(c,legs)?;}
         for (from,to,instance) in pieces{
             let lot=self.ledger.carried(to).find(|l|l.instance.as_ref()==Some(&instance)).expect("delivered instance");
             eprintln!("PIECE {}",json!([self.minute,from,to,instance,lot.resource,lot.wear]));
@@ -916,16 +911,6 @@ impl Game {
     }
 
     pub(crate) fn post(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
-        self.post_moving(c,legs,Use::HandedOver)
-    }
-    pub(crate) fn post_moving(&mut self,c:&County,legs:&[Leg],transfer:Use)->Result<(),Refusal>{
-        let moves=self.listed_moves(legs);
-        self.post_ledger(c,legs)?;
-        self.rebind_moves(moves);
-        self.settle_listings(c,legs,None,transfer);
-        Ok(())
-    }
-    fn post_ledger(&mut self,c:&County,legs:&[Leg])->Result<(),Refusal>{
         self.ledger.post(c,legs)?;
         if self.metrics.flow{
             for l in legs{
@@ -943,10 +928,7 @@ impl Game {
         let a=&self.actors[id];
         let home=a.home.as_deref().filter(|&p|p==a.site()&&a.on_road().is_none())
             .map(|p|(a.body.household.first().map_or(id.name(),String::as_str),p));
-        let changes=self.listed_debits(&legs);
         let losses=self.ledger.post_use(c,legs,self.minute/c.day,used,home)?;
-        self.settle_listings(c,&changes,None,Use::HandedOver);
-        for (owner,key,_) in used{self.close_missing(c,owner,key,Use::UsedUp,None);}
         self.metrics.worn+=used.len() as u64;
         self.metrics.broken+=losses.len() as u64;
         for (owner,instance,name) in losses{
@@ -963,7 +945,6 @@ impl Game {
 
     pub(crate) fn mend(&mut self,c:&County,id:&str,legs:&[Leg],piece:&(String,String,i64),restore:i64)->Result<(),Refusal>{
         let name=self.ledger.mend(c,legs,piece,restore)?;
-        self.settle_listings(c,legs,None,Use::HandedOver);
         self.notice(c,id,"notice_mended",&name,1);
         self.metrics.repairs+=1;
         Ok(())
@@ -972,10 +953,7 @@ impl Game {
     pub(crate) fn post_take(&mut self,c:&County,id:impl Whom,legs:&[Leg],wear:crate::wear::Wear,
         lost:impl Iterator<Item=String>)->Result<(),Refusal>{
         let id=id.whom(&self.actors);
-        let split=wear.destinations().map(|(from,to)|(from.to_owned(),to.to_owned())).collect::<Vec<_>>();
         self.ledger.post_take(c,&id,legs,self.minute/c.day,wear)?;
-        for (key,to) in split{self.rebind_listing(&id,&key,&to);}
-        self.settle_listings(c,legs,None,Use::HandedOver);
         let body=&mut self.actors[id].body;
         for instance in lost{body.detach(&instance);}
         Ok(())

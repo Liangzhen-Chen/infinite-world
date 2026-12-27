@@ -62,7 +62,7 @@ fn answer_at_hearing_only_once_and_only_to_the_speaker(){
     let mut agreed=restore(&c,&g);
     settle(&c,&mut agreed,&seller,&reply);
     refused(&c,&mut agreed,&seller,&reply,DENIED);
-    refused(&c,&mut agreed,&buyer,&key,DENIED);
+    refused(&c,&mut agreed,&buyer,&key,"why_maker_not_enough");
     let deal=events(&c,&agreed,&seller,"trade").pop().unwrap();
     assert_eq!(deal["event"]["counterparty"],buyer);
     assert_eq!(deal["event"]["item"],good);
@@ -87,64 +87,6 @@ fn answer_at_hearing_only_once_and_only_to_the_speaker(){
     let after=serde_json::to_vec(&g).unwrap();
     assert_eq!(g.act_as(&c,&[],&body,Some(&seller))["code"],"E-ACT-STALE");
     assert_eq!(serde_json::to_vec(&g).unwrap(),after);
-}
-
-#[test]
-fn pickup_restores_the_exact_piece_and_a_sale_ends_every_bound_reply(){
-    let (c,mut g,seller,buyer,good)=tools();
-    let money=coin(&c,&g,&buyer);
-    let key=post(&c,&mut g,&seller,&good,1,&money,2);
-    let original=g.offers()[&key].clone();
-    stow(&c,&mut g,&seller,&seller,&original.from,Direction::Put);
-    refused(&c,&mut g,&buyer,&key,"why_maker_put_down");
-    let other=post(&c,&mut g,&seller,&good,1,&money,1);
-    assert_ne!(original.from,g.offers()[&other].from);
-    stow(&c,&mut g,&seller,&seller,&original.from,Direction::Pick);
-    assert_eq!(g.maker_side(&c,&g.offers()[&key]),Ok(()));
-    let reply=counter(&c,&mut g,&buyer,&key,&money);
-    let due=g.offers()[&reply].hear;
-    g.advance(&c,due,None).unwrap();
-    assert!(!g.counter_lot(&seller,Some(&key),&g.offers()[&other].from));
-    let sale=post(&c,&mut g,&seller,&good,1,&money,1);
-    assert_eq!(g.offers()[&sale].from,original.from);
-    settle(&c,&mut g,&buyer,&sale);
-    assert!(g.offers().contains_key(&other));
-    assert_eq!(g.maker_side(&c,&original),Err("why_maker_not_enough"));
-    closed(&c,&mut g,&buyer,&original,"soldOut");
-    assert!(!g.offers().contains_key(&reply));
-    let mut g=restore(&c,&g);
-    refused(&c,&mut g,&seller,&reply,DENIED);
-    assert!(events(&c,&g,&buyer,"replyUnavailable").iter().any(|r|r["reference"]==reply));
-    assert_eq!(g.maker_side(&c,&g.offers()[&other]),Ok(()));
-}
-
-#[test]
-fn reserved_piece_reopens_on_unlock_without_reposting(){
-    let (c,mut g,seller,buyer,good)=tools();
-    let money=coin(&c,&g,&buyer);
-    let key=post(&c,&mut g,&seller,&good,1,&money,1);
-    let from=g.offers()[&key].from.clone();
-    let mut s=Selection::default();
-    s.lot=Some((seller.clone(),from.clone()));
-    s.targets.insert("want".into(),money);
-    s.numbers.extend([("qty".into(),1),("reward".into(),1),("minutes".into(),c.day),("duration".into(),c.day)]);
-    let terms=g.mutate_obligation(&c,&seller,"obligation.post",&s).unwrap();
-    let mut g=restore(&c,&g);
-    refused(&c,&mut g,&buyer,&key,"why_maker_not_enough");
-    for who in [&seller,&buyer]{
-        let ui=g.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view"}),Some(who));
-        let offer=ui["offers"].as_array().unwrap().iter().find(|o|o["id"]==key).unwrap();
-        let facts=&offer["makerCannot"]["facts"];
-        assert_eq!(facts["reason"],"why_maker_not_enough");
-        if who==&seller{assert_eq!(facts["ownerReason"],"why_set_aside");}
-        else{assert!(facts.get("ownerReason").is_none());}
-    }
-    let mut cancel=Selection::default();
-    cancel.targets.insert("id".into(),terms["id"].as_str().unwrap().into());
-    g.mutate_obligation(&c,&seller,"obligation.cancel",&cancel).unwrap();
-    assert_eq!(g.offers()[&key].from,from);
-    settle(&c,&mut g,&buyer,&key);
-    assert!(g.ledger().lot(&buyer,&from).is_some());
 }
 
 #[test]
@@ -184,71 +126,17 @@ fn private_reply_and_contract_updates_in_one_minute_keep_their_own_references(){
 }
 
 #[test]
-fn a_household_member_picking_up_the_listed_piece_closes_it(){
-    let (c,mut g)=start();
-    let (seller,peer)=c.residents.keys().find_map(|owner|{
-        if !g.actors()[owner].able(&c)||!g.ledger().in_hand(owner).any(|(_,l)|l.instance.is_some()&&
-            c.wearable(l).is_some()&&l.holding.as_deref()==c.wearable(l)&&c.items[&l.resource].trade){return None;}
-        let peer=c.residents.keys().find(|id|*id!=owner&&g.actors()[*id].able(&c)&&g.may_take(*id,owner)
-            &&g.ledger().carried(id).any(|l|l.qty>0&&c.items[&l.resource].medium))?;
-        Some((owner.clone(),peer.clone()))
-    }).unwrap();
-    together(&c,&mut g,&peer,&seller);
-    let (from,good)=clothing(&c,&mut g,&seller);
-    let money=coin(&c,&g,&peer);
-    let key=post(&c,&mut g,&seller,&good,1,&money,1);
-    let original=g.offers()[&key].clone();
-    assert_eq!(original.from,from);
-    stow(&c,&mut g,&seller,&seller,&from,Direction::Put);
-    refused(&c,&mut g,&peer,&key,"why_maker_put_down");
-    stow(&c,&mut g,&peer,&seller,&from,Direction::Pick);
-    assert!(g.ledger().lot(&peer,&from).is_some());
-    closed(&c,&mut g,&peer,&original,"takenAway");
-    // 失货依据只来自账本。无亲见凭据，不能借撤单消息点名拿走者。
-    let row=events(&c,&g,&seller,"takenAway").into_iter().find(|r|r["reference"]==key).unwrap();
-    assert_eq!(row["event"]["actor"],seller);
-    assert!(!row.to_string().contains(serde_json::to_string(&peer).unwrap().as_str()));
-    assert!(!events(&c,&g,&seller,"handedOver").iter().any(|r|r["reference"]==key));
-}
-
-#[test]
-fn a_short_loose_lot_stays_listed_and_only_its_owner_can_see_the_amount(){
-    let (c,mut g,peer,_,good)=tools();
-    let (seller,money)=c.residents.keys().filter(|id|**id!=peer&&g.actors()[*id].able(&c))
-        .find_map(|id|c.items.iter().find(|(k,item)|item.medium&&g.payment(id,k,3).is_some())
-            .map(|(k,_)|(id.clone(),k.clone()))).unwrap();
-    together(&c,&mut g,&seller,&peer);
-    let key=post(&c,&mut g,&seller,&money,3,&good,1);
-    let from=g.offers()[&key].from.clone();
-    let qty=g.ledger().lot(&seller,&from).unwrap().qty;
-    g.hand_over(&c,&[Leg{from:Source::Lot(seller.clone(),from),resource:money,qty:qty-1,to:Some((peer.clone(),None))}]).unwrap();
-    let offer=|who:&str|{
-        let v=g.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view"}),Some(who));
-        v["offers"].as_array().unwrap().iter().find(|o|o["id"]==key).unwrap().clone()
-    };
-    let mine=offer(&seller);
-    let theirs=offer(&peer);
-    let facts=&mine["makerCannot"]["facts"];
-    assert_eq!(facts["remainingQty"],"1");
-    assert_eq!(facts["listedQty"],"3");
-    assert_eq!(facts["ownerReason"],"why_not_enough");
-    assert_eq!(theirs["makerCannot"]["facts"]["reason"],"why_maker_not_enough");
-    for field in ["remainingQty","listedQty","ownerReason"]{
-        assert!(theirs["makerCannot"]["facts"].get(field).is_none());
-    }
-    refused(&c,&mut g,&peer,&key,"why_maker_not_enough");
-}
-
-#[test]
-fn departure_and_sleep_warn_before_recording_and_a_local_step_keeps_the_stall(){
+fn departure_and_sleep_warn_before_recording_and_a_local_step_closes_the_stall(){
     let (c,mut g,seller,buyer,good)=tools();
     let money=coin(&c,&g,&buyer);
     let key=post(&c,&mut g,&seller,&good,1,&money,1);
+    let mut local=restore(&c,&g);
     let a=&g.actors()[&seller];
     let step=Action::Walk{place:a.site().clone(),landing:a.pos().clone()};
     let due=g.minute+1;
-    g.begin(&c,&seller,step,due).unwrap();
-    assert!(g.offers().contains_key(&key));
+    local.begin(&c,&seller,step,due).unwrap();
+    assert!(!local.offers().contains_key(&key));
+    assert_eq!(events(&c,&local,&seller,"closedOnDeparture").len(),1);
     g.advance(&c,due,None).unwrap();
     for (op,event) in [("sleep","closedBeforeSleep"),("walk","closedOnDeparture")]{
         let mut copy=restore(&c,&g);
@@ -261,12 +149,16 @@ fn departure_and_sleep_warn_before_recording_and_a_local_step_keeps_the_stall(){
             "previewCell":{"x":pos.x,"y":pos.y}}),Some(&seller));
         assert_eq!(ui["stall"]["count"],1);
         assert_eq!(ui["stall"]["leaving"],false);
+        assert!(ui["stall"].get("previewTarget").is_none());
         assert_eq!(ui["stall"]["sleep"],true);
         let offset=copy.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view",
             "previewOffset":{"x":1,"y":0}}),Some(&seller));
         let cell=json!({"x":pos.x+1,"y":pos.y});
         assert_eq!(offset["stall"]["previewTarget"],cell);
         assert_eq!(offset["stall"]["leaving"],c.leaves_by_cell(&copy.perceive(&c,&seller),pos,&cell));
+        let ambiguous=copy.snapshot_as(&c,&[],&json!({"payload":"ui","command":"view",
+            "previewCell":{"x":pos.x,"y":pos.y},"previewOffset":{"x":1,"y":0}}),Some(&seller));
+        assert_eq!(ambiguous,crate::wire::rejected("E-WIRE-ENVELOPE"));
         if op=="walk"{
             let target=a["slots"]["place"].as_array().unwrap().iter()
                 .find(|v|v.as_str()!=Some(copy.actors()[&seller].site().as_str())).unwrap();

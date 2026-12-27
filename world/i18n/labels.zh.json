@@ -810,6 +810,9 @@
  "why_being_spoken_to": {
   "label": "有人正冲你开口议价，等他说完再跟别人开口"
  },
+ "why_original_offer_gone": {
+  "label": "原来那张单已经没了"
+ },
  "why_maker_not_enough": {
   "label": "这张单挂出的货，挂单人手上不够数了"
  },

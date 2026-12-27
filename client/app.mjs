@@ -740,13 +740,16 @@ export async function mount(caps) {
       panel.dataset.count = valid ? String(view.saveSlotCount) : '';
       const label = el('label', { code: block.slotToken });
       const select = el('select', { code: block.slotToken });
+      const slotName = labels.labelOf(block.slotToken).text;
+      select.setAttribute('aria-label', slotName);
       for (let n = 0; n < view.saveSlotCount; n++) {
         const opt = el('option', { value: n });
         opt.value = String(n);
-        opt.textContent = String(n+1);
+        // 与面板同名，避免显示编号恰好也是另一格的内部值。
+        opt.textContent = slotName + ' ' + (n+1);
         select.append(opt);
       }
-      label.append(named('span', block.slotToken), select);
+      label.append(select);
       const slot = () => Number(select.value);
       /** @param {string} token @param {() => Promise<void>} fn */
       const button = (token, fn) => {

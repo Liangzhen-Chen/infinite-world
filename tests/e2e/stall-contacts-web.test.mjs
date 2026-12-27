@@ -4,17 +4,51 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright-core';
 import {testTempRoot} from '../support/temp-root.mjs';
 import {prepare,saveControl,panel} from '../../engine-rs/offline/point-click.mjs';
+import {inspect as inspectSave} from '../../engine-rs/offline/save.mjs';
+
+// 身毁后视图只展示重塑进度。按旧身的账逐笔追到遗产户，不从新身的空行囊推断去向。
+function checkEstate(before,after,id,items){
+  const old=before.actors[id],body=after.actors[id];
+  assert.equal(old.lost,false);
+  assert.equal(body.lost,true);
+  assert.equal(body.site,old.site);
+  assert.ok(body.reshape.since>before.minute&&body.reshape.since<=after.minute);
+  const estates=body.reshape.owners.filter(owner=>after.abandoned.includes(owner)&&!before.abandoned.includes(owner));
+  assert.equal(estates.length,1);
+  const [owner]=estates;
+  const original=Object.entries(before.ledger.goods[id]).filter(([,lot])=>lot.place===null&&Object.hasOwn(items,lot.resource));
+  assert.ok(original.length>0);
+  const inherited=after.ledger.goods[owner];
+  const all=Object.values(after.ledger.goods).flatMap(row=>Object.values(row));
+  const totals=lots=>{
+    const sums=new Map();
+    for(const lot of lots)sums.set(lot.resource,(sums.get(lot.resource)??0n)+BigInt(lot.qty));
+    return sums;
+  };
+  for(const [key,lot] of original){
+    assert.equal(lot.owner,id);
+    assert.deepEqual(inherited[key],{...lot,owner,holding:null,place:old.site});
+    assert.ok(!Object.hasOwn(after.ledger.goods[id]??{},key));
+    if(lot.instance!==null)assert.equal(all.filter(other=>other.instance===lot.instance).length,1);
+  }
+  const atSite=goods=>Object.values(goods??{}).filter(l=>l.place===old.site&&Object.hasOwn(items,l.resource));
+  const expected=[...original.map(([,lot])=>lot),...atSite(before.ledger.goods[id])];
+  assert.deepEqual(totals(atSite(inherited)),totals(expected));
+  assert.deepEqual(Object.values(after.ledger.goods[id]??{}).filter(l=>Object.hasOwn(items,l.resource)),[]);
+}
 
 test('当面还价可回绝、答应或再还价，读回与过期都不重做交易',async t=>{
   const path=f=>fileURLToPath(new URL('../../'+f,import.meta.url));
   const labels=JSON.parse(readFileSync(path('world/i18n/labels.zh.json'),'utf8'));
   const name=id=>labels[id]?.label;
+  const root=testTempRoot('stall-');
   const host=spawn(process.execPath,[path('tools/host/serve.mjs')],{
-    env:{...process.env,PORT:'0',IF_SAVE_ROOT:testTempRoot('stall-')},stdio:['ignore','pipe','inherit']
+    env:{...process.env,PORT:'0',IF_SAVE_ROOT:root},stdio:['ignore','pipe','inherit']
   });
   t.after(()=>{host.kill();});
   const [line]=await once(host.stdout,'data');
@@ -116,7 +150,10 @@ test('当面还价可回绝、答应或再还价，读回与过期都不重做�
   await click(answer('accept'));
   const sold=async price=>{
     assert.deepEqual(inventory(),[1,12+price]);
-    assert.ok(!v.offers.some(o=>o.id===listing.id||o.thread===listing.id||o.id===quote.id));
+    assert.ok(!v.offers.some(o=>o.thread===listing.id||o.id===quote.id));
+    const original=v.offers.find(o=>o.id===listing.id);
+    assert.equal(original?.makerCannot?.facts.reason,'why_maker_not_enough');
+    assert.ok(original.mine);
     const sales=v.memory.records.filter(r=>r.event?.type==='trade'&&r.event.item===cloth&&r.event.wanted===coin);
     assert.equal(sales.length,1);
     const sale=sales[0].event;
@@ -253,15 +290,42 @@ test('当面还价可回绝、答应或再还价，读回与过期都不重做�
   aliveWithGoods();
   assert.deepEqual(inventory(),[2,12]);
   // 复放原来不喝水的分支，避免把活人丢货误报为重塑。
-  await save('load');
+  const readState=receipt=>{
+    assert.equal(receipt.save.clockMinute,v.now.minute);
+    const {state}=inspectSave(join(root,'county','slot-'+receipt.save.slot));
+    assert.equal(state.minute,v.now.minute);
+    return state;
+  };
+  const prior=readState(await save('load'));
   assert.deepEqual({now:v.now,self:v.self,offers:v.offers},beforeSleep);
+  aliveWithGoods();
+  const id=v.self.subject;
+  assert.equal(prior.actors[id].lost,false);
+  assert.equal(prior.offers[listing.id].maker,id);
+  assert.equal(v.stall.count,1);
   const input={minute:v.now.minute,needs:v.self.needs,goods:inventory()};
-  const result=await play('sleep');
+  const drySleep=await prepare(page,row('sleep'));
+  assert.match(await drySleep.innerText(),/会收摊.*1张单/);
+  const result=await click(drySleep);
   console.log('STALL-SLEEP',JSON.stringify({input,until:v.now.minute,elapsed:result.advancedMinutes,
     reshape:v.self.reshape?.since,goods:inventory(),hydratedBefore:dry}));
   assert.equal(v.stall,undefined);
   assert.equal(v.memory.records.filter(r=>r.event?.type==='closedBeforeSleep').length,1);
-  assert.ok(v.self.reshape&&v.self.reshape.since>input.minute);
-  assert.deepEqual(inventory(),[0,0]);
+  assert.equal(v.now.minute,input.minute+result.advancedMinutes);
+  const slept=v;
+  const after=readState(await save('save'));
+  assert.ok(!Object.hasOwn(after.offers,listing.id));
+  assert.deepEqual(v.self,slept.self);
+  assert.equal(v.self.subject,id);
+  if(after.actors[id].lost){
+    assert.ok(v.self.reshape&&v.self.reshape.since>input.minute);
+    assert.equal(v.self.reshape.since,after.actors[id].reshape.since);
+    assert.equal(v.self.reshape.place,prior.actors[id].site);
+    assert.deepEqual(inventory(),[0,0]);
+    checkEstate(prior,after,id,county.items);
+  }else{
+    assert.equal(after.actors[id].lost,false);
+    aliveWithGoods();
+  }
   assert.deepEqual(errors,[]);
 });

@@ -312,7 +312,7 @@ export function desktop({root,main,el,labels,amountNode,amountOf,layout,viewport
   const wear=l=>l.durability==null?'':` ${Math.round(l.durability*100)}%`;
   const lot=l=>name(l.resource)+' '+fmt(l.resource,l.qty??l.balance);
   const contact=copy.contact;
-  const notices=new Set(['closedBeforeSleep','closedOnDeparture','soldOut','usedUp','handedOver','takenAway','replyUnavailable','declined']);
+  const notices=new Set(['closedBeforeSleep','closedOnDeparture','declined']);
   const personal=()=>view.memory?.observerId===view.self.subject
     ?view.memory.records.filter(r=>r.kind==='event'&&(r.contact||notices.has(r.event?.type))):[];
   const dictionary=()=>({amountOf,labelOf:key=>key===view.self.subject?

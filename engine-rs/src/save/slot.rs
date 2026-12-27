@@ -18,6 +18,21 @@ impl<'a> Slot<'a>{
     pub(crate) fn is_named(&self,name:&str)->bool{self.dir.as_os_str()==name}
     fn blocks(&self)->PathBuf{self.dir.join(&self.layout.shard_dir)}
     fn block(&self,hash:&str)->PathBuf{self.blocks().join(format!("{hash}{}",self.layout.shard_ext))}
+    fn hash(s:&str)->bool{s.len()==64&&s.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'))}
+
+    // replace 发布前的临时文件不属于任何一份进度。旧写法只有进程号，新写法还带序号。
+    fn pending_write(&self,path:&Path)->bool{
+        let Some(name)=path.file_name().and_then(|n|n.to_str()).and_then(|n|n.strip_suffix(&self.layout.tmp_suffix)) else{return false};
+        let Some((base,last))=name.rsplit_once('.') else{return false};
+        let target=|s:&str|if path.parent()==Some(self.dir.as_path()){
+            s==self.layout.manifest||s==self.layout.prev_manifest
+        }else{
+            s.strip_suffix(&self.layout.shard_ext).is_some_and(Self::hash)
+        };
+        let pid=|s:&str|s.parse::<u32>().is_ok_and(|p|p>0&&p.to_string()==s);
+        (target(base)&&pid(last)) || (last.parse::<u64>().is_ok_and(|v|v.to_string()==last)
+            &&base.rsplit_once('.').is_some_and(|(file,id)|target(file)&&pid(id)))
+    }
 
     fn file(&self,path:&Path)->Result<Vec<u8>,Unreadable>{
         let meta=fs::symlink_metadata(path).map_err(|e|match e.kind(){
@@ -32,8 +47,7 @@ impl<'a> Slot<'a>{
         let bytes=self.file(&self.dir.join(name))?;
         let manifest:ManifestV2=serde_json::from_slice(&bytes).map_err(|_|Unreadable::Corrupt)?;
         // 摘要要拼进路径，只认十六进制原文。
-        let hash=|s:&str|s.len()==64&&s.bytes().all(|b|matches!(b,b'0'..=b'9'|b'a'..=b'f'));
-        if serde_json::to_vec(&manifest).ok().as_ref()!=Some(&bytes)||manifest.blocks.values().any(|b|!hash(&b.raw_sha256)){
+        if serde_json::to_vec(&manifest).ok().as_ref()!=Some(&bytes)||manifest.blocks.values().any(|b|!Self::hash(&b.raw_sha256)){
             return Err(Unreadable::Corrupt);
         }
         Ok(manifest)
@@ -61,6 +75,7 @@ impl<'a> Slot<'a>{
     pub(crate) fn replacement_key(&self,slot:i64)->Result<Option<String>,Unreadable>{
         use crate::day0::digest;
         let mut files=std::collections::BTreeMap::new();
+        let mut only_pending=true;
         let blocks=self.blocks();
         for dir in [self.dir.as_path(),blocks.as_path()]{
             let metadata=match fs::symlink_metadata(dir){
@@ -75,9 +90,10 @@ impl<'a> Slot<'a>{
                 if fs::symlink_metadata(&path).map_err(|_|Unreadable::Inaccessible)?.permissions().readonly(){return Err(Unreadable::Inaccessible);}
                 let name=path.strip_prefix(&self.dir).ok().and_then(Path::to_str).ok_or(Unreadable::Inaccessible)?;
                 files.insert(name.to_owned(),digest(self.file(&path)?));
+                only_pending&=self.pending_write(&path);
             }
         }
-        if files.is_empty(){return Ok(None);}
+        if only_pending{return Ok(None);}
         Ok(Some(digest(serde_json::to_vec(&(slot,files)).map_err(|_|Unreadable::Corrupt)?)))
     }
 
@@ -181,6 +197,25 @@ mod tests{
     }
     fn files(slot:&Slot,p:&Package)->BTreeSet<String>{
         p.manifest.blocks.values().map(|b|format!("{}{}",b.raw_sha256,slot.layout.shard_ext)).collect()
+    }
+
+    #[test]
+    fn only_unpublished_writer_names_are_temporary(){
+        let layout=layout();
+        let slot=Slot::new(Path::new("."),&layout,0,1<<20);
+        let targets=[slot.dir.join(&layout.manifest),slot.dir.join(&layout.prev_manifest),
+            slot.block(&crate::day0::digest(b"partial"))];
+        for target in targets{
+            let base=target.file_name().unwrap().to_str().unwrap();
+            assert!(!slot.pending_write(&target));
+            for tag in [".1",".1.0"]{
+                assert!(slot.pending_write(&target.with_file_name(format!("{base}{tag}{}",layout.tmp_suffix))));
+            }
+            for tag in ["",".x",".1.extra",".1.0.2"]{
+                assert!(!slot.pending_write(&target.with_file_name(format!("{base}{tag}{}",layout.tmp_suffix))));
+            }
+        }
+        assert!(!slot.pending_write(&slot.blocks().join(format!("unknown.1.0{}",layout.tmp_suffix))));
     }
 
     #[test]

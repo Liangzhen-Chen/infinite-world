@@ -218,7 +218,9 @@ impl Game {
     }
 
     pub fn snapshot_as(&self,c:&County,opening:&[Value],body:&Value,seat:Option<&str>)->Value{
-        if body["panel"]=="restart"{return rejected("E-WIRE-ENVELOPE");}
+        if body["panel"]=="restart" || (body.get("previewCell").is_some() && body.get("previewOffset").is_some()){
+            return rejected("E-WIRE-ENVELOPE");
+        }
         let id=match self.subject(seat){Ok(a)=>a,Err(code)=>return rejected(code)};
         let mut screen=json!({});
         for key in ["panel","subject"] {if let Some(v)=body.get(key){screen[key]=v.clone();}}
@@ -310,17 +312,18 @@ impl Game {
                 let held_mass=self.ledger().mass(c,id);
                 out["offers"]=json!(v.offers.iter().map(|o|{
                     let mut row=o.shown(v.minute);
-                    // 对方只知道挂单交不出来，托管用途由货主自己的交付准入说明。
-                    if o.mine&&o.reason.is_some()&&row["makerCannot"].is_object(){
-                        if let Some(order)=self.offers().get(o.id){
-                            if let Err(why)=self.handover(c,id,&order.from,o.qty){
-                                let facts=&mut row["makerCannot"]["facts"];
+                    // 只有本人看得到本人当前交付动作的拒因。
+                    let own=if o.mine&&o.reason.is_some_and(|why|why!="why_original_offer_gone"){
+                        self.offers().get(o.id).map(|order|("makerCannot",order,o.qty))
+                    }else if !o.mine&&o.cannot().is_some(){
+                        self.own_original(id,o.thread).map(|order|("cannot",order,o.want_qty))
+                    }else{None};
+                    if let Some((field,order,n))=own{
+                        if row[field].is_object(){
+                            if let Err(why)=self.handover(c,id,&order.from,n){
+                                let facts=&mut row[field]["facts"];
                                 facts["ownerReason"]=json!(why);
                                 if let Some(lot)=self.ledger().lot(id,&order.from){
-                                    if lot.loose&&lot.qty>0&&lot.qty<i128::from(o.qty){
-                                        facts["remainingQty"]=json!(lot.qty.to_string());
-                                        facts["listedQty"]=json!(o.qty.to_string());
-                                    }
                                     if let Some(worn)=c.wearable(lot){
                                         if lot.holding.as_deref()==Some(worn){facts["worn"]=json!(true);}
                                     }
@@ -360,14 +363,15 @@ impl Game {
             let count=self.stall_count(who);
             if count>0{
                 let actor=&self.actors()[who];
-                let changes=|p:&str|crate::game::Action::changes_site(actor.site(),p);
                 let walk=menu.rows.iter().find(|a|a["op"]=="walk");
                 let places=walk.and_then(|a|a["slots"]["place"].as_array()).into_iter().flatten()
-                    .filter_map(|v|v.as_str()).filter(|p|changes(p)).collect::<Vec<_>>();
+                    .filter_map(|v|v.as_str()).collect::<Vec<_>>();
+                let visible=self.perceive(c,who);
+                let will_walk=|target:&Value|walk.is_some()&&c.leaves_by_cell(&visible,actor.pos(),target);
                 let exits=out["spatial"]["scene"]["exits"].as_array().into_iter().flatten()
-                    .filter_map(|e|e["id"].as_str()).filter(|p|changes(p)).collect::<Vec<_>>();
+                    .filter(|e|will_walk(e)).filter_map(|e|e["id"].as_str()).collect::<Vec<_>>();
                 let mut stall=json!({"count":count,"places":places,"exits":exits,
-                    "sleep":menu.rows.iter().any(|a|a["op"]=="sleep")});
+                    "sleep":menu.rows.iter().any(|a|a["op"]=="sleep")&&crate::game::Action::Sleep.closes_stall()});
                 // 按键连走时，随本步视图一起返回从实际落点出发的下一步预览。
                 let offset=body.get("previewOffset").and_then(|delta|{
                     let x=actor.pos().x.checked_add(delta["x"].as_i64()?)?;
@@ -375,7 +379,7 @@ impl Game {
                     Some(json!({"x":x,"y":y}))
                 });
                 if let Some(target)=body.get("previewCell").or(offset.as_ref()){
-                    stall["leaving"]=json!(walk.is_some()&&c.leaves_by_cell(&self.perceive(c,who),actor.pos(),target));
+                    stall["leaving"]=json!(will_walk(target));
                     if offset.is_some(){stall["previewTarget"]=target.clone();}
                 }
                 out["stall"]=stall;

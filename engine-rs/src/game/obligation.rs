@@ -11,6 +11,8 @@ mod indexes;
 mod settlement;
 #[cfg(test)]
 mod cancellation;
+#[cfg(test)]
+mod cancellation_in_flight;
 use crate::ledger::{Lot,Source};
 use crate::cluster::CrossClusterMsg as Msg;
 use crate::shard::{number_of,numbered,shell::Step,Loan,Merged,ShardId,ShardMap,Shards,SiteRevisions,Spread};
@@ -701,7 +703,6 @@ impl Game{
             let lock=Partition{owner:id.into(),key:key.clone(),purpose:lot.purpose.clone(),lock:Some(lot_key)};
             let leg=Leg{from:Source::Lot(id.into(),key.clone()),resource:pay.resource.clone(),qty:reward.into(),to:Some((id.into(),None))};
             self.ledger.post_partition(c,&[leg],Some(lock))?;
-            self.rebind_listing(id,key,pay.account.as_deref().unwrap());
         }else if reward>=qty{return Err(REFUSED);}
         // 托管过账也会取号，落定后才从发号处真正取走约号。
         assert_eq!(self.ledger.ids_mut().obligation(site),Some(seq));
@@ -777,7 +778,7 @@ impl Game{
             (hand(id),hand(maker))
         };
         let before=(self.metrics.flow&&partition.is_none()).then(||balances(self));
-        self.deliver(c,&legs,partition,None)?;
+        self.deliver(c,&legs,partition)?;
         if let Some(start)=before{
             eprintln!("SHARE-PAID {}",json!([self.minute,r.id,id,maker,good,start,balances(self),n,r.reward.qty]));
         }
@@ -919,15 +920,7 @@ impl Game{
     pub(super) fn unlock(&mut self,c:&County,issuer:&str,reward:&Reward)->Result<(),Refusal>{
         let Some((leg,change))=reward.release(issuer,issuer) else{return Ok(())};
         if self.actors[issuer].lost&&self.ledger.lot(issuer,&change.key).is_none(){return Ok(());}
-        let key=change.key.clone();
-        let purpose=change.purpose.clone();
-        let lot=self.ledger.lot(issuer,&key).ok_or(REFUSED)?;
-        let instance=lot.instance.clone();
-        self.ledger.post_partition(c,&[leg],Some(change))?;
-        let restored=self.ledger.in_hand(issuer).find(|(_,l)|l.spendable&&l.purpose==purpose&&
-            l.resource==reward.resource&&l.instance==instance).map(|(k,_)|k.clone());
-        if let Some(to)=restored{self.rebind_listing(issuer,&key,&to);}
-        Ok(())
+        self.ledger.post_partition(c,&[leg],Some(change))
     }
     pub(super) fn cancel_from_afar(&mut self,c:&County,key:&str)->Result<(),Refusal>{
         // 送到之前已有人接下或到了期，撤约不成。

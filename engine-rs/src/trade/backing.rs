@@ -1,104 +1,60 @@
-//! 挂单跟随账本实际扣除的来源批。只有过账成功后才改挂单。
+//! 私下议价只对原来挂出的那一件生效。
 use super::*;
-use crate::game::{Event,Use};
-
-pub(crate) struct Move {
-    owner:String,key:String,resource:String,purpose:String,place:Option<String>,
-}
 
 impl Game {
-    fn has_listing_from(&self,owner:&str,key:&str)->bool{
-        owner.seek(self.actors()).is_some_and(|who|self.book().owns(who.i())&&
-            self.posted(who.i()).any(|o|o.from==key))
+    // 没有议价链的公开单仍走原交割。私单失去原单后不能当成新的公开单。
+    fn backing(&self,thread:Option<&str>)->Result<Option<&Offer>,Refusal>{
+        thread.map(|key|self.offers().get(key).filter(|o|o.thread.is_none()&&o.expires>self.minute)
+            .ok_or("why_original_offer_gone")).transpose()
     }
 
-    pub(crate) fn listed_debits(&self,legs:&[Leg])->Vec<Leg>{
-        legs.iter().filter(|leg|matches!(&leg.from,Source::Lot(owner,key) if self.has_listing_from(owner,key))).cloned().collect()
+    pub(crate) fn own_original(&self,id:&str,thread:Option<&str>)->Option<&Offer>{
+        self.backing(thread).ok().flatten().filter(|o|o.maker==id&&o.instance.is_some())
     }
 
-    // 同人拿放时，只有散货会合批或重编批号，目的批与账本同以用途、品种和存放处确定。
-    pub(crate) fn listed_moves(&self,legs:&[Leg])->Vec<Move>{
-        legs.iter().filter_map(|leg|{
-            let (Source::Lot(owner,key),Some((to,place)))=(&leg.from,&leg.to) else{return None};
-            if owner!=to||!self.has_listing_from(owner,key){return None;}
-            let lot=self.ledger().lot(owner,key).filter(|l|l.loose)?;
-            Some(Move{owner:owner.clone(),key:key.clone(),resource:lot.resource.clone(),purpose:lot.purpose.clone(),place:place.clone()})
-        }).collect()
-    }
-
-    pub(crate) fn rebind_moves(&mut self,moves:Vec<Move>){
-        for m in moves{
-            let site=self.actors()[&m.owner].site();
-            let to=self.ledger().within(&m.owner,site).find(|(_,l)|l.loose&&l.purpose==m.purpose&&
-                l.resource==m.resource&&l.place==m.place).map(|(key,_)|key.clone());
-            if let Some(to)=to{self.rebind_listing(&m.owner,&m.key,&to);}
-        }
-    }
-
-    pub(crate) fn rebind_listing(&mut self,owner:&str,old:&str,to:&str){
-        if old==to||self.ledger().lot(owner,old).is_some()||!self.has_listing_from(owner,old){return;}
-        let keys=self.posted(self.actors().id(owner)).filter(|o|o.from==old).map(|o|o.id.clone()).collect::<Vec<_>>();
-        for key in keys{self.apply_listing(Change(Edit::Rebind{key:&key,from:to}));}
-    }
-
-    pub(crate) fn settle_listings(&mut self,c:&County,legs:&[Leg],sale:Option<&str>,transfer:Use){
-        for leg in legs{
-            let Source::Lot(owner,key)=&leg.from else{continue};
-            if !self.has_listing_from(owner,key){continue;}
-            let cause=match &leg.to{
-                None=>Use::UsedUp,
-                Some((to,_)) if to==owner=>continue,
-                Some(_) if sale.is_some()=>Use::SoldOut,
-                Some(_)=>transfer,
-            };
-            self.close_missing(c,owner,key,cause,sale);
-        }
-    }
-
-    pub(crate) fn close_missing(&mut self,c:&County,owner:&str,key:&str,cause:Use,sale:Option<&str>){
-        if self.ledger().lot(owner,key).is_some()||!self.has_listing_from(owner,key){return;}
-        let mut orders=self.posted(self.actors().id(owner)).filter(|o|o.from==key)
-            .map(|o|o.id.clone()).collect::<BTreeSet<_>>();
-        let replies=self.talks(owner).filter(|o|o.thread.as_ref().is_some_and(|k|orders.contains(k)))
-            .map(|o|o.id.clone()).collect::<Vec<_>>();
-        orders.extend(replies);
-        for key in orders{
-            // 成交的那一单由交易写者收掉，并单独记两腿成交事实。
-            if sale==Some(key.as_str()){continue;}
-            let o=self.offers()[&key].clone();
-            self.apply_listing(Change(Edit::Remove{key:&key,pause:false}));
-            self.metrics.cancelled+=1;
-            if o.expires<=self.minute{continue;}
-            let (item,n)=if o.maker==owner{(&o.give,o.qty)}else{(&o.want,o.want_qty)};
-            if o.maker==owner||o.hear<=self.minute{
-                self.remember_for(c,owner,Event::Goods(cause,item.clone(),n.into()),Some(&key));
-            }
-            if let Some(peer)=o.party.as_deref().map(|to|if to==owner{o.maker.as_str()}else{to}){
-                if (o.maker==peer||o.hear<=self.minute)&&self.actors().nearby(self.actors().id(peer))
-                    .is_some_and(|a|a.visible_at(&o.place)){
-                    self.remember_for(c,peer,Event::Goods(Use::ReplyUnavailable,item.clone(),n.into()),Some(&key));
-                }
-            }
-        }
-    }
-
-    // 收到还价的是原单发布者时，单件只能用原单绑定的这一件，不能从同类品中另挑。
-    fn backing<'a>(&'a self,id:&str,thread:Option<&str>)->Option<&'a Offer>{
-        self.offers().get(thread?).filter(|o|o.maker==id)
-    }
-
+    // 挂出时记下的是成交条款。散货仍按货种和数量支付，不跟踪移动后的批号。
     pub(crate) fn counter_lot(&self,id:&str,thread:Option<&str>,key:&str)->bool{
-        self.backing(id,thread).is_none_or(|o|o.from==key||
-            self.ledger().lot(id,&o.from).is_some_and(|l|l.loose&&l.spendable&&l.place.is_none()))
+        self.backing(thread).is_ok_and(|root|root.is_none_or(|o|o.maker!=id||o.instance.is_none()||o.from==key))
     }
 
-    pub(super) fn bound_payment<'a>(&'a self,c:&County,id:&str,thread:Option<&str>,good:&str,n:i64)
-        ->Option<Result<Payment<'a>,Refusal>>{
-        let o=self.backing(id,thread)?;
-        let missing=Some(Err("why_not_enough"));
-        let Some(lot)=self.ledger().lot(id,&o.from) else{return missing};
-        if lot.resource!=good||!payment_eligible(id,lot){return missing;}
-        if lot.loose{return None;}
-        Some(self.give_lot(c,id,&o.from,lot,n).map(|_|Payment::One(PaymentPiece{key:&o.from,lot,qty:n})))
+    fn original_piece<'a>(&'a self,o:&'a Offer,maker:bool)->Result<Option<PaymentPiece<'a>>,Refusal>{
+        let Some(instance)=&o.instance else{return Ok(None)};
+        let lot=self.ledger().lot(&o.maker,&o.from)
+            .filter(|l|l.resource==o.give&&l.instance.as_ref()==Some(instance))
+            .ok_or(if maker{"why_maker_not_enough"}else{"why_not_enough"})?;
+        Ok(Some(PaymentPiece{key:&o.from,lot,qty:o.qty}))
+    }
+
+    pub(super) fn counter_piece(&self,c:&County,offer:&Offer)->Result<(),Refusal>{
+        if offer.thread.is_none(){
+            if let Some(piece)=self.original_piece(offer,true)?{self.check_piece(c,&offer.maker,&piece,true)?;}
+        }
+        Ok(())
+    }
+
+    // 对方出价买原件时，原件是收话人的付款腿。反向再还价时，它是报价人的交货腿。
+    pub(super) fn check_reply(&self,c:&County,id:&str,offer:&Offer)->Result<(),Refusal>{
+        let Some(root)=self.backing(offer.thread.as_deref())? else{return Ok(())};
+        if offer.maker==id{return Ok(());}
+        if root.maker==id{
+            self.bound_payment(c,id,offer.thread.as_deref(),offer.want_qty)?;
+        }else{
+            if root.maker!=offer.maker{return Err(DENIED);}
+            if let Some(piece)=self.original_piece(root,true)?{
+                if offer.from!=piece.key{return Err(DENIED);}
+                self.check_piece(c,&root.maker,&piece,true)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn bound_payment<'a>(&'a self,c:&County,id:&str,thread:Option<&str>,n:i64)
+        ->Result<Option<Payment<'a>>,Refusal>{
+        let Some(root)=self.backing(thread)?.filter(|o|o.maker==id) else{return Ok(None)};
+        let Some(mut p)=self.original_piece(root,false)? else{return Ok(None)};
+        if !payment_eligible(id,p.lot){return Err("why_not_enough");}
+        p.qty=n;
+        self.give_lot(c,id,p.key,p.lot,n)?;
+        Ok(Some(Payment::One(p)))
     }
 }
