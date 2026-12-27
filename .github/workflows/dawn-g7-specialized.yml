@@ -1,0 +1,340 @@
+# Review draft outside the repository. Do not dispatch from this file.
+name: Dawn G7 targeted verification
+run-name: Dawn G7 ${{ github.sha }}
+on:
+  push:
+    branches:
+      - ci-run/347-dawn-g7-ctx_db4cbdd30fc4
+permissions:
+  contents: read
+jobs:
+  g7:
+    name: G7 dawn, save and browser checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DIAGNOSTIC_HEAD: e13f0355cde1741ae75f5b8c0ae2c98510058aa6
+      DAWN_BASE: a0ce13e28bee8764200e2ea17401796b19517332
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the isolated head and check out its candidate
+        shell: bash
+        run: |
+          test "$GITHUB_REPOSITORY_ID" = 1444773409
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/ci-run/347-dawn-g7-ctx_db4cbdd30fc4
+          read -r head candidate extra <<< "$(git rev-list --parents -n 1 HEAD)"
+          test -z "$extra"
+          test "$head" = "$GITHUB_SHA"
+          test "$candidate" = "$DIAGNOSTIC_HEAD"
+          test "$(git show -s --format=%P "$candidate")" = "$DAWN_BASE"
+          test "$(git show -s --format=%P "$DAWN_BASE")" = cafa04362ca3f815aaf4ba7563176b30c3ddc957
+          test "$(git diff --name-status "$candidate" "$head")" = $'A\t.github/workflows/dawn-g7-specialized.yml'
+          git switch --detach "$candidate"
+          test "$(git rev-parse HEAD)" = "$candidate"
+          printf 'workflow=%s candidate=%s candidate_tree=%s parent=%s parent_tree=%s\n' \
+            "$head" "$candidate" "$(git rev-parse HEAD^{tree})" "$DAWN_BASE" "$(git rev-parse "$DAWN_BASE^{tree}")"
+      - id: evidence
+        name: Prepare output reporters outside the checkout
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/g7-capture.py" <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          mode, count, *command = sys.argv[1:]
+          allowed = re.compile(
+              r"G7_SAVE_REJECT entry=(?:restore|inspect|save|import) stage=(?:"
+              r"package-size|package-encoding|package-header|identity|slot|block-decode|state-decode|"
+              r"snapshot-envelope|snapshot-input|birth-record|population|household|restore-rows|"
+              r"restore-indexes|actor-body|actor-state|actor-activity|opening-witness|observation-witness|"
+              r"agreement-witness|sequence-order|invariant-unknown|reencode|seat|inspect-read|save-pack|save-write)"
+          )
+          test_line = re.compile(r"test ([A-Za-z_][A-Za-z_0-9:]*) \.\.\. (ok|FAILED|ignored)")
+          summary = re.compile(r"test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; .*")
+          marker = re.compile(
+              r"G7_(?:RESTORE minute=\d+ restored=\d+ restarted=\d+|"
+              r"OPENING seed=\d+ minute=\d+ visible=\d+ awake=\d+|GENESIS combinations=[1-9]\d* at=\d+)"
+          )
+          market = re.compile(r"MARKET-SAVE (?:45 09:00|natural minute=\d+) present=\d+ visitor_locked=\d+")
+          replay = re.compile(r"MARKET-SAVE minute=(\d+) digest=[0-9a-f]{64}")
+          genesis_binary = re.compile(r"\s*Executable tests/genesis\.rs \(target/release/deps/genesis-[0-9a-f]+\)")
+          totals = []
+          with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace") as child:
+              for line in child.stdout:
+                  line = line.rstrip("\r\n")
+                  # libtest can print a case prefix before an uncaptured program line.
+                  line = re.sub(r"^test [A-Za-z_][A-Za-z_0-9:]* \.\.\. (?=G7_|MARKET-SAVE )","",line)
+                  if match := test_line.fullmatch(line):
+                      print(line, flush=True)
+                  elif match := summary.fullmatch(line):
+                      values = tuple(map(int, match.groups()))
+                      totals.append(values)
+                      print(f"libtest passed={values[0]} failed={values[1]} ignored={values[2]}", flush=True)
+                  elif allowed.fullmatch(line) or marker.fullmatch(line):
+                      print(line, flush=True)
+                  elif match := market.match(line):
+                      print(match[0], flush=True)
+                  elif match := replay.fullmatch(line):
+                      print(f"MARKET-SAVE verified-minute={match[1]}", flush=True)
+                  elif genesis_binary.fullmatch(line):
+                      print("genesis integration executable compiled", flush=True)
+                  elif line.startswith("SAVE encode:"):
+                      print("legacy save encode message withheld", flush=True)
+              status = child.wait()
+          print(f"command exit={status}", flush=True)
+          if status < 0:
+              sys.exit(128 - status)
+          if status:
+              sys.exit(status)
+          if mode == "test" and totals != [(int(count), 0, 0)]:
+              sys.exit("required libtest match count was not met")
+          PY
+          cat > "$RUNNER_TEMP/g7-browser.mjs" <<'JS'
+          const expected = process.env.G7_BROWSER_CASE;
+          const safeReject = /^G7_SAVE_REJECT entry=(restore|inspect|save|import) stage=(package-size|package-encoding|package-header|identity|slot|block-decode|state-decode|snapshot-envelope|snapshot-input|birth-record|population|household|restore-rows|restore-indexes|actor-body|actor-state|actor-activity|opening-witness|observation-witness|agreement-witness|sequence-order|invariant-unknown|reencode|seat|inspect-read|save-pack|save-write)$/;
+          const counts = {pass: 0, fail: 0};
+          const replies = new Set();
+          const samples = new Set();
+          const publicCodes = new Set(['E-SAVE-SHARD-DIGEST', 'E-SAVE-WRITE-FAIL', 'E-ENGINE-FAULT', 'E-ENGINE-LOST', 'E-ACT-STALE']);
+          const resultWords = new Set(['ok', 'rejected', 'error']);
+          const pending = {'test:stderr': '', 'test:stdout': ''};
+          const trialId = n => Number.isInteger(n) && n >= 1 && n <= 5;
+          const smallInt = n => Number.isSafeInteger(n) && n >= 0;
+          export default async function* reporter(source) {
+            for await (const {type, data} of source) {
+              if (data.name === expected && !data.skip && !data.todo) {
+                if (type === 'test:pass') counts.pass++;
+                if (type === 'test:fail') {
+                  counts.fail++;
+                  const error = data.details?.error;
+                  const stack = error?.cause?.stack ?? error?.stack ?? '';
+                  const sites = String(stack).matchAll(/\b(dawn-g7-web\.test\.mjs|chronicle-memory-web\.test\.mjs|save-reasons-web\.test\.mjs):(\d{1,4}):\d{1,4}\b/g);
+                  for (const [, file, line] of Array.from(sites).slice(0, 6)) {
+                    yield `browser failure site=${file}:${line}\n`;
+                  }
+                  const message = String(error?.cause?.message ?? error?.message ?? '');
+                  for (const code of publicCodes) {
+                    if (message.includes(code)) yield `browser assertion contains public code=${code}\n`;
+                  }
+                }
+              }
+              if (!Object.hasOwn(pending, type)) continue;
+              const lines = (pending[type] + data.message).split('\n');
+              pending[type] = lines.pop();
+              for (const row of lines) {
+                const line = row.replace(/\r$/, '');
+                if (type === 'test:stderr') {
+                  if (safeReject.test(line)) yield `browser stderr ${line}\n`;
+                  else if (line.startsWith('SAVE encode:')) yield 'browser stderr legacy save encode message withheld\n';
+                  continue;
+                }
+                if (line === 'G7_RECONNECT one restart committed despite a lost receipt, original save restores') {
+                  yield 'browser lost receipt, single restart and original readback verified\n';
+                  continue;
+                }
+                const at = line.indexOf(' ');
+                const tag = line.slice(0, at);
+                if (tag !== 'G7_START_REPLY' && tag !== 'G7_COLD') continue;
+                let value;
+                try { value = JSON.parse(line.slice(at + 1)); } catch { continue; }
+                if (!value || !trialId(value.trial)) continue;
+                if (tag === 'G7_START_REPLY') {
+                  const {result, code} = value.reply ?? {};
+                  if (!resultWords.has(result)) continue;
+                  if (result === 'ok') replies.add(value.trial);
+                  yield `browser default trial=${value.trial} result=${result} code=${publicCodes.has(code) ? code : 'withheld'}\n`;
+                } else if (smallInt(value.elapsedMs) && smallInt(value.minute)) {
+                  samples.add(value.trial);
+                  yield `browser cold trial=${value.trial} rounded_ms=${value.elapsedMs} minute=${value.minute}\n`;
+                }
+              }
+            }
+            yield `browser expected passes=${counts.pass} failures=${counts.fail} default_receipts=${replies.size} samples=${samples.size}\n`;
+          }
+          JS
+          cat > "$RUNNER_TEMP/g7-step.sh" <<'SH'
+          capture() {
+            env -u COUNTY_DUMP_RAW_SAVE -u COUNTY_G7_SAVE_DIAGNOSTICS \
+              python3 "$RUNNER_TEMP/g7-capture.py" "$@"
+          }
+          rust_cases() {
+            local count=$1
+            shift
+            env -u COUNTY_DUMP_RAW_SAVE COUNTY_G7_SAVE_DIAGNOSTICS=1 \
+              python3 "$RUNNER_TEMP/g7-capture.py" test "$count" cargo test "$@"
+          }
+          rust_case() {
+            rust_cases 1 --lib --release --locked "$1" -- --exact --nocapture
+          }
+          browser_case() {
+            local required=$1
+            local -a status=(0 0)
+            env -u COUNTY_DUMP_RAW_SAVE -u IF_RESIDENT COUNTY_G7_SAVE_DIAGNOSTICS=1 \
+              node --test --test-reporter="$RUNNER_TEMP/g7-browser.mjs" \
+              --test-name-pattern="^$G7_BROWSER_CASE$" "$2" 2>/dev/null \
+              | tee "$RUNNER_TEMP/g7-browser-safe.log" || status=("${PIPESTATUS[@]}")
+            printf 'browser node exit=%s evidence exit=%s\n' "${status[0]}" "${status[1]}"
+            if [[ ${status[0]} != 0 ]]; then return "${status[0]}"; fi
+            if [[ ${status[1]} != 0 ]]; then return "${status[1]}"; fi
+            grep -Fxq "$required" "$RUNNER_TEMP/g7-browser-safe.log"
+          }
+          SH
+      - id: node
+        name: Install Node 24 for the browser checks
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - id: build
+        name: Build and bake the checked-out candidate
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          capture command 0 cargo build --release --locked
+          capture command 0 target/release/county --day0 ../world target/day0
+          python3 - <<'PY'
+          import json
+          import re
+          with open("target/day0/manifest.json", encoding="utf-8") as source:
+              manifest = json.load(source)
+          assert manifest["seed"] == 0
+          print("baked seed=0")
+          for field in ("worldDigest", "stateDigest"):
+              value = manifest[field]
+              assert re.fullmatch(r"[0-9a-f]{64}", value)
+              print(f"baked {field}={value}")
+          PY
+      - name: Original Dawn five cases and four reserve adversarial cases
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_cases 9 --lib --release --locked game::spawn::dawn::tests:: -- --nocapture \
+            --skip game::spawn::dawn::tests::dawn_opening_rejects_a_separate_sequence_in_the_arrival_minute
+      - name: Production rule source coverage
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case save::tests::rule_sources_cover_every_production_source
+      - name: Same-minute and cross-minute opening sequence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case game::spawn::dawn::tests::dawn_opening_rejects_a_separate_sequence_in_the_arrival_minute
+      - name: Arrival projection, reached boundary and legally swept memory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case session::chronicle::dawn_arrival_stays_visible_through_restore_without_renewing
+      - name: Revisited home after restore
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case session::chronicle::revisited_home_outlasts_a_single_sighting_even_after_restore
+      - name: Named visiting trader perception
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case capability::tests::a_visiting_trader_is_listed_by_name_and_not_by_number
+      - name: Original step 7 birth checkpoint and same-build round trip
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case session::checkpoint::tests::dawn_checkpoint_preserves_arrival_and_rejects_repeated_admission
+      - name: Original step 7 absolute market and independent escrow replay
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case session::checkpoint::tests::live_caravan_escrow_resumes_through_next_market
+      - name: Ten seeded G7 openings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case day0::tests::seeds::dawn_default_openings_meet_g7_across_ten_seeds
+      - id: browser-deps
+        name: Install browser test dependencies
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.node.outcome == 'success' }}
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          capture command 0 npm ci
+      - name: Original step 10 five cold starts, summary and lost restart receipt
+        if: ${{ !cancelled() && steps.browser-deps.outcome == 'success' }}
+        env:
+          G7_BROWSER_CASE: G7 五次冷启动一键可走，回执丢失后重连只接管一次
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          browser_case 'browser expected passes=1 failures=0 default_receipts=5 samples=5' tests/e2e/dawn-g7-web.test.mjs
+      - name: Original step 11 chosen opening, home stores, cooking and backup rollback
+        if: ${{ !cancelled() && steps.browser-deps.outcome == 'success' }}
+        env:
+          G7_BROWSER_CASE: 从存粮加工、取水、采柴到开火，回退只读已核验的存档时间
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          browser_case 'browser expected passes=1 failures=0 default_receipts=0 samples=0' tests/e2e/chronicle-memory-web.test.mjs
+      - name: Public slot import, byte-for-byte readback and continued play
+        if: ${{ !cancelled() && steps.browser-deps.outcome == 'success' }}
+        env:
+          G7_BROWSER_CASE: 零 mock 端到端烟测：宿主路由 6 步闭环（存读档经 menu 路由，replay 验 状态摘要）
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          browser_case 'browser expected passes=1 failures=0 default_receipts=0 samples=0' tests/e2e/vertical-slice-smoke.test.mjs
+      - name: Browser host import takeover after Rust process loss
+        if: ${{ !cancelled() && steps.browser-deps.outcome == 'success' }}
+        env:
+          G7_BROWSER_CASE: 旧版、规则不同、空档和备份导入在真实面板及恢复卡上的区别
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          browser_case 'browser expected passes=1 failures=0 default_receipts=0 samples=0' tests/e2e/save-reasons-web.test.mjs
+      - name: Recovery import adoption, previous slot and continued simulation
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_case session::save_v2::import_switches_only_for_recovery_and_preserves_the_last_good_slot
+      - id: genesis-compile
+        name: Compile the genesis integration test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          capture command 0 cargo test --test genesis --release --locked --no-run
+      - name: Original step 13 genesis all species and origin combinations
+        if: ${{ !cancelled() && steps.genesis-compile.outcome == 'success' }}
+        shell: bash
+        working-directory: engine-rs
+        run: |
+          source "$RUNNER_TEMP/g7-step.sh"
+          rust_cases 1 --test genesis --release --locked -- --nocapture
