@@ -1,0 +1,34 @@
+name: Empty board fixture
+on:
+  push:
+    branches: [ci-run/367-empty-board-fixture]
+permissions:
+  contents: read
+jobs:
+  board:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine-rs
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare county
+        id: prepare
+        run: |
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+      - name: Empty board relay with a shared meeting site
+        run: |
+          cargo test --release --locked --lib -- --exact game::observation::expiry::only_a_live_tally_can_pass_on_an_empty_board --show-output
+      - name: Live board and empty board after payment
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          cargo test --release --locked --lib -- --exact memory::provenance::both_parties_see_the_live_offer_and_the_empty_board_after_payment --show-output
+      - name: Related observation and provenance
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          cargo test --release --locked --lib -- memory::provenance:: game::observation::expiry::expired_memories_change_neither_sight_nor_choice --skip memory::provenance::both_parties_see_the_live_offer_and_the_empty_board_after_payment --show-output --test-threads=1
