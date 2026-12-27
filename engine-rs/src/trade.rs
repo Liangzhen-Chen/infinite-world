@@ -967,8 +967,8 @@ impl Game {
     }
     fn maker_side_cached<'s>(&'s self,c:&County,o:&Offer,checks:&mut Option<std::cell::Ref<'s,crate::index::NameMap<u64,MakerCheck>>>)->Result<(),Refusal>{
         let cached=checks.as_ref().and_then(|rows|rows.get(&o.uid)).copied();
-        let idle=||self.actors()[o.publisher.expect("indexed offer")].activity().is_none();
-        let valid=cached.is_some_and(|(slot,version,_,hand,_)|version==self.ledger().version(slot)&&hand.is_none_or(|was|was==idle()));
+        let busy=||self.actors()[o.publisher.expect("indexed offer")].busy();
+        let valid=cached.is_some_and(|(slot,version,_,hand,_)|version==self.ledger().version(slot)&&hand.is_none_or(|was|was==busy()));
         let mut extra=0;
         let state=if valid&&cached.unwrap().2.is_none(){None}else{
             if o.is_visitor{extra=extra_mass(c,&o.give,o.qty,&o.want,o.want_qty);}
@@ -993,7 +993,7 @@ impl Game {
             if let Some(state)=state{self.mobile_load(c,&o.maker,extra,true,state.motion)}else{Ok(())});
         if let Some(slot)=self.ledger().owner(&o.maker){
             drop(checks.take());
-            self.scratch.remember(&o.uid,(slot,self.ledger().version(slot),state,(!lot.loose).then(idle),result));
+            self.scratch.remember(&o.uid,(slot,self.ledger().version(slot),state,(!lot.loose).then(busy),result));
             *checks=Some(self.scratch.checked.borrow());
         }
         result
@@ -1037,7 +1037,7 @@ impl Game {
         if !lot.loose{
             let carry=c.parameters.stow["carryKind"].as_str().ok_or(INVALID)?;
             if lot.instance.is_none()||lot.qty!=1||lot.holding.as_deref()!=Some(carry)
-                ||self.actors()[owner].activity().is_some(){return Err("why_held_piece");}
+                ||self.actors()[owner].busy(){return Err("why_held_piece");}
         }
         if lot.good.is_some_and(|g|c.products.plain[g.0]){return Ok(());}
         let item=c.items.get(&lot.resource).filter(|r|r.trade).ok_or(DENIED)?;
@@ -1522,13 +1522,31 @@ mod price_ordered_021{
         let (before,end)=(version(&g),g.minute+1);
         g.begin(&c,&maker,Action::Wait,end).unwrap();
         assert_eq!(version(&g),before);
-        assert_eq!(check(&g),Err("why_maker_held_piece"));
-        assert_eq!(check(&g),Err("why_maker_held_piece"));
-        assert_eq!(g.checked_counts(&key),(2,2));
-
+        assert_eq!(check(&g),Ok(()));
+        assert_eq!(check(&g),Ok(()));
+        assert_eq!(g.checked_counts(&key),(3,1));
         g.advance(&c,end,Some(&maker)).unwrap();
         assert!(g.actors()[&maker].activity().is_none());
+        assert_eq!(version(&g),before);
         assert_eq!(check(&g),Ok(()));
+
+        let counts=g.checked_counts(&key);
+        let put=Action::Stow{direction:Direction::Put,owner:maker.clone(),key:from.clone(),qty:1,to:None};
+        g.begin(&c,&maker,put,g.minute+c.parameters.stow_minutes).unwrap();
+        assert_eq!(version(&g),before);
+        assert_eq!(check(&g),Err("why_maker_held_piece"));
+        assert_eq!(check(&g),Err("why_maker_held_piece"));
+        assert_eq!(g.checked_counts(&key),(counts.0+1,counts.1+1));
+
+        g.interrupt(&c,&maker).unwrap();
+        assert!(g.actors()[&maker].activity().is_none());
+        assert_eq!(version(&g),before);
+        g.begin(&c,&maker,Action::Wait,g.minute+1).unwrap();
+        assert_eq!(check(&g),Ok(()));
+        assert_eq!(g.checked_counts(&key),(counts.0+1,counts.1+2));
+        g.interrupt(&c,&maker).unwrap();
+        assert_eq!(check(&g),Ok(()));
+        assert_eq!(g.checked_counts(&key),(counts.0+2,counts.1+2));
         assert!(g.ledger().lot(&maker,&from).is_some());
         g.verify_invariants(&c).unwrap();
     }
