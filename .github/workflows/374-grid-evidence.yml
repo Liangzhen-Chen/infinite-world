@@ -1,0 +1,78 @@
+name: "374 grid and placement evidence"
+on:
+  push:
+    branches: [ci-run/374-grid-evidence]
+
+permissions:
+  contents: read
+
+jobs:
+  grid-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      FORMAL_HEAD: 09a65b8394cd3312e73d8b42386dd5fd3dfcdeed
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Confirm isolated inputs and retain old grid
+        run: |
+          EVIDENCE="$RUNNER_TEMP/grid-374"
+          printf 'EVIDENCE=%s\n' "$EVIDENCE" >> "$GITHUB_ENV"
+          mkdir -p "$EVIDENCE"
+          test "$GITHUB_REF" = refs/heads/ci-run/374-grid-evidence
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$FORMAL_HEAD"
+          test "$(git rev-parse HEAD~2)" = c9521fb9983d4addeb5159f9c46084f0a8e99867
+          diff -u <(git diff --name-only "$FORMAL_HEAD" HEAD) <(printf '%s\n' \
+            .github/diagnostics/374-grid-evidence.py \
+            .github/diagnostics/374-grid-evidence.rs \
+            .github/workflows/374-grid-evidence.yml)
+          printf 'formal=%s\ndiagnostic=%s\n' "$FORMAL_HEAD" "$GITHUB_SHA" > "$EVIDENCE/heads.txt"
+          cp world/bake/grid-w0.json "$EVIDENCE/grid-w0.before.json"
+      - name: Native grid check, rebake and genesis
+        working-directory: engine-rs
+        run: |
+          cargo build --release --locked
+          if target/release/county --grid ../world --check > "$EVIDENCE/before-check.log" 2>&1; then
+            cat "$EVIDENCE/before-check.log"
+            echo "Old grid unexpectedly matched the relocated placement input"
+            exit 1
+          fi
+          cat "$EVIDENCE/before-check.log"
+          grep -F 'grid-w0.json' "$EVIDENCE/before-check.log" | grep -F '字节起不一致'
+          target/release/county --grid ../world --write 2>&1 | tee "$EVIDENCE/rebake.log"
+          cp ../world/bake/grid-w0.json "$EVIDENCE/grid-w0.json"
+          git diff --binary -- ../world/bake/grid-w0.json > "$EVIDENCE/grid-w0.patch"
+          target/release/county --grid ../world --check 2>&1 | tee "$EVIDENCE/after-check.log"
+          sha256sum "$EVIDENCE/grid-w0.before.json" "$EVIDENCE/grid-w0.json" \
+            "$EVIDENCE/grid-w0.patch" > "$EVIDENCE/sha256.txt"
+          target/release/county --day0 ../world target/day0 2>&1 | tee "$EVIDENCE/genesis.log"
+          cp target/day0/manifest.json "$EVIDENCE/day0-manifest.json"
+      - name: Check both layouts, route edges and recorded distances
+        if: ${{ !cancelled() && hashFiles('world/bake/grid-w0.json') != '' }}
+        run: |
+          test -f "$EVIDENCE/grid-w0.json"
+          python3 .github/diagnostics/374-grid-evidence.py "$EVIDENCE" | tee "$EVIDENCE/placement.log"
+      - name: Observe native ground, facility footprints and dry approaches
+        if: ${{ !cancelled() && hashFiles('engine-rs/target/day0/manifest.json') != '' }}
+        working-directory: engine-rs
+        run: |
+          cp ../.github/diagnostics/374-grid-evidence.rs src/day0/grid_374_evidence.rs
+          printf '\n#[cfg(test)]\nmod grid_374_evidence;\n' >> src/day0.rs
+          cargo test --release --locked --lib day0::grid_374_evidence::rebaked_grid -- \
+            --exact --nocapture 2>&1 | tee "$EVIDENCE/native-placement.log"
+          grep -q 'test result: .*1 passed' "$EVIDENCE/native-placement.log"
+      - name: Retain grid and verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: grid-374-${{ github.sha }}
+          path: ${{ runner.temp }}/grid-374/
+          if-no-files-found: error
+          retention-days: 14
