@@ -545,3 +545,45 @@ fn established_world_is_never_reopened_for_dawn(){
     assert!(g.birth.is_none());
     assert!(g.prepare_dawn(&c,hour).is_err());
 }
+
+#[test]
+fn dawn_opening_rejects_a_separate_sequence_in_the_arrival_minute(){
+    let (c,opening,_)=world();
+    let mut g=Game::new(&c);
+    let start=json!({"payload":"act","act":opening[0]["act"],"stateSeq":0});
+    assert_eq!(g.act(&c,&opening,&start)["result"],"ok");
+    let id=g.subject(None).unwrap().unwrap().to_owned();
+    let site=g.actors[&id].location();
+    let row=g.actors[&id].observations.iter().position(|o|o.site==site).unwrap();
+    let at=g.minute;
+    let first=g.actors[&id].observations[row].opening.unwrap();
+    assert_eq!(g.actors[&id].observations[row].sequence,Some(first));
+    g.verify_memory(&c).unwrap();
+
+    g.observe(&c,id.as_str(),true);
+    assert_eq!(g.actors[&id].observations[row].sequence,Some(first));
+    assert_eq!(g.actors[&id].observations[row].minute,at);
+    g.verify_memory(&c).unwrap();
+
+    // 先分一个真实空号，证实范围内有空位本身是合法的，再只改普通访问号。
+    let wrong=g.actors.get_mut(&id).unwrap().recall.serial.stamp(at).sequence;
+    assert!(wrong>first);
+    g.verify_memory(&c).unwrap();
+    g.actors.get_mut(&id).unwrap().observations[row].sequence=Some(wrong);
+    let error=format!("invalid opening witness {id}");
+    assert_eq!(g.verify_memory(&c),Err(error.clone()));
+    g.actors.get_mut(&id).unwrap().observations[row].sequence=Some(first);
+
+    assert_eq!(g.step(&c,1)["result"],"ok");
+    g.observe(&c,id.as_str(),true);
+    let o=&g.actors[&id].observations[row];
+    let later=o.sequence.unwrap();
+    assert_eq!((o.minute,o.opening),(at+1,Some(first)));
+    assert!(later>wrong);
+    g.verify_memory(&c).unwrap();
+
+    g.actors.get_mut(&id).unwrap().observations[row].sequence=Some(first);
+    assert_eq!(g.verify_memory(&c),Err(error.clone()));
+    g.actors.get_mut(&id).unwrap().observations[row].opening=Some(later);
+    assert_eq!(g.verify_memory(&c),Err(error));
+}

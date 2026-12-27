@@ -19,8 +19,9 @@ impl OpeningMemory{
     fn stamp(self,o:&Observation)->Option<Stamp>{
         let sequence=o.opening?;
         let visit=o.sequence?;
+        // observe_goods 在同一分钟沿用序号。若重温间隔改为非零，须一起复核写入序号与观察分钟。
         (o.site==self.site&&visit>=sequence&&o.minute>=self.time.minute
-            &&(visit!=sequence||o.minute==self.time.minute)).then_some(Stamp{minute:self.time.minute,sequence})
+            &&((visit==sequence)==(o.minute==self.time.minute))).then_some(Stamp{minute:self.time.minute,sequence})
     }
 }
 

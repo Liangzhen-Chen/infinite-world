@@ -244,3 +244,68 @@ fn interrupted_sleep_has_one_start_and_one_actual_wake(){
     s.game=s.restore(&bytes).unwrap();
     assert_eq!(memory(&mut s,id),rows);
 }
+
+#[test]
+fn dawn_arrival_stays_visible_through_restore_without_renewing(){
+    let mut s=session();
+    let opening=&s.d.initial.opening;
+    let start=json!({"payload":"act","act":opening[0]["act"],"stateSeq":0});
+    assert_eq!(s.game.act(&s.data,opening,&start)["result"],"ok");
+    let choice=s.game.birth.as_ref().unwrap();
+    let id=s.data.birth(choice).unwrap().subject.clone();
+    let at=s.game.minute;
+    let actor=&s.game.actors()[id.as_str()];
+    let site=actor.location();
+    let place=s.data.geo.name(site).to_owned();
+    let first=actor.observations.iter().find(|o|o.site==site).unwrap().opening.unwrap();
+
+    let snapshot=|s:&mut Session|{
+        let v=s.dispatch("snapshot",json!({"route":"menu","body":{"payload":"ui","command":"view"}})).unwrap();
+        assert_eq!(v["memory"]["observerId"],id);
+        v["memory"]["records"].as_array().unwrap().clone()
+    };
+    let arrival=|row:&Value|row["event"]["type"]=="arrive";
+    let check_arrival=|rows:&[Value]|{
+        let seen:Vec<_>=rows.iter().filter(|r|arrival(r)).collect();
+        assert_eq!(seen.len(),1);
+        let row=seen[0];
+        assert_eq!(row["event"]["actor"],id);
+        assert_eq!(row["event"]["place"],place);
+        assert_eq!(row["at"]["minute"],at);
+        assert_eq!(row["at"]["sequence"],first);
+    };
+
+    check_arrival(&snapshot(&mut s));
+    let first_package=s.encode(&s.game,0).unwrap();
+    assert_eq!(s.game.step(&s.data,1)["result"],"ok");
+    s.game.observe(&s.data,id.as_str(),true);
+    let live=snapshot(&mut s);
+    check_arrival(&live);
+    assert!(live.iter().any(|r|r["kind"]=="visit"&&r["place"]==place&&r["at"]["minute"]==at+1));
+    let revisited_package=s.encode(&s.game,0).unwrap();
+    s.game=s.restore(&revisited_package).unwrap();
+    let restored=snapshot(&mut s);
+    check_arrival(&restored);
+    assert_eq!(restored,live);
+    assert_eq!(s.encode(&s.game,0).unwrap(),revisited_package);
+
+    // 单独核记忆期限，不让这段间隔内的动作或生理变化改变被测记录。
+    let limit=at+s.data.parameters.stability;
+    s.game.minute=limit;
+    check_arrival(s.game.memory_batch(&s.data,&id)["records"].as_array().unwrap());
+    s.game.minute=limit+1;
+    let late=s.game.memory_batch(&s.data,&id);
+    let late=late["records"].as_array().unwrap();
+    assert!(!late.iter().any(arrival));
+    assert!(late.iter().any(|r|r["kind"]=="visit"&&r["place"]==place));
+
+    let mut swept=s.restore(&first_package).unwrap();
+    swept.minute=limit+1;
+    swept.daily_memory(&s.data);
+    assert!(swept.actors()[id.as_str()].observations.iter().all(|o|o.site!=site));
+    swept.observe(&s.data,id.as_str(),true);
+    let again=swept.memory_batch(&s.data,&id);
+    let again=again["records"].as_array().unwrap();
+    assert!(!again.iter().any(arrival));
+    assert!(again.iter().any(|r|r["kind"]=="visit"&&r["place"]==place));
+}
