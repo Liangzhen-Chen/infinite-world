@@ -9,8 +9,18 @@ mod baishi_town_013b;
 mod custody;
 
 impl Session {
+    #[cfg(test)]
+    pub(super) fn checked_state(&self,point:Game)->Result<Game,&'static str>{
+        self.check_checkpoint(point).map_err(|_|CORRUPT)
+    }
+
+    #[cfg(test)]
+    pub(super) fn validate_state(&self,point:&Game)->Result<(),&'static str>{
+        self.check_live_state(point).map_err(|_|CORRUPT)
+    }
+
     // 只验证快照和静态出身，不执行任何历史命令。所有派生索引从这一刻的行重建。
-    pub(super) fn checked_state(&self,mut point:Game)->Result<Game,&'static str>{
+    pub(super) fn check_checkpoint(&self,mut point:Game)->Result<Game,&'static str>{
         self.validate_structure(&point)?;
         if point.actors().is_empty(){
             let mut empty=Game::new(&self.data);
@@ -19,14 +29,14 @@ impl Session {
             empty.offset=point.offset;
             return Ok(empty);
         }
-        point.verify_restore_rows(&self.data).map_err(|_|CORRUPT)?;
-        point.restore_indexes(&self.data).map_err(|_|CORRUPT)?;
+        point.verify_restore_rows(&self.data).map_err(|_|"restore-rows")?;
+        point.restore_indexes(&self.data).map_err(|_|"restore-indexes")?;
         self.validate_actors(&point)?;
         Ok(point)
     }
 
     // 存盘与读档共用结构判据；在籍内存直接核验，不重复序列化或重建索引。
-    pub(super) fn validate_state(&self,point:&Game)->Result<(),&'static str>{
+    pub(super) fn check_live_state(&self,point:&Game)->Result<(),&'static str>{
         self.validate_structure(point)?;
         if point.actors().is_empty(){return Ok(());}
         self.validate_actors(point)
@@ -34,7 +44,7 @@ impl Session {
 
     fn validate_structure(&self,point:&Game)->Result<(),&'static str>{
         let c=&self.data;
-        let n=point.offset.checked_add(point.inputs.len()).ok_or(CORRUPT)?;
+        let n=point.offset.checked_add(point.inputs.len()).ok_or("snapshot-envelope")?;
         let now=point.minute;
         if n>=(1usize<<53)||now<c.at||now>=(1i64<<53)||point.inputs.len()>c.day as usize+1
             ||point.offset>0&&point.inputs.len()!=c.day as usize+1
@@ -52,50 +62,50 @@ impl Session {
                 ||e["seq"].as_u64().is_none_or(|seq|seq>n as u64)
                 ||e.get("actor").is_some_and(|id|id.as_str().is_none_or(|name|point.actors().find(name).is_none())))
             ||point.offers().len() as u64>point.offer_seq()
-            ||point.ledger().ids().rows().any(|(site,row)|site.0>=c.geo.names.len()||row.iter().any(|n|*n>=(1u64<<53))){return Err(CORRUPT);}
+            ||point.ledger().ids().rows().any(|(site,row)|site.0>=c.geo.names.len()||row.iter().any(|n|*n>=(1u64<<53))){return Err("snapshot-envelope");}
         if let Some(note)=&point.halt{
-            let last=point.events.last().ok_or(CORRUPT)?;
+            let last=point.events.last().ok_or("snapshot-envelope")?;
             if last["halt"]!=true||last["seq"]!=n
                 ||note["advancedMinutes"].as_i64().is_none_or(|t|t<0||t>now-c.at)
-                ||note["cause"].as_str().is_none_or(str::is_empty){return Err(CORRUPT);}
+                ||note["cause"].as_str().is_none_or(str::is_empty){return Err("snapshot-envelope");}
         }
         for input in &point.inputs{
             if input["step"].as_i64().is_some_and(|m|(1..=c.day).contains(&m))
                 &&input.as_object().is_some_and(|o|o.len()==1)&&!point.actors().is_empty(){continue;}
             if input["payload"]!="act"||input.get("save").is_some()||input.get("saveSlot").is_some()
-                ||!valid(&self.d.wire,"wire-up-menu-v1",input){return Err(CORRUPT);}
+                ||!valid(&self.d.wire,"wire-up-menu-v1",input){return Err("snapshot-input");}
         }
         if point.actors().is_empty(){
-            point.verify_invariants(c).map_err(|_|CORRUPT)?;
+            point.verify_invariants(c).map_err(|why|invariant_stage(&why))?;
             return Ok(());
         }
         let birth=match &point.birth{
-            Some(choice) if choice.len()==4=>Some(c.birth(choice).ok_or(CORRUPT)?),
-            Some(_)=>return Err(CORRUPT),
+            Some(choice) if choice.len()==4=>Some(c.birth(choice).ok_or("birth-record")?),
+            Some(_)=>return Err("birth-record"),
             None=>None,
         };
         if let Some(t)=birth{
-            let choice=point.birth.as_ref().ok_or(CORRUPT)?;
+            let choice=point.birth.as_ref().ok_or("birth-record")?;
             if point.seats.len()!=1||!point.seats.contains(&t.subject)||!crate::game::valid_birth(c,choice,&point.created,now){
-                return Err(CORRUPT);
+                return Err("birth-record");
             }
         }else if !point.created.is_null(){
-            return Err(CORRUPT);
+            return Err("birth-record");
         }
         let mut visitors=0;
         for (id,t) in &c.visitors{
             if point.actors().find(id).is_none(){continue;}
-            if t.route.and_then(|i|c.routes.get(i)).is_none_or(|r|now<r.arrival(c,c.at)){return Err(CORRUPT);}
+            if t.route.and_then(|i|c.routes.get(i)).is_none_or(|r|now<r.arrival(c,c.at)){return Err("population");}
             visitors+=1;
         }
         if point.seats.is_empty()||point.seats.iter().any(|id|point.actors().find(id).is_none())
             ||visitors>c.expected_visitors(now)
             ||point.actors().len()<c.residents.len()+usize::from(birth.is_some())+visitors
-            ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err(CORRUPT);}
+            ||c.residents.keys().any(|id|point.actors().find(id).is_none()){return Err("population");}
         if !c.abandoned.is_subset(&point.abandoned)||point.abandoned.difference(&c.abandoned).any(|holder|{
             !holder.rsplit_once('@').is_some_and(|(id,t)|point.actors().find(id).is_some()&&
                 t.parse::<i64>().is_ok_and(|at|(c.at..=now).contains(&at)))
-        }){return Err(CORRUPT);}
+        }){return Err("household");}
         Ok(())
     }
 
@@ -103,15 +113,15 @@ impl Session {
         let c=&self.data;
         let now=point.minute;
         let birth=point.birth.as_ref().and_then(|choice|c.birth(choice));
-        if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){return Err(CORRUPT);}
+        if point.ledger().issued().iter().any(|(id,n)|point.actors().find(id).is_none()||*n>=(1u64<<53)){return Err("actor-state");}
         let mut pieces=std::collections::BTreeSet::new();
         for lot in point.ledger().lots(){
             if let Some(instance)=&lot.instance{
-                if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err(CORRUPT);}
-                if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err(CORRUPT);}
+                if !pieces.insert(instance)||lot.loose||lot.qty!=1{return Err("actor-state");}
+                if c.usage.aged.contains_key(instance)&&lot.wear.is_none(){return Err("actor-state");}
             }
             // 耐久上限、逐次磨损同余和修补实料由下方通用账本不变量核对。
-            if lot.wear.is_some_and(|(_,d)|d<0||d>now/c.day){return Err(CORRUPT);}
+            if lot.wear.is_some_and(|(_,d)|d<0||d>now/c.day){return Err("actor-state");}
         }
         let site_count=c.geo.names.len();
         let goods=c.products.names.len();
@@ -127,10 +137,10 @@ impl Session {
             let a=&point.actors()[i];
             let b=&a.body;
             let opening=point.opening_body(c,id);
-            verify_actor_body(c,a,opening,now).map_err(|_|CORRUPT)?;
+            verify_actor_body(c,a,opening,now).map_err(|_|"actor-body")?;
             let origins=a.origin_houses();
             if !distinct(origins)||origins.iter().any(|h|!houses.contains(h))
-                ||opening.is_some_and(|b|!origins.starts_with(&b.household)){return Err(CORRUPT);}
+                ||opening.is_some_and(|b|!origins.starts_with(&b.household)){return Err("household");}
             let seated=point.seats.contains(id);
             let edges=b.holdings.iter().filter(|h|h["kind"]==c.parameters.seat);
             if edges.clone().any(|h|h["subject"]!=id)||edges.count()!=usize::from(seated)
@@ -138,7 +148,7 @@ impl Session {
                 ||a.autonomous.is_some_and(|t|!(c.at..=now).contains(&t))
                 ||a.reshape.is_some()&&!a.lost
                 ||a.recall.haggle.iter().any(|h|h.site.0>=site_count||h.minute>now||h.cost<=0||h.qty<=0
-                    ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){return Err(CORRUPT);}
+                    ||!c.items.contains_key(&h.offered)||!c.items.contains_key(&h.wanted)){return Err("actor-state");}
             // 家人的近况和淡去后留下的长期事实共用一套核验。
             let unsound=|k:&crate::memory::Kin|k.id.0>=point.names().len()||k.id==i||k.courses.len()!=b.needs.len()||
                 k.species!=point.actors()[k.id].body.species||k.courses.iter().any(|n|n.severity<0||n.reserve<0||n.awake<0||n.felt&&n.reserve==0)||
@@ -174,14 +184,14 @@ impl Session {
                 ||a.recall.deals.iter().any(|d|d.pieces<1||d.amount<1||d.minute>now||d.site.0>=site_count||!c.items.contains_key(&d.item)||!c.items.get(&d.currency).is_some_and(|r|r.medium))
                 ||!distinct(&b.household)||b.household.iter().any(|h|!houses.contains(h))
                 ||!distinct(&b.grants)||b.grants.iter().any(|h|!houses.contains(h)&&point.actors().find(h).is_none())
-                ||!c.learning.valid_skills(b){return Err(CORRUPT);}
+                ||!c.learning.valid_skills(b){return Err("actor-state");}
             if let Some(x)=a.activity(){
-                if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err(CORRUPT);}
+                if x.started>now||x.started<c.at||x.due<=x.started||x.due>=(1i64<<53){return Err("actor-activity");}
                 if !x.extra.is_empty(){
-                    let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&x.action else{return Err(CORRUPT)};
+                    let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&x.action else{return Err("actor-activity")};
                     let mut keys=std::collections::BTreeSet::from([key]);
                     if owner!=id||x.due-x.started!=(1+x.extra.len() as i64)*c.parameters.stow_minutes||
-                        x.extra.iter().any(|(k,n)|*n<=0||!keys.insert(k)){return Err(CORRUPT);}
+                        x.extra.iter().any(|(k,n)|*n<=0||!keys.insert(k)){return Err("actor-activity");}
                 }
                 let legal=match &x.action{
                     Action::Await=>false,
@@ -196,14 +206,29 @@ impl Session {
                         Source::Field(owner,k)=>point.directly_available(c,id,owner,k,resource)
                     }
                 };
-                if !legal{return Err(CORRUPT);}
+                if !legal{return Err("actor-activity");}
             }
             if let Some(at)=a.alarm_time().or_else(||a.activity().as_ref().map(|x|x.due)){
-                if at<c.at||at>=(1i64<<53){return Err(CORRUPT);}
+                if at<c.at||at>=(1i64<<53){return Err("actor-activity");}
             }
         }
-        point.verify_invariants(c).map_err(|_|CORRUPT)?;
+        point.verify_invariants(c).map_err(|why|invariant_stage(&why))?;
         Ok(())
+    }
+}
+
+// 仅将已知判据归类，人物和具体见闻留在引擎内。
+fn invariant_stage(why:&str)->&'static str{
+    if why.starts_with("invalid opening witness ")||why.starts_with("missing opening witness "){
+        "opening-witness"
+    }else if why.starts_with("invalid witnesses "){
+        "observation-witness"
+    }else if why.starts_with("invalid agreement witness ")||matches!(why,"agreement time"|"agreement stamp"){
+        "agreement-witness"
+    }else if why.starts_with("invalid event sequence ")||why.starts_with("out of order "){
+        "sequence-order"
+    }else{
+        "invariant-unknown"
     }
 }
 
