@@ -1,0 +1,64 @@
+name: 367 complete-save capacity evidence
+on:
+  push:
+    branches: [ci-run/367-capacity-evidence]
+permissions:
+  contents: read
+jobs:
+  capacity:
+    if: github.repository == 'Liangzhen-Chen/infinite-world' && github.ref == 'refs/heads/ci-run/367-capacity-evidence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Pin the exact base and production paths
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 7208249480581ec3276427ebab39f584b79a8461
+          git diff --exit-code HEAD^ HEAD -- engine-rs/src world engine-rs/bridge.mjs engine-rs/offline/cloud.mjs engine-rs/offline/save.mjs .github/workflows/ci.yml .github/workflows/county-rust.yml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Normal structural checks and probe syntax
+        run: |
+          set -euo pipefail
+          npm ci
+          sh .githooks/pre-commit
+          node --check engine-rs/offline/capacity-run.mjs
+          node --check engine-rs/offline/capacity-capture.mjs
+      - name: Build the unchanged production engine and opening
+        working-directory: engine-rs
+        run: |
+          set -euo pipefail
+          mkdir -p target/capacity-evidence
+          { git rev-parse HEAD; git rev-parse HEAD^; node --version; rustc --version; cargo --version; lscpu; } > target/capacity-evidence/environment.txt
+          cargo build --release --locked
+          target/release/county --day0 ../world target/day0
+          cp target/day0/manifest.json target/capacity-evidence/day0-manifest.json
+      - name: One 140-day trajectory with complete day-45 and day-140 samples
+        working-directory: engine-rs
+        run: |
+          set -euo pipefail
+          node offline/capacity-run.mjs > target/capacity-evidence/trajectory.log 2>&1
+          cat target/capacity-evidence/report.md
+      - name: Hash all retained evidence and recovery inputs
+        if: ${{ !cancelled() }}
+        working-directory: engine-rs
+        run: |
+          set -euo pipefail
+          find target/capacity-evidence target/day0 target/release/county -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > target/capacity-evidence/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: 367-capacity-complete-snapshots
+          path: |
+            engine-rs/target/capacity-evidence/
+            engine-rs/target/day0/
+            engine-rs/target/release/county
+          if-no-files-found: error
+          retention-days: 30
