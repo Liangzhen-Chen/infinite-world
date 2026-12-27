@@ -8908,8 +8908,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22008,
-    "y": 4202,
+    "x": 11608,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -8954,8 +8954,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22017,
-    "y": 4202,
+    "x": 11617,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -8996,8 +8996,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22027,
-    "y": 4202,
+    "x": 11627,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -9042,8 +9042,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31808,
-    "y": 5502,
+    "x": 36208,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -9088,8 +9088,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31818,
-    "y": 5502,
+    "x": 36218,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -9134,8 +9134,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31828,
-    "y": 5502,
+    "x": 36228,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -9180,8 +9180,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31839,
-    "y": 5502,
+    "x": 36239,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -14789,8 +14789,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22036,
-    "y": 4202,
+    "x": 11636,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -14831,8 +14831,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22046,
-    "y": 4202,
+    "x": 11646,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -14877,8 +14877,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22054,
-    "y": 4202,
+    "x": 11654,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -14923,8 +14923,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22064,
-    "y": 4202,
+    "x": 11664,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -14965,8 +14965,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22072,
-    "y": 4202,
+    "x": 11672,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -15007,8 +15007,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22080,
-    "y": 4202,
+    "x": 11680,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -15036,8 +15036,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22090,
-    "y": 4202,
+    "x": 11690,
+    "y": -9578,
     "z": 266
    },
    "condition": 1,
@@ -15082,8 +15082,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22010,
-    "y": 4211,
+    "x": 11610,
+    "y": -9569,
     "z": 266
    },
    "condition": 1,
@@ -15128,8 +15128,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 22020,
-    "y": 4211,
+    "x": 11620,
+    "y": -9569,
     "z": 266
    },
    "condition": 1,
@@ -15170,8 +15170,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31848,
-    "y": 5502,
+    "x": 36248,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -15212,8 +15212,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31859,
-    "y": 5502,
+    "x": 36259,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -15241,8 +15241,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31869,
-    "y": 5502,
+    "x": 36269,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -15283,8 +15283,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31878,
-    "y": 5502,
+    "x": 36278,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -15312,8 +15312,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31889,
-    "y": 5502,
+    "x": 36289,
+    "y": -8198,
     "z": 246
    },
    "condition": 1,
@@ -15341,8 +15341,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31809,
-    "y": 5511,
+    "x": 36209,
+    "y": -8189,
     "z": 246
    },
    "condition": 1,
@@ -15387,8 +15387,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31817,
-    "y": 5511,
+    "x": 36217,
+    "y": -8189,
     "z": 246
    },
    "condition": 1,
@@ -15416,8 +15416,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31826,
-    "y": 5511,
+    "x": 36226,
+    "y": -8189,
     "z": 246
    },
    "condition": 1,
@@ -15458,8 +15458,8 @@
    "anchor": {
     "coarse": false,
     "w": 0,
-    "x": 31836,
-    "y": 5511,
+    "x": 36236,
+    "y": -8189,
     "z": 246
    },
    "condition": 1,
@@ -21557,20 +21557,20 @@
    "terrain": "terrain_hill"
   },
   "loc_ms_huipeng": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huipeng）；terrain 取旧文本\"平原\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 4562 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huipeng）；terrain 取旧文本\"平原\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，旧坐标的种子到原父站点足迹 4562 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；苏轼 2026-12-27 据文字推定，桑坂园外路口正西 2.4 千米。",
    "coord": {
-    "x": 22000,
-    "y": 4200
+    "x": 11600,
+    "y": -9580
    },
    "originSite": "loc_bs",
    "parent": "loc_county_xichui_longqu",
    "terrain": "terrain_plain"
   },
   "loc_ms_huixi": {
-   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huixi）；terrain 取旧文本\"湿地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，种子到原父站点足迹 9405 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）",
+   "basis": "旧 world/geo/locations.json（旧 id loc_ms_huixi）；terrain 取旧文本\"湿地\"的主地形（migrated-from-text 候选，待人工核对）；coord 取旧 coordinates（千米折米）；子站点按坐标改挂 loc_county_xichui_longqu（原属站点 loc_bs，旧坐标的种子到原父站点足迹 9405 米；李白 11-23 事件 47df4cc8 选甲，world/geo/subsite-reparent.json）；苏轼 2026-12-27 据文字推定，苇汀下游雾滩正东 1.8 千米。",
    "coord": {
-    "x": 31800,
-    "y": 5500
+    "x": 36200,
+    "y": -8200
    },
    "originSite": "loc_bs",
    "parent": "loc_county_xichui_longqu",

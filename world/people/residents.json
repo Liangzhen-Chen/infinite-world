@@ -768,7 +768,7 @@
     "location": "bld_hw_home_19",
     "flags": {
       "minor": false,
-      "romanceable": true
+      "romanceable": false
     },
     "currentConcern": "成年了还被费铠事事叮嘱，听着不耐烦；眼下跟靳苹争织坊允许协商的同一晒布时段，她想先把本户的布收干。",
     "visibleFeature": "晒布时习惯先沿边角把布面拉齐，再一点点顺平，手脚利落，不太看旁人。",
@@ -2192,7 +2192,7 @@
     "location": "bld_yp_home_17",
     "flags": {
       "minor": false,
-      "romanceable": true
+      "romanceable": false
     },
     "currentConcern": "想学看湿泥却被父亲总叫到远处",
     "visibleFeature": "右袖肘磨得较薄"
@@ -3913,7 +3913,7 @@
     "location": "bld_wt_home_12",
     "flags": {
       "minor": false,
-      "romanceable": true
+      "romanceable": false
     },
     "currentConcern": "想自己出面和搬苇人商量让路，不愿总由家里人替她开口；两边各执一词时，她盘算着怎么把话说成。",
     "visibleFeature": "说话时头略后仰，像先把话顶出去再接；在菜床边干活利落，遇到人争路会先站着听完。"
@@ -8630,7 +8630,7 @@
     "location": "bld_sb_home_12",
     "flags": {
       "minor": false,
-      "romanceable": true
+      "romanceable": false
     },
     "currentConcern": "姐姐不让自己碰练习线束，他嘴上应着，转身还是想找机会摸一摸。",
     "visibleFeature": "裤腿收口缝得很窄，走路时布料贴着脚踝，在院里跑动或蹲下都不太方便。"
