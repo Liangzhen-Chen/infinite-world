@@ -370,9 +370,11 @@ impl Game {
         }
     }
 
-    pub(crate) fn finish_activity(&mut self,c:&County,id:impl Whom,pending:crate::game::Settlement,interrupted:bool)->Result<Value,Refusal>{
+    pub(crate) fn finish_activity(&mut self,c:&County,id:impl Whom,pending:crate::game::Settlement,end:crate::game::ActivityEnd)->Result<Value,Refusal>{
+        use crate::{body::afflict::AfflictOutcome,game::ActivityEnd};
         let id=id.whom(self.actors());
         let Activity{started,due,action,extra,precise,audience,obligation}=pending.into_activity();
+        let interrupted=end!=ActivityEnd::Due;
         let elapsed=self.minute.min(due)-started;
         if elapsed<=0 && !(precise.is_some()&&started==due&&!interrupted){return Ok(Value::Null);}
         let whole=|qty:i64|((qty as i128*elapsed as i128)/(due-started) as i128) as i64;
@@ -581,8 +583,18 @@ impl Game {
                 facts["asked"]=json!(batches);
             }
             Action::Sleep=>{
-                self.warm_rest(c,&id,started,elapsed)?;
-                if receipt&&interrupted{self.remember(c,&id,Event::Awaken(elapsed));}
+                match self.warm_rest(c,&id,started,elapsed)?{
+                    AfflictOutcome::NeedTerminate if end!=ActivityEnd::Terminating&&self.actors()[id].routine().is_none()=>{
+                        let mut facts=self.terminate(c,id.name())?;
+                        if facts.is_null(){facts=json!({});}
+                        facts["reason"]=json!(c.death);
+                        return Ok(facts);
+                    }
+                    // 死前活动由正在进行的 terminate 收尾；例行层补算由转回细算时收尾。
+                    AfflictOutcome::NeedTerminate=>{},
+                    AfflictOutcome::Halted(facts)=>return Ok(facts),
+                    AfflictOutcome::Settled=>if receipt&&interrupted{self.remember(c,&id,Event::Awaken(elapsed));},
+                }
             }
             Action::Wait=>if receipt{self.remember(c,&id,Event::Wait{elapsed,interrupted});},
             Action::Await=>{}

@@ -26,7 +26,7 @@ use crate::exec::{diag::Trace,Exec,ExecConfig};
 use crate::scheduler::Rejection;
 use crate::{ledger::{Leg,Source,UNKNOWN},reshape::Reshape};
 use crate::tier::{Hardship,HardshipKind,Plan,Tier,Trigger};
-use crate::{body::{afflict::{afflict,StatusDelta}, Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
+use crate::{body::{afflict::{afflict,afflict_in_phase,AfflictOutcome,StatusDelta}, Body, Table}, data::{Cell, County}, ledger::{Ledger, Refusal, DENIED}, trade::Offers, view::Selection, wire::rejected};
 use serde::Serialize;
 use serde_json::{json,Value};
 use std::{collections::{BTreeSet,BTreeMap},sync::Arc};
@@ -80,6 +80,9 @@ pub(crate) struct Settlement(Activity);
 impl Settlement{
     pub(crate) fn into_activity(self)->Activity{self.0}
 }
+
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub(crate) enum ActivityEnd{Due,Interrupted,Terminating}
 
 #[derive(Serialize,Clone,serde::Deserialize)]
 pub enum Action {
@@ -268,28 +271,33 @@ impl Actor {
         at
     }
 
+    fn advance_body(c:&County,body:&mut Body,start:i64,settled:i64,at:i64,sleeping:bool){
+        c.growth.apply(body,at,Some(settled),c.scale);
+        body.settle(at-start,c.day,sleeping);
+        body.settle_statuses(&c.statuses,at-settled);
+    }
+
     pub fn project_body(&mut self,c:&County,at:i64,sleeping:bool,commit:bool){
         if self.settled!=at{
             let start=Self::rewind(&mut self.body,self.settled,&self.anchor);
             if !commit&&self.anchor.is_none(){
                 self.anchor=Some((start,self.body.needs.iter().map(|n|n.severity).collect()));
             }
-            c.growth.apply(&mut self.body,at,Some(self.settled),c.scale);
-            self.body.settle(at-start,c.day,sleeping);
-            self.body.settle_statuses(&c.statuses,at-self.settled);
+            Self::advance_body(c,&mut self.body,start,self.settled,at,sleeping);
             self.settled=at;
         }
         if commit{self.anchor=None;}
     }
 
     pub fn body_at(&self, c: &County, now: i64) -> Body {
-        let mut body = self.body.clone();
-        if !self.lost&&!self.outside() {
-            let start=Self::rewind(&mut body,self.settled,&self.anchor);
-            c.growth.apply(&mut body,now,Some(self.settled),c.scale);
-            body.settle(now-start,c.day,self.activity.as_ref().is_some_and(|a| matches!(a.action,Action::Sleep)));
-            body.settle_statuses(&c.statuses,now-self.settled);
-        }
+        if self.lost||self.outside(){return self.body.clone();}
+        self.projected_body(c,now,self.activity.as_ref().is_some_and(|a|matches!(a.action,Action::Sleep)))
+    }
+
+    pub(crate) fn projected_body(&self,c:&County,at:i64,sleeping:bool)->Body{
+        let mut body=self.body.clone();
+        let start=Self::rewind(&mut body,self.settled,&self.anchor);
+        Self::advance_body(c,&mut body,start,self.settled,at,sleeping);
         body
     }
     pub fn work_at(&self, c: &County) -> &str {
@@ -692,11 +700,11 @@ impl Game {
         Some(x)
     }
 
-    fn finish(&mut self,c:&County,id:impl Whom,interrupted:bool)->Result<Value,Refusal>{
+    fn finish(&mut self,c:&County,id:impl Whom,end:ActivityEnd)->Result<Value,Refusal>{
         let id=id.whom(&self.actors);
         let activity=self.take_activity(id).ok_or(UNKNOWN)?;
-        let stop=interrupted&&!matches!(activity.action,Action::Sleep|Action::Wait);
-        let result=self.finish_activity(c,id,Settlement(activity),interrupted);
+        let stop=end!=ActivityEnd::Due&&!matches!(activity.action,Action::Sleep|Action::Wait);
+        let result=self.finish_activity(c,id,Settlement(activity),end);
         if stop{self.remember(c,&id,Event::Stop);}
         self.notify_delivery(c,&id);
         result
@@ -742,6 +750,10 @@ impl Game {
         if self.actors[id].activity.is_some() || end<self.minute || self.actors[id].routine().is_some(){return Err(DENIED);}
         if end==self.minute && precise.is_none(){return Err(DENIED);}
         if self.actors[id].lost||self.actors[id].outside()||matches!(action,Action::Await){return Err(DENIED);}
+        if self.actors[id].body.fatal(){
+            self.terminate(c,id.name())?;
+            return Err(DENIED);
+        }
         self.prepare_stow(c,id,&action)?;
         if !extra.is_empty(){
             let Action::Stow{direction:crate::data::Direction::Put,owner,key,..}=&action else{return Err(DENIED)};
@@ -777,6 +789,10 @@ impl Game {
         if matches!(action,Action::Sleep) {
             actor.sweep(&c.parameters,self.minute);
             actor.project_body(c,self.minute,false,true);
+            if actor.body.fatal(){
+                self.terminate(c,id.name())?;
+                return Err(DENIED);
+            }
         }
         let leaving=action.closes_stall();
         match &action {
@@ -813,13 +829,17 @@ impl Game {
 
     pub fn settle(&mut self,c:&County,id:impl Whom)->Result<Value,Refusal>{
         let id=id.whom(&self.actors);
-        self.finish(c,id,false)
+        self.finish(c,id,ActivityEnd::Due)
     }
 
     pub fn interrupt(&mut self,c:&County,id:impl Whom)->Result<Value,Refusal>{
+        self.interrupt_activity(c,id,ActivityEnd::Interrupted)
+    }
+
+    fn interrupt_activity(&mut self,c:&County,id:impl Whom,end:ActivityEnd)->Result<Value,Refusal>{
         let id=id.whom(&self.actors);
         if self.actors[id].activity.is_none()||self.committed(c,id.i()){return Ok(Value::Null);}
-        match self.finish(c,id,true){
+        match self.finish(c,id,end){
             Err(e) if crate::ledger::precondition(e)=>Ok(Value::Null),
             result=>result,
         }
@@ -841,7 +861,8 @@ impl Game {
     // 身体使活动停下时，返回已完成部分的结算与停因，没有停下则为空。
     pub(crate) fn metabolic(&mut self,c:&County,i:Person)->Result<Value,Refusal>{
         let a=&mut self.actors[i];
-        if a.lost || a.outside() || a.settled==self.minute || a.routine().is_some(){return Ok(Value::Null);}
+        if a.lost || a.outside() || a.routine().is_some(){return Ok(Value::Null);}
+        if a.settled==self.minute && !a.body.fatal(){return Ok(Value::Null);}
         let sleeping=a.activity.as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
         a.project_body(c,self.minute,sleeping,sleeping||self.minute%c.parameters.tick==0);
         let (mut facts,reason)=if a.body.fatal(){(self.terminate(c,&self.names().clone()[i.0])?,c.death.as_str())}
@@ -986,11 +1007,9 @@ impl Game {
     pub(crate) fn hearth(&self,owner:&str)->Option<(i64,i64)>{self.hearths.get(owner).or_else(||self.folio.get()?.0.get(owner)).copied()}
     pub(crate) fn ownerless(&self,holder:&str)->bool{self.abandoned.contains(holder)||self.folio.get().is_some_and(|f|f.1.contains(holder))}
     pub(crate) fn heated(&mut self,owner:String,span:(i64,i64)){self.hearths.insert(owner,span);}
-    pub(crate) fn chill(&mut self,c:&County,id:impl Whom,index:usize,extra:i64)->Result<(),Refusal>{
+    pub(crate) fn chill(&mut self,c:&County,id:impl Whom,index:usize,extra:i64)->Result<AfflictOutcome,Refusal>{
         let i=id.whom(&self.actors).i();
-        // 受寒的是刚睡过的这一段，活动此时已取下，先按睡着结算。冻到致死仍由下一次身体结算了结。
-        self.actors[i].project_body(c,self.minute,true,true);
-        afflict(c,self,i,self.minute,&[StatusDelta::Need{index,by:extra}],false).map(drop)
+        afflict_in_phase(c,self,i,self.minute,&[StatusDelta::Need{index,by:extra}],true,false)
     }
     pub(crate) fn consume(&mut self,c:&County,id:impl Whom,resource:&str,n:i64){
         let id=id.whom(&self.actors);
@@ -1013,8 +1032,8 @@ impl Game {
     // 例行的一段活与逐分钟细算共用同一个结算口，只是不登记在途活动。
     pub(crate) fn settle_routine(&mut self,c:&County,i:Person,leg:Activity)->Result<Value,Refusal>{
         let names=self.names().clone();
-        let interrupted=leg.due>self.minute;
-        self.finish_activity(c,crate::index::Who::of(&names,i),Settlement(leg),interrupted)
+        let end=if leg.due>self.minute{ActivityEnd::Interrupted}else{ActivityEnd::Due};
+        self.finish_activity(c,crate::index::Who::of(&names,i),Settlement(leg),end)
     }
     // 同一天同一种难处只记一次。
     pub(crate) fn suffer(&mut self,i:Person,h:Hardship){
@@ -1032,6 +1051,11 @@ impl Game {
         let now=self.minute;
         let a=&mut self.actors[i];
         a.project_body(c,now,false,true);
+        if a.body.fatal(){
+            let names=self.names().clone();
+            self.terminate(c,&names[i.0])?;
+            return Ok(());
+        }
         a.tier=Tier::D;
         a.last_f_minute=now;
         a.plan=Some(plan);
@@ -1061,7 +1085,7 @@ impl Game {
 
     pub(crate) fn mark_lost(&mut self,c:&County,id:&str,corpse:String,reshape:Option<Reshape>,clear:bool)->Result<Value,Refusal>{
         if self.actors[id].lost{return Err(DENIED);}
-        let facts=self.interrupt(c,id)?;
+        let facts=self.interrupt_activity(c,id,ActivityEnd::Terminating)?;
         // 停脚处要再走一分钟才到，落脚后再了结后事。
         if self.actors[id].activity.is_some(){return Ok(facts);}
         if self.metrics.flow&&!self.actors[id].visiting(){self.trace_estate(c,id);}
@@ -1114,9 +1138,14 @@ impl Game {
         c.growth.apply(&mut a.body,self.minute,Some(a.settled),c.scale);
         a.settled=self.minute;
         let i=self.actors.id(id);
-        afflict(c,self,i,self.minute,&[StatusDelta::Rebuild],false)?;
+        let outcome=afflict(c,self,i,self.minute,&[StatusDelta::Rebuild],false)?;
         self.actors.note_house(i);
         self.enter(self.actors.id(id));
+        match outcome{
+            AfflictOutcome::Settled=>{},
+            AfflictOutcome::NeedTerminate=>{self.terminate(c,id)?;return Ok(());},
+            AfflictOutcome::Halted(_)=>return Err(UNKNOWN),
+        }
         if clear{self.clear_audience(id);}
         self.remember(c,id,Event::Reshape);
         self.wake(id,self.minute);

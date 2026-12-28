@@ -46,7 +46,7 @@ fn atls_class3_never_incapacitates_class4_does(){
     let lose=|n:i64|{
         let mut g=copy(&c,&g);
         let now=g.minute;
-        afflict(&c,&mut g,i,now,&[StatusDelta::Open{def:def(BLOOD),part:None,severity:n,cause:CauseId("test".into())}],false).unwrap();
+        let _outcome=afflict(&c,&mut g,i,now,&[StatusDelta::Open{def:def(BLOOD),part:None,severity:n,cause:CauseId("test".into())}],false).unwrap();
         let a=&g.actors()[i];
         (a.incapacity(&c),a.body.fatal(),a.motion(&c,&a.body).stride)
     };
@@ -83,7 +83,7 @@ fn wound_clotting_piecewise_constant_matches_minute_step(){
     let (c,mut g,i)=open();
     let leg=at(&c,&g.actors()[i].body,LEG);
     let head=at(&c,&g.actors()[i].body,"bpart_head");
-    hurt(&c,&mut g,i,&[gain(CUT,leg,45),gain(BLEEDING,leg,38),gain(BLEEDING,head,31),gain(ROT,leg,19),gain(AROUSAL,None,90)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(CUT,leg,45),gain(BLEEDING,leg,38),gain(BLEEDING,head,31),gain(ROT,leg,19),gain(AROUSAL,None,90)]);
     let start=g.actors()[i].body.clone();
     assert_eq!(start.statuses.iter().filter(|r|r.def.0==BLOOD).count(),1,"bleeding opens a blood loss row");
     let mut at_once=start.clone();
@@ -105,7 +105,7 @@ fn wound_clotting_piecewise_constant_matches_minute_step(){
     later.settle_statuses(&c.statuses,30*c.day);
     assert_eq!(severity(&later,BLOOD)+severity(&later,BLEEDING),0);
     // 大出血致死的时刻，预判与逐分钟推进一致，此后不再变。
-    hurt(&c,&mut g,i,&[gain(BLEEDING,leg,99)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(BLEEDING,leg,99)]);
     let b=g.actors()[i].body.clone();
     let due=b.marks.as_ref().unwrap().lethal.unwrap();
     let mut step=b.clone();
@@ -123,6 +123,46 @@ fn busy(c:&County,g:&mut Game)->Person{
             matches!(x.action,Action::Work{..})&&x.started<g.minute&&x.due>g.minute+5));
         if let Some(i)=found{return i;}
     }
+}
+
+#[test]
+fn rejected_affliction_preserves_projection_and_all_side_effects(){
+    let (c,mut g,i)=open();
+    let id=g.actors().name(i).to_owned();
+    let start=g.minute;
+    let leg=at(&c,&g.actors()[i].body,LEG);
+    assert_eq!(hurt(&c,&mut g,i,&[gain(BLEEDING,leg,38)]),AfflictOutcome::Settled);
+    g.begin(&c,&id,Action::Wait,start+c.parameters.tick).unwrap();
+    let anchored=(start+1..start+4).find(|&t|t%c.parameters.tick!=0&&(t+1)%c.parameters.tick!=0).unwrap();
+    g.advance(&c,anchored,None).unwrap();
+    g.metabolic(&c,i).unwrap();
+    assert!(g.actors()[i].anchor.is_some());
+    let minute=anchored+1;
+    g.advance(&c,minute,None).unwrap();
+    assert!(g.actors()[i].settled<minute&&g.actors()[i].anchor.is_some());
+
+    let before=json!(g);
+    let metrics=json!(g.metrics);
+    let marks=g.actors()[i].body.marks.clone();
+    let rev=g.actors()[i].body.ability_rev;
+    let good=gain(CUT,leg,10);
+    let bad=StatusDelta::Need{index:g.actors()[i].body.needs.len(),by:1};
+    for deltas in [[bad.clone(),good.clone()],[good.clone(),bad]]{
+        assert_eq!(afflict(&c,&mut g,i,minute,&deltas,true),Err(DENIED));
+        assert_eq!(json!(g),before);
+        assert_eq!(json!(g.metrics),metrics);
+        assert_eq!(g.actors()[i].body.marks,marks);
+        assert_eq!(g.actors()[i].body.ability_rev,rev);
+    }
+
+    let projected=g.actors()[i].body_at(&c,minute);
+    assert_eq!(afflict(&c,&mut g,i,minute,&[good],true),Ok(AfflictOutcome::Settled));
+    let a=&g.actors()[i];
+    assert_eq!(a.settled,minute);
+    assert!(a.anchor.is_none()&&a.activity().is_some());
+    assert_eq!(a.body.needs,projected.needs);
+    assert!(a.body.ability_rev>rev&&severity(&a.body,CUT)>0);
+    g.verify_invariants(&c).unwrap();
 }
 
 #[test]
@@ -173,7 +213,7 @@ fn part_damage_reaches_ability_and_treatment_reverses_it(){
     let stride=|g:&Game|g.actors()[i].motion(&c,&g.actors()[i].body).stride;
     let whole=stride(&g);
     let mut fresh=copy(&c,&g);
-    hurt(&c,&mut g,i,&[gain(CUT,leg,50)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(CUT,leg,50)]);
     // 一条腿折一半，两腿各占一半，步速剩四分之三。
     let half=c.statuses.defs[CUT].stages[1].loss;
     assert_eq!(part_integrity(&c,&g.actors()[i].body,leg.unwrap()),UNIT-half);
@@ -184,18 +224,18 @@ fn part_damage_reaches_ability_and_treatment_reverses_it(){
     // 上臂没了，手也就没了。
     let (arm,hand)=(at(&c,&sound,"bpart_arm_l"),at(&c,&sound,"bpart_hand_l").unwrap());
     let mut maimed=copy(&c,&g);
-    hurt(&c,&mut maimed,i,&[gain(CUT,arm,100),gain(CUT,arm,100)]);
+    let _outcome=hurt(&c,&mut maimed,i,&[gain(CUT,arm,100),gain(CUT,arm,100)]);
     assert_eq!(part_integrity(&c,&maimed.actors()[i].body,hand),0);
     // 清创降档，改速率到下次换档为止。血流不会因此越流越凶。
-    hurt(&c,&mut g,i,&[StatusDelta::Shift{def:def(CUT),part:leg,by:-UNIT/100*20},StatusDelta::Pace{def:def(CUT),part:leg,by:-10}]);
+    let _outcome=hurt(&c,&mut g,i,&[StatusDelta::Shift{def:def(CUT),part:leg,by:-UNIT/100*20},StatusDelta::Pace{def:def(CUT),part:leg,by:-10}]);
     assert_eq!(part_integrity(&c,&g.actors()[i].body,leg.unwrap()),UNIT-c.statuses.defs[CUT].stages[0].loss);
     assert_eq!(g.actors()[i].body.statuses[0].rate,c.statuses.defs[CUT].stages[0].rate-10);
-    hurt(&c,&mut g,i,&[gain(BLEEDING,leg,50)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(BLEEDING,leg,50)]);
     for (id,part) in [(BLEEDING,leg),(BLOOD,None)]{
         assert_eq!(afflict(&c,&mut g,i,c.at,&[StatusDelta::Pace{def:def(id),part,by:UNIT}],false),Err(DENIED));
     }
     // 重塑清掉所有伤病，与没受过伤的人重塑后一样。
-    for g in [&mut g,&mut fresh]{hurt(&c,g,i,&[StatusDelta::Rebuild]);}
+    for g in [&mut g,&mut fresh]{let _outcome=hurt(&c,g,i,&[StatusDelta::Rebuild]);}
     assert!(g.actors()[i].body.is_plain());
     assert_eq!(json!(g.actors()[i].body),json!(fresh.actors()[i].body));
 }
@@ -216,10 +256,10 @@ fn arousal_excluded_from_choice_and_view(){
         (json!(&*v.body),v.motion,v.symptoms().to_vec(),skills,a.incapacity(&c),a.body.alarm(c.day,false,true),choice(g))
     };
     // 先空写一次，把身体结到此刻，两边只差应激这一行。
-    hurt(&c,&mut g,i,&[]);
+    let _outcome=hurt(&c,&mut g,i,&[]);
     let calm=seen(&g);
     assert!(!calm.6.is_null(),"nothing chosen");
-    hurt(&c,&mut g,i,&[gain(AROUSAL,None,90)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(AROUSAL,None,90)]);
     assert_eq!(seen(&g),calm);
     let m=crate::motion::arousal(&c,&g.actors()[i].body);
     assert!(m.view_cone>0&&m.radius>0&&m.fine_manipulation>0&&m.analgesia>0);
@@ -227,8 +267,8 @@ fn arousal_excluded_from_choice_and_view(){
     let pain=|on:bool|{
         let mut g=copy(&c,&g);
         let calmer=[StatusDelta::Shift{def:def(AROUSAL),part:None,by:-UNIT}];
-        if !on{hurt(&c,&mut g,i,&calmer);}
-        hurt(&c,&mut g,i,&[gain(CUT,leg,50)]);
+        if !on{let _outcome=hurt(&c,&mut g,i,&calmer);}
+        let _outcome=hurt(&c,&mut g,i,&[gain(CUT,leg,50)]);
         let b=&g.actors()[i].body;
         (derived_pain(&c,b),part_integrity(&c,b,leg.unwrap()))
     };
@@ -243,7 +283,7 @@ fn latent_infection_not_visible_to_self(){
     let id=g.names()[i.0].clone();
     let view=|g:&Game|{let v=g.local_goods(&c,&id);(json!(&*v.body),v.motion,v.symptoms().to_vec(),v.body.is_plain())};
     let (healthy,alarm)=(view(&g),g.actors()[i].body.alarm(c.day,false,true));
-    hurt(&c,&mut g,i,&[gain(ROT,leg,5)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(ROT,leg,5)]);
     assert_eq!(view(&g),healthy);
     // 潜伏期也不能借提醒时刻透露出去。发热之后才有提醒。
     let b=&g.actors()[i].body;
@@ -269,9 +309,9 @@ fn statuses_empty_save_bytes_identical(){
     for key in ["statuses","constitution","ability_rev","marks"]{assert!(body.get(key).is_none(),"{key}");}
     let saved=g.blocks(&c).unwrap();
     let leg=at(&c,&g.actors()[i].body,LEG);
-    hurt(&c,&mut g,i,&[gain(CUT,leg,50),gain(AROUSAL,None,50)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(CUT,leg,50),gain(AROUSAL,None,50)]);
     assert!(g.blocks(&c).unwrap()!=saved);
-    hurt(&c,&mut g,i,&[StatusDelta::Shift{def:def(CUT),part:leg,by:-UNIT},StatusDelta::Shift{def:def(AROUSAL),part:None,by:-UNIT}]);
+    let _outcome=hurt(&c,&mut g,i,&[StatusDelta::Shift{def:def(CUT),part:leg,by:-UNIT},StatusDelta::Shift{def:def(AROUSAL),part:None,by:-UNIT}]);
     assert!(g.actors()[i].body.is_plain());
     assert!(g.blocks(&c).unwrap()==saved,"healed body must leave no trace in the save");
 }
@@ -280,7 +320,7 @@ fn statuses_empty_save_bytes_identical(){
 fn body_dynamic_statuses_roundtrip(){
     let (c,mut g,i)=open();
     let leg=at(&c,&g.actors()[i].body,LEG);
-    hurt(&c,&mut g,i,&[gain(CUT,leg,50),gain(CUT,leg,20),gain(BLEEDING,leg,70),gain(ROT,leg,10),gain(BLOOD,None,20),gain(AROUSAL,None,50)]);
+    let _outcome=hurt(&c,&mut g,i,&[gain(CUT,leg,50),gain(CUT,leg,20),gain(BLEEDING,leg,70),gain(ROT,leg,10),gain(BLOOD,None,20),gain(AROUSAL,None,50)]);
     g.patient(i).body.constitution=Some(ConstitutionKey(c.statuses.constitutions.keys().next().unwrap().clone()));
     let blocks=g.blocks(&c).unwrap();
     let mut read=Game::from_blocks(&c,&blocks).unwrap();

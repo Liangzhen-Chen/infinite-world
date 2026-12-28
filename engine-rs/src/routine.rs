@@ -742,7 +742,7 @@ mod tests{
         let named=|v:&str|serde_json::json!(v);
         let wound=StatusDelta::Open{def:serde_json::from_value(named("status_bleeding")).unwrap(),part:Some(serde_json::from_value(0.into()).unwrap()),
             severity:UNIT/100*99,cause:serde_json::from_value(named("test")).unwrap()};
-        afflict(c,&mut g,h.i,0,&[wound],false).unwrap();
+        let _outcome=afflict(c,&mut g,h.i,0,&[wound],false).unwrap();
         // 逐分钟推进同一副身体，找出头一个倒下的分钟。
         let mut b=g.actors()[h.i].body.clone();
         let falls=(1..c.day).find(|_|{b.settle_statuses(&c.statuses,1);incapacitated(c,&b)||b.fatal()}).expect("bleeding out");

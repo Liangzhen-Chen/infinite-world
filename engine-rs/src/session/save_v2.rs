@@ -138,12 +138,111 @@ fn assert_import_preserves_live(s:&mut Session,bytes:&str){
 }
 
 #[test]
+fn cold_sleep_death_clears_dispatch_and_survives_slot_roundtrip(){
+    use crate::{body::{afflict::{afflict,AfflictOutcome,StatusDelta},UNIT},environment::fixed,game::Action};
+    let sample=crate::samples::order();
+    let resident=sample["seller"].as_str().unwrap();
+    let peer=sample["buyer"].as_str().unwrap();
+
+    for (tag,controlled,interrupted,beats,ordinary_death) in [
+        ("wake",false,false,None,false),
+        ("interrupt",true,true,None,false),
+        ("beat",true,false,Some(0),true),
+        ("after-beat",true,false,Some(1),false),
+    ]{
+        let day=Day0::load(Path::new("../world"),Path::new("target/day0")).unwrap();
+        let root=std::env::temp_dir().join(format!("county-cold-{tag}-{}",std::process::id()));
+        let mut s=Session::open(day,root).unwrap();
+        let sleeper=if interrupted{
+            // 玩家原生开局带重塑条件，同一套睡眠中断也要保住这条存读路径。
+            let row=&s.d.initial.opening[0];
+            let place=row["slots"]["place"][0].as_str().unwrap();
+            let lodge=row["slots"]["lodge"].as_array().unwrap().iter().position(|v|*v==s.data.homes[place][0]).unwrap();
+            let birth=json!({"payload":"act","act":row["act"],"slots":{"place":0,"lodge":lodge,"species":0,"origin":0}});
+            let reply=s.dispatch("act",json!({"route":"menu","body":birth})).unwrap();
+            assert_eq!(reply["result"],"ok","{reply}");
+            s.data.avatar.clone()
+        }else{
+            let seats=if controlled{vec![peer,resident]}else{vec![peer]};
+            s.configure(&json!({"seats":seats})).unwrap();
+            resident.to_owned()
+        };
+        let sleeper=sleeper.as_str();
+        let c=&s.data;
+        let start=s.game.minute;
+        let tick=c.parameters.tick;
+        let span=beats.map_or_else(||if (start+1)%tick==0{2}else{1},|after|tick-start%tick+after);
+        let end=start+span;
+        let a=&s.game.actors()[sleeper];
+        let town=c.climate_site(a.site()).unwrap();
+        let (site,landing)=c.places.iter().filter(|(site,p)|*site!=a.site()&&p.structure.is_none()&&p.town.as_deref()==Some(town))
+            .find_map(|(site,_)|c.walk(a.site(),a.pos(),site,start,a.body.speed).ok().map(|(_,landing)|(site.clone(),landing))).unwrap();
+        let h=&c.usage.home;
+        let ambient=fixed(&c.season(town,start/c.day).unwrap().1["warmth"],UNIT);
+        let lack=h.comfort-ambient;
+        assert!(lack>0);
+        let mut warm=a.body.clone();
+        let energy=warm.needs.iter().position(|n|n.id==h.energy_need).unwrap();
+        let reserve=warm.needs.iter().position(|n|Some(&n.id)==warm.needs[energy].overflow.as_ref()).unwrap();
+        let lethal=warm.needs[reserve].lethal.unwrap();
+        let (rate,energy_capacity,reserve_capacity)=(warm.needs[energy].asleep,warm.needs[energy].reserve,warm.needs[reserve].reserve);
+        warm.needs[energy].severity=UNIT;
+        warm.needs[reserve].severity=0;
+        warm.settle(span,c.day,true);
+        let normal=warm.needs[reserve].severity;
+        // 即使穿衣，真实天气下的额外耗能也大过对照里剩余的一半冷耗。
+        let exposure=i128::from(rate)*i128::from(span)*i128::from(h.cold_fraction)*i128::from(lack)*i128::from(UNIT-h.clothing)
+            /(i128::from(c.day)*i128::from(h.comfort)*i128::from(UNIT).pow(2));
+        let extra=i64::try_from(exposure*i128::from(energy_capacity)/i128::from(reserve_capacity)).unwrap();
+        assert!(normal>0&&extra>4);
+        let gap=normal+if ordinary_death{0}else{extra/2};
+        assert!(gap<lethal);
+        let i=s.game.actors().id(sleeper);
+        let deltas=[StatusDelta::Need{index:energy,by:UNIT-a.body.needs[energy].severity},
+            StatusDelta::Need{index:reserve,by:lethal-gap-a.body.needs[reserve].severity}];
+        s.game.land(c,sleeper,site,landing,None);
+        assert_eq!(afflict(c,&mut s.game,i,start,&deltas,false),Ok(AfflictOutcome::Settled));
+        s.game.begin(c,peer,Action::Wait,end).unwrap();
+        s.game.begin(c,sleeper,Action::Sleep,end+i64::from(interrupted)).unwrap();
+        assert_eq!(s.game.actors()[i].body_at(c,end).fatal(),ordinary_death);
+        let step=s.dispatch("step",json!({"minutes":span})).unwrap();
+        assert_eq!(step["result"],"ok","{tag}: {step}");
+        assert_eq!(s.game.minute,end);
+        if interrupted{
+            assert!(s.game.actors()[i].activity().is_some());
+            let facts=s.game.release(&s.data,sleeper,None,&mut None).unwrap().unwrap();
+            assert_eq!(facts["reason"],s.data.death);
+            s.game.post_mail(&s.data);
+        }
+        let a=&s.game.actors()[i];
+        assert!(a.lost&&a.body.fatal()&&a.activity().is_none()&&a.alarm_time().is_none(),"{tag}");
+        assert_eq!(a.reshape.is_some(),interrupted,"{tag}");
+        assert!(!s.game.agenda().any(|(_,batch)|batch.contains(&i)),"{tag}");
+        assert!(s.game.ownerless(&format!("{sleeper}@{end}")));
+        assert!(s.game.begin(&s.data,sleeper,Action::Wait,end+1).is_err());
+        s.game.decide(&s.data,sleeper).unwrap();
+        s.game.verify_invariants(&s.data).unwrap();
+
+        let saved=act(&mut s,"save");
+        assert_eq!(saved["result"],"ok","{tag}: {saved}");
+        let bytes=s.stored(0,&s.layout.manifest).unwrap();
+        assert_eq!(s.dispatch("step",json!({"minutes":1})).unwrap()["result"],"ok");
+        let loaded=act(&mut s,"load");
+        assert_eq!(loaded["result"],"ok","{tag}: {loaded}");
+        assert_eq!(s.game.minute,end);
+        assert!(s.game.actors()[i].lost&&s.game.actors()[i].activity().is_none()&&s.game.actors()[i].alarm_time().is_none());
+        assert_eq!(s.game.actors()[i].reshape.is_some(),interrupted);
+        assert_eq!(s.encode(&s.game,0).unwrap(),bytes);
+    }
+}
+
+#[test]
 fn import_safety_checks_raw_statuses_before_rebuilding(){
     use crate::body::{afflict::{afflict,StatusDelta},UNIT};
     let mut s=open("import-status");
     let id=s.game.actors().ids().find(|&i|!s.game.actors()[i].lost&&!s.game.actors()[i].outside()).unwrap();
     let def=s.data.statuses.defs.iter().find(|(_,d)|d.on_part).unwrap().0.clone();
-    afflict(&s.data,&mut s.game,id,s.data.at,&[StatusDelta::Open{def:serde_json::from_value(json!(def)).unwrap(),
+    let _outcome=afflict(&s.data,&mut s.game,id,s.data.at,&[StatusDelta::Open{def:serde_json::from_value(json!(def)).unwrap(),
         part:Some(serde_json::from_value(json!(0)).unwrap()),severity:UNIT/100,
         cause:serde_json::from_value(json!("import-regression")).unwrap()}],false).unwrap();
     let name=s.game.actors().name(id).to_owned();
