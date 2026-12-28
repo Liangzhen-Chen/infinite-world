@@ -52,6 +52,8 @@ impl Game{
 
     // 分钟过完，各片都已归位，把这一分钟发出的消息收进邮箱。出发的人连同随身货移进在途槽。
     pub(crate) fn post_mail(&mut self,c:&County){
+        #[cfg(test)]
+        if self.diary.is_none(){self.complete_death_diagnostics(c);}
         for (owner,corpse) in self.outbox.take_estates(){
             let here=self.actors[owner].location;
             for site in self.ledger.estate_sites(c,self.actors.name(owner)){

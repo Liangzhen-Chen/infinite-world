@@ -14,12 +14,24 @@ on:
         description: 保留完整桌面行走截图
         type: boolean
         default: false
+      surplus_diagnosis:
+        description: 仅手动同机拆分余粮交易门控，不替代正式验收
+        type: boolean
+        default: false
+      surplus_control:
+        description: 余粮受控对比的候选提交
+        type: string
+        default: ''
+      surplus_reference:
+        description: 余粮受控对比的历史参考提交
+        type: string
+        default: ''
 permissions:
   contents: read
 
 jobs:
   county:
-    if: github.event_name != 'workflow_dispatch' || !inputs.compare_release
+    if: (github.event_name != 'workflow_dispatch' || !inputs.compare_release) && !inputs.surplus_diagnosis
     runs-on: ubuntu-latest
     outputs:
       host: ${{ steps.inventory.outputs.host }}
@@ -780,4 +792,124 @@ jobs:
         with:
           name: comparison
           path: proof/
+          if-no-files-found: error
+  surplus-diagnosis:
+    if: github.event_name == 'workflow_dispatch' && inputs.surplus_diagnosis
+    runs-on: ubuntu-latest
+    env:
+      CONTROL_REF: ${{ inputs.surplus_control }}
+      REFERENCE_REF: ${{ inputs.surplus_reference }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: 同机固定输入分别复核开市币种发现和目的地需求门控
+        shell: bash
+        run: |
+          set -euo pipefail
+          control=$(git rev-parse --verify "${CONTROL_REF}^{commit}")
+          reference=$(git rev-parse --verify "${REFERENCE_REF}^{commit}")
+          proof="$PWD/surplus-proof"
+          mkdir "$proof"
+          lscpu > "$proof/cpu.txt"
+          printf 'control %s\nreference %s\n' "$control" "$reference" > "$proof/inputs.txt"
+          git restore --source "$control" -- engine-rs/src
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('engine-rs/src/mind/work.rs')
+          text = p.read_text()
+          before = '        let mut required=Vec::<(Good,i128)>::new();'
+          assert text.count(before) == 1
+          text = text.replace(before, before + '''
+                  #[cfg(test)]
+                  if self.view.body.needs.iter().any(super::critical){
+                      eprintln!("MATERIAL-STAGE-030C {:?}",(self.view.id,self.order_active,self.recall.orders(),self.craft().iter().map(|(k,_,_)|k).collect::<Vec<_>>()));
+                  }''')
+          before = '                        if !b.can_supply(g){continue;}'
+          assert text.count(before) == 1
+          text = text.replace(before, '''
+                                  #[cfg(test)]
+                                  if b.view.body.needs.iter().any(super::critical){
+                                      eprintln!("ORDER-STAGE-030C {:?}",(id.name(),c.products.name(g),b.can_supply(g),b.craft().iter().filter(|(_,r,_)|r.outputs.iter().any(|o|o.resource==c.products.name(g))).map(|(key,r,s)|
+                                          (*key,b.expected(r,*s,g),b.station(r,b.town).is_some(),r.inputs.iter().filter(|group|group.iter().all(|o|o.consumed)).map(|group|group.iter().flat_map(|o|o.items.iter().filter_map(|it|b.products.physical.get(it).map(|&material|(b.products.name(material),b.source_path(material,&mut vec![g]))))).collect::<Vec<_>>()).collect::<Vec<_>>())).collect::<Vec<_>>()));
+                                  }
+          ''' + before)
+          p.write_text(text)
+          PY
+          (
+            cd engine-rs
+            cargo build --release --locked
+            target/release/county --day0 ../world target/day0
+            if cargo test --lib --release --locked critical_030c_crafter_buys_real_materials_for_a_visible_paid_order -- --show-output > "$proof/material-test.log" 2>&1; then
+              echo 'material_test=passed'
+            else
+              echo 'material_test=failed; exact assertions retained in material-test.log'
+            fi
+          ) >> "$proof/inputs.txt" 2>&1
+          for variant in control open storage open-storage reference; do
+            ref="$control"
+            if [[ "$variant" == reference ]]; then ref="$reference"; fi
+            git restore --source "$ref" -- engine-rs/src
+            python - "$variant" <<'PY'
+          from pathlib import Path
+          import sys
+          variant = sys.argv[1]
+          def replace(path, before, after):
+              p = Path(path)
+              text = p.read_text()
+              assert text.count(before) == 1, (variant, path, before)
+              p.write_text(text.replace(before, after))
+          if variant in ('open', 'open-storage'):
+              before = 'public().find(|o|o.goods.want==good&&o.goods.gives_money).map(|o|(o.give,i128::from(o.want_qty).min(l.qty)))'
+              replace('engine-rs/src/mind/exchange.rs', before, before + '\n                    .or_else(||self.hours.1.and_then(|_|public().find(|o|o.goods.wants_money).map(|o|(o.want,l.qty))))')
+          if variant in ('storage', 'open-storage'):
+              replace('engine-rs/src/mind/work.rs', '        if self.hours.1.is_none()&&!self.goods.offers(self,g).buyer{return 0;}\n', '')
+          PY
+            git diff -- engine-rs/src > "$proof/$variant.patch"
+            (
+              cd engine-rs
+              cargo build --release --locked
+              target/release/county --day0 ../world target/day0
+              sha256sum Cargo.lock target/day0/{state,manifest}.json
+              COUNTY_CENSUS=45,90,140 node offline/cloud.mjs --days 140 > "$proof/$variant-140.log" 2>&1
+              COUNTY_FLOW=1 node offline/harvest.mjs "$proof/$variant-140.log" > "$proof/$variant-trades.log" 2>&1
+            ) >> "$proof/inputs.txt" 2>&1
+            python - "$proof" "$variant" <<'PY'
+          from pathlib import Path
+          from collections import defaultdict
+          from statistics import mean, median
+          import json, sys
+          proof, variant = Path(sys.argv[1]), sys.argv[2]
+          lines = (proof / (variant + '-140.log')).read_text().splitlines()
+          census = [json.loads(l) for l in lines if l.startswith('{"census":')]
+          ending = json.loads(lines[-1])
+          outcome = next(json.loads(l) for l in reversed(lines) if l.startswith('{"days":'))
+          rows = [json.loads(l[7:]) for l in lines if l.startswith('COUNTY ')]
+          days = [json.loads(l) for l in lines if l.startswith('{"phase":')]
+          summary = dict(variant=variant, census=[dict(day=c['census'], live=c['live'], lost=c['lost'], byKind=c['byKind']) for c in census[:3]],
+              bytes=ending['bytes'], offerSeq=ending['offerSeq'], mean=mean(d['seconds'] for d in days), windows=outcome['windows'],
+              total={key:sum(r['counts'][key] for r in rows) for key in ['post','accept','cancelled','away']},
+              days={str(i+1):{key:rows[i]['counts'][key] for key in ['post','accept','cancelled','away']} for i in [89,139]})
+          trades = defaultdict(list)
+          for line in (proof / (variant + '-trades.log')).open():
+              if not line.startswith('EXCHANGE '): continue
+              r = json.loads(line[9:])
+              if len(r) != 9 or r[2] != 'offer.accept': continue
+              day = (r[0]-1)//1440+1
+              trades[(day//10*10, r[5], r[7])].append((r[6], r[8]))
+          price_rows = [dict(from_day=k[0], give=k[1], want=k[2], count=len(v), give_qty=sum(q for q,p in v), want_qty=sum(p for q,p in v),
+              median_price=median(p/q for q,p in v), min_price=min(p/q for q,p in v), max_price=max(p/q for q,p in v)) for k,v in sorted(trades.items())]
+          (proof / (variant + '-prices.json')).write_text(json.dumps(price_rows, indent=2))
+          (proof / (variant + '-summary.json')).write_text(json.dumps(summary, indent=2))
+          print(json.dumps(summary))
+          PY
+          done
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: surplus-diagnosis
+          path: surplus-proof/
           if-no-files-found: error

@@ -167,3 +167,101 @@ fn surplus_025a2_seller_floor_ignores_a_tenfold_wallet(){
     let rich=after.rebuy(&good,&coin,qty).unwrap();
     assert!(rich>old&&floor<rich,"wallet-based buy-back should have risen past the floor: {old} -> {rich}, floor {floor}");
 }
+
+#[test]
+fn surplus_030c_reprices_a_real_old_sale_and_keeps_rations_protected(){
+    let c=county();
+    let mut g=Game::new(&c);
+    g.resident_start(&c,BTreeSet::from([c.residents.keys().next().unwrap().clone()])).unwrap();
+    let coin=c.items.iter().find(|(_,it)|it.trade&&it.medium).unwrap().0.clone();
+    let (seller,buyer,good,qty)=c.residents.keys().find_map(|id|{
+        let b=g.projected(&c,id.as_str()).ok()?;
+        let (good,qty)=c.items.iter().find_map(|(name,it)|{
+            if !c.products.id.contains_key(name.as_str())||c.products.made[c.products.id[name].0]{return None;}
+            let qty=b.surplus(name)/8;
+            (it.trade&&!it.medium&&qty>1&&b.owned(name)>b.surplus(name)&&b.glut(name,&coin,qty,None).is_none()
+                &&b.view.body.needs.iter().any(|n|it.supply[&b.view.body.species].get(&n.id).is_some_and(|&q|q>0)))
+                .then(||(name.clone(),qty))
+        })?;
+        let buyer=c.residents.keys().find(|other|*other!=id&&g.actors()[*other].visible_at(g.actors()[id].site())
+            &&g.payment(other,&coin,4).is_some())?.clone();
+        Some((id.clone(),buyer,good,qty))
+    }).expect("funded neighbours with surplus provisions");
+    // 将真实家仓货物拿到手，完成一笔高价成交，不能直接伪造价格记忆。
+    let owners:Vec<_>=g.actors()[&seller].body.household.iter().cloned().chain(std::iter::once(seller.clone())).collect();
+    let mut short=qty*3;
+    let legs:Vec<_>=owners.iter().flat_map(|owner|g.ledger().held(owner).map(move |(key,l)|(owner,key,l)))
+        .filter(|(_,_,l)|l.resource==good&&l.spendable&&l.place.is_some()).filter_map(|(owner,key,l)|{
+            let n=short.min(l.qty);short-=n;
+            (n>0).then(||Leg{from:Source::Lot(owner.clone(),key.clone()),resource:good.clone(),qty:n,to:Some((seller.clone(),None))})
+        }).collect();
+    assert_eq!(short,0);
+    g.post(&c,&legs).unwrap();
+    let grain_key=g.payment(&seller,&good,1).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(seller.clone(),grain_key),resource:good.clone(),qty:1,to:Some((buyer.clone(),None))}]).unwrap();
+    let b=g.projected(&c,seller.as_str()).unwrap();
+    let keep=b.owned(&good)-b.surplus(&good);
+    let quote=i64::try_from(ceil(2*b.owned(&good),qty*keep).max(1)).unwrap();drop(b);
+    let mut public=Selection::default();public.lot=Some((buyer.clone(),g.payment(&buyer,&good,1).unwrap()));
+    public.targets.insert("want".into(),coin.clone());
+    public.numbers.extend([("qty".into(),1),("wantQty".into(),quote),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer,"offer.post",&public).unwrap();
+    let public_ask=g.posted(g.actors().id(&buyer)).find(|o|o.give==good).unwrap().id.clone();
+    let anchored=g.projected(&c,seller.as_str()).unwrap().reserve(&good,&coin,qty).unwrap();
+    assert!(anchored.0>1,"the real public seller reference has a nontrivial reservation price");
+    let mut bid=Selection::default();
+    bid.lot=Some((buyer.clone(),g.payment(&buyer,&coin,1).unwrap()));bid.targets.insert("want".into(),good.clone());
+    bid.numbers.extend([("qty".into(),1),("wantQty".into(),qty as i64),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&buyer,"offer.post",&bid).unwrap();
+    assert_eq!(g.projected(&c,seller.as_str()).unwrap().reserve(&good,&coin,qty),Some(anchored),
+        "a one-coin bid cannot overwrite the existing seller reference");
+    let mut cancel_public=Selection::default();cancel_public.targets.insert("offer".into(),public_ask);
+    g.trade(&c,&buyer,"offer.cancel",&cancel_public).unwrap();
+    let grain_key=g.payment(&buyer,&good,1).unwrap();
+    g.post(&c,&[Leg{from:Source::Lot(buyer.clone(),grain_key),resource:good.clone(),qty:1,to:Some((seller.clone(),None))}]).unwrap();
+    let b=g.projected(&c,seller.as_str()).unwrap();
+    assert!(b.recall.deals.is_empty());
+    let mut cold=super::super::work::Intent::default();b.ask_listings(&mut cold,&[]);
+    assert!(cold.listings.iter().any(|(_,l)|l.want==coin&&l.want_qty==1&&g.ledger().lot(&seller,&l.from).is_some_and(|lot|lot.resource==good)),
+        "visible public demand starts a first ask for the surplus good");drop(b);
+    let mut cancel=Selection::default();cancel.targets.insert("offer".into(),g.posted(g.actors().id(&buyer)).next().unwrap().id.clone());
+    g.trade(&c,&buyer,"offer.cancel",&cancel).unwrap();
+    let mut s=Selection::default();
+    s.lot=Some((seller.clone(),g.payment(&seller,&good,qty as i64).unwrap()));
+    s.targets.insert("want".into(),coin.clone());
+    s.numbers.extend([("qty".into(),qty as i64),("wantQty".into(),4),("minutes".into(),c.parameters.expiry)]);
+    g.trade(&c,&seller,"offer.post",&s).unwrap();
+    let offer=g.posted(g.actors().id(&seller)).next().unwrap().id.clone();
+    accept(&c,&mut g,&buyer,&offer);
+    let b=g.projected(&c,seller.as_str()).unwrap();
+    let (price,open,floor)=b.reserve(&good,&coin,qty).unwrap();
+    assert!(b.surplus(&good)>=qty&&b.glut(&good,&coin,qty,b.prior(&good,&coin,qty,true)).is_some());
+    assert!(price<4&&floor<open&&floor>=b.material_cost(&good,&coin,qty).max(1));
+    let mut intent=super::super::work::Intent::default();
+    b.ask_listings(&mut intent,&[]);
+    let listing=intent.listings.iter().find(|(_,l)|l.want==coin&&l.qty==qty as i64).expect("repriced ask");
+    assert_eq!(listing.1.want_qty,i64::try_from(price).unwrap());
+    let price=listing.1.want_qty;
+    // 超过余量就涉及自留，余货折扣不再适用。
+    let ration=b.surplus(&good)+1;
+    assert!(b.glut(&good,&coin,ration,None).is_none());
+    assert_eq!(b.buy_back(&good,&coin,ration),b.rebuy(&good,&coin,ration));
+    drop(b);
+    s.lot=Some((seller.clone(),g.payment(&seller,&good,qty as i64).unwrap()));s.numbers.insert("wantQty".into(),price);
+    g.trade(&c,&seller,"offer.post",&s).unwrap();
+    let offer=g.posted(g.actors().id(&seller)).next().unwrap().id.clone();
+    accept(&c,&mut g,&buyer,&offer);
+    let mut remove=carried(&g,&seller,&good)-(qty-1);
+    let house=g.actors()[&seller].body.household[0].clone();
+    let home=g.actors()[&seller].home.clone().unwrap();
+    let legs:Vec<_>=g.ledger().held(&seller).filter(|(_,l)|l.place.is_none()&&l.spendable&&l.resource==good).filter_map(|(key,l)|{
+        let n=remove.min(l.qty);remove-=n;
+        (n>0).then(||Leg{from:Source::Lot(seller.clone(),key.clone()),resource:good.clone(),qty:n,to:Some((house.clone(),Some(home.clone())))})
+    }).collect();
+    assert_eq!(remove,0);g.post(&c,&legs).unwrap();
+    let b=g.projected(&c,seller.as_str()).unwrap();let mut fragment=super::super::work::Intent::default();
+    b.ask_listings(&mut fragment,&[]);
+    assert!(!fragment.listings.iter().any(|(_,l)|g.ledger().lot(&seller,&l.from).is_some_and(|lot|lot.resource==good)),
+        "an incomplete historical packet must not generate minute-by-minute smaller asks");drop(b);
+    g.verify_invariants(&c).unwrap();
+}
