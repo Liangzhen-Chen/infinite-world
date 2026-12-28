@@ -21,7 +21,7 @@ pub(crate) enum StatusDelta{
 }
 
 #[derive(Debug,PartialEq)]
-#[allow(dead_code)]
+#[must_use = "a lethal body must go through the game's termination flow"]
 pub(crate) enum AfflictOutcome{
     Settled,
     // 失能使活动停下，带回已完成部分的结算。
@@ -106,16 +106,22 @@ fn relink(defs:&Statuses,body:&mut Body,minute:i64){
 // 先在副本上验完整批改动，有一条不成立就全不写。wake 为真时，停下或觉得更难受的人立刻重新打算。
 pub(crate) fn afflict(c:&County,g:&mut Game,person:Person,minute:i64,deltas:&[StatusDelta],wake:bool)->Result<AfflictOutcome,Refusal>{
     let a=&g.actors()[person];
-    if a.lost||a.outside()||minute!=g.minute||minute<a.settled{return Err(DENIED);}
     let sleeping=a.activity().as_ref().is_some_and(|x|matches!(x.action,Action::Sleep));
-    let a=g.patient(person);
-    a.project_body(c,minute,sleeping,true);
-    let mut body=a.body.clone();
+    afflict_in_phase(c,g,person,minute,deltas,sleeping,wake)
+}
+
+// 睡眠结算已取下活动，仍应按刚过去的睡眠段投影。
+pub(crate) fn afflict_in_phase(c:&County,g:&mut Game,person:Person,minute:i64,deltas:&[StatusDelta],sleeping:bool,wake:bool)->Result<AfflictOutcome,Refusal>{
+    let a=&g.actors()[person];
+    if a.lost||a.outside()||minute!=g.minute||minute<a.settled{return Err(DENIED);}
+    let mut body=if a.settled==minute{a.body.clone()}else{a.projected_body(c,minute,sleeping)};
+    let symptoms=wake.then(||body.symptoms().to_vec());
     let plan=c.statuses.plans.get(&body.species).ok_or(DENIED)?;
     for delta in deltas{apply(&c.statuses,plan,&mut body,minute,delta)?;}
     relink(&c.statuses,&mut body,minute);
-    let felt=body.symptoms()!=a.body.symptoms();
-    a.body=body;
+    let felt=symptoms.is_some_and(|prior|body.symptoms()!=prior.as_slice());
+    let a=g.patient(person);
+    (a.body,a.settled,a.anchor)=(body,minute,None);
     if a.body.fatal(){return Ok(AfflictOutcome::NeedTerminate);}
     let stops=a.activity().as_ref().is_some_and(|x|Phase::Running(&x.action).refusal(a.incapacity(c)).is_some());
     let facts=if stops{Some(g.interrupt(c,&g.names().clone()[person.0])?)}else{None};
@@ -169,13 +175,15 @@ impl Probe{
             part:Some(PartIdx(p as u16)),severity:d.stages[1].floor.max(1),cause:CauseId("bench".into())})).collect();
         deltas.truncate(count);
         let minute=g.minute;
-        afflict(&c,&mut g,person,minute,&deltas,false).expect("bench rows");
+        let outcome=afflict(&c,&mut g,person,minute,&deltas,false).expect("bench rows");
+        debug_assert_eq!(outcome==AfflictOutcome::NeedTerminate,g.actors()[person].body.fatal());
         let mut p=Self{c,g,person,next:0};
         while p.rows()>count{
             deltas.pop();
             let minute=p.g.minute;
             deltas.insert(0,StatusDelta::Rebuild);
-            afflict(&p.c,&mut p.g,p.person,minute,&deltas,false).expect("bench rows");
+            let outcome=afflict(&p.c,&mut p.g,p.person,minute,&deltas,false).expect("bench rows");
+            debug_assert_eq!(outcome==AfflictOutcome::NeedTerminate,p.body().fatal());
             deltas.remove(0);
         }
         p
@@ -192,6 +200,7 @@ impl Probe{
             None=>StatusDelta::Need{index:0,by:0},
         };
         let minute=self.g.minute;
-        afflict(&self.c,&mut self.g,self.person,minute,&[delta],false).expect("bench write");
+        let outcome=afflict(&self.c,&mut self.g,self.person,minute,&[delta],false).expect("bench write");
+        debug_assert_eq!(outcome==AfflictOutcome::NeedTerminate,self.body().fatal());
     }
 }

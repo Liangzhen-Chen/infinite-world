@@ -244,30 +244,31 @@ impl Game{
 
     // 只由取走待结算活动的写口调用。在低温处入睡都会受寒，睡在自家才能用炉火抵消。
     // 家中按实际睡眠与炉火区间的交集共享余热。
-    pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<(),Refusal>{
+    pub(crate) fn warm_rest(&mut self,c:&County,id:&str,start:i64,elapsed:i64)->Result<crate::body::afflict::AfflictOutcome,Refusal>{
+        use crate::body::afflict::AfflictOutcome::Settled;
         let a=&self.actors()[id];
-        if a.outside()||a.on_road().is_some()||elapsed<=0{return Ok(());}
+        if a.outside()||a.on_road().is_some()||elapsed<=0{return Ok(Settled);}
         let town=c.climate_site(a.site()).ok_or(UNKNOWN)?;
         let h=&c.usage.home;
         let warmth=c.season(town,start/c.day).map(|(_,s)|&s["warmth"]).filter(|w|w.is_number()).ok_or(UNKNOWN)?;
         let warmth=fixed(warmth,UNIT);
-        if warmth>=h.comfort{return Ok(());}
-        let Some(index)=a.body.needs.iter().position(|n|n.id==h.energy_need) else{return Ok(())};
+        if warmth>=h.comfort{return Ok(Settled);}
+        let Some(index)=a.body.needs.iter().position(|n|n.id==h.energy_need) else{return Ok(Settled)};
         let rate=a.body.needs[index].asleep;
         let dressed=self.ledger().carried(id).any(|l|l.holding.is_some()&&l.holding.as_deref()==c.wearable(l)
             &&c.usage.rules.get(&l.resource).is_some_and(|r|r.days));
         let extra=h.extra(rate,warmth,dressed,elapsed,c.day).ok_or(UNKNOWN)?;
-        if extra<=0{return Ok(());}
+        if extra<=0{return Ok(Settled);}
         if a.home.as_ref()!=Some(a.site()){
-            self.chill(c,id,index,extra)?;
+            let outcome=self.chill(c,id,index,extra)?;
             self.notice(c,id,"notice_cold","",0);
-            return Ok(());
+            return Ok(outcome);
         }
         let owner=a.body.household.first().map_or(id,String::as_str).to_owned();
         let end=start+elapsed;
         let (from,until)=self.hearth(&owner).unwrap_or((start,start));
         let shared=(until.min(end)-from.max(start)).max(0);
-        if shared==elapsed{return Ok(());}
+        if shared==elapsed{return Ok(Settled);}
         // 已经有家人点过火时，不为此前的冷时段补烧，也不把余火倒推至入睡时。
         let prior=(from.min(end)-start).max(0);
         let mut left=elapsed-shared-prior;
@@ -308,10 +309,11 @@ impl Game{
             let names=self.names().clone();
             self.replacement(c,&names[buyer.0],name,i128::from((elapsed*c.parameters.market.period_days+unit-1)/unit));
             let offset=crate::body::ratio(extra,elapsed-left,elapsed).clamp(0,extra);
-            self.chill(c,id,index,extra-offset)?;
+            let outcome=self.chill(c,id,index,extra-offset)?;
             self.notice(c,id,"notice_cold","",0);
+            return Ok(outcome);
         }
-        Ok(())
+        Ok(Settled)
     }
 }
 impl Household{
